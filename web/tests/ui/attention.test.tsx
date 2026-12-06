@@ -1317,13 +1317,19 @@ describe('badge and notifications', () => {
     );
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/attention/summary`)).toHaveLength(1));
     expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 3 }));
+    expect(screen.getByTestId('shell.nav.home')).toHaveAccessibleName('Home');
+    expect(screen.getByTestId('shell.bottom.home')).toHaveAccessibleName('Home');
+    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 1 }));
     expect(screen.getAllByTestId('shell.badge.attention').map((node) => node.textContent)).toEqual([
-      '33 waiting for your decision',
-      '33 waiting for your decision',
+      '11 waiting for your decision',
+      '11 waiting for your decision',
     ]);
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 120 }));
+    expect(screen.getByTestId('shell.nav.home')).toHaveAccessibleName('Home 1 waiting for your decision');
+    expect(screen.getByTestId('shell.bottom.home')).toHaveAccessibleName('Home 1 waiting for your decision');
+    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 100 }));
     expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+');
+    expect(screen.getByTestId('shell.nav.home')).toHaveAccessibleName('Home 99+ waiting for your decision');
+    expect(screen.getByTestId('shell.bottom.home')).toHaveAccessibleName('Home 99+ waiting for your decision');
   });
 
   it('renders the badge alone and the text of a task that needs attention', async () => {

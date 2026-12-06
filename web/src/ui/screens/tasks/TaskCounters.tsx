@@ -9,11 +9,12 @@ import { formatNumber } from '../../../core/i18n';
 import { loadCounts, selectCountsSignature, sumCounts, type TaskCounts } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
-import { KpiToggle, type KpiItem } from '../../design/KpiToggle';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { BOARD_OF_SITUATION } from './board';
+import { StageRing } from './StageRing';
 
 interface Loaded {
   readonly counts: TaskCounts | null;
@@ -84,41 +85,66 @@ export function TaskCounters({
   const { t, locale } = useI18n();
   const { counts, failed } = loaded;
   const count = (value: number | undefined) => (value === undefined ? '–' : formatNumber(value, locale));
+  const [totalLead, totalTail] = t('tasks.dashboard.total', { count: '\u0000' }).split('\u0000');
   const groups: readonly CounterGroup[] = [
     { name: 'overview', values: OVERVIEWS, chosen: overview, numbers: counts?.byOverview, choose: onOverview },
     { name: 'status', values: STATUSES, chosen: status, numbers: counts?.byStatus, choose: onStatus },
     { name: 'urgency', values: URGENCIES, chosen: urgency, numbers: counts?.byUrgency, choose: onUrgency },
   ];
+  const rowLabel = {
+    overview: 'tickets.field.overview',
+    status: 'tickets.field.status',
+    urgency: 'tickets.field.urgency',
+  } as const;
   return (
-    <section className="flex flex-col gap-2" aria-busy={counts === null && !failed} data-testid="dashboard.counts">
-      <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
-        {t('tasks.dashboard.total', { count: count(counts?.total) })}
+    <section className="dw-counters" aria-busy={counts === null && !failed} data-testid="dashboard.counts">
+      <p className="dw-counter-total" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
+        {totalLead}
+        <span className="dw-mono-value">{count(counts?.total)}</span>
+        {totalTail}
       </p>
       {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
-      {groups.map(({ name, values, chosen, numbers, choose }) => {
-        const items: KpiItem<string>[] = values.map((value) => {
-          const valueCount = numbers?.[value];
-          return {
-            key: value,
-            label: t(`tickets.${name}.${value}`),
-            count: count(valueCount),
-            testId: `dashboard.count.${name}.${value}`,
-            dataCount: valueCount === undefined ? '' : String(valueCount),
-          };
-        });
-        return (
-          <KpiToggle
-            key={name}
-            items={items}
-            active={chosen === '' ? null : chosen}
-            onChange={(next) => choose(next ?? '')}
-            label={t(`tasks.dashboard.by-${name}`)}
-            testId={`dashboard.counts.${name}`}
-          />
-        );
-      })}
+      {groups.map(({ name, values, chosen, numbers, choose }) => (
+        <div key={name} className="dw-counter-row">
+          <span className="dw-counter-label">{t(rowLabel[name])}</span>
+          <div
+            className="dw-counter-chips"
+            role="group"
+            aria-label={t(`tasks.dashboard.by-${name}`)}
+            data-testid={`dashboard.counts.${name}`}
+          >
+            {values.map((value) => {
+              const valueCount = numbers?.[value];
+              const on = value === chosen;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  className="dw-counter-chip"
+                  aria-pressed={on}
+                  onClick={() => choose(on ? '' : value)}
+                  data-testid={`dashboard.count.${name}.${value}`}
+                  data-count={valueCount === undefined ? '' : String(valueCount)}
+                >
+                  {name === 'overview' ? (
+                    <span className="dw-counter-ring" aria-hidden="true">
+                      <StageRing
+                        stage={BOARD_OF_SITUATION[value]!}
+                        situation={value as (typeof OVERVIEWS)[number]}
+                        testId={`dashboard.count.${name}.${value}.ring`}
+                      />
+                    </span>
+                  ) : null}
+                  <span>{t(`tickets.${name}.${value}`)}</span>
+                  <span className="dw-mono-value">{count(valueCount)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
       {failed && (
-        <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
+        <p role="alert" className="dw-counter-error" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}
         </p>
       )}

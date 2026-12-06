@@ -590,7 +590,8 @@ at every supported width; the four overview tiles use two columns below 768 px.
   them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
   decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
   still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row. The
-  rows and board cards of §5.1a show one of the four stage words (Question, In progress, No agent, Closed). The
+  rows and previews of §5.1a show the established situation word and ring, or the broad stage word when no exact
+  situation is established (§5.1a). The
   head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
@@ -737,8 +738,8 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
 (the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
-state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
-write access.
+state (the control is labelled "Status"). Composer at the top (same as §4.1) for users with `wg:write`. Task creation
+is possible in any workgroup with write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -761,34 +762,57 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The default
-"List" presentation is one line per task: the title (a semibold button), the workgroup, a 16 px status ring labelled
-with one of four words (Question, In progress, No agent, Closed) and a short activity phrase with no millisecond
-clock. A selected task's preview takes the right column (a sheet on a phone): the title is the heading, the same ring
-sits under it, then the facts (workgroup, owner, activity, and the ticket fields the row does not repeat) and, when
-the task is waiting on a question, the question text under "Specific question" (nothing when there is none). The
-preview's link opens `?tab=details`. "Board" is an explicit alternative kept in `?view=board`: its four columns are
-named with those same four words and use the authoritative task lists `overview=waiting|working|no_agent` and
-`state=closed`, composed with the same compatible hub and encrypted browser filters as List. Every column has its own
-truthful loaded count, cursor and bounded card window; a cold direct load therefore does not depend on Home having
-populated per-task attention records, and live task or attention changes refresh the authoritative lists. A card shows
-the title, then the workgroup (and the activity phrase when the card shows a question), then either the question or
-the owner with the activity phrase; it shows no millisecond time. An empty column says "No tasks in this section."
-The card uses its authoritative column for state. The detail sheet uses the same agent state as the row: the overview
-hint replaces a contradictory attention record and the session. Question text comes only from a verified question on
-the real attention row; a raw queued or starting state never fabricates a
-question. On phones one column is visible, chosen with "Workflow section" ("word (n)"). On entry, or after a filter
-change that leaves the previous column empty, the first populated column is selected; a person may still select and
-inspect an empty column until the filters change. A card opens the accessible detail sheet. The filter strip is search
-(label "Search", placeholder "Search titles"), workgroup (first option "All"), a list-only status of the four words
-("All statuses" uses the counter total, each open word sums the situations of that word, "Closed" has no counter, and
-a loading or failed counter shows the words without numbers) and "only mine". Choosing a word narrows the list with
-the same stage key as that board column; a key the other filters cannot meet shows an empty list and makes no
-request. The status word filter is not shown on the board. The hub state filter, the counters and the remaining
-filters stay under one secondary control and truthfully name active selections. Empty state explains how to create a
-task. Details: `decisions/KOR-32.md`.
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The content
+inset is 32 px from 1101 px, 24 px from 861 px to 1100 px and 16 px below; the head leaves 16 px before the first
+card. From 861 px the overview fills the viewport under the 64 px band: the page head and the filter cards stay fixed,
+the list card scrolls inside itself (sticky column head) and the preview stays visible on the right. Below 861 px,
+and whenever capture or "more filters" is open, the page scrolls normally. The default "List" is a card with four
+columns: the title (a semibold button, `aria-current="true"` on the selected row, no `aria-expanded`), the workgroup,
+a 16 px status ring and a short activity phrase with no millisecond clock. From 861 px the title takes the remaining
+width while Workgroup, Status and Last activity size to their content on one shared header-and-row grid; Workgroup is
+capped at 200 px and ellipsizes longer names. From 861 px to 1360 px Workgroup is hidden and the shared grid has the
+three remaining columns. When
+the data establishes one, status uses the situation word and ring:
+Waiting for an answer / With a person / Waiting for the merge / Needs a decision use the question ring, Running the
+working ring, Stuck the failed ring, Paused and No agent started the queued ring, Result ready the ready ring, and
+Closed the done ring. Otherwise it uses the broad stage word and ring. The ring is the only status marker. The
+selected row uses the soft primary fill. The preview is a 360 px sticky column (320 px through 1180 px): the title is
+the heading, the same ring sits under it, then the facts in this order — workgroup, owner ("Not assigned yet" when
+nobody is responsible), activity, agent number as a monospace `#N`, modes when the task has any, plain ticket status
+and urgency values (without the row-pill prefixes), person when set, topic when set, analysis when set, created — and,
+when the task is waiting on a question, the question text under "Specific question" (nothing when there is none). The preview's link
+opens `?tab=details`. At 860 px and below each row is a stacked card and the title opens that preview in a dialog
+(`aria-haspopup="dialog"`); below 560 px the dialog is a bottom sheet. Closing it returns focus to the opening
+button. A filter that matches nothing shows "No task matches the filters." centred in the list card and hides the
+preview. "Board" is an explicit alternative kept in
+`?view=board`: four columns from 1181 px, two from 861 px to 1180 px, named Needs a decision, Running, No agent and
+Closed and using the
+authoritative task lists `overview=waiting|working|no_agent` and `state=closed`, composed with the same compatible
+hub and encrypted browser filters as List. Every column has its own truthful loaded count, cursor and bounded card
+window; a cold direct load therefore does not depend on Home having populated per-task attention records, and live
+task or attention changes refresh the authoritative lists. A card shows the title (the whole card is the button),
+then the workgroup (and the activity phrase when the card shows a question), then either the question or the owner
+with the activity phrase; it shows no millisecond time. An empty column says "No tasks in this column." The card
+uses its authoritative column for state. The preview uses the same agent state as the row: the overview hint
+replaces a contradictory attention record and the session. Question text comes only from a verified question on the
+real attention row; a raw queued or starting state never fabricates a question. At 860 px and below one column is
+visible, chosen with "Column" ("word (n)"). On entry, or after a filter change that leaves the previous column
+empty, the first populated column is selected; a person may still select and inspect an empty column until the
+filters change. A card opens the same preview dialog. The page head shows
+"Tasks", and on the right the capture toggle ("Capture task"; it stays while the card is open) beside the List/Board
+switch. Under the head sit the capture card, when it is open, and then the filter strip (`role="search"`): title
+search (label "Search titles", placeholder "Words from the title"), workgroup (first option "All workgroups"), a
+list-only Status select whose first option is "All tasks (n)" followed by one option group per Board stage and that
+stage's situation options with counts (Closed has no count), "only mine", and "Clear filters" while a filter or a
+non-default sort is set. A loading or failed counter omits every number. Choosing a situation narrows the list through
+the existing authoritative situation filter; Closed uses its stage key. A selection the other filters cannot meet
+shows an empty list and makes no request. This Status select is not shown on the board. "More filters and counts"
+holds the counters and the remaining filters and truthfully names every active selection, including agent state,
+as "(N active)". Empty state explains how to create a task. Details:
+`decisions/KOR-32.md`.
 
-**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
+**Situation filter.** Inside "More filters and counts", the second status control is visibly "Status" (accessible
+name "Situation status" / "Status der Lage"). It offers four lists of the attention records ("Waiting for me",
 "Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
 value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
@@ -804,10 +828,15 @@ further" button that starts the next request of at most 10 pages. While a search
 "Load more".
 
 **Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), E-41).** Beside the composer of §5.1 and in §5.1a,
-"Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
-included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
-input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
-starts. The workgroup list (§5.1) shows status, urgency, person and topic on each row. The overview list keeps those
+the head toggle "Capture task" stays in place and opens a card under the head (on the workgroup list, the same card
+under the toggle). The workgroup select is shown even when only one workgroup can be written, and is then disabled.
+Title and description span the row; submit stays disabled until a title is set. Then person, topic (choose, or
+"New topic …" with a name and "Create topic", a sealed `topic.profile`), GitHub organisation and repository
+(suggestions, free input allowed; `owner/name` fills the organisation when it is empty or still holds the owner this
+field last filled), urgency (preset normal). Escape and Cancel close the card and return focus to the toggle. After
+a capture the card closes and a line under the head reads "Task captured." with "Open task". It sends `POST /v1/tasks`
+with the sealed `task.meta` alone, so no agent starts. The workgroup list (§5.1) shows status, urgency, person and
+topic on each row. The overview list keeps those
 fields in the selected-task preview. The status is the person's bookkeeping, not the agent's state,
 and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
 progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
@@ -820,11 +849,14 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
-tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "No agent started"), then per status and per urgency
-(`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
-counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
+offer the organization and the workgroups of all of them. Inside "More filters and counts", the counters are chip
+buttons: "Tasks: N", then the rows Open tasks, Ticket status and Urgency (HOT-53: the situations, the hub's
+`by_situation` and filter `situation`; a captured task that was never started has no agent and counts as "No agent
+started"; then per status and per urgency, `GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under
+the hub filters of the list). A click on a chip sets that filter, a second click clears it (the tiles are also a
+filter of both task lists). The filter grid under the chips is the agent state and the situation (both visibly
+"Status"; accessible names "Agent status" and "Situation status"), sort, the organization when several are shown,
+then open tasks, ticket status, urgency, person, topic, GitHub organisation and repository. The counters load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
@@ -1815,24 +1847,35 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px. Below `md`, a slim brand-and-bell top bar
-  also shows the joined notice. Bottom navigation offers Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks
-  (the overview of §5.1a), Notifications and More, with Monitoring and Subscriptions ("Abos", the page "My
-  subscriptions" of ADR-091, its own entry in every navigation) under More. Screens are full-width and drawers open
-  as full-screen sheets. Every other discovered navigation entry, the organization switcher, credit and
-  platform-invitation controls, and the security page are reachable from More; without an active organization the
-  organization switcher, every applicable header control and Settings stay in the top bar because there is no bottom
-  navigation or More sheet. From `md` to `lg`: a
-  slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
-  plus content. Its 64 px brand row continues as one white band to the right viewport edge, and route content starts
-  below that band; the bell remains in the brand row. Below it the sidebar keeps the `Arbeit`, `Workgroups` and
-  `Organisation` navigation groups and a footer for billing, joined and platform-invitation notices, the person,
-  organization switcher
-  and connection state. Settings is the last organization navigation entry instead of a header link.
+- Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px for screen content. The shell uses its
+  own widths. Below 768 px, a slim brand top bar also shows the joined notice; it omits the bell while the bottom bar
+  is available, and keeps the bell and Settings when no organization can provide that bar. Bottom navigation offers
+  Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications and More. Each item is
+  a 20 px icon above a 12 px label. Notifications shows the same unread count as the header bell: no badge at 0,
+  `99+` above 99, and an accessible name with the exact count. Monitoring and Subscriptions ("Abos", the page "My
+  subscriptions" of ADR-091, its own entry in every navigation) sit under More. Screens are full-width. At 560 px and
+  below, More is a bottom sheet
+  with `padding: 0`, `border-radius: 12px 12px 0 0` and safe-area `padding-bottom`; its 44 px rows have their own 16 px
+  side padding. From 561 px to 767 px the overlay has `align-items: center`, and More is a card with
+  `width: min(560px, calc(100% - 32px))`, `height: auto`, `margin: auto`, `padding: 0`, `border-radius: 12px` and
+  `max-height: calc(100dvh - 48px)`. Every other discovered navigation entry, the organization switcher, credit and
+  platform-invitation controls, Settings and the security page are reachable from
+  More; without an active organization the organization switcher, every applicable header control and a Settings link
+  stay in the top bar because there is no bottom navigation or More sheet. From 768 px to 860 px: a brand row with the
+  bell and a settings gear on the right, the header controls, and a horizontal scrolling navigation row with icons
+  (44 px, fade on the right edge). From 861 px: a sticky left sidebar plus content. From 1101 px the sidebar is 240 px
+  with one flat list in registry order (16 px icon, label, count; no group headings; Settings is not in the list).
+  From 861 px to 1100 px it is a 72 px icon rail (logo only, icon-only links, the Home count as a red dot, workgroup
+  and footer texts hidden, the avatar stays). A 64 px white band across the main area holds the bell and the settings
+  gear, right-aligned (32 px inset, 24 px on the rail). Below the list the sidebar shows the heading Workgroups and
+  the readable workgroups of the active org, then a footer for billing, joined and platform-invitation notices, the
+  person, the organization switcher ("Organisation" and the name) and the connection state. The active entry uses a
+  primary-soft background and primary-hover text.
 - Credential rotation toasts are fixed near the bottom right of the viewport at every breakpoint. See the
   [ACC-M3 decision on toast positioning](../decisions/ACC-M3.md).
-- Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
-  (`visualViewport`).
+- Touch targets are 44 px on the phone bar, the 768–860 px row and a coarse pointer. The band's bell and gear are
+  32 px, and sidebar links are 36 px on a fine pointer, as in the approved shell. No hover-only functions; the
+  composer stays above the on-screen keyboard (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
 
@@ -1915,14 +1958,15 @@ text.
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
 Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white shell and
 navigation surfaces. The shell shows the DFX logo and the word "Agent". The desktop navigation follows the DFX Work
-sidebar with medium neutral links and a static blue marker plus a `blue-50` surface for the active entry.
+sidebar with medium neutral links. The active entry uses a primary-soft background and primary-hover text, with no
+blue marker.
 
 `src/index.css` owns the DFX Work pod tokens as custom properties and the namespaced `dw-` component layer. Shared
 cards, page heads, tables, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
 sidebar parts use these primitives; `src/ui/design/` exports only `KpiButton`, `KpiToggle`, `ListCard` and `Seg` as
 shared React components. Global pod element selectors are not imported: Tailwind remains responsible for screen
 composition, and every pod primitive is scoped below a `dw-` class so existing controls keep their behavior and the
-`md`/`lg` shell contract above.
+shell widths of section 12.1.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
@@ -1969,9 +2013,12 @@ date when not today; a relative label ("2 min ago") is only a secondary label in
 
 ### 12.5 Connectivity
 
-Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Offline** (`navigator.onLine`
-false). Writes are not queued offline: send buttons show "Offline" and retries re-use the same IDs (idempotent,
-`03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+**Live** has no banner: from 861 px it is shown only by the sidebar's connection indicator, and below 861 px it is
+not shown visually. Banners exist for the non-live states **Connecting…**, **Reconnecting… (n s)** (SSE backoff
+1 s → 30 s with jitter) and **Offline** (`navigator.onLine` false). A separate polite live region announces every
+state change, including Live, without announcing each countdown second. Writes are not queued offline: send buttons
+show "Offline" and retries re-use the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all
+cursors before changing the connection state to Live.
 
 ### 12.6 Error pages
 

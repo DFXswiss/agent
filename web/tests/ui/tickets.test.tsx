@@ -114,8 +114,15 @@ describe('capture task', () => {
       events: [{ id: 'm', scope_id: t.wg, scope_seq: 1 }],
     }));
     const router = mount(t, `/o/${t.org}/capture`, captureRoutes(t, [t.wg, research]));
-    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    const toggle = screen.getByTestId('tickets.capture.open');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
     const form = screen.getByTestId('tickets.capture');
+    expect(toggle).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', form.id);
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: '   ' } });
     expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
     // the workgroup choice (the test world holds the key of the default workgroup only)
     fireEvent.change(screen.getByTestId('tickets.capture.wg'), { target: { value: research } });
@@ -125,17 +132,29 @@ describe('capture task', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.description'), { target: { value: 'All of them' } });
     fireEvent.change(screen.getByTestId('tickets.capture.person'), { target: { value: t.me.id } });
     expect(within(screen.getByTestId('tickets.capture.person')).getAllByRole('option')[1]).toHaveTextContent('Ada');
-    // a repository fills an empty organisation with its owner, not a set one
+    // a repository fills an empty organisation, or one this field last filled, and leaves a typed one
     fireEvent.change(screen.getByTestId('tickets.capture.github-repo'), { target: { value: 'DFXswiss/agent' } });
+    expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('DFXswiss');
+    fireEvent.change(screen.getByTestId('tickets.capture.github-repo'), { target: { value: 'not-a-repo' } });
     expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('DFXswiss');
     fireEvent.change(screen.getByTestId('tickets.capture.github-repo'), { target: { value: 'other/web' } });
-    expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('DFXswiss');
+    expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('other');
+    fireEvent.change(screen.getByTestId('tickets.capture.github-org'), { target: { value: 'Acme' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.github-repo'), { target: { value: 'acme/lib' } });
+    expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('Acme');
+    fireEvent.change(screen.getByTestId('tickets.capture.github-org'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('tickets.capture.github-repo'), { target: { value: 'DFXswiss/agent' } });
+    expect(screen.getByTestId('tickets.capture.github-org')).toHaveValue('DFXswiss');
     fireEvent.change(screen.getByTestId('tickets.capture.urgency'), { target: { value: 'urgent' } });
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: '#new' } });
     expect(screen.getByTestId('tickets.capture.topic.create')).toBeDisabled();
-    fireEvent.change(screen.getByTestId('tickets.capture.topic.name'), { target: { value: 'Payroll' } });
-    fireEvent.click(screen.getByTestId('tickets.capture.topic.create'));
+    const topicName = screen.getByTestId('tickets.capture.topic.name');
+    fireEvent.keyDown(topicName, { key: 'Enter' });
+    expect(screen.getByTestId('tickets.capture.topic.name')).toBeInTheDocument();
+    fireEvent.keyDown(topicName, { key: 'a' });
+    expect(screen.getByTestId('tickets.capture.topic.create')).toBeDisabled();
+    fireEvent.change(topicName, { target: { value: 'Payroll' } });
+    fireEvent.keyDown(topicName, { key: 'Enter' });
     await waitFor(() => expect(screen.queryByTestId('tickets.capture.topic.name')).toBeNull());
     const topic = (screen.getByTestId('tickets.capture.topic') as HTMLSelectElement).value;
     expect(topic).not.toBe('');
@@ -161,9 +180,15 @@ describe('capture task', () => {
       throw new HubError('forbidden', 403);
     });
     mount(t, `/o/${t.org}/capture`, captureRoutes(t, [t.wg]), 'de');
-    fireEvent.click(screen.getByTestId('tickets.capture.open'));
-    expect(screen.queryByTestId('tickets.capture.wg')).toBeNull();
+    const toggle = screen.getByTestId('tickets.capture.open');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    const wg = screen.getByTestId('tickets.capture.wg');
+    expect(wg).toBeDisabled();
+    expect(wg).toHaveValue(t.wg);
     expect(screen.getByTestId('tickets.capture')).toHaveTextContent('Task erfassen');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', screen.getByTestId('tickets.capture').id);
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: '#new' } });
     fireEvent.change(screen.getByTestId('tickets.capture.topic.name'), { target: { value: 'Payroll' } });
     fireEvent.click(screen.getByTestId('tickets.capture.topic.create'));
@@ -187,12 +212,74 @@ describe('capture task', () => {
     expect(screen.queryByTestId('tickets.capture.done')).toBeNull();
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('tickets.capture.open'));
+    expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.keyDown(screen.getByTestId('tickets.capture'), { key: 'Tab' });
+    expect(screen.getByTestId('tickets.capture')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('tickets.capture'), { key: 'Escape' });
+    expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('tickets.capture.open'));
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('tickets.capture.open'));
   });
 
   it('is not offered without a writable workgroup', async () => {
     const { t } = await world();
     mount(t, `/o/${t.org}/capture`, captureRoutes(t, []));
     expect(screen.queryByTestId('tickets.capture.open')).toBeNull();
+  });
+
+  it('keeps the task toolbar without a capture toggle when no workgroup can be written', async () => {
+    const { t } = await world();
+    mount(t, `/o/${t.org}/capture`, [
+      {
+        path: '/o/:org/capture',
+        element: (
+          <CaptureForm
+            org={t.org}
+            wgs={[]}
+            name={() => ''}
+            parts={({ toggle }) => (
+              <div data-testid="tasks.toolbar">
+                {toggle}
+                <button type="button" data-testid="tasks.view.list">
+                  List
+                </button>
+              </div>
+            )}
+          />
+        ),
+      },
+    ]);
+    expect(screen.getByTestId('tasks.toolbar')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.view.list')).toBeInTheDocument();
+    expect(screen.queryByTestId('tickets.capture.open')).toBeNull();
+  });
+
+  it('does not create a topic from Enter while a capture is sending', async () => {
+    const { t } = await world();
+    let release: (value: unknown) => void = () => undefined;
+    t.client.on('POST /v1/tasks', () => new Promise((resolve) => (release = resolve)));
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 3 }] }));
+    mount(t, `/o/${t.org}/capture`, captureRoutes(t, [t.wg]));
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Title' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: '#new' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic.name'), { target: { value: 'Payroll' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('tickets.capture.topic.name'), { key: 'Enter' });
+      await Promise.resolve();
+    });
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    release({ task: { task_id: 'nope' }, session: null, events: [] });
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
   });
 });
 
@@ -249,7 +336,16 @@ describe('ticket filters and rows', () => {
   it('offers capture on the overview with the writable workgroups and filters there too', async () => {
     const { t, research, listed } = await world();
     mount(t, `/o/${t.org}/tasks`, [{ path: '/o/:org/tasks', element: <OverviewScreen /> }]);
-    fireEvent.click(await screen.findByTestId('tickets.capture.open'));
+    const open = await screen.findByTestId('tickets.capture.open');
+    const head = screen.getByTestId('tasks.overview.title').parentElement!;
+    expect(head.nextElementSibling).toBe(screen.getByTestId('tasks.filters'));
+    expect(open).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(open);
+    const card = screen.getByTestId('tickets.capture');
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+    expect(open).toHaveAttribute('aria-controls', card.id);
+    expect(head.nextElementSibling).toBe(card);
+    expect(card.nextElementSibling).toBe(screen.getByTestId('tasks.filters'));
     const options = within(screen.getByTestId('tickets.capture.wg')).getAllByRole('option');
     expect(options.map((node) => node.getAttribute('value'))).toEqual([t.wg, research]);
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'low' } });

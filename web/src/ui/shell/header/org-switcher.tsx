@@ -101,7 +101,7 @@ function CreateOrgDialog({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-export function OrgSwitcher() {
+export function OrgSwitcher({ line = false }: { readonly line?: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const profile = useStore((state) => state.me.profile, app.store);
@@ -110,14 +110,28 @@ export function OrgSwitcher() {
   const [openKey, setOpenKey] = useState(0);
   const orgs = meOrgs(profile);
   const close = () => setOpenKey((key) => key + 1);
+  const current = active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />;
   return (
     <>
       <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
         <summary
-          className="flex min-h-11 cursor-pointer items-center rounded px-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--primary-soft)]"
-          data-testid="org-switcher.current"
+          className={
+            line
+              ? 'dw-org-line'
+              : 'flex min-h-11 cursor-pointer items-center rounded px-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--primary-soft)]'
+          }
+          data-testid={line ? undefined : 'org-switcher.current'}
         >
-          {active === null ? t('orgs.switcher.label') : <OrgName org={active} fallback={t('orgs.unnamed')} />}
+          {line ? (
+            <>
+              <span className="dw-org-label">{t('shell.sidebar.org')}</span>{' '}
+              <b className="dw-org-current" data-testid="org-switcher.current">
+                {current}
+              </b>
+            </>
+          ) : (
+            current
+          )}
         </summary>
         <div className="dw-org-switcher-menu absolute bottom-full right-0 z-10 flex w-64 flex-col gap-1 rounded-[var(--r-lg)] border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[0_12px_32px_rgba(11,20,38,0.12)]">
           <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">

@@ -7,7 +7,7 @@ const BOARD_STAGES = [
   ['working', 'list:tasks.board.working'],
   ['closed', 'list:tasks.board.closed'],
 ] as const;
-const EMPTY_BOARD_MESSAGE = 'No tasks in this section.';
+const EMPTY_BOARD_MESSAGE = 'No tasks in this column.';
 
 export const COVERS = [
   'route:/o/:org/tasks',

@@ -6,6 +6,7 @@
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { setOnline } from '../helpers/director.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -90,7 +91,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const api = await PageUser.open(page, user.recoveryCode);
   await setOnline(user.device, false);
   const bottom = page.getByTestId('shell.bottom.home');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
   await expect(page.getByTestId('overview')).toBeVisible();
   // the list of the tile "Stuck" (the device is offline; kept in the address, so the reload below opens it again)

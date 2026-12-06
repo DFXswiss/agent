@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
+import { parse } from 'postcss';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
@@ -13,12 +14,14 @@ import { boot } from '../../src/ui/app/boot';
 import { useAppEnv } from '../../src/ui/shell/context';
 import { errorCode } from '../../src/ui/shell/errors';
 import { loginTarget, needsUnlock, safeNext } from '../../src/ui/shell/guard';
+import { NavIcon } from '../../src/ui/shell/icons';
 import { navTarget } from '../../src/ui/shell/Nav';
 import { browserSupported, type SupportScope } from '../../src/ui/shell/support';
 import { FakeAuthenticator } from '../core/account/authenticator';
 import { CONFIG, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
 import { pushPage } from './push-page';
+import { readSource } from '../helpers';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -91,10 +94,17 @@ describe('helpers', () => {
   });
 
   it('fills the org into navigation targets', () => {
-    const entry = { id: 'home', order: 1, group: 'work' as const, to: '/o/:org', labelKey: 'x' };
+    const entry = { id: 'home', order: 1, to: '/o/:org', labelKey: 'x' };
     expect(navTarget(entry, 'a b')).toBe('/o/a%20b');
     expect(navTarget(entry, null)).toBeNull();
     expect(navTarget({ ...entry, to: '/notifications' }, null)).toBe('/notifications');
+  });
+
+  it('renders no navigation icon for missing glyphs', () => {
+    const { container, rerender } = render(<NavIcon name="unknown" />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<NavIcon name={undefined} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('needs the app environment', () => {
@@ -154,9 +164,75 @@ describe('layout', () => {
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
     const brand = screen.getByTestId('shell.brand');
+    expect(brand).toHaveClass('min-h-11');
     expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
     expect(brand).toHaveTextContent('Agent');
     expect(screen.queryByTestId('shell.connection.live')).toBeNull();
+  });
+
+  it('keeps the desktop brand, counts, organization line and toast layer accessible', () => {
+    const root = parse(readSource('src/index.css'));
+    const declaration = (selector: string, property: string): string | undefined => {
+      let value: string | undefined;
+      root.walkRules((rule) => {
+        if (!rule.selectors.includes(selector)) return;
+        rule.walkDecls(property, (decl) => {
+          value = decl.value;
+        });
+      });
+      return value;
+    };
+    expect(declaration('.dw-brand-link', 'min-height')).toBe('44px');
+    expect(declaration('.dw-count', 'color')).toBe('var(--text-secondary)');
+    expect(declaration('.dw-nav-link .dw-count', 'color')).toBe('var(--text-secondary)');
+    expect(declaration('.dw-bell .dw-count', 'color')).toBe('var(--text)');
+    expect(declaration('.dw-org-current', 'border-radius')).toBe('8px');
+    expect(Number(declaration('.dw-desktop-band', 'z-index'))).toBeGreaterThan(
+      Number(declaration('.dw-side', 'z-index')),
+    );
+  });
+
+  it('keeps shell attention badges at AA contrast', () => {
+    const root = parse(readSource('src/index.css'));
+    const selectors = [
+      ".dw-nav-link [data-testid='shell.badge.attention']",
+      ".dw-bottom-item [data-testid='shell.badge.attention']",
+      ".dw-bottom-item [data-testid='shell.bottom.notifications.badge']",
+    ];
+    const red700: string[] = [];
+    root.walkDecls('--red-700', (decl) => {
+      red700.push(decl.value);
+    });
+    expect(red700).toEqual(['#b91c1c']);
+
+    const badgeRules: Array<{ background?: string; color?: string }> = [];
+    root.walkRules((rule) => {
+      if (
+        rule.selectors.length !== selectors.length ||
+        !selectors.every((selector) => rule.selectors.includes(selector))
+      )
+        return;
+      const declarations: { background?: string; color?: string } = {};
+      rule.walkDecls('background', (decl) => {
+        declarations.background = decl.value;
+      });
+      rule.walkDecls('color', (decl) => {
+        declarations.color = decl.value;
+      });
+      badgeRules.push(declarations);
+    });
+    expect(badgeRules).toEqual([{ background: 'var(--red-700)', color: 'var(--neutral-0)' }]);
+
+    const relativeLuminance = (hex: string): number => {
+      const channels = hex.match(/[0-9a-f]{2}/gi)!.map((value) => Number.parseInt(value, 16) / 255);
+      const linear = channels.map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+      return linear[0]! * 0.2126 + linear[1]! * 0.7152 + linear[2]! * 0.0722;
+    };
+    const contrastRatio = (foreground: string, background: string): number => {
+      const values = [relativeLuminance(foreground), relativeLuminance(background)].sort((a, b) => b - a);
+      return (values[0]! + 0.05) / (values[1]! + 0.05);
+    };
+    expect(contrastRatio('#ffffff', red700[0]!)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('activates the org of the route and shows the blocking state of a blocked org', async () => {
@@ -246,7 +322,9 @@ describe('layout', () => {
     await screen.findByTestId('settings.page');
     const store = harness.app.store;
     act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
-    expect(screen.getByTestId('shell.connection.live')).toHaveTextContent('Live');
+    expect(screen.getByTestId('shell.connection.live')).not.toBeVisible();
+    expect(screen.getByTestId('shell.connection.live')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('shell.connection.announce')).toHaveTextContent('Connection is live');
     expect(screen.getByTestId('shell.sidebar.connection.live')).toHaveTextContent('Live');
     act(() => setLiveState(store, { status: 'connecting', retryAt: null, attempt: 0, error: null }));
     expect(screen.getByTestId('shell.connection.connecting')).toBeInTheDocument();
@@ -291,8 +369,8 @@ describe('layout', () => {
       },
     ];
     const entries = [
-      { id: 'home', order: 1, group: 'work' as const, to: '/o/:org', labelKey: 'shell.brand' },
-      { id: 'notes', order: 2, group: 'org' as const, to: '/notifications', labelKey: 'shell.settings' },
+      { id: 'home', order: 1, icon: 'home', to: '/o/:org', labelKey: 'shell.brand' },
+      { id: 'notes', order: 2, to: '/notifications', labelKey: 'shell.settings' },
     ];
     const page = render(
       <AppEnvProvider value={env}>

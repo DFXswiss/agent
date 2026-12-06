@@ -12,6 +12,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { messageWith, openCommunity, unlocked, write } from './helpers/community.ts';
 import { contrastRatio } from './helpers/contrast.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
+import { phoneShell } from './helpers/navigation.ts';
 import { setModerator } from './helpers/platform.ts';
 
 interface Person {
@@ -76,7 +77,7 @@ test('users of different orgs chat live, with the notice before the first post a
   // Bob elsewhere: a new message shows the badge (phones: in "More" and as a dot), opening the community clears it
   await navigateInApp(bob.page, `/o/${bob.org}`);
   await write(ada.page, `Unread ${id}`);
-  const phone = await bob.page.getByTestId('shell.bottom.more').isVisible();
+  const phone = await phoneShell(bob.page);
   if (phone) {
     await expect(bob.page.getByTestId('shell.bottom.more.dot')).toBeVisible();
     await bob.page.getByTestId('shell.bottom.more').click();

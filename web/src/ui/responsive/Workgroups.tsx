@@ -1,5 +1,5 @@
-// The workgroups of the active org in the sidebar from `lg` (06-web.md section 12.1): the ones the user can read, by
-// name (verified `wg.profile`), linking to their task lists; the one in view is marked.
+// The workgroups of the active org in the sidebar from 861 px (06-web.md section 12.1): the ones the user can read,
+// by name (verified `wg.profile`), linking to their task lists; the one in view is marked. The icon rail hides them.
 import { Link, matchPath, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
 import { useI18n } from '../i18n';
@@ -14,7 +14,7 @@ export function SidebarWorkgroups({ org }: { readonly org: string }) {
   const current = matchPath('/o/:org/w/:wg/*', location.pathname)?.params.wg ?? null;
   const rows = workgroupRows(state, userId, directory).filter((row) => row.myAccess !== null && !row.archived);
   return (
-    <section aria-labelledby="sidebar-workgroups" className="flex flex-col" data-testid="shell.sidebar.workgroups">
+    <section aria-labelledby="sidebar-workgroups" className="dw-wg" data-testid="shell.sidebar.workgroups">
       <h2 id="sidebar-workgroups" className="dw-group">
         {t('shell.sidebar.workgroups')}
       </h2>
@@ -22,13 +22,14 @@ export function SidebarWorkgroups({ org }: { readonly org: string }) {
         {rows.map((row) => (
           <li key={row.id}>
             <Link
-              className="dw-nav-link"
+              className="dw-wg-item"
               to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(row.id)}`}
               aria-current={row.id === current ? 'page' : undefined}
+              title={row.name ?? t('shell.sidebar.unnamed')}
               data-testid="shell.sidebar.workgroup"
               data-wg={row.id}
             >
-              {row.name ?? t('shell.sidebar.unnamed')}
+              <span className="dw-nav-label">{row.name ?? t('shell.sidebar.unnamed')}</span>
             </Link>
           </li>
         ))}

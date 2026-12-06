@@ -15,6 +15,7 @@ import { Secret } from '../../src/core/crypto/secret';
 import { addAuthenticator } from './authenticator.ts';
 import { navigateInApp, ORG_PATH } from './onboard.ts';
 import { platformInvite } from './platform.ts';
+import { phoneShell } from './navigation.ts';
 import { PageUser } from './user.ts';
 
 interface CommunityState {
@@ -106,7 +107,7 @@ export async function startKeeper(origin: string): Promise<{ stop: () => Promise
 /** Opens the community from the navigation: the row on wide screens, "More" on phones. */
 export async function openCommunity(page: Page): Promise<void> {
   const more = page.getByTestId('shell.bottom.more');
-  if (await more.isVisible()) {
+  if (await phoneShell(page)) {
     await more.click();
     await page.getByTestId('shell.more.community').click();
   } else {

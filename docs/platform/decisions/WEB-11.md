@@ -45,9 +45,9 @@ Whiteboards on three levels, history, notification center (06-web.md sections 1,
 9. **Navigation.** One nav entry "Whiteboard" (`/o/:org/whiteboard`); the screen has a level bar with the organization
    and every readable workgroup (default first, then by ID). The task level is the task tab "Whiteboard" (order 40).
    The workgroup task list (WEB-04) is not changed; its board is reached through the level bar.
-10. **No nav entry for `/notifications`.** The bell (header item, rendered only while unlocked) is the entry point on
-    every screen size. The discovered navigation (WEB-03) shows entries without `:org` also on the sign-in page, where a
-    "Notifications" link would lead anonymous visitors to a sign-in redirect.
+10. **No discovered nav entry for `/notifications`.** The unlocked shell provides the responsive entry points defined
+    by the addendum of 2026-12-04 below. The discovered navigation (WEB-03) still has no Notifications entry: entries
+    without `:org` also appear on the sign-in page, where one would lead anonymous visitors to a sign-in redirect.
 11. **Unread count.** The bell starts from `unread_notifications` of `GET /v1/me`; a live row that is new and unread adds
     one, marking read subtracts, "Mark all read" sets 0. The adjusted count remembers the profile count it started from
     and wins while the profile reports the same number (a profile copy, e.g. after saving the language), a different
@@ -85,3 +85,10 @@ Whiteboards on three levels, history, notification center (06-web.md sections 1,
     spec has one user); the neutral `author_not_writer` row is covered with the real reader in Vitest (a forged event
     cannot be injected into the response-signed pulls in the browser). The UI reuses `screens/members/Dialog`,
     `screens/tasks/hooks` and `task-tabs/chat/Markdown` read-only (no change to those files).
+
+### Addendum (2026-12-04): notification entry on phones
+
+Below 768 px, while an active organization makes the bottom bar available, its **Notifications** entry is the entry
+point and the header bell is hidden. The bottom-bar entry shows the same unread count as the bell (nothing at 0,
+`99+` above 99) and includes the exact count in its accessible name. At every other size, and below 768 px when no
+active organization can provide the bottom bar, the header bell remains the entry point.

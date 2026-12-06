@@ -1,39 +1,37 @@
 // The two presentations of the authenticated task overview. Both consume already filtered and decrypted TaskItemData
 // from TaskTable: no card reads a task or starts another request. The list keeps the shared WindowedList; every board
 // stage receives its authoritative server list and owns its paging while this component keeps only a bounded card
-// window. A title selects the desktop preview; on a phone, and for board cards, it opens the shared accessible Sheet.
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+// window. A title selects the desktop preview; at 860 px and below, and for board cards, it opens the preview dialog.
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import type { AgentState } from '../../../core/attention/agent-state';
 import { selectQuestion, type Question } from '../../../core/attention/view';
+import { mainHandle, taskNumber } from '../../../core/agents/name';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import { parseTime } from '../../../core/encoding/time';
 import { formatClock, formatEventTime, formatNumber, localTimeZone, type I18n } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { taskModes } from '../../../core/modes/modes';
-import { overviewOf, type AttentionRow } from '../../../core/store/slices/attention';
+import {
+  overviewOf,
+  situationOf as attentionSituationOf,
+  type AttentionRow,
+} from '../../../core/store/slices/attention';
 import type { Title } from '../../../core/tasks/directory';
+import { OVERVIEWS, type Overview } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
+import { taskStatus, taskUrgency } from '../../../core/tasks/tickets';
+import { trapKey, useInitialFocus } from '../../a11y/focus';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
-import { AgentName } from '../../agents/AgentName';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList, type RowAttributes, type RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
-import { Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
-import { stageOf, waitsForAnswer, type BoardStage } from './board';
-import { OverviewActivity, StageRing } from './StageRing';
-import {
-  ROW_AGENT,
-  sameTaskItem,
-  RowFigures,
-  type TaskItemData,
-  taskHref,
-  taskKey,
-  TaskTitle,
-  useTaskAgent,
-} from './TaskItem';
-import { StatusBadge, UrgencyBadge } from './tickets';
+import { BOARD_OF_SITUATION, stageOf, waitsForAnswer, type BoardStage } from './board';
+import { OverviewActivity, StageRing, type TaskSituation } from './StageRing';
+import { sameTaskItem, RowFigures, type TaskItemData, taskHref, taskKey, TaskTitle, useTaskAgent } from './TaskItem';
 
 export type OverviewPresentation = 'list' | 'board';
 export type { BoardStage } from './board';
@@ -70,6 +68,8 @@ function useMedia(query: string, onChange?: (matches: boolean) => void): boolean
 
 interface PreviewItem extends TaskItemData {
   readonly selected: boolean;
+  /** At ≤860 px the title opens the preview dialog instead of marking the row. */
+  readonly sheet: boolean;
   readonly choose: (item: TaskItemData) => void;
 }
 
@@ -78,7 +78,7 @@ interface BoardItem extends TaskItemData {
 }
 
 const samePreviewItem = (a: PreviewItem, b: PreviewItem): boolean =>
-  a.selected === b.selected && a.choose === b.choose && sameTaskItem(a, b);
+  a.selected === b.selected && a.sheet === b.sheet && a.choose === b.choose && sameTaskItem(a, b);
 
 const sameBoardItem = (a: BoardItem, b: BoardItem): boolean => a.choose === b.choose && sameTaskItem(a, b);
 
@@ -100,30 +100,64 @@ function shownTitle(title: Title, t: I18n['t']): string {
   return t('tasks.title.unverifiable', { code: title.code });
 }
 
-function ListSummary({ item, choose }: { readonly item: TaskItemData; readonly choose: () => void }) {
+const isOverview = (value: string | null | undefined): value is Overview =>
+  value !== null && value !== undefined && (OVERVIEWS as readonly string[]).includes(value);
+
+const SITUATION_OF_AGENT: Readonly<Partial<Record<AgentState, Overview>>> = {
+  assigned: 'person',
+  merge: 'merge',
+  working: 'working',
+  starting: 'working',
+  failed: 'stuck',
+  paused: 'paused',
+  result: 'result',
+  none: 'todo',
+};
+
+/** Exact situation established by the authoritative list, attention record or unambiguous agent state. */
+function knownSituation(item: TaskItemData, agent: AgentState): TaskSituation | null {
+  if (item.row.state === 'closed') return 'closed';
+  if (isOverview(item.overview)) return item.overview;
+  const attentionSituation = item.attention === null ? null : attentionSituationOf(item.attention);
+  if (attentionSituation !== null) {
+    const expectedStage = item.overview === 'waiting' ? 'waiting' : item.overview === 'no_agent' ? 'no-agent' : null;
+    if (expectedStage === null || BOARD_OF_SITUATION[attentionSituation] === expectedStage) return attentionSituation;
+  }
+  return SITUATION_OF_AGENT[agent] ?? null;
+}
+
+function ListSummary({ item }: { readonly item: PreviewItem }) {
   const { t } = useI18n();
   const agent = useTaskAgent(item);
   const stage = stageOf(agent);
+  const situation = knownSituation(item, agent);
   return (
     <article className="dw-task-row">
       <div className="dw-task-title-cell">
-        <button type="button" className="dw-task-link" onClick={choose} data-testid="tasks.row.preview">
+        <button
+          type="button"
+          className="dw-task-link"
+          onClick={() => item.choose(item)}
+          data-testid="tasks.row.preview"
+          aria-current={item.selected && !item.sheet ? 'true' : undefined}
+          aria-haspopup={item.sheet ? 'dialog' : undefined}
+        >
           <TaskTitle title={item.title} />
         </button>
         {item.figures ? <RowFigures row={item.row} /> : null}
       </div>
-      <span className="dw-task-cell">
+      <span className="dw-task-cell" data-label={t('tasks.columns.workgroup')}>
         <span className="dw-task-cell-label">{t('tasks.columns.workgroup')}</span>
         <span data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
           {item.workgroup}
         </span>
       </span>
-      <span className="dw-task-cell">
+      <span className="dw-task-cell" data-label={t('tasks.columns.state')}>
         <span className="dw-task-cell-label">{t('tasks.columns.state')}</span>
-        <StageRing stage={stage} testId="tasks.row.state" state={item.row.state} agent={agent} />
+        <StageRing stage={stage} situation={situation} testId="tasks.row.state" state={item.row.state} agent={agent} />
       </span>
-      <span className="dw-task-cell dw-task-activity-cell">
-        <span className="dw-task-cell-label">{t('tasks.columns.activity')}</span>
+      <span className="dw-task-cell dw-task-activity-cell" data-label={t('tasks.preview.activity')}>
+        <span className="dw-task-cell-label">{t('tasks.preview.activity')}</span>
         <OverviewActivity stage={stage} at={item.row.last_activity_at} now={item.now} testId="tasks.row.activity" />
       </span>
     </article>
@@ -174,7 +208,13 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
   );
   return (
     <article className="dw-task-card" data-testid="tasks.row">
-      <button type="button" className="dw-task-card-title" onClick={choose} data-testid="tasks.board.card.title">
+      <button
+        type="button"
+        className="dw-task-card-title"
+        onClick={choose}
+        data-testid="tasks.board.card.title"
+        aria-haspopup="dialog"
+      >
         <TaskTitle title={item.title} />
       </button>
       <span className="dw-task-card-meta">
@@ -197,24 +237,12 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
   );
 }
 
-function Summary({
-  item,
-  choose,
-  board = false,
-}: {
-  readonly item: TaskItemData;
-  readonly choose: () => void;
-  readonly board?: boolean;
-}) {
-  return board ? <BoardSummary item={item} choose={choose} /> : <ListSummary item={item} choose={choose} />;
-}
-
 function PreviewRow({ item }: RowProps<PreviewItem>) {
-  return <Summary item={item} choose={() => item.choose(item)} />;
+  return <ListSummary item={item} />;
 }
 
 function BoardRow({ item }: RowProps<BoardItem>) {
-  return <Summary item={item} choose={() => item.choose(item)} board />;
+  return <BoardSummary item={item} choose={() => item.choose(item)} />;
 }
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -230,6 +258,10 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
   const { t, locale } = useI18n();
   const agent = useTaskAgent(item);
   const stage = stageOf(agent);
+  const situation = knownSituation(item, agent);
+  const number = taskNumber(item.row);
+  const status = taskStatus(item.row);
+  const urgency = taskUrgency(item.row);
   const created = parseTime(item.row.created_at);
   const zone = localTimeZone();
   const createdFull = formatEventTime(created, { locale, timeZone: zone, now: item.now });
@@ -244,7 +276,13 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
             <TaskTitle title={item.title} testId="tasks.preview.title" />
           </h2>
         )}
-        <StageRing stage={stage} testId="tasks.preview.state" state={item.row.state} agent={agent} />
+        <StageRing
+          stage={stage}
+          situation={situation}
+          testId="tasks.preview.state"
+          state={item.row.state}
+          agent={agent}
+        />
       </div>
       <dl className="dw-task-facts">
         <Fact label={t('tasks.columns.workgroup')}>
@@ -262,11 +300,13 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
           />
         </Fact>
         <Fact label={t('tasks.preview.agent')}>
-          <AgentName
-            row={item.row}
-            ids={ROW_AGENT}
-            dedupeAutomaticAgainst={item.title.status === 'verified' ? item.title.text : undefined}
-          />
+          <span className="dw-mono-value" data-testid="tasks.row.agent">
+            {number === null ? (
+              t('tickets.panel.none')
+            ) : (
+              <span data-testid="tasks.row.agent.handle">{mainHandle(number)}</span>
+            )}
+          </span>
         </Fact>
         {taskModes(item.row).length > 0 ? (
           <Fact label={t('tasks.preview.modes')}>
@@ -274,22 +314,26 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
           </Fact>
         ) : null}
         <Fact label={t('tasks.preview.ticket')}>
-          <StatusBadge row={item.row} testId="tasks.row.status" />
+          <span data-testid="tasks.row.status" data-status={status}>
+            {t(`tickets.status.${status}`)}
+          </span>
         </Fact>
         <Fact label={t('tasks.preview.urgency')}>
-          <UrgencyBadge row={item.row} testId="tasks.row.urgency" />
+          <span data-testid="tasks.row.urgency" data-urgency={urgency}>
+            {t(`tickets.urgency.${urgency}`)}
+          </span>
         </Fact>
         {assignee != null ? (
           <Fact label={t('tasks.preview.person')}>
             <span data-testid="tasks.row.person" data-person={item.row.assignee_id}>
-              {t('tickets.row.person', { name: assignee })}
+              {assignee}
             </span>
           </Fact>
         ) : null}
         {topic != null ? (
           <Fact label={t('tasks.preview.topic')}>
             <span data-testid="tasks.row.topic" data-topic={item.row.topic_id}>
-              {t('tickets.row.topic', { name: topic })}
+              {topic}
             </span>
           </Fact>
         ) : null}
@@ -299,7 +343,12 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
           </Fact>
         ) : null}
         <Fact label={t('tasks.preview.created')}>
-          <time dateTime={item.row.created_at} title={createdFull} data-testid="tasks.preview.created">
+          <time
+            className="dw-mono-value"
+            dateTime={item.row.created_at}
+            title={createdFull}
+            data-testid="tasks.preview.created"
+          >
             {formatClock(created, { locale, timeZone: zone, now: item.now })}
           </time>
         </Fact>
@@ -312,8 +361,49 @@ function Details({ item, headingId }: { readonly item: TaskItemData; readonly he
   );
 }
 
+/** Preview as a modal at 860 px and below, and a bottom sheet below 560 px. Focus returns to the opener on close. */
+function TaskDialog({ item, onClose }: { readonly item: TaskItemData; readonly onClose: () => void }) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const box = useRef<HTMLDialogElement>(null);
+  useInitialFocus(box as unknown as RefObject<HTMLElement | null>);
+  return createPortal(
+    <div className="dw-task-dialog-layer">
+      <dialog
+        ref={box}
+        open
+        className="dw-task-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="tasks.preview.modal"
+        onKeyDown={(event) => trapKey(event, box.current!, onClose)}
+      >
+        <div className="dw-dialog-head">
+          <h2 id={titleId}>{shownTitle(item.title, t)}</h2>
+          <button
+            type="button"
+            className="dw-dialog-close"
+            aria-label={t('tasks.preview.close-label')}
+            onClick={onClose}
+            data-testid="tasks.preview.close"
+          >
+            {t('tasks.preview.close')}
+          </button>
+        </div>
+        <div className="dw-dialog-body">
+          <Details item={item} />
+        </div>
+      </dialog>
+    </div>,
+    document.body,
+  );
+}
+
 interface Props {
   readonly presentation: OverviewPresentation;
+  /** Filter miss for the list card. The board keeps the table's own empty state. */
+  readonly empty: ReactNode;
   /** Common filters of the four board lists; changes reset only an empty automatic phone choice. */
   readonly selectionKey: string;
   /** Every enabled authoritative board list has answered its first page. */
@@ -345,6 +435,7 @@ export function OverviewPresentationView({
   hasMore,
   loading,
   onLoadMore,
+  empty,
 }: Props) {
   const { t, locale } = useI18n();
   const previewHeading = useId();
@@ -385,9 +476,16 @@ export function OverviewPresentationView({
     setMobileSelection({ stage: mobileStage, key: selectionKey, manual: false });
   const selectedTaskId = selected?.row.task_id;
   const listItems = useMemo(
-    () => items.map((item): PreviewItem => ({ ...item, selected: item.row.task_id === selectedTaskId, choose })),
-    [items, selectedTaskId, choose],
+    () =>
+      items.map((item): PreviewItem => ({
+        ...item,
+        selected: item.row.task_id === selectedTaskId,
+        sheet: previewSheet,
+        choose,
+      })),
+    [items, selectedTaskId, previewSheet, choose],
   );
+  const listEmpty = presentation === 'list' && items.length === 0;
   const boardItems = useMemo<Readonly<Record<BoardStage, readonly BoardItem[]>>>(() => {
     const itemsFor = (stage: BoardStage) => stages[stage].items.map((item): BoardItem => ({ ...item, choose }));
     return {
@@ -401,7 +499,7 @@ export function OverviewPresentationView({
     const data = stages[stage];
     const all = boardItems[stage];
     return (
-      <section className="dw-board-stage" data-testid={`tasks.board.stage.${stage}`}>
+      <section key={stage} className="dw-board-stage" data-testid={`tasks.board.stage.${stage}`}>
         <header>
           <h2>{t(`tasks.board.stage.${stage}`)}</h2>
           <span>{formatNumber(all.length, locale)}</span>
@@ -445,33 +543,41 @@ export function OverviewPresentationView({
   return (
     <>
       {presentation === 'list' ? (
-        <div className="dw-task-list-layout">
+        <div className={listEmpty ? 'dw-task-list-layout is-empty' : 'dw-task-list-layout'}>
           <div className="dw-task-list-frame" data-testid="tasks.list.frame">
-            <div className="dw-task-list-head" aria-hidden="true">
-              <span>{t('tasks.columns.title')}</span>
-              <span>{t('tasks.columns.workgroup')}</span>
-              <span>{t('tasks.columns.state')}</span>
-              <span>{t('tasks.columns.activity')}</span>
-            </div>
-            <WindowedList
-              listId={listId}
-              items={listItems}
-              getKey={taskKey}
-              Row={PreviewRow}
-              same={samePreviewItem}
-              newest="start"
-              page={PAGE_SIZE}
-              maxRows={LIST_WINDOW}
-              testId="tasks.list"
-              testIds={{ loadMore: 'tasks.more' }}
-              className="dw-task-list"
-              rowAttributes={previewAttributes}
-              hasMore={hasMore}
-              loading={loading}
-              onLoadMore={onLoadMore}
-            />
+            {listEmpty ? (
+              <div className="dw-empty-state" data-testid="tasks.empty">
+                {empty}
+              </div>
+            ) : (
+              <>
+                <div className="dw-task-list-head" aria-hidden="true">
+                  <span>{t('tasks.columns.title')}</span>
+                  <span>{t('tasks.columns.workgroup')}</span>
+                  <span>{t('tasks.columns.state')}</span>
+                  <span>{t('tasks.columns.activity')}</span>
+                </div>
+                <WindowedList
+                  listId={listId}
+                  items={listItems}
+                  getKey={taskKey}
+                  Row={PreviewRow}
+                  same={samePreviewItem}
+                  newest="start"
+                  page={PAGE_SIZE}
+                  maxRows={LIST_WINDOW}
+                  testId="tasks.list"
+                  testIds={{ loadMore: 'tasks.more' }}
+                  className="dw-task-list"
+                  rowAttributes={previewAttributes}
+                  hasMore={hasMore}
+                  loading={loading}
+                  onLoadMore={onLoadMore}
+                />
+              </>
+            )}
           </div>
-          {selected !== null && !previewSheet && (
+          {selected !== null && !previewSheet && !listEmpty && (
             <aside className="dw-card dw-task-preview" aria-labelledby={previewHeading}>
               <Details item={selected} headingId={previewHeading} />
             </aside>
@@ -504,27 +610,11 @@ export function OverviewPresentationView({
               {renderStage(mobileStage)}
             </>
           ) : (
-            <div className="dw-task-board">
-              {STAGES.map((stage) => (
-                <div key={stage}>{renderStage(stage)}</div>
-              ))}
-            </div>
+            <div className="dw-task-board">{STAGES.map(renderStage)}</div>
           )}
         </div>
       )}
-      {modalSelected !== null && (
-        <Sheet title={shownTitle(modalSelected.title, t)} testId="tasks.preview.modal" onClose={() => setModalId(null)}>
-          <Details item={modalSelected} />
-          <button
-            type="button"
-            className="dw-btn dw-btn-ghost min-h-11 self-start"
-            onClick={() => setModalId(null)}
-            data-testid="tasks.preview.close"
-          >
-            {t('tasks.preview.close')}
-          </button>
-        </Sheet>
-      )}
+      {modalSelected !== null && <TaskDialog item={modalSelected} onClose={() => setModalId(null)} />}
     </>
   );
 }

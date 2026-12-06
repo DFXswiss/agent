@@ -14,6 +14,7 @@ import { meOrgs } from '../../src/core/account/session';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { setLiveState } from '../../src/core/store/slices/connection';
+import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
@@ -287,6 +288,8 @@ describe('bottom navigation', () => {
       expect(settings).toBeVisible();
       expect(settings).toHaveAttribute('href', '/settings');
       expect(settings).toHaveClass('min-h-11', 'min-w-11');
+      expect(screen.getByTestId('shell.header')).not.toHaveAttribute('data-bottom-nav');
+      expect(within(screen.getByTestId('shell.header')).getByTestId('bell.link')).toBeVisible();
       fireEvent.click(settings);
       await waitFor(() => expect(harness.router.state.location.pathname).toBe('/settings'));
       harness.view.unmount();
@@ -320,7 +323,8 @@ describe('bottom navigation', () => {
       expect(harness.app.store.getState().session.activeOrg).toBeNull();
       const sidebar = await screen.findByTestId('shell.sidebar');
       expect(screen.getByTestId('shell.desktop-band')).toBeInTheDocument();
-      expect(within(sidebar).getByTestId('shell.settings')).toBeVisible();
+      expect(within(sidebar).queryByTestId('shell.settings')).toBeNull();
+      expect(within(screen.getByTestId('shell.desktop-band')).getByTestId('shell.settings')).toBeVisible();
       expect(within(sidebar).getByTestId('org-switcher.current')).toBeVisible();
       expect(within(sidebar).queryByTestId(/^shell\.sidebar\.connection\./)).toBeNull();
       harness.view.unmount();
@@ -333,7 +337,7 @@ describe('bottom navigation', () => {
   it('shows Home, Orchestrator, Tasks, Notifications and More with Monitoring and the other entries', async () => {
     const originalMatchMedia = window.matchMedia;
     const medium = new ControlledMediaQuery('(min-width: 768px)', false);
-    const desktop = new ControlledMediaQuery('(min-width: 1024px)', false);
+    const desktop = new ControlledMediaQuery('(min-width: 861px)', false);
     const other = new ControlledMediaQuery('', false);
     window.matchMedia = vi.fn(
       (query: string) =>
@@ -347,6 +351,9 @@ describe('bottom navigation', () => {
       await screen.findByTestId('settings.page');
       await act(async () => harness.router.navigate(`/o/${ids.org}/members`));
       const bar = await screen.findByTestId('shell.bottom');
+      const header = screen.getByTestId('shell.header');
+      expect(header).toHaveAttribute('data-bottom-nav', 'true');
+      expect(within(header).getByTestId('bell.link')).toHaveClass('dw-bell');
       expect(within(bar).getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
       expect(within(bar).getByTestId('shell.bottom.home')).toHaveAttribute('href', `/o/${ids.org}`);
       expect(within(bar).getByTestId('shell.bottom.orchestrator')).toHaveAttribute('href', '/orchestrator');
@@ -378,11 +385,31 @@ describe('bottom navigation', () => {
       });
       expect(screen.queryByTestId('shell.bottom')).toBeNull();
       const sidebar = await screen.findByTestId('shell.sidebar');
-      expect(within(sidebar).getByRole('heading', { name: 'Work' })).toBeInTheDocument();
+      expect(within(sidebar).queryByRole('heading', { name: 'Work' })).toBeNull();
+      expect(within(sidebar).queryByRole('heading', { name: 'Organisation' })).toBeNull();
       expect(within(sidebar).getByRole('heading', { name: 'Workgroups' })).toBeInTheDocument();
-      expect(within(sidebar).getByRole('heading', { name: 'Organisation' })).toBeInTheDocument();
-      expect(within(sidebar).getByTestId('shell.settings')).toHaveAttribute('href', '/settings');
+      const navIds = within(within(sidebar).getByTestId('shell.nav'))
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('data-testid'));
+      expect(navIds.slice(0, 4)).toEqual([
+        'shell.nav.home',
+        'shell.nav.tasks',
+        'shell.nav.orchestrator',
+        'shell.nav.subscriptions',
+      ]);
+      expect(navIds).not.toContain('shell.settings');
+      expect(within(sidebar).getByTestId('shell.nav.home').querySelector('svg')).not.toBeNull();
+      expect(within(sidebar).getByTestId('shell.nav.tasks').querySelector('svg')).not.toBeNull();
+      expect(within(sidebar).queryByTestId('shell.settings')).toBeNull();
+      expect(within(screen.getByTestId('shell.desktop-band')).getByTestId('shell.settings')).toHaveAttribute(
+        'href',
+        '/settings',
+      );
       await waitFor(() => expect(within(sidebar).getByTestId('shell.sidebar.person')).toHaveTextContent('Ada'));
+      const currentOrg = within(sidebar).getByTestId('org-switcher.current');
+      await waitFor(() => expect(currentOrg).toHaveTextContent('Privat Ada'));
+      expect(currentOrg).not.toHaveTextContent('Organisation');
+      expect(currentOrg.closest('summary')).toHaveAccessibleName('Organisation Privat Ada');
       const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
       expect(workgroup).toHaveAttribute('aria-current', 'page');
       expect(workgroup).toHaveTextContent('Privat Ada');
@@ -403,6 +430,35 @@ describe('bottom navigation', () => {
       </AppEnvProvider>,
     );
     expect(container.innerHTML).toBe('');
+  });
+
+  it('shows the notification count with its accessible name at 1 and 100, but nothing at 0', () => {
+    const store = createStore();
+    act(() => {
+      setActiveOrg(store, 'org');
+      setProfile(store, { unread_notifications: 0 });
+    });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: ORIGIN }}>
+        <I18nProvider value={createI18n('en')}>
+          <MemoryRouter>
+            <BottomNav entries={[]} />
+          </MemoryRouter>
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    const notifications = screen.getByTestId('shell.bottom.notifications');
+    expect(within(notifications).queryByTestId('shell.bottom.notifications.badge')).toBeNull();
+    expect(notifications).toHaveAccessibleName('Notifications');
+    act(() => setProfile(store, { unread_notifications: 1 }));
+    expect(within(notifications).getByTestId('shell.bottom.notifications.badge')).toHaveTextContent('1');
+    expect(notifications).toHaveAccessibleName('Notifications 1 unread');
+    act(() => setProfile(store, { unread_notifications: 100 }));
+    expect(within(notifications).getByTestId('shell.bottom.notifications.badge')).toHaveTextContent('99+');
+    expect(notifications).toHaveAccessibleName('Notifications 99+ unread');
+    act(() => setProfile(store, { unread_notifications: 0 }));
+    expect(within(notifications).queryByTestId('shell.bottom.notifications.badge')).toBeNull();
+    expect(notifications).toHaveAccessibleName('Notifications');
   });
 
   it('closes More after a child control navigates and does not reopen it on history navigation', async () => {

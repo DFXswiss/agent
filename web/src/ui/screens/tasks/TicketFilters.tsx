@@ -51,20 +51,20 @@ export const hubKey = (state: string | null, values: TicketFilterValues, order: 
     order: order === 'activity' ? null : order,
   });
 
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-initial';
-const FIELD = 'flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto';
-
 export function TicketFilters({
   org,
   orgs,
   values,
   onChange,
+  inGrid = false,
 }: {
   readonly org: string;
   /** The organizations whose people and topics are offered (the task dashboard, ADR-108; default `org` alone). */
   readonly orgs?: readonly string[];
   readonly values: TicketFilterValues;
   readonly onChange: (values: TicketFilterValues) => void;
+  /** Join the overview's filter grid instead of wrapping on the workgroup list. */
+  readonly inGrid?: boolean;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -78,13 +78,10 @@ export function TicketFilters({
     label: string,
     options: readonly { readonly value: string; readonly label: string }[],
   ) => (
-    <div className={FIELD}>
-      <label htmlFor={`${id}-${name}`} className="text-sm">
-        {label}
-      </label>
+    <label className="dw-filter-field" htmlFor={`${id}-${name}`}>
+      <span>{label}</span>
       <select
         id={`${id}-${name}`}
-        className={SELECT}
         value={values[name]}
         onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
         data-testid={`tickets.filter.${name}`}
@@ -96,17 +93,14 @@ export function TicketFilters({
           </option>
         ))}
       </select>
-    </div>
+    </label>
   );
   const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) => (
-    <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
-      <label htmlFor={`${id}-${name}`} className="text-sm">
-        {label}
-      </label>
+    <label className="dw-filter-field" htmlFor={`${id}-${name}`}>
+      <span>{label}</span>
       <input
         id={`${id}-${name}`}
         type="search"
-        className="min-h-11 rounded border border-gray-300 px-2"
         value={values[name]}
         placeholder={placeholder}
         autoCapitalize="off"
@@ -115,10 +109,13 @@ export function TicketFilters({
         onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
         data-testid={testId}
       />
-    </div>
+    </label>
   );
   return (
-    <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tickets.filters">
+    <div
+      className={inGrid ? 'dw-more-filter-contents' : 'flex flex-wrap items-end gap-x-4 gap-y-2'}
+      data-testid="tickets.filters"
+    >
       {select(
         'overview',
         t('tickets.field.overview'),

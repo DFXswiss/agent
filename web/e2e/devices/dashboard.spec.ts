@@ -6,12 +6,13 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { freshUser } from '../helpers/tasks.ts';
 
 /** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.tasks').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
@@ -57,7 +58,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a second organization with a task of its own
   const more = page.getByTestId('shell.bottom.more');
-  const phoneNavigation = await more.isVisible();
+  const phoneNavigation = await phoneShell(page);
   if (phoneNavigation) await more.click();
   await page.getByTestId('org-switcher.current').click();
   await page.getByTestId('org-switcher.create.open').click();

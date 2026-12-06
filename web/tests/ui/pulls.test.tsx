@@ -125,7 +125,7 @@ async function prompts(t: TaskWorld): Promise<string[]> {
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
     expect(routes.map((route) => route.path)).toEqual(['/o/:org/pulls', '/o/:org/w/:wg/pulls']);
-    expect(nav).toEqual([{ id: 'pulls', order: 20, group: 'work', to: '/o/:org/pulls', labelKey: 'pullnav.nav' }]);
+    expect(nav).toEqual([{ id: 'pulls', order: 20, icon: 'pulls', to: '/o/:org/pulls', labelKey: 'pullnav.nav' }]);
     expect(tab).toMatchObject({ id: 'pulls', labelKey: 'pulls.tab', Component: PullsTab });
   });
 });

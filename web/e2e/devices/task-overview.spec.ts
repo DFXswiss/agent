@@ -8,6 +8,7 @@ import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { joinWithCode } from '../helpers/members.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -16,7 +17,7 @@ import { PageUser } from '../helpers/user.ts';
 /** Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.tasks').click();
   await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}\/tasks$/);
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
@@ -166,7 +167,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   }
   // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret"
   await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
-    'All',
+    'All workgroups',
     adaDefault,
     'Privat Ada Lovelace · Research',
     'Privat Bob Member · Privat Bob Member',

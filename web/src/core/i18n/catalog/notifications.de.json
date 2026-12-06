@@ -2,6 +2,7 @@
   "title": "Benachrichtigungen",
   "bell": "Benachrichtigungen",
   "bell.unread": "Benachrichtigungen, {count} ungelesen",
+  "badge.unread": "{count} ungelesen",
   "empty": "Keine Benachrichtigungen.",
   "unread": "Ungelesen",
   "mark-all": "Alle als gelesen markieren",

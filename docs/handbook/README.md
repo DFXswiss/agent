@@ -22,7 +22,7 @@ Auf der Startseite starten Sie eine Aufgabe. Zehn Kacheln zählen die offenen Ta
 
 ## Tasks
 
-«Liste» zeigt die Aufgaben mit «Suche», «Workgroup», «Status» und «Nur meine Tasks». Jede Zeile zeigt Titel, Workgroup, einen Statusring mit einem von vier Wörtern («Rückfrage», «In Arbeit», «Ohne Agent», «Geschlossen») und die letzte Aktivität als kurzen Satz wie «Wartet seit 6 Min» oder «Heute 09:18». Wählen Sie einen Titel, öffnet sich rechts die Vorschau mit Workgroup, Zuständigkeit, Aktivität und Erstellungszeit, dazu, soweit gesetzt, Agent, Ticketstatus, Dringlichkeit und die konkrete Rückfrage; «Vollständigen Task öffnen» führt zum Task. Auf dem Telefon öffnet sich die Vorschau als Blatt.
+«Liste» zeigt die Aufgaben mit «Suche», «Workgroup», «Status» und «Nur meine Tasks». Jede Zeile zeigt Titel, Workgroup, den bekannten Situationsstatus mit seinem Statusring – sonst die übergeordnete Stufe – und die letzte Aktivität als kurzen Satz wie «Wartet seit 6 Min» oder «Heute 09:18». Wählen Sie einen Titel, öffnet sich rechts die Vorschau mit Workgroup, Zuständigkeit, Aktivität und Erstellungszeit, dazu, soweit gesetzt, Agent, Ticketstatus, Dringlichkeit und die konkrete Rückfrage; «Vollständigen Task öffnen» führt zum Task. Bis 860 px öffnet sich die Vorschau als Dialog, unter 560 px als Bottom Sheet.
 
 | Vorher | Nachher |
 | --- | --- |
@@ -31,7 +31,7 @@ Auf der Startseite starten Sie eine Aufgabe. Zehn Kacheln zählen die offenen Ta
 
 ### Board
 
-«Board» ist neu und zeigt dieselben Aufgaben in den vier Spalten «Rückfrage», «In Arbeit», «Ohne Agent» und «Geschlossen». Vorher gab es nur die Liste; sie steht deshalb in der linken Spalte. Auf Desktop stehen die vier Spalten nebeneinander, auf dem Telefon wechseln Sie die Spalte über «Workflow-Abschnitt». Der Titel einer Karte öffnet dieselbe Vorschau als Blatt. Der Statusfilter entfällt im Board, weil die Spalten selbst nach Status trennen.
+«Board» ist neu und zeigt dieselben Aufgaben in den vier Spalten «Braucht eine Entscheidung», «Läuft», «Kein Agent» und «Geschlossen». Vorher gab es nur die Liste; sie steht deshalb in der linken Spalte. Ab 1181 px stehen vier Spalten nebeneinander, zwischen 861 und 1180 px zwei; auf dem Telefon wechseln Sie die Spalte über «Spalte». Der Titel einer Karte öffnet denselben Dialog, unter 560 px als Bottom Sheet. Der Statusfilter entfällt im Board, weil die Spalten selbst nach Status trennen.
 
 | Vorher | Nachher |
 | --- | --- |

@@ -4,7 +4,7 @@ import type { ComponentType } from 'react';
 import { collect, hasShape, ordered, type ModuleMap, type Ordered } from '../../core/registry';
 
 export interface HeaderItem extends Ordered {
-  /** The sidebar placement: the bell lives with the brand, every other item in the footer. */
+  /** The shell placement: the bell is in the white band from 861 px and the header row from 768 to 860 px. */
   readonly slot: 'brand' | 'footer';
   readonly Component: ComponentType;
 }

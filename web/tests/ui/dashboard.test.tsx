@@ -198,7 +198,27 @@ describe('task dashboard', () => {
       within(screen.getByTestId('tasks.filter.wg'))
         .getAllByRole('option')
         .map((node) => node.textContent),
-    ).toEqual(['All', 'Acme · Default', 'Beta · Ops']);
+    ).toEqual(['All workgroups', 'Acme · Default', 'Beta · Ops']);
+    expect(
+      [...screen.getByTestId('tasks.more.grid').querySelectorAll('select, input')].map((node) =>
+        node.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'tasks.filter.state',
+      'tasks.filter.situation',
+      'tasks.order',
+      'tasks.filter.org',
+      'tickets.filter.overview',
+      'tickets.filter.status',
+      'tickets.filter.urgency',
+      'tickets.filter.assignee',
+      'tickets.filter.topic',
+      'tickets.filter.github-org',
+      'tickets.filter.github-repo',
+    ]);
+    expect(screen.getByTestId('dashboard.count.overview.todo.ring')).toBeInTheDocument();
+    expect(screen.getByTestId('dashboard.count.overview.stuck.ring')).toHaveAttribute('data-ring', 'failed');
+    expect(screen.getByTestId('dashboard.count.overview.result.ring')).toHaveAttribute('data-ring', 'ready');
     // one organization: its rows, its workgroups, its counters
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
     await waitFor(() => expect(titles()).toEqual(['Write docs']));

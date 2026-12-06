@@ -43,8 +43,8 @@ Chat, Sessions tab, session detail with the read-only terminal (06-web.md §2.1,
    cause), reports it with `terminals_refused {sessions}` (handled by the `terminal` slice through the frames
    registration) and reconnects at once – one session at a time, so a refused new view does not end the others; with
    no terminal left a further `not_found` is fatal as before. Opening or closing a terminal view reopens the stream
-   (the query names the watched sessions; 03-api.md §5 has no other way): the banner briefly leaves "Live", the
-   cursors stay in memory and the hub replays only what is missing.
+   (the query names the watched sessions; 03-api.md §5 has no other way): the connection state briefly leaves Live
+   and the reconnecting banner appears; the cursors stay in memory and the hub replays only what is missing.
 10. **History without the LRU.** Terminal history is read with `EventReader.read` (`AppSession.terminal.read`) and
     kept in the `terminal` slice only while the view is open; it never enters the `events` slice, whose 5 000-entry LRU
     would otherwise push the chat out. Live chunks pass the reader like every frame (and the `events` slice). The ID

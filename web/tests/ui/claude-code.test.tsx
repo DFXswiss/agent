@@ -5,13 +5,16 @@
 // link to the former tab `terminal` opens the chat as well.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TimelineItem } from '../../src/core/chat/timeline';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLoad } from '../../src/core/store/slices/chat';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putSession } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { chatItems, claudeItems } from '../../src/ui/registries/chat-items';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
+import { DetailedContext } from '../../src/ui/task-tabs/terminal/look';
 import { THEME } from '../../src/ui/task-tabs/terminal/theme';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
@@ -200,27 +203,116 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: Bash (outside the workspace)');
   });
 
-  it('keeps malformed hook records compact and readable', async () => {
+  it('keeps malformed Claude Code hook records compact and readable', async () => {
     const t = await taskWorld();
-    await taskPage(t);
-    await screen.findByTestId('terminal.input');
-    act(() =>
-      putEvents(t.store, t.wg, [
-        verified(t, 'session.hook', null, { session: MAIN }),
-        verified(t, 'session.hook', { event: 'summary' }, { session: MAIN }),
-        verified(t, 'session.hook', { event: 'summary', counts: null, tools: { Read: 'two' } }, { session: MAIN }),
-        verified(t, 'session.hook', { event: 'PostToolUse', decision: 7 }, { session: MAIN }),
-      ]),
+    const Hook = claudeItems().get('session.hook')?.Component;
+    if (Hook === undefined) throw new Error('missing Claude Code renderer for session.hook');
+    const bodies: readonly unknown[] = [
+      null,
+      { event: 'summary' },
+      { event: 'summary', counts: null, tools: { Read: 'two' } },
+      { event: 'PostToolUse', decision: 7 },
+    ];
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: (
+            <DetailedContext.Provider value>
+              <div data-testid="hook.records">
+                {bodies.map((body, index) => (
+                  <Hook
+                    key={index}
+                    item={
+                      {
+                        key: `hook-${index}`,
+                        kind: 'session.hook',
+                        source: 'event',
+                        at: 0,
+                        seq: index,
+                        sessionId: MAIN,
+                        author: null,
+                        body,
+                        code: null,
+                        subagent: null,
+                      } satisfies TimelineItem
+                    }
+                  />
+                ))}
+              </div>
+            </DetailedContext.Provider>
+          ),
+        },
+      ],
+      '/',
     );
-    const hooks = within(screen.getByTestId('task.terminal.protocol')).getAllByTestId('chat.hook');
+    const hooks = within(screen.getByTestId('hook.records')).getAllByTestId('chat.hook');
     expect(hooks.map((hook) => hook.textContent)).toEqual([
-      expect.stringContaining('Hook action: none'),
+      expect.stringContaining('action hook: none'),
       expect.stringContaining('Hooks: 0 routine calls allowed'),
       expect.stringContaining('Hooks: 0 routine calls allowed'),
-      expect.stringContaining('Hook PostToolUse: none'),
+      expect.stringContaining('PostToolUse hook: none'),
     ]);
     expect(hooks[2]).not.toHaveTextContent('allowed (');
     expect(hooks.map((hook) => hook.dataset.decision)).toEqual(['none', 'none', 'none', 'none']);
+  });
+
+  it('uses the chat hook fallbacks for malformed denial records', async () => {
+    const t = await taskWorld();
+    const Hook = chatItems().get('session.hook')?.Component;
+    if (Hook === undefined) throw new Error('missing chat renderer for session.hook');
+    const bodies: readonly unknown[] = [
+      { decision: 'deny' },
+      { decision: 'deny', tool: 7, reason: 'outside the workspace' },
+      { decision: 'deny', tool: 'Bash' },
+      { decision: 'deny', tool: 'Bash', reason: 7 },
+      { decision: 'deny', tool: 'Bash', reason: 'outside the workspace' },
+    ];
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: (
+            <div data-testid="chat.hook.records">
+              {bodies.map((body, index) => (
+                <Hook
+                  key={index}
+                  item={
+                    {
+                      key: `chat-hook-${index}`,
+                      kind: 'session.hook',
+                      source: 'event',
+                      at: 0,
+                      seq: index,
+                      sessionId: MAIN,
+                      author: null,
+                      body,
+                      code: null,
+                      subagent: null,
+                    } satisfies TimelineItem
+                  }
+                />
+              ))}
+            </div>
+          ),
+        },
+      ],
+      '/',
+    );
+    const hooks = within(screen.getByTestId('chat.hook.records')).getAllByTestId('chat.hook');
+    expect(hooks.map((hook) => hook.textContent)).toEqual([
+      expect.stringContaining('Blocked: action'),
+      expect.stringContaining('Blocked: action (outside the workspace)'),
+      expect.stringContaining('Blocked: Bash'),
+      expect.stringContaining('Blocked: Bash'),
+      expect.stringContaining('Blocked: Bash (outside the workspace)'),
+    ]);
+    expect(hooks[0]).not.toHaveTextContent('(');
+    expect(hooks[2]).not.toHaveTextContent('(');
+    expect(hooks[3]).not.toHaveTextContent('(');
+    expect(hooks.every((hook) => hook.dataset.decision === 'deny')).toBe(true);
   });
 
   it("sends with Enter as a signed prompt, reports a refusal in the TUI's style and interrupts with Esc", async () => {

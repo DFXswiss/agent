@@ -8,8 +8,8 @@ import type { Store, StoreState } from '../core/store';
 import { useStore } from './hooks/useStore';
 
 export interface NavEntry extends Ordered {
-  /** Sidebar group; the responsive row keeps the registry order without headings. */
-  readonly group: 'work' | 'org';
+  /** Icon key drawn by `ui/shell/icons.tsx`. Omitted entries render no icon. */
+  readonly icon?: string;
   /** Route path, e.g. `/notifications`; `:org` is filled in by the shell. */
   readonly to: string;
   /** Message key `<area>.<key>` of the label. */
@@ -30,8 +30,8 @@ const isNavList = (value: unknown): value is NavEntry[] =>
   Array.isArray(value) &&
   value.every(
     (entry) =>
-      hasShape(entry, { id: 'string', order: 'number', group: 'string', to: 'string', labelKey: 'string' }) &&
-      (entry.group === 'work' || entry.group === 'org') &&
+      hasShape(entry, { id: 'string', order: 'number', to: 'string', labelKey: 'string' }) &&
+      (entry.icon === undefined || typeof entry.icon === 'string') &&
       (entry.Badge === undefined || hasShape(entry, { Badge: 'component' })),
   );
 

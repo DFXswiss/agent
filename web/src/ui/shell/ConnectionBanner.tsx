@@ -1,6 +1,6 @@
-// Connection banner (06-web.md section 12.5): Live, Reconnecting… (n s) with the live countdown to the next attempt,
-// Offline (`navigator.onLine` false or the channel gave up the network). A polite live region announces each change
-// of the state (section 12.3) – not the seconds of the countdown, which would be read out every second.
+// Connection state (06-web.md section 12.5): Live is visible only in the desktop sidebar; below it, banners show
+// connecting, Reconnecting… (n s) with the live countdown to the next attempt, and Offline (`navigator.onLine` false
+// or the channel gave up the network). A polite live region announces each state change, not each countdown second.
 import { useEffect, useState } from 'react';
 import { banner } from '../../core/store/slices/connection';
 import { useStore } from '../hooks/useStore';
@@ -40,12 +40,27 @@ export function ConnectionBanner({ now = Date.now }: { readonly now?: () => numb
   const { t } = useI18n();
   const { state, text } = useConnectionStatus(now);
   if (state.kind === 'none' || text === null) return null;
+  const announcement = <LiveRegion text={t(`shell.${state.kind}.announce`)} testId="shell.connection.announce" />;
+  // From 861 px the sidebar is the only visible live indicator; below it a banner is useful only for a problem.
+  if (state.kind === 'live') {
+    return (
+      <>
+        <p hidden data-testid="shell.connection.live">
+          {text}
+        </p>
+        {announcement}
+      </>
+    );
+  }
   return (
     <>
-      <p className={`px-4 py-1 text-sm lg:hidden ${STYLE[state.kind]}`} data-testid={`shell.connection.${state.kind}`}>
+      <p
+        className={`px-4 py-1 text-sm min-[861px]:hidden ${STYLE[state.kind]}`}
+        data-testid={`shell.connection.${state.kind}`}
+      >
         {text}
       </p>
-      <LiveRegion text={t(`shell.${state.kind}.announce`)} testId="shell.connection.announce" />
+      {announcement}
     </>
   );
 }

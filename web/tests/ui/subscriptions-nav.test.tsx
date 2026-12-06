@@ -84,7 +84,7 @@ describe('subscriptions navigation entry', () => {
       {
         id: 'subscriptions',
         order: 17,
-        group: 'work',
+        icon: 'card',
         to: '/subscriptions',
         labelKey: 'subscriptionsnav.nav',
         hidden: signedOut,
@@ -112,18 +112,12 @@ describe('subscriptions navigation entry', () => {
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(within(desktop).getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
     expect(within(desktop).getByTestId('shell.nav.orchestrator')).not.toHaveAttribute('aria-current');
-    // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions, then the settings
+    // the row keeps registry order and leaves Settings to the gear
     expect(
       within(desktop)
         .getAllByRole('link')
         .map((item) => item.dataset.testid),
-    ).toEqual([
-      'shell.nav.home',
-      'shell.nav.tasks',
-      'shell.nav.orchestrator',
-      'shell.nav.subscriptions',
-      'shell.settings',
-    ]);
+    ).toEqual(['shell.nav.home', 'shell.nav.tasks', 'shell.nav.orchestrator', 'shell.nav.subscriptions']);
     // the sub-page "Who used how much" keeps the entry current
     await act(async () => router.navigate('/subscriptions/usage'));
     expect(screen.getByTestId('shell.nav.subscriptions')).toHaveAttribute('aria-current', 'page');

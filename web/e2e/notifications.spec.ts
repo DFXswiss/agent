@@ -109,6 +109,9 @@ test.describe('on a phone', () => {
     const { org, bob } = await team(page, () => newContext(pixel7), baseURL!);
     // the smallest screen of 06-web.md section 1.4, where the header wraps into two rows
     await bob.page.setViewportSize({ width: 360, height: 640 });
+    await expect(bob.page.getByTestId('bell.link')).toBeHidden();
+    const notifications = bob.page.getByTestId('shell.bottom.notifications');
+    await expect(notifications).toBeInViewport();
     // Read in one frame (the header items load and may wrap at any time): the space between the lowest header item in
     // the flow that is not the toast list and the header's bottom edge, and the height of the toast, if any.
     const layout = () =>
@@ -125,7 +128,10 @@ test.describe('on a phone', () => {
     // the empty live region adds no row: below the lowest header item there is only the padding and the border
     expect((await layout()).below).toBeLessThanOrEqual(9);
     await write(page, org, 'Phone ping', true);
-    await expect(bob.page.getByTestId('bell.badge')).toHaveText('1');
+    await expect(bob.page.getByTestId('shell.bottom.notifications.badge').locator('[aria-hidden="true"]')).toHaveText(
+      '1',
+    );
+    await expect(notifications).toHaveAccessibleName(/1 unread/);
     // the toast covers nothing: neither the header's controls nor the bottom of the screen, where the bottom bar and
     // a page's last actions (the chat composer's Send) are; it is the header's last row while it is shown
     const toast = bob.page.getByTestId('bell.toast');
@@ -137,7 +143,7 @@ test.describe('on a phone', () => {
     const shown = await layout();
     expect(shown.toast).toBeGreaterThan(0);
     expect(shown.below).toBeGreaterThanOrEqual(shown.toast);
-    for (const id of ['shell.brand', 'bell.link', 'shell.bottom']) {
+    for (const id of ['shell.brand', 'shell.bottom']) {
       const other = (await bob.page.getByTestId(id).boundingBox())!;
       const apart = box.y + box.height <= other.y || other.y + other.height <= box.y;
       expect(apart, `toast overlaps ${id}`).toBe(true);
@@ -146,9 +152,9 @@ test.describe('on a phone', () => {
     await expect(toast).toHaveCount(0);
     // without a toast the header has no extra row again
     expect((await layout()).below).toBeLessThanOrEqual(9);
-    await bob.page.getByTestId('bell.link').click();
+    await notifications.click();
     await expect(bob.page.getByTestId('notifications.item')).toHaveCount(1);
     expect(bob.page.viewportSize()!.width).toBeLessThan(500);
-    await expect(bob.page.getByTestId('bell.link')).toBeInViewport();
+    await expect(notifications).toBeInViewport();
   });
 });

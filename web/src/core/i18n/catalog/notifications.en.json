@@ -2,6 +2,7 @@
   "title": "Notifications",
   "bell": "Notifications",
   "bell.unread": "Notifications, {count} unread",
+  "badge.unread": "{count} unread",
   "empty": "No notifications.",
   "unread": "Unread",
   "mark-all": "Mark all read",

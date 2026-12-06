@@ -8,12 +8,13 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { freshUser } from '../helpers/tasks.ts';
 
 /** Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.tasks').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
@@ -86,12 +87,20 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
   await invoiceRow.getByTestId('tasks.row.preview').click();
   const invoicePreview = page.getByTestId('tasks.preview');
-  await expect(invoicePreview.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
-  await expect(invoicePreview.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
-  await expect(invoicePreview.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
-  await expect(invoicePreview.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
-  // the one state of the start page: captured, no agent (never "Idle" or "Ready")
-  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent');
+  const facts = [
+    ['tasks.row.status', 'Ticket status', 'To do'],
+    ['tasks.row.urgency', 'Urgency', 'High'],
+    ['tasks.row.person', 'Person', 'Ada Lovelace'],
+    ['tasks.row.topic', 'Topic', 'Billing'],
+  ] as const;
+  for (const [testId, label, value] of facts) {
+    const factValue = invoicePreview.getByTestId(testId);
+    const fact = factValue.locator('xpath=ancestor::div[1]');
+    await expect(fact.locator('dt')).toHaveText(label);
+    await expect(fact.locator('dd')).toHaveText(value);
+  }
+  // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
+  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
   await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveCount(0);
   const closePreview = page.getByTestId('tasks.preview.close');
   if (await closePreview.isVisible()) await closePreview.click();

@@ -1,6 +1,7 @@
 // Every signed-in route of 06-web.md section 2.4 (and every task and session tab) with content from the device double,
 // on the desktop and both phone projects (06-web.md section 12, WEB-13): no horizontal scrolling at 360 px, touch
-// targets ≥ 44 × 44 px, no serious or critical axe-core violation, no CSP violation (fixture). The anonymous routes and
+// targets ≥ 44 × 44 px (the approved shell's desktop links, workgroup rows, org line and band tools are the template
+// sizes and are excluded), no serious or critical axe-core violation, no CSP violation (fixture). The anonymous routes and
 // the error pages are swept by `e2e/responsive.spec.ts`.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
@@ -70,12 +71,14 @@ test('page titles keep their responsive inset and align with the desktop Start c
   const contentBox = (await page.getByTestId('attention.compose').boundingBox())!;
   expect(contentBox.x).toBe(titleBox.x);
 
-  const taskInset = desktop ? 24 : 16;
+  const width = page.viewportSize()!.width;
+  const taskTop = width >= 861 ? 24 : 16;
+  const taskInline = width >= 1101 ? 32 : width >= 861 ? 24 : 16;
   await navigateInApp(page, `/o/${user.org}/tasks`);
-  await expectTitleInset(page, 'tasks.overview', taskInset, 16);
+  await expectTitleInset(page, 'tasks.overview', taskTop, taskInline);
   await navigateInApp(page, `/o/${user.org}/tasks?situation=mine`);
   await expect(page.getByTestId('tasks.filter.situation')).toHaveValue('mine');
-  await expectTitleInset(page, 'tasks.overview', taskInset, 16);
+  await expectTitleInset(page, 'tasks.overview', taskTop, taskInline);
 
   const pages: readonly [string, string, number, number][] = [
     [`/o/${user.org}/members`, 'members.screen', desktop ? 24 : 16, 16],
@@ -88,8 +91,8 @@ test('page titles keep their responsive inset and align with the desktop Start c
   }
 });
 
-test('the signed-in shell owns one 64 px white desktop band at the exact lg boundary', async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 1024, height: 800 });
+test('the signed-in shell owns one 64 px white desktop band at the 861 px boundary', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 861, height: 800 });
   await freshUser(page, baseURL!);
   const sidebar = page.getByTestId('shell.sidebar');
   const brand = sidebar.locator('.dw-brand');
@@ -102,7 +105,7 @@ test('the signed-in shell owns one 64 px white desktop band at the exact lg boun
   expect(sidebarBox).not.toBeNull();
   expect(brandBox).toMatchObject({ y: 0, height: 64 });
   expect(bandBox).toMatchObject({ x: sidebarBox!.width, y: 0, height: 64 });
-  expect(bandBox!.x + bandBox!.width).toBe(1024);
+  expect(bandBox!.x + bandBox!.width).toBe(861);
   await expect(brand).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(band).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(brand).toHaveCSS('border-right-width', '0px');
@@ -119,9 +122,9 @@ test('the signed-in shell owns one 64 px white desktop band at the exact lg boun
   const [scrolledBrandBox, scrolledBandBox] = await Promise.all([brand.boundingBox(), band.boundingBox()]);
   expect(scrolledBrandBox).toMatchObject({ y: 0, height: 64 });
   expect(scrolledBandBox).toMatchObject({ x: sidebarBox!.width, y: 0, height: 64 });
-  expect(scrolledBandBox!.x + scrolledBandBox!.width).toBe(1024);
+  expect(scrolledBandBox!.x + scrolledBandBox!.width).toBe(861);
 
-  await page.setViewportSize({ width: 1023, height: 800 });
+  await page.setViewportSize({ width: 860, height: 800 });
   await expect(page.getByTestId('shell.desktop-band')).toHaveCount(0);
   await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
   await expect(page.getByTestId('shell.header')).toBeVisible();
@@ -138,15 +141,20 @@ test('approved task rows fit the narrow desktop split list without overlap', asy
   const layout = row.locator('.dw-task-row');
   await expect(row.getByTestId('tasks.row.title')).toHaveText(title);
 
-  for (const width of [1024, 1280]) {
+  for (const width of [1024, 1180, 1181, 1360, 1361, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(layout).toBeVisible();
+    const workgroup = row.getByTestId('tasks.row.wg');
+    if (width <= 1360) await expect(workgroup).toBeHidden();
+    else await expect(workgroup).toBeVisible();
     const measured = await layout.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
-      const children = [...element.children].map((child, index) => {
-        const box = child.getBoundingClientRect();
-        return { index, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
-      });
+      const children = [...element.children]
+        .map((child, index) => {
+          const box = child.getBoundingClientRect();
+          return { index, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+        })
+        .filter((child) => child.right > child.left && child.bottom > child.top);
       const overlaps: [number, number][] = [];
       for (let left = 0; left < children.length; left += 1) {
         for (let right = left + 1; right < children.length; right += 1) {
@@ -189,16 +197,16 @@ test('tablet navigation opens the real Settings route without desktop or phone n
   await freshUser(page, baseURL!);
 
   const nav = page.getByTestId('shell.nav');
-  const settings = nav.getByTestId('shell.settings');
-  const settingsLabel = nav.getByTestId('shell.nav.settings');
+  const settings = page.getByTestId('shell.header').getByTestId('shell.settings');
   await expect(nav).toBeVisible();
-  await expect(settingsLabel).toBeVisible();
-  await expect(settingsLabel).toHaveText('Settings');
+  await expect(nav.getByTestId('shell.settings')).toHaveCount(0);
+  await expect(nav.getByTestId('shell.nav.settings')).toHaveCount(0);
   await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
   await expect(page.getByTestId('shell.bottom')).toHaveCount(0);
   await expect(page.getByTestId('shell.settings')).toHaveCount(1);
+  await expect(settings).toHaveAttribute('href', '/settings');
 
-  await settingsLabel.click();
+  await settings.click();
 
   await expect(page).toHaveURL(new URL('/settings', baseURL!).toString());
   await expect(page.getByTestId('settings.page')).toBeVisible();

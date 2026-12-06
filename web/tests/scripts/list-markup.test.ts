@@ -21,8 +21,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/responsive/BottomNav.tsx': { count: 3, reason: 'navigation and header entries of the registries' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 2, reason: 'brand and footer header items of the registry (a handful)' },
-  'src/ui/shell/Sidebar.tsx': { count: 3, reason: 'navigation and header entries of the registries (a handful)' },
+  'src/ui/shell/Header.tsx': { count: 3, reason: 'brand and footer header items of the registry (a handful)' },
+  'src/ui/shell/Sidebar.tsx': { count: 2, reason: 'navigation and header entries of the registries (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
     count: 1,
@@ -156,6 +156,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/tasks/CaptureForm.tsx': {
     count: 1,
     reason: 'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog)',
+  },
+  'src/ui/screens/tasks/TaskCounters.tsx': {
+    count: 2,
+    reason:
+      'the three counter rows (open tasks, ticket status, urgency) and their chips (nine situations, three ' +
+      'statuses, four urgencies)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {
@@ -332,10 +338,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 4,
+    count: 6,
     reason:
-      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the three orders',
+      'native <optgroup>s and <option>s of the grouped task statuses (closed lists), plus native <option>s of the ' +
+      'four situations, the organizations of the user, the readable workgroups and the three orders',
   },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
   'src/ui/screens/tasks/OverviewPresentation.tsx': {

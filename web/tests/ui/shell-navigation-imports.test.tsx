@@ -8,8 +8,7 @@ function installViewport(width: number): void {
   window.matchMedia = vi.fn(
     (query: string) =>
       ({
-        matches:
-          query === '(min-width: 768px)' ? width >= 768 : query === '(min-width: 1024px)' ? width >= 1024 : false,
+        matches: query === '(min-width: 768px)' ? width >= 768 : query === '(min-width: 861px)' ? width >= 861 : false,
         media: query,
         onchange: null,
         addListener: vi.fn(),

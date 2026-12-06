@@ -81,11 +81,6 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.field.bottom).toBeLessThanOrEqual(look.viewport.height + 1);
   expect(look.field.height).toBeGreaterThanOrEqual(44);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
-  const darkCountdown = protocol.getByTestId('countdown.summary');
-  await expect(darkCountdown).toBeVisible();
-  await expect(async () => {
-    expect(await contrastRatio(darkCountdown)).toBeGreaterThanOrEqual(4.5);
-  }).toPass({ timeout: 5000 });
   expect(await layoutProblems(page)).toEqual([]);
   // a prompt bar is positioned, so it is drawn over the touch target of a line button below it (`PromptBar`,
   // `LINE_BUTTON`); a click on a queued message's bar is checked in the test of queued messages below

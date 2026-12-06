@@ -12,6 +12,7 @@ import { automaticName } from '../../src/core/agents/name';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems, MIN_TARGET } from '../helpers/layout-checks.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -23,7 +24,7 @@ const NOTES_TITLE = 'Draft the release notes';
 /** Opens Home the way a user does: the bottom bar on a phone, else the main navigation. */
 async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
   await expect(page.getByTestId('overview')).toBeVisible();
 }

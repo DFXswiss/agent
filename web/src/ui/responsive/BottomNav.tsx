@@ -1,25 +1,29 @@
-// Bottom navigation below `md` (06-web.md section 12.1): Home, Orchestrator (ADR-320), Tasks, Notifications and More,
-// reachable with the thumb (Monitoring and Subscriptions are under More). Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
-// More opens a sheet with every other discovered navigation entry (ADR-027 section 4), the footer header controls,
-// settings and the security page; an entry's badge shows there and as a dot on More. Shown only with an active org
-// (signed in).
+// Bottom navigation below 768 px (06-web.md section 12.1): Home, Orchestrator (ADR-320), Tasks, Notifications and
+// More, each a 20 px icon above a 12 px label. Tasks opens the task overview of the active org (all readable
+// workgroups, KOR-32). More opens a sheet with every other discovered navigation entry (ADR-027 section 4), the
+// footer header controls, settings and the security page; an entry's badge shows there and as a dot on More.
+// Shown only with an active org (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useLocation } from 'react-router-dom';
+import { selectUnread } from '../../core/store/slices/notifications';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { type NavEntry, navEntries, useNavState } from '../nav';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useAppEnv } from '../shell/context';
+import { BellIcon, MoreIcon, NavIcon } from '../shell/icons';
 import { NavBadge, navTarget } from '../shell/Nav';
 import { Sheet } from './Sheet';
 
 /** Entries of the bar itself; the rest of the discovered entries go to "More". */
 export const BAR_IDS = ['home', 'orchestrator', 'tasks'];
 
-const ITEM =
-  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-[var(--text-secondary)] ' +
-  'aria-[current=page]:font-semibold aria-[current=page]:text-[var(--primary)]';
+const BAR_ICONS: Readonly<Record<string, string>> = {
+  home: 'home',
+  orchestrator: 'orchestrator',
+  tasks: 'check-square',
+};
 
 function More({
   entries,
@@ -48,11 +52,11 @@ function More({
   ];
   return (
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
-      <ul className="flex flex-col">
+      <ul className="dw-more-list">
         {links.map((link) => (
           <li key={link.id}>
             <NavLink
-              className="flex min-h-11 items-center border-b border-[var(--border)] px-2 aria-[current=page]:font-semibold aria-[current=page]:text-[var(--primary)]"
+              className="dw-more-link"
               to={link.to}
               end={link.end}
               onClick={onClose}
@@ -101,6 +105,7 @@ function BottomNavContent({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg, app.store);
+  const unread = useStore(selectUnread, app.store);
   const [more, setMore] = useState(false);
   const { visible, badges } = useNavState(entries, app.store);
   if (org === null) return null;
@@ -115,32 +120,40 @@ function BottomNavContent({
     { id: 'notifications', to: '/notifications', label: t('shell.notifications'), end: true },
   ];
   return (
-    <nav
-      aria-label={t('shell.bottom.label')}
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border)] bg-[var(--surface)] md:hidden"
-      data-testid="shell.bottom"
-    >
-      <ul className="flex justify-around">
+    <nav aria-label={t('shell.bottom.label')} className="dw-bottom" data-testid="shell.bottom">
+      <ul>
         {items.map((item) => (
-          <li key={item.id} className="flex-1">
-            <NavLink className={ITEM} to={item.to} end={item.end} data-testid={`shell.bottom.${item.id}`}>
-              <span className="flex items-center">
-                {item.label}
-                {item.Badge !== undefined && <item.Badge org={org} />}
-              </span>
+          <li key={item.id}>
+            <NavLink className="dw-bottom-item" to={item.to} end={item.end} data-testid={`shell.bottom.${item.id}`}>
+              {item.id === 'notifications' ? <BellIcon /> : <NavIcon name={BAR_ICONS[item.id]} />}
+              <span className="dw-bottom-label">{item.label}</span>
+              {item.Badge !== undefined && (
+                <>
+                  {' '}
+                  <item.Badge org={org} />
+                </>
+              )}
+              {item.id === 'notifications' && (
+                <NavBadge
+                  count={unread}
+                  testId="shell.bottom.notifications.badge"
+                  description={t('notifications.badge.unread', { count: unread > 99 ? '99+' : unread })}
+                />
+              )}
             </NavLink>
           </li>
         ))}
-        <li className="flex-1">
+        <li>
           <button
             type="button"
-            className={`${ITEM} relative w-full`}
+            className="dw-bottom-item"
             aria-haspopup="dialog"
             aria-expanded={more}
             onClick={() => setMore(true)}
             data-testid="shell.bottom.more"
           >
-            {t('shell.more')}
+            <MoreIcon />
+            <span className="dw-bottom-label">{t('shell.more')}</span>
             {dot && (
               <>
                 <span

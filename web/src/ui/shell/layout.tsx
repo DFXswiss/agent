@@ -1,9 +1,10 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
 // header, navigation, the banners (connection, main orchestrator on another computer, session renewal, recovery
 // reminder), the screen and the footer.
-// Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
-// open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a navigation row,
-// from `lg` a left sidebar. Routes that need an unlocked identity send a locked or anonymous browser to
+// Responsive layout of 06-web.md section 12.1: below 768 px a bottom navigation (hidden while the on-screen keyboard
+// is open; the page is then padded by the keyboard's height so a composer can stay above it), from 768 px to 860 px
+// a navigation row, from 861 px a left sidebar (an icon rail until 1100 px, by CSS). Routes that need an unlocked
+// identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
 // written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
@@ -24,13 +25,14 @@ import { ChunkBoundary } from '../lazy/ChunkBoundary';
 import { NamingUnavailable, NavigationUnavailable } from '../lazy/screen';
 import { useI18n } from '../i18n';
 import { usePushStart } from '../push/start';
+import { headerItems } from '../registries/header-items';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
 import { ConnectionBanner } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
-import { Header } from './Header';
+import { BrandTools, Header } from './Header';
 import { Nav } from './Nav';
 import { RemoteAgentBanner } from './RemoteAgentBanner';
 import { RenewalNotice } from './RenewalNotice';
@@ -39,7 +41,7 @@ const BottomNav = lazy(() => import('../responsive/BottomNav').then((module) => 
 const Sidebar = lazy(() => import('./Sidebar').then((module) => ({ default: module.Sidebar })));
 
 const MD = '(min-width: 768px)';
-const LG = '(min-width: 1024px)';
+const LG = '(min-width: 861px)';
 
 function useShellViewport(): { readonly medium: boolean; readonly desktop: boolean } {
   const read = () => {
@@ -157,7 +159,7 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`min-h-screen bg-[var(--bg)] text-[var(--text)] ${docked ? 'pb-14 md:pb-0' : ''}`}
+      className={`min-h-screen bg-[var(--bg)] text-[var(--text)] ${docked ? 'pb-[calc(64px+env(safe-area-inset-bottom))] min-[768px]:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
       data-testid="shell.layout"
       data-keyboard={keyboard}
@@ -174,7 +176,9 @@ export function Layout() {
         <div className="flex min-w-0 flex-1 flex-col">
           {(!unlocked || !viewport.desktop) && <Header footer={viewport.medium} />}
           {unlocked && viewport.desktop && (
-            <div className="dw-desktop-band" aria-hidden="true" data-testid="shell.desktop-band" />
+            <div className="dw-desktop-band" data-testid="shell.desktop-band">
+              <BrandTools items={headerItems()} />
+            </div>
           )}
           {unlocked && <ConnectionBanner />}
           {unlocked && <RemoteAgentBanner />}

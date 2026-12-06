@@ -9,7 +9,7 @@ export const nav: NavEntry[] = [
   {
     id: 'subscriptions',
     order: 17,
-    group: 'work',
+    icon: 'card',
     to: '/subscriptions',
     labelKey: 'subscriptionsnav.nav',
     hidden: signedOut,

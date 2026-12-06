@@ -1,4 +1,4 @@
-// Stage ring and activity phrase of the task overview: four stage words, the final ring, phrases without milliseconds.
+// Situation/stage ring and activity phrase of the task overview: final template marks and phrases without milliseconds.
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { AGENT_STATES, type AgentState } from '../../src/core/attention/agent-state';
@@ -13,8 +13,8 @@ import { activityPhrase, OverviewActivity, StageRing } from '../../src/ui/screen
 const STAGES = ['waiting', 'working', 'no-agent', 'closed'] as const satisfies readonly BoardStage[];
 
 const WORDS: Record<Locale, Record<BoardStage, string>> = {
-  de: { waiting: 'Rückfrage', working: 'In Arbeit', 'no-agent': 'Ohne Agent', closed: 'Geschlossen' },
-  en: { waiting: 'Question', working: 'In progress', 'no-agent': 'No agent', closed: 'Closed' },
+  de: { waiting: 'Braucht eine Entscheidung', working: 'Läuft', 'no-agent': 'Kein Agent', closed: 'Geschlossen' },
+  en: { waiting: 'Needs a decision', working: 'Running', 'no-agent': 'No agent', closed: 'Closed' },
 };
 
 const AGENT_FOR: Record<BoardStage, AgentState> = {
@@ -164,7 +164,30 @@ describe('StageRing', () => {
     expect(preview).not.toHaveAttribute('data-state');
     expect(preview).not.toHaveAttribute('data-agent');
     expect(preview).toHaveAttribute('data-stage', 'working');
-    expect(preview).toHaveAttribute('aria-label', 'In progress');
+    expect(preview).toHaveAttribute('aria-label', 'Running');
+  });
+
+  it('uses the established situation word and its failed or ready ring', () => {
+    const failed = render(
+      <I18nProvider value={createI18n('de')}>
+        <StageRing stage="no-agent" situation="stuck" testId="failed" />
+      </I18nProvider>,
+    );
+    const stuck = screen.getByTestId('failed');
+    expect(stuck).toHaveAttribute('aria-label', 'Steckt fest');
+    expect(stuck).toHaveAttribute('data-situation', 'stuck');
+    expect(stuck).toHaveAttribute('data-ring', 'failed');
+    expect(stuck.querySelector('circle')).toHaveAttribute('fill', 'var(--red-500)');
+    expect(stuck.querySelector('path')).toHaveAttribute('d', 'M5.5 5.5l5 5M10.5 5.5l-5 5');
+    failed.unmount();
+
+    show('en', <StageRing stage="no-agent" situation="result" testId="ready" />);
+    const ready = screen.getByTestId('ready');
+    expect(ready).toHaveAttribute('aria-label', 'Result ready');
+    expect(ready).toHaveAttribute('data-ring', 'ready');
+    expect(ready.querySelector('circle')).toHaveAttribute('stroke', '#16a34a');
+    expect(ready.querySelector('path')).toHaveAttribute('d', 'M5.6 8.1l1.7 1.7 3.1-3.3');
+    expect(ready.querySelector('path')).toHaveAttribute('stroke', '#16a34a');
   });
 });
 
@@ -296,12 +319,15 @@ describe('OverviewActivity', () => {
 });
 
 describe('task overview stylesheet', () => {
-  it('moves the select chevron off the rounded edge and defines the ring', () => {
+  it('keeps the Start select chevron and inset on Tasks fields', () => {
     const css = readSource('src/index.css');
+    expect(css).toContain('.dw-start select,\n  .dw-tasks select');
+    expect(css).toContain("viewBox='0 0 24 24'");
     expect(css).toContain('background-position: right 20px center;');
+    expect(css).toContain('background-size: 16px;');
     expect(css).toContain('padding-right: 48px !important;');
+    expect(css).not.toContain('padding: 0 40px 0 16px;');
     expect(css).not.toContain('background-position: right 16px center;');
-    expect(css).not.toContain('padding-right: 40px !important;');
     expect(css).toContain('padding-right: 8px !important;');
     expect(css).toContain('.dw-ring-arc');
     expect(css).toContain('transform: rotate(-90deg);');

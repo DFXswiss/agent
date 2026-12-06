@@ -10,14 +10,15 @@ export function AttentionBadge({ org }: { readonly org: string }) {
   const summary = useSummary(org);
   const count = summary === null ? 0 : summary.needs_decision_mine;
   if (count === 0) return null;
+  const text = badgeText(count);
   return (
     <span
       className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-xs text-white"
       data-testid="shell.badge.attention"
       data-count={count}
     >
-      <span aria-hidden="true">{badgeText(count)}</span>
-      <span className="sr-only">{t('attention.badge', { count })}</span>
+      <span aria-hidden="true">{text}</span>
+      <span className="sr-only">{t('attention.badge', { count: text })}</span>
     </span>
   );
 }

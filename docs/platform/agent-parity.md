@@ -224,7 +224,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | community-key | screens/community (key request, serving requests of others; background job) | `community key --wait`, `community serve` | done |
 | account-user-id | settings/account | `status` | done |
 | situation-view | – (not in the web client yet) | package KOR-39 delivers (situation view) | pending |
-| credit-balance | responsive shell (More on phones, header from `md` to `lg`, sidebar from `lg`: the balance, "Credit used up") | `billing --org` | done |
+| credit-balance | responsive shell (More on phones, header from 768 px to 860 px, sidebar from 861 px: the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's hosted orchestrator, its task, session and agent; ADR-320) | `api GET /v1/me/orchestrator` | done |

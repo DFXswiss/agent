@@ -24,9 +24,26 @@ describe('navigation entries (src/ui/screens/<area>/nav.ts)', () => {
     expect(() => navEntries({ './screens/x/nav.ts': { nav: [{ id: 'x' }] } })).toThrow('invalid export "nav"');
     expect(() =>
       navEntries({
-        './screens/x/nav.ts': { nav: [{ id: 'x', order: 1, group: 'other', to: '/x', labelKey: 'x' }] },
+        './screens/x/nav.ts': { nav: [{ id: 'x', order: 1, to: '/x', labelKey: 'x', icon: 1 }] },
       }),
     ).toThrow('invalid export "nav"');
+    expect(Object.fromEntries(navEntries().map((entry) => [entry.id, entry.icon]))).toEqual({
+      home: 'home',
+      tasks: 'check-square',
+      orchestrator: 'orchestrator',
+      subscriptions: 'card',
+      pulls: 'pulls',
+      whiteboard: 'whiteboard',
+      community: 'community',
+      members: 'members',
+      workgroups: 'layers',
+      devices: 'monitor',
+      github: 'github',
+      monitoring: 'activity',
+      audit: 'file',
+      support: 'life-buoy',
+      settings: 'gear',
+    });
     expect(() => navEntries({ './screens/x/nav.ts': { nav: {} } })).toThrow('invalid export "nav"');
   });
 });

@@ -57,7 +57,11 @@ test('task selects keep the established chevron inset without narrow-screen over
   await page.getByTestId('login.submit').click();
   await page.getByTestId('tasks.filters.more').click();
   await page.getByTestId('tickets.capture.open').click();
-  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText(['All', longOrg, longWorkgroup]);
+  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
+    'All workgroups',
+    longOrg,
+    longWorkgroup,
+  ]);
   const selects = page.getByTestId('tasks.overview').locator('select:visible');
   expect(await selects.count()).toBeGreaterThan(3);
   for (let index = 0; index < (await selects.count()); index += 1) {
@@ -130,34 +134,63 @@ test('the live task overview matches the list and board presentations', async ({
   await expect(preview.getByTestId('tasks.row.agent.name')).toHaveCount(0);
   await expect(preview.getByTestId('tasks.row.agent.handle')).toHaveText(/^#\d+$/);
   await expect(preview.getByTestId('tasks.row.status')).toBeVisible();
-  await expect(preview.getByTestId('tasks.row.urgency')).toHaveText('Urgency: Normal');
+  await expect(preview.getByTestId('tasks.row.urgency')).toHaveText('Normal');
   await expect(preview.getByTestId('tasks.preview.open')).toHaveAccessibleName('Open full task');
   await expect(preview.getByTestId('tasks.preview.question-heading')).toHaveCount(0);
   await expect(preview.getByTestId('tasks.preview.question')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
 
-  const maxScroll = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
-  expect(maxScroll).toBeGreaterThan(600);
-  await page.evaluate(() => window.scrollTo(0, 600));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(600);
-  const sticky = await page.locator('.dw-task-preview').evaluate((preview) => {
-    const band = document.querySelector<HTMLElement>('.dw-desktop-band');
-    if (band === null) return null;
-    const root = getComputedStyle(document.documentElement);
+  await expect(row.getByTestId('tasks.row.preview')).toHaveAttribute('aria-current', 'true');
+  const scrolled = await page.evaluate(() => {
+    const layout = document.querySelector<HTMLElement>('.dw-task-list-layout');
+    const frame = document.querySelector<HTMLElement>('[data-testid="tasks.list.frame"]');
+    const preview = document.querySelector<HTMLElement>('.dw-task-preview');
+    const head = document.querySelector<HTMLElement>('.dw-task-list-head');
+    if (layout === null || frame === null || preview === null || head === null) return null;
+    const layoutStyle = getComputedStyle(layout);
+    const frameStyle = getComputedStyle(frame);
+    const previewStyle = getComputedStyle(preview);
+    const headStyle = getComputedStyle(head);
     return {
-      bandBottom: band.getBoundingClientRect().bottom,
-      previewTop: preview.getBoundingClientRect().top,
-      spacing: Number.parseFloat(root.getPropertyValue('--sp-4')),
+      columns: layoutStyle.gridTemplateColumns,
+      gap: layoutStyle.columnGap,
+      previewWidth: preview.getBoundingClientRect().width,
+      previewPosition: previewStyle.position,
+      previewTop: previewStyle.top,
+      previewInView: preview.getBoundingClientRect().bottom <= window.innerHeight + 1,
+      frameOverflow: frameStyle.overflowY,
+      frameScrolls: frame.scrollHeight - frame.clientHeight > 0,
+      headPosition: headStyle.position,
     };
   });
-  expect(sticky).not.toBeNull();
-  expect(sticky!.previewTop - sticky!.bandBottom).toBeCloseTo(sticky!.spacing, 1);
+  expect(scrolled).not.toBeNull();
+  expect(scrolled!.columns).toMatch(/360px$/);
+  expect(scrolled!.gap).toBe('24px');
+  expect(scrolled!.previewWidth).toBeCloseTo(360, 0);
+  expect(scrolled!.previewPosition).toBe('sticky');
+  expect(scrolled!.previewTop).toBe('0px');
+  expect(scrolled!.previewInView).toBe(true);
+  expect(scrolled!.frameOverflow).toBe('auto');
+  expect(scrolled!.frameScrolls).toBe(true);
+  expect(scrolled!.headPosition).toBe('sticky');
+
+  await page.setViewportSize({ width: 800, height: 900 });
+  const opener = page.getByTestId('tasks.row.preview').first();
+  await expect(opener).toHaveAttribute('aria-haspopup', 'dialog');
+  await opener.click();
+  const dialog = page.getByTestId('tasks.preview.modal');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('tasks.preview.close')).toHaveAccessibleName('Close preview');
+  await dialog.getByTestId('tasks.preview.close').click();
+  await expect(page.getByTestId('tasks.preview.modal')).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.getByTestId('tasks.view.board').click();
   await expect(page.getByTestId('tasks.filter')).toHaveCount(0);
   await expect(page.locator('.dw-board-stage > header h2')).toHaveText([
-    'Question',
-    'In progress',
+    'Needs a decision',
+    'Running',
     'No agent',
     'Closed',
   ]);

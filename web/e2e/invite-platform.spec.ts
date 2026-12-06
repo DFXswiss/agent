@@ -47,7 +47,7 @@ test('the active organization shell changes at both responsive boundaries withou
   page,
   baseURL,
 }) => {
-  await page.setViewportSize({ width: 900, height: 800 });
+  await page.setViewportSize({ width: 820, height: 800 });
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL!, code: false });
   const header = page.getByTestId('shell.header');

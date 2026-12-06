@@ -12,6 +12,7 @@ import { contrastRatio } from '../helpers/contrast.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { operation } from '../helpers/operations.ts';
 import { childSession } from '../helpers/sessions.ts';
@@ -21,7 +22,7 @@ import { PageUser } from '../helpers/user.ts';
 /** Opens Home the way a user does: the bottom bar on a phone, else the main navigation. */
 async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
-  if (await bottom.isVisible()) await bottom.click();
+  if (await phoneShell(page)) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
   await expect(page.getByTestId('overview')).toBeVisible();
 }

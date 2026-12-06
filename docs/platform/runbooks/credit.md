@@ -66,7 +66,7 @@ agent-hub billing show [--org <org-id>]          # balance, exhausted, account c
 - Running sessions on DFX devices are paused (the running turn is interrupted, the session suspended with its full
   context); subagent sessions are stopped. After a credit the interrupted sessions continue with the platform prompt
   "Credit is available again …"; idle sessions continue with the next prompt.
-- The responsive shell shows "Credit used up" (More on phones, header from `md` to `lg`, sidebar from `lg`); the
+- The responsive shell shows "Credit used up" (More on phones, header from 768 px to 860 px, sidebar from 861 px); the
   settings section "Credit and usage" explains it. The user's own agent reads
   the same through `GET /v1/orgs/{org}/billing` (agent access, ADR-056).
 - The overdraft is limited to what runs between the balance reaching 0 and the pause (settle ≤ 5 s, then the hint to

@@ -7,7 +7,7 @@ export const nav: NavEntry[] = [
   {
     id: 'orchestrator',
     order: 16,
-    group: 'work',
+    icon: 'orchestrator',
     to: '/orchestrator',
     labelKey: 'orchestratornav.nav',
     hidden: signedOut,

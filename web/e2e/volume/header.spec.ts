@@ -14,14 +14,14 @@ export const COVERS = [
 ];
 
 test('header:bell', async ({ volume }, info) => {
+  const mobile = info.project.name.endsWith('-mobile');
   await openView(volume, info, {
     id: 'header:bell',
     path: orgPath(volume.data),
-    ready: (page) => page.getByTestId('bell.badge'),
-    primary: (page) => page.getByTestId('bell.link'),
+    ready: (page) => page.getByTestId(mobile ? 'shell.bottom.notifications.badge' : 'bell.badge'),
+    primary: (page) => page.getByTestId(mobile ? 'shell.bottom.notifications' : 'bell.link'),
   });
   const page = volume.page;
-  const mobile = info.project.name.endsWith('-mobile');
   if (mobile) await page.getByTestId('shell.bottom.more').click();
   const shell = () => page.getByTestId(mobile ? 'shell.more' : 'shell.sidebar');
   await measureHere(volume, info, Date.now(), {

@@ -1,9 +1,11 @@
-// Status ring and activity phrase of a task on the overview. The ring is the template's final arc (no spin and no dash
-// animation): waiting is a half arc with a dot, working a quarter arc, no agent a dashed circle, closed a check.
+// Status ring and activity phrase of a task on the overview. The ring is the template's final mark (no spin and no
+// dash animation): a question is a half arc with a dot, working a quarter arc, queued a dashed circle, ready an
+// outlined check, failed a red cross and closed a filled check.
 // The phrase is a short local wording of the last activity against `now`, never a millisecond clock time.
 import type { AgentState } from '../../../core/attention/agent-state';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone, type I18n, type Locale } from '../../../core/i18n';
+import type { Overview } from '../../../core/tasks/filters';
 import { useI18n } from '../../i18n';
 import type { BoardStage } from './board';
 
@@ -12,8 +14,31 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const ARC: Readonly<Record<'waiting' | 'working', { readonly color: string; readonly fraction: number }>> = {
-  waiting: { color: 'var(--warn)', fraction: 0.5 },
+export type TaskSituation = Overview | 'closed';
+type RingKind = 'question' | 'working' | 'queued' | 'ready' | 'failed' | 'done';
+
+const RING_OF_SITUATION: Readonly<Record<TaskSituation, RingKind>> = {
+  answer: 'question',
+  person: 'question',
+  merge: 'question',
+  decision: 'question',
+  working: 'working',
+  stuck: 'failed',
+  paused: 'queued',
+  result: 'ready',
+  todo: 'queued',
+  closed: 'done',
+};
+
+const RING_OF_STAGE: Readonly<Record<BoardStage, RingKind>> = {
+  waiting: 'question',
+  working: 'working',
+  'no-agent': 'queued',
+  closed: 'done',
+};
+
+const ARC: Readonly<Record<'question' | 'working', { readonly color: string; readonly fraction: number }>> = {
+  question: { color: 'var(--warn)', fraction: 0.5 },
   working: { color: 'var(--blue-500)', fraction: 0.25 },
 };
 
@@ -95,8 +120,8 @@ function dash(fraction: number): string {
   return `${(fraction * RC).toFixed(2)} ${RC.toFixed(2)}`;
 }
 
-function RingMark({ stage }: { readonly stage: BoardStage }) {
-  if (stage === 'closed') {
+function RingMark({ kind }: { readonly kind: RingKind }) {
+  if (kind === 'done') {
     return (
       <>
         <circle cx="8" cy="8" r="7" fill="var(--navy-800)" />
@@ -111,35 +136,62 @@ function RingMark({ stage }: { readonly stage: BoardStage }) {
       </>
     );
   }
-  if (stage === 'no-agent') {
+  if (kind === 'failed') {
+    return (
+      <>
+        <circle cx="8" cy="8" r="7" fill="var(--red-500)" />
+        <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
+      </>
+    );
+  }
+  if (kind === 'ready') {
+    return (
+      <>
+        <circle cx="8" cy="8" r="6" fill="none" stroke="#16a34a" strokeWidth="1.5" />
+        <path
+          d="M5.6 8.1l1.7 1.7 3.1-3.3"
+          fill="none"
+          stroke="#16a34a"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </>
+    );
+  }
+  if (kind === 'queued') {
     return (
       <circle cx="8" cy="8" r="6" fill="none" stroke="var(--neutral-500)" strokeWidth="2" strokeDasharray="2.4 2.3" />
     );
   }
-  const arc = ARC[stage];
+  const arc = ARC[kind];
   return (
     <>
       <circle className="dw-ring-track" cx="8" cy="8" r="6" />
       <circle className="dw-ring-arc" cx="8" cy="8" r="6" stroke={arc.color} strokeDasharray={dash(arc.fraction)} />
-      {stage === 'waiting' ? <circle cx="8" cy="8" r="2.5" fill={arc.color} /> : null}
+      {kind === 'question' ? <circle cx="8" cy="8" r="2.5" fill={arc.color} /> : null}
     </>
   );
 }
 
-/** Ring plus the stage word. `testId` stays the id the status had in that place. */
+/** Ring plus the established situation word, or the broad stage word when the row establishes no situation. */
 export function StageRing({
   stage,
+  situation,
   testId,
   state,
   agent,
 }: {
   readonly stage: BoardStage;
+  readonly situation?: TaskSituation | null;
   readonly testId: string;
   readonly state?: string;
   readonly agent?: AgentState;
 }) {
   const { t } = useI18n();
-  const word = t(`tasks.board.stage.${stage}`);
+  const kind = situation == null ? RING_OF_STAGE[stage] : RING_OF_SITUATION[situation];
+  const word =
+    situation == null || situation === 'closed' ? t(`tasks.board.stage.${stage}`) : t(`tickets.overview.${situation}`);
   return (
     <span
       className="dw-ring"
@@ -147,11 +199,13 @@ export function StageRing({
       aria-label={word}
       data-testid={testId}
       data-stage={stage}
+      data-situation={situation ?? undefined}
+      data-ring={kind}
       data-state={state}
       data-agent={agent}
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
-        <RingMark stage={stage} />
+        <RingMark kind={kind} />
       </svg>
       <span className="dw-ring-label">{word}</span>
     </span>

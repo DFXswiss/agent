@@ -49,9 +49,13 @@ export async function smallTargets(page: Page): Promise<string[]> {
       for (const element of document.querySelectorAll<HTMLElement>(selector)) {
         // xterm's hidden helper textarea and visually hidden (sr-only) elements are no touch targets; links inside the
         // text of a Markdown block and bare URLs linked in plain text are inline targets (WCAG 2.5.8 exception, decision
-        // WEB-13)
+        // WEB-13). The approved shell's desktop links (36 px), workgroup rows (32 px), org line and band tools (32 px)
+        // are the template sizes (06-web.md section 12.1); the 44 px check still covers the phone bar.
         if (
-          element.closest('.xterm-helper-textarea, .xterm-accessibility, [data-testid="markdown"], [data-inline-link]')
+          element.closest(
+            '.xterm-helper-textarea, .xterm-accessibility, [data-testid="markdown"], [data-inline-link], ' +
+              '.dw-side .dw-nav-link, .dw-side .dw-wg-item, .dw-side .dw-org-line, .dw-desktop-band, .dw-brand-tools',
+          )
         )
           continue;
         if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;

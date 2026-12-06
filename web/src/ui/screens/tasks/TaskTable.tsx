@@ -13,7 +13,13 @@ import type { ListId } from '../../../core/lists/ids';
 import { taskList, type TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { TASK_STATES } from '../../../core/tasks/countdown';
-import { byOverview, FIGURE_ORDERS, filterKey, parseFilter } from '../../../core/tasks/filters';
+import {
+  byOverview,
+  FIGURE_ORDERS,
+  filterKey,
+  parseFilter,
+  type Overview as TaskOverviewFilter,
+} from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import {
   clientFiltered,
@@ -69,11 +75,8 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
   /** The organization overview's approved list or board presentation; absent keeps the ordinary linked rows. */
   readonly presentation?: OverviewPresentation;
-  /**
-   * Narrows only the list presentation through `boardFilterKey`. `undefined` from that key is an empty list and
-   * makes no request. The board keeps one query per stage of `state`.
-   */
-  readonly listStage?: BoardStage | null;
+  /** Narrows only the list to one exact open-task situation; `closed` uses the closed stage key. */
+  readonly listSituation?: TaskOverviewFilter | 'closed' | null;
 }
 
 /**
@@ -102,6 +105,29 @@ export function boardFilterKey(filter: string | null, stage: BoardStage): string
   )
     return undefined;
   return filterKey({ ...common, state: currentState, overview: currentSituation, board });
+}
+
+/** Exact situation key for the list-only Status control, preserving every compatible common hub filter. */
+export function listSituationFilterKey(
+  filter: string | null,
+  situation: TaskOverviewFilter | 'closed',
+): string | null | undefined {
+  if (situation === 'closed') return boardFilterKey(filter, 'closed');
+  const {
+    state: currentState = null,
+    overview: currentSituation = null,
+    board: currentBoard = null,
+    ...common
+  } = parseFilter(filter);
+  const stage = BOARD_OF_SITUATION[situation];
+  const board = stage === 'no-agent' ? 'no_agent' : stage;
+  if (
+    currentState === 'closed' ||
+    (currentSituation !== null && currentSituation !== situation) ||
+    (currentBoard !== null && currentBoard !== board)
+  )
+    return undefined;
+  return filterKey({ ...common, state: currentState, overview: situation, board: currentBoard });
 }
 
 const EMPTY_OVERVIEW: Overview = {
@@ -171,7 +197,7 @@ export function TaskTable({
   showWorkgroup = false,
   empty,
   presentation,
-  listStage = null,
+  listSituation = null,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -207,7 +233,7 @@ export function TaskTable({
     [query, stageKeys],
   );
   // A stage the other filters cannot meet is an empty list and makes no request, as a board column does.
-  const listState = listStage == null ? state : boardFilterKey(state, listStage);
+  const listState = listSituation !== null ? listSituationFilterKey(state, listSituation) : state;
   const listQuery = useMemo(
     () => ({ ...query, state: listState === undefined ? null : listState }),
     [query, listState],
@@ -299,6 +325,7 @@ export function TaskTable({
   const unnamedOrg = t('home.org.unnamed');
   const filter = parseFilter(state);
   const overview = filter.overview ?? null;
+  const listOverview = listSituation !== null && listSituation !== 'closed' ? listSituation : overview;
   // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
   const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
   const buildItems = useCallback(
@@ -327,7 +354,10 @@ export function TaskTable({
       }),
     [attention, directories, figures, info, now, several, showWorkgroup, t, topicsBy, unnamed, unnamedOrg],
   );
-  const items = useMemo(() => buildItems(listData.view.rows, overview), [buildItems, listData.view.rows, overview]);
+  const items = useMemo(
+    () => buildItems(listData.view.rows, listOverview),
+    [buildItems, listData.view.rows, listOverview],
+  );
   const boardItems = useMemo(
     () => ({
       waiting: buildItems(waitingData.view.rows, boardHint(overview, 'waiting', 'waiting')),
@@ -361,6 +391,7 @@ export function TaskTable({
   const loading = active.some((item) => item.view.status === 'loading') || (scan.loading && rows.length === 0);
   const busy = active.some((item) => item.view.busy) || scan.loading;
   const ready = active.every((item) => item.view.status === 'ready');
+  const showEmpty = ready && code === null && rows.length === 0 && !scan.loading;
   const selectionKey = JSON.stringify(query);
   const retry = () =>
     active.forEach((item) => {
@@ -381,7 +412,7 @@ export function TaskTable({
           {t('tasks.loading')}
         </p>
       )}
-      {ready && code === null && rows.length === 0 && !scan.loading && <div data-testid="tasks.empty">{empty}</div>}
+      {showEmpty && presentation !== 'list' && <div data-testid="tasks.empty">{empty}</div>}
       {presentation === undefined ? (
         <WindowedList
           listId={listId}
@@ -399,7 +430,7 @@ export function TaskTable({
           loading={listData.view.busy}
           onLoadMore={() => void loadOverviewMore(app.tasks, listQuery)}
         />
-      ) : board || rows.length > 0 ? (
+      ) : board || rows.length > 0 || showEmpty ? (
         <OverviewPresentationView
           presentation={presentation}
           selectionKey={selectionKey}
@@ -410,6 +441,7 @@ export function TaskTable({
           hasMore={paging && listData.view.binding !== null}
           loading={listData.view.busy}
           onLoadMore={() => void loadOverviewMore(app.tasks, listQuery)}
+          empty={presentation === 'list' && showEmpty ? empty : null}
         />
       ) : null}
       {filtering && ready && code === null && <ScanStatus scan={scan} />}
@@ -441,37 +473,54 @@ export function ScanStatus({ scan }: { readonly scan: SearchScan }) {
   );
 }
 
-/** The state filter of a task list. `testId` stays `tasks.filter` for the workgroup list. */
+/**
+ * The state filter of a task list. `testId` stays `tasks.filter` for the workgroup list. The visible label is
+ * "Status"; `accessibleKey` is the longer name when another "Status" sits beside it (the overview).
+ */
 export function StateFilter({
   value,
   onChange,
   testId = 'tasks.filter',
+  accessibleKey,
 }: {
   value: string | null;
   onChange: (state: string | null) => void;
   testId?: string;
+  accessibleKey?: string;
 }) {
   const { t } = useI18n();
   const id = useId();
-  return (
-    <div className="flex items-center gap-2">
-      <label htmlFor={id} className="text-sm">
-        {t('tasks.filter.label')}
+  const visible = t('tasks.filter.label');
+  const control = (
+    <select
+      id={id}
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
+      data-testid={testId}
+    >
+      <option value="">{t('tasks.filter.all')}</option>
+      {TASK_STATES.map((name) => (
+        <option key={name} value={name}>
+          {t(`tasks.state.${name}`)}
+        </option>
+      ))}
+    </select>
+  );
+  if (accessibleKey === undefined) {
+    return (
+      <label className="dw-filter-field" htmlFor={id}>
+        <span>{visible}</span>
+        {control}
       </label>
-      <select
-        id={id}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={value ?? ''}
-        onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
-        data-testid={testId}
-      >
-        <option value="">{t('tasks.filter.all')}</option>
-        {TASK_STATES.map((name) => (
-          <option key={name} value={name}>
-            {t(`tasks.state.${name}`)}
-          </option>
-        ))}
-      </select>
+    );
+  }
+  return (
+    <div className="dw-filter-field">
+      <span aria-hidden="true">{visible}</span>
+      <label className="dw-visually-hidden" htmlFor={id}>
+        {t(accessibleKey)}
+      </label>
+      {control}
     </div>
   );
 }

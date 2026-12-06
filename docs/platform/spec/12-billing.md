@@ -167,7 +167,7 @@ sessions on own access there are never touched.
 
 ## 9. Web
 - Responsive shell item: balance (`$12.34`), red with "Credit used up" when exhausted; in More on phones, in the
-  header from `md` to `lg`, and in the sidebar from `lg`; hidden when billing is inactive.
+  header from 768 px to 860 px, and in the sidebar from 861 px; hidden when billing is inactive.
 - Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit. Own devices with own model access keep working."), price list in force (per Mtok after factor, per VM
   hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.

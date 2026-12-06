@@ -12,7 +12,7 @@ export const nav: NavEntry[] = [
   {
     id: 'community',
     order: 50,
-    group: 'work',
+    icon: 'community',
     to: '/community',
     labelKey: 'community.nav',
     hidden: communityHidden,

@@ -15,6 +15,7 @@ import { answerRequest, operation } from '../helpers/operations.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
+import { phoneShell } from '../helpers/navigation.ts';
 import { visit } from '../helpers/whiteboard.ts';
 
 const REF = { repo: 'example-org/example-repo', number: 12 };
@@ -44,11 +45,12 @@ const pullState = (extra: Record<string, unknown> = {}) => ({
 async function openNav(page: Page, id: string): Promise<void> {
   const bar = page.getByTestId(`shell.bottom.${id}`);
   const more = page.getByTestId('shell.bottom.more');
-  if (await bar.isVisible()) {
-    await bar.click();
-  } else if (await more.isVisible()) {
-    await more.click();
-    await page.getByTestId(`shell.more.${id}`).click();
+  if (await phoneShell(page)) {
+    if (await bar.isVisible()) await bar.click();
+    else {
+      await more.click();
+      await page.getByTestId(`shell.more.${id}`).click();
+    }
   } else {
     await page.getByTestId(`shell.nav.${id}`).click();
   }
