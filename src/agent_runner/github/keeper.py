@@ -49,9 +49,10 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    `NNNN_<name>.sql` in a numbered series, a requirement on a missing or newer migration, a rename held back): the row
    and notice `findings` without a merge - the session makes the change itself; the same findings on a later base tip
    are not told again once their notice reached the session (`findings_told`: the note is stored with the row by
-   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round without findings forgets
-   them, so findings that come back are told again. A `findings` notice that could not be handed over is told late
-   unless the branch fixed its findings meanwhile;
+   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round whose note differs from
+   them (no findings, or other ones) forgets them, and so does a late round that finds them fixed, so findings that
+   come back are told again. A `findings` notice that could not be handed over is told late unless the branch fixed
+   its findings meanwhile;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -1014,10 +1015,11 @@ a stopped daemon until `_open` finishes it) is no finished merge."""
 
 async def _hand_over(
     deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
-) -> None:
-    """The notice of `row`; the notes of earlier merges of the keeper on older base tips whose notices were never
-    handed over come first (of a merge that could not update the workspace with its notice, which asks to check out
-    the branch again), so a renumbering is told also when the base moved again in between."""
+) -> bool:
+    """The notice of `row`, True when it reached the session (False: a later round tries again); the notes of earlier
+    merges of the keeper on older base tips whose notices were never handed over come first (of a merge that could not
+    update the workspace with its notice, which asks to check out the branch again), so a renumbering is told also
+    when the base moved again in between."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
@@ -1029,19 +1031,21 @@ async def _hand_over(
     untold = [str(old.merge_sha) for old in earlier]
     text = "\n\n".join(note for note in (*notes, migrations) if note)
     notice = prompt_id(item, pull.base_sha, row.created_at)
-    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
-        await _told(env, item, pull)
-        if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
-            async with env.transaction() as conn:
-                query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
-                await conn.execute(query, (migrations, *item.key(), pull.base_sha))
-        if untold:
-            async with env.transaction() as conn:
-                await conn.execute(
-                    "UPDATE runner.branch_keeper SET notified_at = now() WHERE session_id = %s AND repo = %s"
-                    " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
-                    (*item.key(), untold),
-                )
+    if not await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
+        return False
+    await _told(env, item, pull)
+    if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
+        async with env.transaction() as conn:
+            query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
+            await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+    if untold:
+        async with env.transaction() as conn:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET notified_at = now() WHERE session_id = %s AND repo = %s"
+                " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
+                (*item.key(), untold),
+            )
+    return True
 
 
 # -- the round -------------------------------------------------------------------------------------------------------
@@ -1128,7 +1132,9 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
             await record(conn, item, pull, outcome=CONFLICT, merge_sha=None, paths=[])
             row = await stored(conn, item, tip)
     assert row is not None
-    await _hand_over(deliverer, client, item, pull, row, migrations="")
+    if not await _hand_over(deliverer, client, item, pull, row, migrations=""):
+        _line(env, f"pending session_id={item.session_id} outcome={CONFLICT} fork=yes")
+        return None  # not handed over (a prompt of a person came first, no VM): the next round tries again
     _line(env, f"acted session_id={item.session_id} outcome={CONFLICT} fork=yes")
     return CONFLICT
 
@@ -1139,20 +1145,21 @@ FINDINGS_TOLD = (
 )
 
 
+FORGET_FINDINGS = (
+    "UPDATE runner.branch_keeper SET findings = NULL WHERE session_id = %s AND repo = %s AND number = %s"
+    " AND findings IS NOT NULL"
+)
+
+
 async def findings_told(env: SessionEnv, item: Candidate, migrations: str) -> bool:
     """Whether the findings `migrations` are the ones whose notice reached the session last (step 4b; stored with
-    their row, so a restart of the daemon does not tell them again). A round without findings forgets them, so the
-    same findings that come back later are told again."""
+    their row, so a restart of the daemon does not tell them again). A round whose note differs from them - no
+    findings, or other ones - forgets them, so the same findings that come back later are told again."""
     async with env.transaction() as conn:
-        if not migrations:
-            await conn.execute(
-                "UPDATE runner.branch_keeper SET findings = NULL WHERE session_id = %s AND repo = %s AND number = %s"
-                " AND findings IS NOT NULL",
-                item.key(),
-            )
-            return False
         cur = await conn.execute(FINDINGS_TOLD, item.key())
         found = await cur.fetchone()
+        if found is not None and found[0] != migrations:
+            await conn.execute(FORGET_FINDINGS, item.key())
     return found is not None and found[0] == migrations
 
 
@@ -1261,7 +1268,11 @@ async def _settled(
                 older = pull
             note = await recall(client, item, older, row)
             if row.outcome == FINDINGS and not note:
-                await _told(env, item, older)  # the branch fixed its findings meanwhile: nothing left to tell (ADR-497)
+                # the branch fixed its findings meanwhile: nothing left to tell, and the told ones are forgotten, so
+                # the same findings that come back later are told again (ADR-497)
+                await _told(env, item, older)
+                async with env.transaction() as conn:
+                    await conn.execute(FORGET_FINDINGS, item.key())
             else:
                 await _hand_over(deliverer, client, item, older, row, migrations=note)
         return True, None
