@@ -147,6 +147,13 @@ class FakeGitHub:
         self._fail("status")
         self.statuses.append((sha, context, state, description, target_url))
 
+    async def ahead(self, repository: Repository, base: str, head: str) -> int | None:
+        """No branch is ahead here: the release pull requests themselves are tested in `test_release_pulls.py`."""
+        return 0
+
+    async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
+        raise AssertionError("nothing is ahead: `ahead` answers 0")
+
 
 def _controller(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
     spool = tmp_path / "spool"
@@ -628,6 +635,7 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     metrics.ended["passed"] += 2
     metrics.failures["archive_missing"] += 1
     metrics.github["status"] += 1
+    metrics.releases["opened"] += 1
     metrics.observe(metrics.pickup, 2.5)
     metrics.observe(metrics.duration, -1.0)
     repository = config().repositories[0]
@@ -637,6 +645,7 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "agent_ci_heads_accepted_total 2" in text
     assert 'agent_ci_heads_refused_total{reason="pull_request_not_from_agent"} 1' in text
     assert 'agent_ci_checks_ended_total{state="passed"} 2' in text
+    assert 'agent_ci_release_pulls_total{outcome="opened"} 1' in text
     assert "agent_ci_checks_waiting 1" in text
     assert "agent_ci_checks_running 1" in text
     assert "agent_ci_oldest_waiting_seconds 60" in text

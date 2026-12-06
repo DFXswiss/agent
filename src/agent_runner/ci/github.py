@@ -25,9 +25,14 @@ JWT and the tokens are never written anywhere and never leave the controller.
 - `series`, `listing`, `changes`, `blob`, `released` (HOT-54, ADR-504 sections 6 and 7, `migrations.MigrationGate`):
   the base's `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base,
   the files of a pull request, the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`) and
-  `released.txt` of a series directory on the base (`agent_runner.github.migration_numbers`).
+  `released.txt` of a series directory on the base (`agent_runner.github.migration_numbers`);
+- `ahead` (spec 16 section 18.2, the release pull request): `GET /repos/{repo}/compare/{base}...{head}` -> GitHub's
+  `ahead_by`, the commits of the head branch the base branch lacks; None when GitHub answers `404` (a branch of the
+  pair does not exist);
+- `open_release`: `POST /repos/{repo}/pulls` with `title`, `head`, `base` and `body` -> the number of the new pull
+  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`).
 
-Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
+Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write. Every failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
 is asked again with `If-None-Match` and its `304` is not counted.
 """
@@ -373,6 +378,41 @@ class AppGitHub:
     async def blob(self, repository: Repository, sha: str) -> bytes:
         found: bytes = await self._call(repository, lambda client: merge_base.blob(client, repository.repo, sha))
         return found
+
+    async def ahead(self, repository: Repository, base: str, head: str) -> int | None:
+        """The commits of branch `head` that branch `base` lacks, None when one of the two does not exist (module
+        docstring)."""
+
+        async def read(client: GitHubClient) -> int | None:
+            try:
+                answer = await client.request(
+                    "GET", f"/repos/{repository.repo}/compare/{base}...{head}", params={"per_page": 1}
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return None
+                raise
+            count = answer.data.get("ahead_by") if isinstance(answer.data, dict) else None
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                raise GitHubError("invalid_response", status=answer.status)
+            return count
+
+        found: int | None = await self._call(repository, read)
+        return found
+
+    async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
+        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring)."""
+
+        async def post(client: GitHubClient) -> int:
+            payload = {"title": title, "head": head, "base": base, "body": body}
+            answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
+            number = answer.data.get("number") if isinstance(answer.data, dict) else None
+            if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                raise GitHubError("invalid_response", status=answer.status)
+            return number
+
+        opened: int = await self._call(repository, post)
+        return opened
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(

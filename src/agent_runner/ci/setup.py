@@ -38,8 +38,9 @@ controller's account:
 - `setup finish` (`finish`): reads the installations with the app's JWT and writes each repository's installation ID;
   an organisation without the app is named (`not_installed`) and the command can run again once it is installed.
 
-The manifest asks only for the repository permissions **Pull requests: read** (the open pull requests and their
-heads), **Contents: read** (`.agent/ci.json` and the head archive) and **Commit statuses: write** (the result of each
+The manifest asks only for the repository permissions **Pull requests: write** (the open pull requests and their
+heads, and the release pull requests the controller opens, spec 16 section 18.2), **Contents: read** (`.agent/ci.json`,
+the head archive and the comparison of a release rule's branches) and **Commit statuses: write** (the result of each
 check, spec 16 section 18.4); `Metadata: read` is granted to every app. No organisation permission, no Actions
 permission, no events, the webhook off: no GitHub Actions and no GitHub runner (decision of 2026-11-30).
 
@@ -79,7 +80,7 @@ APP_URL = "https://agent.dfx.swiss"
 WEB = "https://github.com"
 POLL_S = 10.0
 PERSON_WAIT_S = 1800.0
-PERMISSIONS = {"pull_requests": "read", "contents": "read", "statuses": "write"}
+PERMISSIONS = {"pull_requests": "write", "contents": "read", "statuses": "write"}
 PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")

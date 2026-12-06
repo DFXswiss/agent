@@ -2,7 +2,7 @@
 
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
-`agent/<name>` statuses, whichever pool device created them ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
+`agent/<name>` statuses, whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
 
 ## 1. Prerequisites
@@ -108,11 +108,13 @@ before anything changes; to change an account, uninstall first (step 8), then in
 another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
 uninstall first, then install.
 
-### Release rule (CI of the release pull request)
+### Release rule (the release pull request and its CI)
 
-A release pull request `develop` → `main` that a person opened on GitHub is not checked by default (it was created by
-no session: `pull_request_not_from_agent`). To have its checks run, give the repository a release rule in its
-`--repository` option (spec 16 §18.2):
+Without a rule a release pull request `develop` → `main` that a person opened on GitHub is not checked (it was created
+by no session: `pull_request_not_from_agent`), and nothing opens one. A release rule in the repository's
+`--repository` option (spec 16 §18.2) does both: the controller opens the release pull request of the pair itself
+whenever the head branch has commits the base branch lacks and none of the pair is open, and every release pull request
+of the pair from the repository's own branch is checked:
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
@@ -141,6 +143,28 @@ From then on a pull request from the repository's own `develop` (never a fork, w
 shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=release_rule`, the audit an `accepted`
 row with basis `repository_task` and reason `release_rule`. Whoever can push to `develop` decides what runs in the CI
 VM; the VM holds no secret and the statuses are informational (security review in spec 16 §18.2).
+
+When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
+app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the
+checklist in its text. The log shows `ci.release_opened number=<n> commits=<k> task_id=<fixed task id>`, and the next
+poll serves it as above. It never merges or pushes. A missing branch of the pair opens nothing (`ci.release_branch_missing
+rule=<index>`, the index of the rule in `--repository`). A person who opens the release pull request first is fine:
+the controller then opens none.
+
+**The app needs Pull requests: write for this** (spec 16 §18.4). An app created by `setup` before 2026-12-06 holds
+Pull requests: read; until an owner of the organisation raised it, every poll logs `ci.github_failed call=release_open
+error=forbidden` and `agent_ci_github_errors_total{call="release_open"}` grows, while the checks run as before. An
+owner raises it once:
+
+1. Open `https://github.com/organizations/<owner>/settings/apps/<slug>/permissions` (`<slug>` is `app.slug` of the
+   configuration, printed by `setup convert`), set **Repository permissions → Pull requests** to **Read and write**,
+   click **Save changes** and confirm.
+2. Open `https://github.com/organizations/<owner>/settings/installations`, click **Configure** next to the app; the page
+   shows that the app requests updated permissions: click **Review request** and **Accept new permissions**. GitHub
+   applies the new permission to the installation only after this acceptance.
+
+No restart is needed: the controller takes a new installation token at the latest after an hour, and the next token
+carries the new permission.
 
 ## 3. Create the app (controller account)
 
@@ -251,6 +275,9 @@ account owns.
   pull request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries the statuses `agent/<name>` (and `agent/ci` for a definition that does not fit),
   each linked to the task.
+- For a repository with a release rule whose head branch is ahead: an open pull request `Release: <head> -> <base>`
+  exists (opened by a person or by the app's bot), the log shows `ci.release_opened ...` once when the app opened it,
+  and `agent_ci_release_pulls_total{outcome="opened"}` counts the pull requests the app opened since the start.
 
 ## 8. Uninstall (root)
 
