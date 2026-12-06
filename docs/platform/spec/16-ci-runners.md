@@ -1574,7 +1574,8 @@ Name: "agent CI" is the default name of the manifest; app names are unique on Gi
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
 `name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
 configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
-statuses keep their context `agent/<name>` of the check, whatever the app is called.
+statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` per check, by the repository's
+`statuses` (§18.1 step 6) - whatever the app is called.
 
 ### 18.5 Stages
 | Stage | Content | Exit |
@@ -1706,12 +1707,14 @@ for Review 1; without a rule it is still not checked.
   the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
   default `<base>/metrics`, 0755).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,size=][,release=<head>><base>]...`, the fixed task of each, D-12; `release=`
-  repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair
-  that does not fit), `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing
-  `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the
-  whole entry of its repository, so a later install with `--repository` and without `release=` drops the rule, and
-  one without `--repository` keeps the repositories and their rules.
+  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...`, the fixed task
+  of each, D-12; `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules
+  of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit),
+  `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing `client_id`, `app_id`,
+  `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
+  repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
+  puts the repository back on the default `both` (§18.1 step 6), and one without `--repository` keeps the
+  repositories and their rules.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
   all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
