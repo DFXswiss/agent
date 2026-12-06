@@ -1,0 +1,115 @@
+"""ADR-691: the hub's binding of a `ci.check` event (`agent_hub.events.store.ci_run_binding`) through the real event
+store and PostgreSQL. A device assigned to the workgroup writes the checks of a session that runs on it or that
+registered a pull-request link (the binding of the check's log, CI-02); the first event of a run binds the run to its
+device and task, so no device writes into another device's run and a run never moves to another task. A device never
+pulls `ci.check` (`GET /v1/device/pull`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.device.pull import WG_KINDS, allowed_kinds, check_kinds
+from agent_hub.errors import HubError
+from agent_hub.events.store import CI_CHECK
+from tests.platform.hub.events.support import Scene
+from tests.platform.hub.orgs.support import new_id
+
+Json = dict[str, Any]
+
+
+def _link(scene: Scene, task: str, session: str) -> None:
+    """The session registered a pull-request link (CI-02: a pull request a session of another device created)."""
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+            " VALUES (%s, 1, %s, %s, %s, %s)",
+            (scene.wg, "tag-" + new_id(), task, session, scene.world.hub.clock()),
+        )
+
+
+def _check(scene: Scene, device: Any, task: str, session: str, run: str) -> Json:
+    return scene.wg_event(device, CI_CHECK, task=task, session=session, ref=run)
+
+
+def _refusal(scene: Scene, device: Any, event: Json) -> str:
+    with pytest.raises(HubError) as refused:
+        scene.append(device, event)
+    return refused.value.code
+
+
+def _stored(scene: Scene, run: str) -> list[tuple[Any, ...]]:
+    return scene.rows(
+        "SELECT author_id::text, task_id::text FROM hub.event WHERE kind = %s AND ref = %s", CI_CHECK, run
+    )
+
+
+def test_a_device_writes_the_states_of_a_run_of_a_session_it_runs(scene: Scene) -> None:
+    task, session = scene.start_session()
+    run = new_id()
+    for _state in ("held", "running", "passed"):
+        assert len(scene.append(scene.device, _check(scene, scene.device, task, session, run))) == 1
+    assert _stored(scene, run) == [(str(scene.device.id), task)] * 3
+
+
+def test_a_session_of_another_device_needs_a_pull_request_link(scene: Scene) -> None:
+    task, session = scene.start_session(scene.other_device)
+    assert _refusal(scene, scene.device, _check(scene, scene.device, task, session, new_id())) == "author_not_writer"
+    _link(scene, task, session)
+    assert len(scene.append(scene.device, _check(scene, scene.device, task, session, new_id()))) == 1
+
+
+def test_a_device_is_refused_for_a_run_that_is_not_its_own(scene: Scene) -> None:
+    """The rule of ADR-691 section 3: both devices may write checks of this session, but a run belongs to the device
+    that wrote its first event."""
+    task, session = scene.start_session()
+    _link(scene, task, session)
+    run = new_id()
+    scene.append(scene.device, _check(scene, scene.device, task, session, run))
+    assert _refusal(scene, scene.other_device, _check(scene, scene.other_device, task, session, run)) == (
+        "author_not_writer"
+    )
+    assert _stored(scene, run) == [(str(scene.device.id), task)]
+    own = new_id()
+    assert len(scene.append(scene.other_device, _check(scene, scene.other_device, task, session, own))) == 1
+
+
+def test_a_run_never_moves_to_another_task(scene: Scene) -> None:
+    task, session = scene.start_session()
+    other_task, other_session = scene.start_session()
+    run = new_id()
+    scene.append(scene.device, _check(scene, scene.device, task, session, run))
+    assert _refusal(scene, scene.device, _check(scene, scene.device, other_task, other_session, run)) == (
+        "author_not_writer"
+    )
+    assert _stored(scene, run) == [(str(scene.device.id), task)]
+
+
+def test_the_session_belongs_to_the_task_and_runs_somewhere_the_device_may_write(scene: Scene) -> None:
+    task, session = scene.start_session()
+    assert _refusal(scene, scene.device, _check(scene, scene.device, new_id(), session, new_id())) == (
+        "author_not_writer"
+    )
+    assert _refusal(scene, scene.device, _check(scene, scene.device, task, new_id(), new_id())) == "author_not_writer"
+    unplaced_task, unplaced = scene.start_session(placed=False)
+    assert _refusal(scene, scene.device, _check(scene, scene.device, unplaced_task, unplaced, new_id())) == (
+        "author_not_writer"
+    )
+
+
+def test_a_run_is_named_in_the_header(scene: Scene) -> None:
+    task, session = scene.start_session()
+    assert _refusal(scene, scene.device, _check(scene, scene.device, task, session, "")) == "header_invalid"
+
+
+def test_a_person_never_writes_a_check(scene: Scene) -> None:
+    task, session = scene.start_session()
+    assert _refusal(scene, scene.writer, _check(scene, scene.writer, task, session, new_id())) == "kind_not_allowed"
+
+
+def test_a_device_never_pulls_check_events() -> None:
+    """The CI page of the web reads `ci.check`; no device needs it, and an older device knows no such kind."""
+    assert CI_CHECK not in WG_KINDS
+    check_kinds([CI_CHECK])  # a known kind: asking for it is no error, it just returns nothing
+    assert allowed_kinds("wg", [CI_CHECK, "session.output"]) == ["session.output"]

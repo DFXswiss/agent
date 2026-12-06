@@ -22,7 +22,8 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    the rotation (receipt time of the newest `scope_epoch` row; never for removed authors), E7 the session of a session
    kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup); the text
    log of a local session by its starter (KONZEPT E-47, removed by ADR-484) is no longer taken: the hub names no
-   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A person
+   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A `ci.check` event needs the
+   binding of its run to the author device and task (`ci_run_binding`, ADR-691; `author_not_writer`). A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
    with `write`; its event is stored with author kind `user` and audited as `support.write`.
 
@@ -180,6 +181,37 @@ def session_device(connection: Connection, header: Mapping[str, object]) -> str 
     return str(record[0])
 
 
+CI_CHECK = "ci.check"
+"""One check of a pull request head on the platform's own CI (ADR-691), bound by `ci_run_binding`."""
+
+
+def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None:
+    """The hub's binding of a `ci.check` event (ADR-691 section 3; `author_not_writer` otherwise), after E1-E6:
+
+    1. the header's session belongs to the header's task and workgroup, and it runs on the author device or registered
+       a pull-request link - the binding the log of the same check has at its upload (CI-02,
+       `agent_hub.contexts.store.own_session` with `elsewhere`);
+    2. the run (`ref`) is the author's: no stored `ci.check` names it with another author or another task. The first
+       event of a run binds it; a device never writes into a run of another device, and a run never moves to another
+       task. Run IDs are random UUIDv7 that the run's own device draws, so nobody else knows one before its first event
+       is stored.
+    """
+    session = connection.execute(
+        "SELECT s.device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+        " FROM hub.session s WHERE s.id = %s AND s.task_id = %s AND s.wg_id = %s",
+        (header["session"], header["task"], header["scope_id"]),
+    ).fetchone()
+    if session is None or (str(session[0]) != header["author"] and not session[1]):
+        raise HubError("author_not_writer")
+    other = connection.execute(
+        "SELECT 1 FROM hub.event WHERE kind = %s AND ref = %s AND (author_id <> %s OR task_id IS DISTINCT FROM %s)"
+        " LIMIT 1",
+        (CI_CHECK, header["ref"], header["author"], header["task"]),
+    ).fetchone()
+    if other is not None:
+        raise HubError("author_not_writer")
+
+
 class _Logs:
     """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
 
@@ -244,6 +276,8 @@ def _check(
         excluded=excluded,
         support=roster,
     )
+    if header["kind"] == CI_CHECK:
+        ci_run_binding(connection, header)
     author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)
     devices = frozenset(p for p in readers if p != author and log.state.principals[p].kind == DEVICE)
