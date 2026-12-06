@@ -1470,7 +1470,7 @@ def test_a_change_of_the_configuration_alone_keeps_the_recorded_program() -> Non
 def test_python_unusable_names_the_version_and_the_documented_way() -> None:
     """Defect of live operation: a device whose only Python was 3.9 got `python_unusable` without a way out. The
     refusal names the version and the runbook section, which exists; install downloads nothing."""
-    assert "Python 3.11 or later that root owns" in install.PYTHON_HINT
+    assert "Python 3.11 or later outside the runner's home" in install.PYTHON_HINT
     runbook = Path(__file__).parents[4] / "docs/platform/runbooks/ci-controller.md"
     assert "docs/platform/runbooks/ci-controller.md, section 1.1" in install.PYTHON_HINT
     assert "### 1.1 A Python for the program environment" in runbook.read_text(encoding="utf-8")

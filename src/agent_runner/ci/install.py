@@ -143,8 +143,9 @@ _BUSY = ("input/output error",)
 CONTROLLER_USAGE = "usage: agent-ci "
 """The first words of the controller's `--help` (its parser's `prog`): what only the controller answers."""
 PYTHON_HINT = (
-    "install --source needs Python 3.11 or later that root owns, outside every home, as --python <path> or one of "
-    "the paths above (runbook docs/platform/runbooks/ci-controller.md, section 1.1)"
+    "install --source needs Python 3.11 or later outside the runner's home and owned by neither the runner's nor the "
+    "controller's account, as --python <path> or one of the paths above; runbook "
+    "docs/platform/runbooks/ci-controller.md, section 1.1, installs the python.org framework, which root owns"
 )
 """The way out `python_unusable` names; install itself never downloads an interpreter."""
 PROGRAM_HINT = (
@@ -447,7 +448,8 @@ class Options:
 
     config: Path
     program: tuple[str, ...] | None = None
-    """`--program`: what the service starts; None: the recorded program environment, else this interpreter."""
+    """`--program`: what the service starts; None: the program the record names (`service_program`), else the recorded
+    program environment, else this interpreter."""
     source: str | None = None
     """`--source <commit|path>`: build the controller's own program environment (module docstring step 5)."""
     python: Path | None = None

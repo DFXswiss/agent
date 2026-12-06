@@ -1686,9 +1686,9 @@ for Review 1; without a rule it is still not checked.
     `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
     means not below the runner's home, not owned by the runner's or the controller's account, and starting as the
     controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
-    anything changes, with the reason of each interpreter tried and the way out: a Python 3.11 or later that root owns,
-    outside every home, as `--python` or one of these paths (the runbook's section 1.1 installs the python.org
-    framework). Install never downloads an interpreter itself. A build that fails (`program_build_failed`) or whose program the controller's account cannot
+    anything changes, with the reason of each interpreter tried and the way out: a Python 3.11 or later that meets
+    these rules, as `--python` or one of these paths (the runbook's section 1.1 installs the python.org framework,
+    which root owns). Install never downloads an interpreter itself. A build that fails (`program_build_failed`) or whose program the controller's account cannot
     run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
     (or a path) builds a new one. Environments are removed **only by a run with `--start`**, after the service was
     loaded successfully: every one except the loaded one and the one made before it (the fallback). A run without

@@ -21,8 +21,9 @@ CI" without the platform browser, starting it and checking that the pull request
   the runner's virtual environment: an older editable install has none. Every command below starts the program as
   `<python> -m agent_runner.ci.controller`.
 - The release commit `<release commit>` (40 hexadecimal characters) whose package the controller runs.
-- A Python 3.11 or later that root owns, that every account can run and that does not live below a home: the
-  python.org framework (section 1.1), Homebrew's (`/opt/homebrew/bin/python3`) or `/usr/local/bin/python3`;
+- A Python 3.11 or later that the controller's account can run, that does not live below the runner's home and that
+  belongs to neither the runner's nor the controller's account: Homebrew's (`/opt/homebrew/bin/python3`),
+  `/usr/local/bin/python3` or the python.org framework, which root owns (section 1.1, the recommended one);
   otherwise name one with `--python <path>`. Install refuses `python_unusable` (with the reason of every interpreter it
   tried and a pointer to section 1.1) when none starts as the controller's account; it never downloads one itself.
   The system's `/usr/bin/python3` of the Command Line Tools is 3.9 and does not qualify.
