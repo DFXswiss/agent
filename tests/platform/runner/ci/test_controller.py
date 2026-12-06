@@ -771,3 +771,127 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
     assert main(["--config", str(good), "--textfile-dir", str(tmp_path)], run=run) == 0
     assert ran == [True]
     assert "ci.github_failed call=open_pulls error=unreachable" in capsys.readouterr().out
+
+
+# -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
+
+
+def _reports(link: FakeLink) -> list[tuple[str, str, str | None, str | None]]:
+    return [(body["check"], body["state"], body["reason"], body["check_id"]) for body in link.ops("report")]
+
+
+def _head(control: Controller) -> Head:
+    return control.heads[(REPO.lower(), 7)]
+
+
+def test_every_state_of_a_check_is_reported_once_for_the_page_of_its_head(tmp_path: Path) -> None:
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    link.first[SHA] = False
+    _tick(control)
+    head = _head(control)
+    assert _reports(link) == [("unit", "held", None, None), ("lint", "held", None, None)]
+    first = link.ops("report")[0]
+    assert first["owner"] == PR_OWNER.body()
+    assert first["run"] == head.run
+    assert first["head"] == {"repo": REPO, "number": 7, "sha": SHA}
+    assert first["queued_at"] == "1970-01-12T13:46:40.000Z"  # the controller's wall clock at acceptance
+    link.first[SHA] = True
+    _tick(control, poll=False)
+    assert _reports(link)[2:] == [
+        ("unit", "running", None, "ck-000000000001"),
+        ("lint", "running", None, "ck-000000000002"),
+    ]
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002", "timed_out", reason=None)
+    _tick(control, poll=False)
+    assert _reports(link)[4:] == [
+        ("unit", "passed", None, "ck-000000000001"),
+        ("lint", "timed_out", None, "ck-000000000002"),
+    ]
+    _tick(control, poll=False)
+    assert len(link.ops("report")) == 6  # nothing is reported twice
+    assert {body["run"] for body in link.ops("report")} == {head.run}
+    assert control.page_of(head) == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={head.run}"
+
+
+def test_a_queued_check_with_its_review_waits_for_capacity_as_queued(tmp_path: Path) -> None:
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    link.fits["standard"] = False
+    link.fits["large"] = False
+    _tick(control)
+    _tick(control, poll=False)
+    assert _reports(link) == [
+        ("unit", "held", None, None),
+        ("lint", "held", None, None),
+        ("unit", "queued", None, None),
+        ("lint", "queued", None, None),
+    ]
+
+
+def test_a_superseded_head_reports_its_open_checks_superseded_and_a_new_run_begins(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    old = _head(control).run
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    ended = [(body["check"], body["state"], body["reason"]) for body in link.ops("report") if body["run"] == old][-2:]
+    assert ended == [("unit", "superseded", "superseded"), ("lint", "superseded", "superseded")]
+    new = _head(control)
+    assert new.run != old
+    assert [body["head"]["sha"] for body in link.ops("report") if body["run"] == new.run] == [NEW] * 4
+    github.open = []
+    _tick(control)
+    closed = [(body["state"], body["reason"]) for body in link.ops("report") if body["run"] == new.run][-2:]
+    assert closed == [("cancelled", "closed"), ("cancelled", "closed")]
+
+
+def test_an_older_runner_without_reports_changes_nothing_else(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    link.fail["report"] = [LinkRefused("unknown_op")]
+    _tick(control)
+    assert control.reports is False
+    assert logs.count("ci.report_unsupported") == 1
+    assert len(link.ops("report")) == 1  # asked once, then never again until a restart
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    assert len(link.ops("report")) == 1
+    assert _statuses(github, "agent/unit")[-1][0] == "success"  # the checks and their statuses go on
+
+
+def test_a_runner_that_is_away_is_asked_again_and_a_refused_report_is_not_repeated(tmp_path: Path) -> None:
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    link.fail["report"] = [LinkDown("x")]
+    _tick(control, poll=True)
+    assert _reports(link)[:2] == [("unit", "held", None, None), ("unit", "running", None, "ck-000000000001")]
+    assert [state for _check, state, *_ in _reports(link)] == ["held", "running", "running"]  # unit, then both
+    link.fail["report"] = [LinkRefused("request_invalid")]
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    assert "ci.report_refused number=7 check=unit code=request_invalid" in logs
+    _tick(control, poll=False)
+    assert [state for check, state, *_ in _reports(link) if check == "unit"].count("passed") == 1
+
+
+def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs = _controller(tmp_path, task_url=None)
+    _tick(control)
+    assert control.page_of(_head(control)) is None
+    repository = config().repositories[0]
+    assert control.page_of(Head(repository, 7, SHA, None)) is None
+    queried = config(task_url="https://agent.test/o/x/t/{task_id}?view=1")
+    assert queried.page(PR_TASK, "r") == f"https://agent.test/o/x/t/{PR_TASK}?view=1&tab=ci&run=r"
+    assert Head(repository, 7, SHA, None).run != Head(repository, 7, SHA, None).run
+
+
+def test_the_shown_state_of_a_check(tmp_path: Path) -> None:
+    repository = config().repositories[0]
+    head = Head(repository, 7, SHA, None)
+    run = Run(Check("unit", "pytest", "standard", 600), 0.0)
+    assert Controller.shown(head, run) == "held"
+    head.reviewed = True
+    assert Controller.shown(head, run) == "queued"
+    run.state, run.reason = "cancelled", "superseded"
+    assert Controller.shown(head, run) == "superseded"
+    run.reason = "closed"
+    assert Controller.shown(head, run) == "cancelled"

@@ -56,6 +56,14 @@ Every `TICK_S` seconds (`advance`), for every check:
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
 
+**The page of a head** (ADR-691): every head the controller accepts gets a run ID (`Head.run`, a new UUIDv7). Each
+change of a check's state as its page shows it (`shown`: `held` while waiting for Review 1, `queued`, `running`, the
+final state, `superseded`) is reported to the runner (`report`), which writes it as an encrypted event `ci.check` of
+the head's task with `ref` = the run; the web shows these on the task's tab "CI" and on the head's page
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the encrypted log of each ended check. Reports carry
+names, states, closed reasons and times; never the command or a line of output. A report that fails changes no check
+and no status.
+
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
@@ -80,6 +88,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -91,6 +100,8 @@ from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
+from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.ids import uuid7
 from agent_runner.metrics.textfile import Metric, render
 
 TICK_S = 10.0
@@ -172,6 +183,8 @@ class Run:
     """The status to post: `(state, description)`."""
     posted: tuple[str, str] | None = None
     audited: bool = False
+    reported: str | None = None
+    """The state of the last report the runner took (`Controller._report`, ADR-691)."""
 
 
 @dataclass
@@ -183,6 +196,11 @@ class Head:
     sha: str
     attribution: Attribution | None
     runs: list[Run] = field(default_factory=list)
+    run: str = field(default_factory=uuid7)
+    """The run of the head on the platform (ADR-691): `ref` of its `ci.check` events and the key of its page; a new one
+    for every head the controller accepts, also after a restart."""
+    queued_at: str = ""
+    """When the head's checks were queued (wall clock, `format_time`)."""
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
@@ -332,6 +350,8 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    reports: bool = True
+    """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
 
     @property
     def pulls(self) -> Pulls:
@@ -463,6 +483,7 @@ class Controller:
                         description="superseded by a newer head",
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+        await self._report(head)
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
@@ -543,6 +564,7 @@ class Controller:
             return
         now = self.clock()
         head.archive = target
+        head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
         head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
         self.heads[(repository.key, pull.number)] = head
         self.metrics.accepted += 1
@@ -700,6 +722,59 @@ class Controller:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, description, link):
                     run.posted = run.want
+        await self._report(head)
+
+    # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
+
+    def page_of(self, head: Head) -> str | None:
+        """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL meant for the head's
+        aggregated status; None without an owner or without `task_url`."""
+        return None if head.attribution is None else self.config.page(head.attribution.owner.task_id, head.run)
+
+    @staticmethod
+    def shown(head: Head, run: Run) -> str:
+        """The state of a check as its page shows it: `held` while it waits for its head's Review 1 comment (ADR-655),
+        `superseded` when a newer head cancelled it, else its own state."""
+        if run.state == "queued" and not head.reviewed:
+            return "held"
+        if run.state == "cancelled" and run.reason == "superseded":
+            return "superseded"
+        return run.state
+
+    async def _report(self, head: Head) -> None:
+        """Report every check of the head whose shown state the runner has not taken yet (`report`, an event
+        `ci.check` of the owner's session, ADR-691). A runner that is away is asked again on the next tick; a refused
+        report is logged and not repeated; a runner without `report` (an older version, `unknown_op`) gets no report
+        until the controller restarts. Nothing of this changes a check or a commit status."""
+        if not self.reports or head.attribution is None:
+            return
+        owner = head.attribution.owner.body()
+        place = {"repo": head.repository.repo, "number": head.number, "sha": head.sha}
+        for run in head.runs:
+            state = self.shown(head, run)
+            if state == run.reported:
+                continue
+            try:
+                await self.link.call(
+                    "report",
+                    owner=owner,
+                    run=head.run,
+                    head=place,
+                    check=run.check.name,
+                    state=state,
+                    reason=run.reason,
+                    check_id=run.check_id,
+                    queued_at=head.queued_at,
+                )
+            except LinkDown:
+                return
+            except LinkRefused as refused:
+                if refused.code == "unknown_op":
+                    self.reports = False
+                    self.log("ci.report_unsupported")
+                    return
+                self.log(f"ci.report_refused number={head.number} check={run.check.name} code={refused.code}")
+            run.reported = state
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
         try:
