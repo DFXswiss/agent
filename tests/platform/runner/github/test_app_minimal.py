@@ -111,6 +111,7 @@ async def exact(
     op = await r.run(sid, op_type, named, key=f"{variant}:exact")
     assert done(op, holds), (op_type, params, op.answer)
     assert not refusals(r, since), (op_type, params, refusals(r, since))  # nothing missing either
+    assert op.result is not None
     result: dict[str, Any] = op.result
     return result
 

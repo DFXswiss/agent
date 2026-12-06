@@ -239,7 +239,7 @@ READERS = {
     ops.READ_CONTENTS: {**META, "contents": "read"},  # `GET /pulls/{n}` and a git ref: the fork watch, an upstream
 }
 REVIEW = "EN:\nA review.\n\n<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->\n"
-VARIANTS = [
+VARIANTS: list[tuple[str, dict[str, Any], frozenset[str]]] = [
     ("github.get_pull_request", {"brief": True}, app.BRIEF),
     ("github.get_pull_request", {"brief": False}, frozenset()),
     ("github.list_issues", {"brief": True}, frozenset()),
