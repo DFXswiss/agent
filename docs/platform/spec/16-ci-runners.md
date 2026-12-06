@@ -1500,10 +1500,12 @@ names exactly this repository and number, and is not sealed as adopted (04-crypt
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12). Links registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
-replay by the same session and task (`contexts.store.link_pr`), and an adopted link under any epoch ends the lookup
-without an owner (a rotated epoch gets a link of its own), so no older link names a creator either. Until the device
-that adopted the pull request runs this version, its older link still counts. The owner is the workgroup's organization (verified logs), the workgroup, the task and
-the session. A found owner is kept for the life of the runner (a link never moves). A hub that does not answer is
+replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
+device read answers the body sealed as adopted, and an adopted link under any epoch ends the lookup without an owner
+(a rotated epoch gets a link of its own), so no older link names a creator either. Until the device that adopted the
+pull request runs this version against an updated hub, its older link still counts. The owner is the workgroup's
+organization (verified logs), the workgroup, the task and the session. Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
+request), so every lookup reads the links anew. A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
 
 **Late links:** the creating device registers its link a few seconds after the operation, after a hub outage with a
@@ -1512,6 +1514,14 @@ backoff of 5 s doubling. A pull request without an owner is therefore asked agai
 and audited (`pull_request_not_from_agent`) only after that; a pull request without a readable `created_at` is refused
 at once. The bound covers a hub outage of about 20 minutes during the registration; a link that arrives later is taken
 for the pull request's next head.
+
+**Deploy order - a hard requirement: the hub before the runners.** A runner of this version against a hub from
+before it: (1) its CI area's lookups get `404` (the device read route is missing) and take that for "no link", so
+pull requests of other devices are refused after `LINK_WAIT_S`; (2) the hub refuses a CI VM's metric samples and logs
+that name another device's session, and with one such sample the device's whole metrics item; (3) the
+re-registrations of adopted pull requests stay `pending` with backoff (`adopted_unconfirmed`: a registration of an
+adopted pull request is `done` only once the device read answers its body sealed as adopted), so the older links
+still name a creator until the hub is updated - nothing is lost, the runner goes on by itself afterwards.
 
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request`
 is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.

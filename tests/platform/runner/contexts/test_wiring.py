@@ -271,6 +271,59 @@ def test_pull_requests_are_registered_once_as_opaque_tags(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_an_adopted_registration_is_done_only_once_the_hub_keeps_it_adopted(rig: Rig) -> None:
+    """A runner updated before the hub: the old hub answers the re-registration `replayed` but keeps the body sealed
+    as created and has no device read route, so the registration stays due with backoff; once the hub is updated
+    the replay replaces the body, the read confirms it and the registration is done."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.before_ci_02 = True
+        op_id = await succeeded_pull(env, existing=True)
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        binding: dict[str, Any] = {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag,
+            "task_id": TASK,
+            "origin": f"device:{session_id(1)}",
+        }
+        created = crypto.seal_pr_link(crypto.pr_link_body_key(wk), **binding, repo="Owner/Repo", number=7)
+        ck.store.stored[(1, tag)] = {"session_id": session_id(1), "epoch": 1, "tag": tag, "sealed": created}
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)]["sealed"] == created  # the old hub kept the old body
+        assert any(f"pr_link_retry operation_id={op_id} adopted_unconfirmed" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute("SELECT state FROM runner.context_pr_link WHERE operation_id = %s", (op_id,))
+            assert await cur.fetchone() == ("pending",)
+            await conn.execute("UPDATE runner.context_pr_link SET next_at = NULL")
+        ck.store.before_ci_02 = False  # the hub is updated
+        ck.store.stored[(1, tag)]["sealed"] = None  # a body that does not open is no confirmation either
+        ck.store.links.clear()
+        original = ck.store._link
+
+        def keep(body: Any) -> Any:  # this replay is not stored: the read finds the unopenable body
+            ck.store.links.append(body)
+            return 200, {"replayed": True}
+
+        ck.store._link = keep  # type: ignore[method-assign]
+        assert await prlinks.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_pr_link SET next_at = NULL")
+        ck.store._link = original  # type: ignore[method-assign]
+        assert await prlinks.round(ck.contexts) == 1
+        opened = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=ck.store.stored[(1, tag)]["sealed"]
+        )
+        assert opened == ("Owner/Repo", 7, True)
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        assert await prlinks.round(ck.contexts) == 0
+        assert sum("adopted_unconfirmed" in line for line in ck.lines) == 2
+
+    run(rig, body)
+
+
 def test_an_older_hub_gets_the_registration_without_the_sealed_body(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

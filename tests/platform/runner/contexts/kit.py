@@ -138,6 +138,10 @@ class HubContexts:
     link_pointers: list[str] | None = None
     """A hub that refuses a registration with `request_invalid` at these pointers when it carries `sealed` (an older
     hub names `/sealed`, ADR-084 section 1)."""
+    stored: dict[tuple[int, str], dict[str, Any]] = field(default_factory=dict)
+    """The links as the hub keeps them, by epoch and tag (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`)."""
+    before_ci_02: bool = False
+    """A hub from before CI-02: a replay keeps the stored body, and the device read route does not exist (404)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -161,12 +165,32 @@ class HubContexts:
         if self.link_pointers is not None and "sealed" in body:
             return 400, {"error": "request_invalid", "detail": {"pointers": self.link_pointers}}
         self.links.append(body)
-        return 200, {"replayed": False}
+        key = (body["epoch"], body["tag"])
+        replayed = key in self.stored
+        if not (replayed and self.before_ci_02):  # since CI-02 the registering session replaces the body
+            self.stored[key] = dict(body)
+        return 200, {"replayed": replayed}
+
+    def _stored(self, parts: list[str]) -> tuple[int, dict[str, Any]]:
+        found = None if self.before_ci_02 else self.stored.get((int(parts[5]), parts[6]))
+        if found is None:
+            return 404, {"error": "not_found"}
+        answer = {
+            "task_id": TASK,
+            "session_id": found["session_id"],
+            "linked_by": None,
+            "sealed": found.get("sealed"),
+            "created_at": utc_ms(self.hub.wall()),
+        }
+        self.hub.check("api/device-pr-link.response.json", answer)
+        return 200, answer
 
     def route(self, method: str, path: str, body: Any) -> tuple[int, dict[str, Any]] | None:  # noqa: PLR0911
         parts = path.split("/")
         if path == "/v1/device/pr-links" and method == "POST":
             return self._link(body)
+        if parts[:4] == ["", "v1", "device", "pr-links"] and len(parts) == 7 and method == "GET":
+            return self._stored(parts)
         if parts[:4] != ["", "v1", "device", "contexts"] or len(parts) < 5:
             return None
         object_id = parts[4]

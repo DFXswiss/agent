@@ -26,14 +26,15 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
 `LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
 The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
 "no link" is not final at once: the controller asks again on every poll for `controller.LINK_WAIT_S` after the pull
-request was opened and refuses only then (spec 16 section 18.6). A found owner is kept per repository and number (a
-link never moves); nothing negative is kept here. Log lines carry IDs and codes only, never the repository.
+request was opened and refuses only then (spec 16 section 18.6). Nothing is kept between lookups: the session that
+registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
+controller asks once per head. Log lines carry IDs and codes only, never the repository.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 from agent_runner.ci.area import Owner
@@ -67,7 +68,6 @@ class HubPulls:
     storage_key: bytes
     book: Book
     log: Callable[[str], None]
-    found: dict[tuple[str, int], Owner] = field(default_factory=dict)
 
     async def _keys(self, wg: str) -> list[tuple[int, bytes]]:
         async with self.db.connection() as conn:
@@ -119,8 +119,6 @@ class HubPulls:
         """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
         with `org_id` only the workgroups of that organization are asked."""
         pull = (repo.lower(), number)
-        if pull in self.found:
-            return self.found[pull]
         first: Owner | None = None
         for org, wg in self.book.assignments():
             if org_id is not None and org != org_id:
@@ -136,6 +134,5 @@ class HubPulls:
                     return None  # an adopted mark under any epoch wins over a link sealed before CI-02
                 first = first or owner
         if first is not None:
-            self.found[pull] = first
             self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
         return first

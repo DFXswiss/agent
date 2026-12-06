@@ -129,8 +129,12 @@ def test_a_link_of_another_devices_session_names_the_owner_once(world: World) ->
         assert hub.calls[1] == target
         assert logs == [f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}"]
         hub.calls.clear()
-        assert await pulls.find(REPO, 7) == owner  # a link never moves: kept without asking again
-        assert hub.calls == []
+        assert await pulls.find(REPO, 7) == owner  # nothing is kept: the links are read anew
+        assert target in hub.calls
+        # the registering session seals the link again as adopted (a link sealed before CI-02): the next lookup sees it
+        hub.link(OLD_KEY, WG, 1, adopted=True)
+        assert await pulls.find(REPO, 7) is None
+        assert logs[-1] == f"runner.ci pull_link_adopted wg_id={WG} epoch=1"
         other = hub.link(OTHER_KEY, OTHER_WG, 1, number=8)
         assert await pulls.find(REPO, 8) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, PR_SESSION)
         assert hub.calls[-1] == other
@@ -160,7 +164,6 @@ def test_only_a_sealed_link_a_session_registered_counts(world: World) -> None:
             f"runner.ci pull_link_refused wg_id={WG} epoch=2 code=decrypt_failed",
             f"runner.ci pull_link_refused wg_id={WG} epoch=2 code=header_invalid",
         ]
-        assert pulls.found == {}
 
     _run(world, body, (ORG, WG))
 
@@ -172,7 +175,6 @@ def test_an_adopted_pull_request_names_no_creator(world: World) -> None:
         hub.link(NEW_KEY, WG, 2, adopted=True)
         assert await pulls.find(REPO, 7) is None
         assert logs == [f"runner.ci pull_link_adopted wg_id={WG} epoch=2"]
-        assert pulls.found == {}
 
     _run(world, body, (ORG, WG))
 
@@ -192,7 +194,6 @@ def test_an_adopted_mark_under_any_epoch_wins_over_a_link_sealed_before_ci_02(wo
             f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
             f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
         ]
-        assert pulls.found == {}
 
     _run(world, body, (ORG, WG))
 

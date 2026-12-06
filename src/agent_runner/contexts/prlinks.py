@@ -6,7 +6,10 @@ workgroup) with `tag = crypto.context.pr_link_tag(WK_e, repo, number)` under the
 sealed body `crypto.context.seal_pr_link` under the same `WK_e`, bound to the workgroup, epoch, tag, the session's
 task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Repository and number never leave the device
 in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
-with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02). An
+with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02). Such a
+registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body
+sealed as adopted; a hub from before CI-02 has no such route and keeps an older body on a replay, so the registration
+stays due with backoff (`adopted_unconfirmed`) until the hub is updated. An
 older hub refuses the unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent
 once more without it, so the link exists ("details unavailable") instead of failing.
 
@@ -56,15 +59,43 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
     except CryptoError:
         return await _state(env, pull, "refused", "pr_link_refused code=params_invalid")
     body = {"session_id": pull.session_id, "epoch": epoch, "tag": tag}
+    why: str | None = None
     try:
         await _post(env, body, sealed)
     except HubTransportError as failed:
-        return await _retry(env, pull, failed.describe())
+        why = failed.describe()
     except HubRefusal as refused:
-        if refused.code in RETRY_CODES:
-            return await _retry(env, pull, f"code={refused.code}")
-        return await _state(env, pull, "refused", f"pr_link_refused code={refused.code}")
+        if refused.code not in RETRY_CODES:
+            return await _state(env, pull, "refused", f"pr_link_refused code={refused.code}")
+        why = f"code={refused.code}"
+    if why is None and pull.adopted and not await _stored_adopted(env, pull, epoch, tag, workgroup_key):
+        why = "adopted_unconfirmed"
+    if why is not None:
+        return await _retry(env, pull, why)
     return await _state(env, pull, "done", "pr_link_registered", link=(epoch, tag))
+
+
+async def _stored_adopted(env: ContextEnv, pull: PullRequest, epoch: int, tag: str, workgroup_key: bytes) -> bool:
+    """Whether the hub keeps the link sealed as adopted (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, CI-02): a hub
+    from before CI-02 has no such route (404) and keeps an older body on a replay, so the registration stays due."""
+    try:
+        row = await env.hub.request("GET", f"{TARGET}/{pull.wg_id}/{epoch}/{tag}")
+    except (HubRefusal, HubTransportError):
+        return False
+    try:
+        _repo, _number, adopted = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(workgroup_key),
+            crypto.pr_link_key(workgroup_key),
+            wg_id=pull.wg_id,
+            epoch=epoch,
+            tag=tag,
+            task_id=pull.task_id,
+            origin=f"device:{pull.session_id}",
+            sealed=row.get("sealed"),
+        )
+    except CryptoError:
+        return False
+    return adopted
 
 
 async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:

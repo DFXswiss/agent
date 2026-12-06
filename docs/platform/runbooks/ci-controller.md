@@ -7,6 +7,11 @@ CI" without the platform browser, starting it and checking that the pull request
 
 ## 1. Prerequisites
 
+- **Hard requirement: the hub runs this version before any runner does** (deploy the hub first, then the runners of
+  all pool devices). A runner ahead of the hub gets `404` from the hub's device link route, so pull requests of other
+  devices are refused after 30 minutes; the hub refuses the CI VMs' metric samples and logs that name another
+  device's session (one such sample refuses the device's whole metrics item); and the re-registrations of adopted
+  pull requests stay pending (`pr_link_retry ... adopted_unconfirmed` in the runner's log) until the hub is updated.
 - `agent-runner` installed and running on the device under its runner account (default `agentrunner`,
   [runner-installation.md](runner-installation.md)), with work VMs switched on, and the device assigned to the
   workgroup of the repository's tasks.
