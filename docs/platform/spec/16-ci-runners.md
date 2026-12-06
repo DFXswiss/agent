@@ -1667,7 +1667,9 @@ for Review 1; without a rule it is still not checked.
   has no console script `agent-ci` at all. Therefore:
   - With `--source <commit|path>` install provisions the controller's **own program environment**: a virtual
     environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`, root, group of the controller,
-    0750) made by root, the package installed into it with `pip` from that commit of this repository or from a
+    0750; its parent must exist, else `program_dir_invalid`) made by root, the package installed into it with `pip`
+    and its extra `platform` (`dfx-agent[platform] @ git+…@<commit>` or `<checkout>[platform]`: the controller imports
+    `psycopg_pool` through the runner's metrics and store at start) from that commit of this repository or from a
     checkout outside the runner's home whose real path and every directory above it are root's and writable by nobody
     else, so no other account can swap it before root's `pip install` (the check of the profiler's wrapper folder,
     `profiling.install.check_tree`), and so is every entry below it: found by `lstat` without following a link, each
@@ -1688,7 +1690,8 @@ for Review 1; without a rule it is still not checked.
     it loaded (`loaded`; a `--start` of a program that is no such environment drops it). The record keeps the program directory, its environments, `current`, `loaded` and the source; another
     `--program-dir` later is refused as `program_dir_changed`.
   - Without `--source` the service starts `--program`, else the recorded program environment, else the interpreter
-    install runs with (`<python> -m agent_runner.ci.controller`).
+    install runs with (`<python> -m agent_runner.ci.controller`). `--python` without `--source` is refused as
+    `python_without_source` (it names the interpreter of a program environment only).
   - In every case install runs that program with `--help` as the controller's account (its uid and group, also
     before the account exists) and refuses `program_not_executable` before anything changes (for a new environment:
     right after its build) instead of writing a plist that cannot start. Mode bits alone do not show a home or an

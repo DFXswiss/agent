@@ -46,7 +46,8 @@ Install, in this order:
    interpreter the controller's account can run (`--python`, else the first usable of `PYTHONS`; refused as
    `python_unusable` when none is: missing, below the runner's home, owned by the runner's or the controller's
    account, or not starting as the controller's account with Python 3.11 or later), and the package installed into it
-   with `pip` from the commit of this repository (`git+<SOURCE_URL>@<commit>`) or from a checkout outside the
+   with `pip` and the extra the controller needs (`EXTRA`) from the commit of this repository
+   (`dfx-agent[platform] @ git+<SOURCE_URL>@<commit>`) or from a checkout (`<checkout>[platform]`) outside the
    runner's home whose real path and every directory above it are root's and writable by nobody else
    (`profiling.install.check_tree`) and every entry below it too, found by `lstat` without following a link, a link
    leading to a place inside the checkout (`source_untrusted` with the first path that is not). Everything in the
@@ -124,6 +125,9 @@ PROGRAM_DIR = Path("/usr/local/agent-ci")
 """The controller's program environments (root, group the controller's, 0750; module docstring step 5)."""
 SOURCE_URL = "https://github.com/DFXswiss/agent"
 DISTRIBUTION = "dfx-agent"
+EXTRA = "platform"
+"""The extra the controller needs (`pyproject.toml`): `agent_runner.ci.controller` imports `psycopg_pool` through the
+runner's metrics and store at import time, and only the extra `platform` installs it."""
 PYTHONS = (
     Path("/opt/homebrew/bin/python3"),
     Path("/usr/local/bin/python3"),
@@ -828,7 +832,7 @@ def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
     below it are root's alone (`Host.untrusted`), so no other account can swap or change what root's `pip install`
     builds; `source_untrusted` names the first path that is not."""
     if COMMIT_RE.fullmatch(text):
-        return f"{DISTRIBUTION} @ git+{SOURCE_URL}@{text}", text[:12]
+        return f"{DISTRIBUTION}[{EXTRA}] @ git+{SOURCE_URL}@{text}", text[:12]
     found = host.resolve(Path(text)) if text.startswith("/") else None
     if found is None:
         raise InstallFailed("source_invalid", "a full commit SHA or the absolute path of a checkout")
@@ -836,7 +840,7 @@ def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
     offending = real if _inside(real, homes) else host.untrusted(real)
     if offending is not None:
         raise InstallFailed("source_untrusted", str(offending))
-    return str(real), "path"
+    return f"{real}[{EXTRA}]", "path"
 
 
 def _build(plan: Plan, python: Path, requirement: str, env: Path, check: Callable[[], None]) -> None:
@@ -890,10 +894,13 @@ def _program_steps(
     python = _python(host, options, controller, {runner_uid, controller[0]}, homes, checked=checked)
     env = options.program_dir / f"{prefix}-{secrets.token_hex(3)}"
     argv = _env_program(env)
+    # The program directory goes into the record with the plan (like `textfile_dirs`), so the record the `_dir` step's
+    # mark saves already names it: an install stopped between that step and the build leaves a record uninstall takes.
+    environments = record.setdefault("program", {"dir": str(options.program_dir), "envs": []})["envs"]
     _dir(plan, options.program_dir, 0o750, (0, controller[1]), "program environments, root, group of the controller")
 
     def mark() -> None:
-        record.setdefault("program", {"dir": str(options.program_dir), "envs": []})["envs"].append(env.name)
+        environments.append(env.name)
 
     def current_mark() -> None:
         record["program"].update(current=env.name, source=options.source)

@@ -49,7 +49,8 @@ sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
 `--source` builds the controller's own program environment `<env>` = `/usr/local/agent-ci/<id>` (root's; the
-controller's group may read it) with the package of that commit, checks that the controller's account can run
+controller's group may read it) with the package of that commit and its extra `platform` (`pip install
+'dfx-agent[platform] @ git+…@<commit>'`; the controller needs `psycopg-pool` from it), checks that the controller's account can run
 `<env>/bin/python -m agent_runner.ci.controller` and writes the plist with it; the output names it
 (`+ build the program environment <env> ...`), and `sudo plutil -extract program.current raw
 /var/db/agent-ci/install.json` prints its `<id>` later. From here on `<program>` stands for
@@ -58,7 +59,10 @@ controller's group may read it) with the package of that commit, checks that the
 run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout outside
 the runner's home that root owns, in directories that root owns up to `/` and nobody else can write, and every file,
 directory and link in it must be root's and not writable by group or others, a link only leading inside the checkout;
-the refusal names the first path that is not - for example a checkout cloned with `sudo git clone`); `program_build_failed` (a failed download or build) removes the half-built
+the refusal names the first path that is not - for example a checkout cloned with `sudo git clone`);
+`program_dir_invalid` (the parent of `--program-dir`, by default `/usr/local`, does not exist: create it or name
+another `--program-dir`); `python_without_source` (`--python` is given without `--source`; it only names the
+interpreter of a program environment); `program_build_failed` (a failed download or build) removes the half-built
 environment again and leaves the plist as it was. Without `--source`, install would start the interpreter it runs with
 (or `--program <path>`) and refuses `program_not_executable` when the controller's account cannot run it, as for the
 runner's virtual environment.

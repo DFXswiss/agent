@@ -86,6 +86,8 @@ class FakeHost:
         """`resolve` answers; any other existing path is its own real path, root's, 0755."""
         self.links: dict[Path, Path] = {}
         """Symbolic links of root inside a checkout and where they lead (`untrusted`)."""
+        self.installed: dict[Path, str | None] = {}
+        """Program environments this double made -> the requirement `pip` installed into them (None: nothing yet)."""
         self.root = True
 
     # -- Host --------------------------------------------------------------------------------------------------------
@@ -112,8 +114,8 @@ class FakeHost:
         return 0, ""
 
     def _python(self, call: list[str]) -> tuple[int, str]:
-        """`python -m venv <env>` makes the environment's directories and interpreter; `pip install` and `--help`
-        succeed."""
+        """`python -m venv <env>` makes the environment's directories and interpreter; `<env>/bin/python -m pip install
+        <requirement>` records what the environment holds (`installed`); `--help` succeeds."""
         if call[1:3] == ["-m", "venv"]:
             env = Path(call[3])
             if env.parent not in self.dirs:
@@ -121,16 +123,26 @@ class FakeHost:
             self.dirs[env] = self.dirs[env / "bin"] = (0o755, 0, 0)
             self.files[env / "bin" / "python"] = (b"", 0o755, 0, 0)
             self.files[env / "pyvenv.cfg"] = (f"home = {Path(call[0]).parent}\n".encode(), 0o644, 0, 0)
+            self.installed[env] = None
             return 0, ""
+        if call[1:4] == ["-m", "pip", "install"]:
+            self.installed[Path(call[0]).parent.parent] = call[-1]
         return 0, "usage: agent-ci"
 
     def run_as(self, argv: Sequence[str], *, uid: int, gid: int) -> tuple[int, str]:
+        """As the real program: the controller module of an environment this double made imports `psycopg_pool` at
+        start, which only the extra `platform` installs - without it `--help` fails as `python -m` does."""
         call = list(argv)
         self.as_calls.append((call, uid, gid))
         for needle, answer in list(self.fail_as.items()):
             if needle in " ".join(call):
                 del self.fail_as[needle]
                 return answer
+        env = Path(call[0]).parent.parent
+        if call[1:3] == ["-m", install.MODULE] and env in self.installed:
+            requirement = self.installed[env] or ""
+            if "[platform]" not in requirement.split(" @ ")[0]:
+                return 1, "ModuleNotFoundError: No module named 'psycopg_pool'"
         return 0, "usage: agent-ci"
 
     def resolve(self, path: Path) -> tuple[Path, int, int] | None:
@@ -852,7 +864,7 @@ def test_install_with_a_source_builds_the_controller_s_own_program_environment()
             "install",
             "--no-cache-dir",
             "--disable-pip-version-check",
-            f"dfx-agent @ git+https://github.com/DFXswiss/agent@{COMMITS[0]}",
+            f"dfx-agent[platform] @ git+https://github.com/DFXswiss/agent@{COMMITS[0]}",
         ],
     ]
     assert install.BUILD_TIMEOUT in host.timeouts
@@ -895,6 +907,46 @@ def test_install_with_a_source_builds_the_controller_s_own_program_environment()
     code, lines = _uninstall(host)
     assert code == 0, lines
     assert not any(path == PROGRAM_DIR or PROGRAM_DIR in path.parents for path in [*host.files, *host.dirs])
+
+
+def test_the_environment_needs_the_platform_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The controller imports `psycopg_pool` at start (runner metrics and store), which only the extra `platform`
+    installs: install asks `pip` for `dfx-agent[platform]`; without the extra the program check refuses it and the
+    environment goes again (the double fails `--help` as the real interpreter does)."""
+    host = _python_host()
+    monkeypatch.setattr(install, "EXTRA", "test")  # an extra that does not bring psycopg-pool
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert code == 1
+    assert lines[-1].endswith("/bin/python (exit 1: ModuleNotFoundError: No module named 'psycopg_pool')")
+    assert lines[-1].startswith(f"agent-ci install failed: program_not_executable {PROGRAM_DIR}/111111111111-")
+    assert _program(host)["envs"] == []
+    assert [path for path in host.dirs if path.parent == PROGRAM_DIR] == []
+    monkeypatch.undo()
+    assert _install(host, program=None, source=COMMITS[0])[0] == 0
+    requirement = host.installed[PROGRAM_DIR / _program(host)["current"]]
+    assert requirement == f"dfx-agent[platform] @ git+https://github.com/DFXswiss/agent@{COMMITS[0]}"
+
+
+def test_an_install_stopped_before_the_build_leaves_a_record_uninstall_takes() -> None:
+    """The program directory is named in the record the `_dir` step's mark saves, so an install that stops between
+    creating it and the build (here: the directory cannot be made) still leaves a record uninstall accepts."""
+    host = _python_host()
+    made = host.mkdir
+
+    def refuse(path: Path, *, mode: int, uid: int, gid: int) -> None:
+        if path == PROGRAM_DIR:
+            raise PermissionError(str(path))
+        made(path, mode=mode, uid=uid, gid=gid)
+
+    host.mkdir = refuse  # type: ignore[method-assign]
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert (code, lines[-1]) == (1, "agent-ci install failed: PermissionError")
+    record = host.json(RECORD)
+    assert str(PROGRAM_DIR) in record["dirs"]
+    assert record["program"] == {"dir": str(PROGRAM_DIR), "envs": []}
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert RECORD not in host.files
 
 
 def test_a_dry_run_without_root_builds_and_runs_nothing() -> None:
@@ -1060,7 +1112,7 @@ def test_the_interpreter_and_the_source_of_a_program_environment() -> None:
     entry = _program(host)
     assert entry["current"].startswith("path-")
     assert entry["source"] == str(CHECKOUT)
-    assert next(call for call in reversed(host.calls) if "pip" in call)[-1] == str(CHECKOUT)
+    assert next(call for call in reversed(host.calls) if "pip" in call)[-1] == f"{CHECKOUT}[platform]"
     assert _install(host, program=None, source=str(CHECKOUT))[0] == 0  # a path is built again: it may have changed
     assert _program(host)["current"] != entry["current"]
 
