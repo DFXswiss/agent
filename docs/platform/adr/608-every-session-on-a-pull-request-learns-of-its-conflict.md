@@ -120,7 +120,7 @@ must be started. The stored state reaches `pr list` with the same report.
 
 ## Consequences
 
-- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0077_pr_watch`), two device routes, the read audit
+- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0080_pr_watch`), two device routes, the read audit
   `read.device.pr_watch`, the runner module `github.watch` and the crypto module `crypto.prnotice`.
 - A failed task with a conflicting pull request gets a session started by the platform; that session's turn is the
   platform's (`platform_prompt`) and acts for the person of the last turn of its predecessor.

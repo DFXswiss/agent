@@ -152,6 +152,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credential": ("entity", "one per sealed credential record"),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
+        "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),

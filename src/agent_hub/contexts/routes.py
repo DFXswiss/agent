@@ -5,6 +5,7 @@
 | `PUT /v1/device/contexts/{object}/chunks/{index}`, `POST /v1/device/contexts/{object}/commit` | `device:session` |
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
+| `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
 | `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
@@ -262,6 +263,19 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     return {"replayed": replayed}
 
 
+@router.get("/v1/device/pr-links/{wg}/{epoch}/{tag}", auth="device", right="device:wg", read_resource="device.pr_link")
+async def get_device_pr_link(
+    context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
+) -> dict[str, Any]:
+    wg_id, number, found = _link_path(wg, epoch, tag)
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: store.device_pr_link(connection, view, wg_id, number, found),
+        read=True,
+    )
+
+
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     return await _device_work(context, principal, watch.assigned, read=True)
@@ -343,7 +357,10 @@ async def get_task_log_chunk(
 def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return store.pr_link(connection, wg, epoch, tag)
+        found = store.pr_link(connection, wg, epoch, tag)
+        # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
+        found["watch"] = watch.watches(connection, wg, [(epoch, tag)]).get((epoch, tag))
+        return found
 
 
 def _link_path(wg: str, epoch: str, tag: str) -> tuple[UUID, int, str]:

@@ -137,19 +137,23 @@ NEXT: dict[str, str] = {
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
     ),
-    "tmux_missing": (
-        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
-        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
-    ),
-    "local_unavailable": (
-        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
-        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
+    "ssh_missing": (
+        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
+        "not affected."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
         "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
+    ),
+    "github_app_refused": (
+        "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
+        "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "
+        "`--app-id` names another App than the key's; `owner_not_organization`: the App does not belong to a GitHub "
+        "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
+        "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
     ),
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
@@ -241,14 +245,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
-    ("tmux_missing", "window_no_homebrew"): (
-        "This Mac has neither tmux nor Homebrew: install Homebrew (https://brew.sh), then run "
-        "`agent-platform window install` again."
-    ),
-    ("tmux_missing", "window_brew_failed"): (
-        "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
-        "again."
-    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
@@ -259,6 +255,25 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
         "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
         "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("github_app_refused", "token_company"): (
+        "A token of a GitHub account is no company account (ADR-681), so nothing was stored: register the "
+        "organization's GitHub App instead - the same command with `--org <org_id> --app-id <app_id> --private-key "
+        "<file>` (the setup guide is docs/github-app-company-identity.md). Only the operator's account is still stored "
+        "through `--org` without `--app-id`."
+    ),
+    ("invalid_argument", "app_options"): (
+        "A GitHub App as company account takes `--org <org_id> --app-id <id> --private-key <file>`, optionally "
+        "`--client-id <id>`, `--installation <id>` (repeatable, at most 100) and `--identity <record>`, and none of "
+        "`--token`, `--from-gh`, `--app`, `--signing-key`, `--device` or `--request`; `--private-key`, `--client-id` "
+        "and `--installation` go only with `--app-id`."
+    ),
+    ("invalid_argument", "key_unreadable"): (
+        "The file of `--private-key` cannot be read on this computer; check its path and its permissions."
+    ),
+    ("invalid_argument", "key_invalid"): (
+        "The file of `--private-key` is no RSA private key in PEM (at most 8192 bytes): take the `.pem` file GitHub "
+        "gave for the App (the App's settings, Private keys)."
     ),
     ("invalid_argument", "replace_reason"): (
         '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
@@ -281,6 +296,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
+    ),
+    ("invalid_argument", "too_many_files"): (
+        "At most 10 files go with one prompt or one drop into the window of a task; send the others separately."
+    ),
+    ("invalid_argument", "size_exceeded"): (
+        "The file (`file`) is empty or larger than 32 MiB, the limit of an attachment; send a smaller one."
+    ),
+    ("invalid_argument", "file_unreadable"): (
+        "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
+    ),
+    ("device_request_failed", "timeout"): (
+        "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
+        "<task_id>` shows whether the session still runs)."
+    ),
+    ("device_request_failed", "upstream_error"): (
+        "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
+        "the file to a prompt instead (`agent-platform task prompt --task <task_id> --file <path>`)."
+    ),
+    ("device_request_failed", "upstream_unreachable"): (
+        "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
 }
 

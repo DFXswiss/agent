@@ -7,6 +7,8 @@ the keeper no longer merges a clean base nor tells a session about it - only a c
 took gives a merge or a notice - and §5 runs the tests a new head needs at once, never "once the base stands still".
 in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
+amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App company record's merge commit is
+signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed");
 amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub assigns
 every linked pull request of an open task to the device of the task's newest main session, whatever opened it, and
 a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
@@ -88,7 +90,10 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   fork) whose task still has a live main session. A base tip seen before costs one ref read.
 - It acts only while that session is `idle` or `suspended`, never during a turn, with the identity the task's
   operations would use for the person of the session's last turn (ADR-078 resolution, the acting user of HOT-28's
-  continuations), within the workgroup's repository list and never on a protected branch.
+  continuations), within the workgroup's repository list and never on a protected branch. That person counts only
+  while the device's verified log still gives them `wg:write` on the session's workgroup
+  (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no personal connection is
+  used.
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).
@@ -100,7 +105,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
     over it; the task is told to merge once its work is pushed.
 - The notice is a platform prompt with its own sender line (`speaker.PLATFORM_BRANCH`: the platform, not a person, a
   notice and no new instruction), stored with the person of the last turn (cause `branch`, runner migration
-  `0048_branch_keeper`) like the continuations; a suspended session is resumed for it.
+  `0048_branch_keeper`) like the continuations - with nobody when that person no longer writes in the workgroup; a
+  suspended session is resumed for it.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).
@@ -164,6 +170,12 @@ evening of 2026-12-01. Changed against the decision above:
 - **Signed** (§3, "The keeper's merge commit is not signed" is withdrawn): the merge commit carries the resolved
   identity as author and committer and its SSH signature over exactly the commit object GitHub stores; an identity
   without a signing key gets `behind` and the keeper does not merge.
+
+  > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** for a company record that holds a
+  > GitHub App the keeper's merge commit carries no author, committer or signature: GitHub signs it as `<slug>[bot]`,
+  > and the acting person is its `Co-authored-by` trailer. Such a record merges without a signing key. A merge that
+  > brings a change below `.github/workflows/` the App's installation lacks `workflows` for writes nothing and ends
+  > `behind` with the path `.github/workflows/`; its notice gives that reason (`NO_WORKFLOWS`).
 - **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
   remembered state keeps the tracked ones (`workspace_state.artefacts`).
 

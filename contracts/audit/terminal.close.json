@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/terminal.close.json",
+  "title": "audit detail terminal.close",
+  "description": "detail of audit rows with action terminal.close: a terminal tunnel ended (ADR-544) - reason (client_left, device_left, record_invalid, record_too_large, expired), how long it was open and how many encrypted bytes the hub relayed. Metadata only (02-data-model.md section 2.9): nothing of the screen or the keys.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "client_left",
+        "device_left",
+        "record_invalid",
+        "record_too_large",
+        "expired"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "reason",
+    "seconds",
+    "bytes"
+  ],
+  "additionalProperties": false
+}

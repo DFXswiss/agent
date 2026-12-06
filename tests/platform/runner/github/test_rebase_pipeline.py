@@ -2,7 +2,8 @@
 with a fork - after `github.commit` and `github.push` of the same task:
 
 - the task's own fork branch is replayed onto the moved upstream and moved with force; its new head counts as a commit
-  of the task (`records.task_commits`), so a second rebase pinned to it passes;
+  of the task (`results.own_commits`), so a second rebase pinned to it passes;
+- after a move to another device the head the task pushed there stays its own, as the hub registered it;
 - a branch of the fork whose head the task did not write (the fork's `topic`) is refused, also when a rebase that
   wrote nothing ran before and that branch sits at the upstream tip; a protected branch is refused before;
 - a rebase whose every change is on the upstream already moves nothing and names the old head.
@@ -16,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from agent_guest.schema import SchemaSet
+from agent_runner.crypto.ids import uuid7
 
+from ..operations.kit import pull
+from ..queries.kit import TASK, TaskHub, task_row
+from ..reconcile.rig import seal
+from ..sessions.kit import ORG, WG
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
 from .run10_kit import R10, refused, run10, world
@@ -117,3 +123,73 @@ def test_the_own_branch_is_rebased_and_its_new_head_stays_the_task_s(
         assert refs(github, FORK)["refs/heads/topic"] == upstream_tip
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=READER)
+
+
+def test_a_session_that_moved_devices_rebases_its_own_head(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    """The task committed and pushed on another device (its rows are not on this one); the hub registered that
+    operation with its result event, which this device keeps: the rebase pinned to that head passes, and a push of that
+    commit passes the formal check. Without the hub's registration - 404, unreachable, another event - it is refused."""
+    github = start_github(world=reader_world())
+
+    async def body(r: R10) -> None:
+        env = r.ok.env
+        sid = await r.session()
+        ok(
+            await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"}),
+            "github.create_branch",
+        )
+        assert (await r.run(sid, "github.checkout", {"repo": REPO})).state == "succeeded"
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
+        (root / README).write_text("changed on the old device\n")
+        made = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
+        mine = ok(made, "github.commit")["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": mine}), "github.push")
+        # the move: this device holds no row of the commit, only the result event the old device wrote
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.operation WHERE type IN ('github.commit', 'github.push')")
+        org = env.world.orgs[ORG]
+        result = {"operation_id": made.id, "status": "succeeded", "result": made.result}
+        env.world.add_event(
+            WG, 1000, seal(org, "rdev", "operation.result", label="moved", body=result, ref=made.id, task=TASK)
+        )
+        await pull(env)
+        rows = await env.rows("SELECT event_id::text FROM runner.operation_result WHERE operation_id = %s", made.id)
+        hub = TaskHub(env, tasks=[task_row(TASK)])
+        hub.install()
+        advance(github, {"upstream.txt": "one\n"})
+        pinned = {"repo": FORK, "branch": "work", "onto": "main", "expected_sha": mine}
+
+        # the hub does not know the task, cannot be reached, or names another event: refused as before
+        assert refused(await r.run(sid, "github.rebase", pinned)) == "not_found"
+        hub.operations[TASK] = [operation_row(made.id, "github.commit", uuid7())]
+        assert refused(await r.run(sid, "github.rebase", pinned)) == "not_found"
+        hub.operations[TASK] = [operation_row(made.id, "github.commit", str(rows[0][0]))]
+        hub.unreachable = True
+        assert refused(await r.run(sid, "github.rebase", pinned)) == "not_found"
+        assert refs(github, FORK)["refs/heads/work"] == mine
+
+        # the hub registered the commit with its result event: the task's own head on every device
+        hub.unreachable = False
+        moved = ok(await r.run(sid, "github.rebase", pinned), "github.rebase")
+        assert (moved["old_sha"], moved["commits"], moved["up_to_date"]) == (mine, 1, False)
+        assert refs(github, FORK)["refs/heads/work"] == moved["new_sha"]
+        # a push of the commit made on the other device passes the formal check (the branch moved on: not a fast
+        # forward, which GitHub decides, not the attribution)
+        again = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": mine})
+        assert again.answer is not None
+        assert again.answer.get("error", {}).get("code") != "not_found", again.answer
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=READER)
+
+
+def operation_row(operation_id: str, op_type: str, result_event_id: str) -> dict[str, Any]:
+    """An operation row of `GET /v1/device/tasks/{task}` (`contracts/api/device-task-get.response.json`)."""
+    return {
+        "id": operation_id,
+        "type": op_type,
+        "state": "succeeded",
+        "error_code": None,
+        "result_event_id": result_event_id,
+    }

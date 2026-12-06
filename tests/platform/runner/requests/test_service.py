@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.credentials import records
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
 from agent_runner.reconcile.wire import ResponseInvalid
@@ -325,6 +326,39 @@ def test_logins_of_different_subscriptions_run_side_by_side_up_to_the_slot_limit
     run(store_dsn, body)
 
 
+def test_every_subscription_a_user_may_hold_logs_in_at_once(store_dsn: str) -> None:
+    """ADR-100 section 2: `MAX_SLOTS` is the number of subscriptions a user may hold (200 since 2026-12-04, the hub's
+    `MAX_SUBSCRIPTIONS`): the logins of all 200 run side by side, the root of a 201st slot is `busy`."""
+    assert service_module.MAX_SLOTS == records.MAX_SUBSCRIPTIONS == 200
+    hold = asyncio.Event()
+
+    async def handler(flow: Flow) -> None:
+        await flow.respond({"step": "progress", "stage": "browser_started"})
+        await hold.wait()
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        roots = [
+            env.hub.add_request(
+                seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}, ts=WALL - 9)
+            )
+            for _ in range(200)
+        ]
+        for root in roots:
+            await service.process(root)
+        await until(lambda: all(env.hub.bodies(root) for root in roots), "200 flows started")
+        assert len([flow for flow in service.flows.values() if not flow.finished]) == 200
+        extra = env.hub.add_request(seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}))
+        await service.process(extra)
+        assert env.hub.bodies(extra) == [{"step": "failed", "code": "busy"}]
+        hold.set()
+        await settle(service)
+        assert all(env.hub.bodies(root)[-1] == {"step": "done"} for root in roots)
+
+    run(store_dsn, body)
+
+
 def test_profiles_of_different_processes_run_side_by_side(store_dsn: str) -> None:
     """ADR-465: the slot of `process.profile` is its `vm` and `target`; a second capture of another process does not
     replace the running one, a newer request for the same process does."""
@@ -619,6 +653,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "mac.restore",
             "process.profile",
             "vnc.open",
+            "terminal.attach",
         }
         env.context.stopping.set()
         await task.run(env.context)
@@ -764,3 +799,16 @@ def test_a_finished_flow_is_not_replaced_by_a_newer_root(store_dsn: str) -> None
         assert await state(env, newer) == ("answered", 1)
 
     run(store_dsn, body)
+
+
+def test_a_terminal_request_lives_twelve_hours_and_its_slot_is_the_window() -> None:
+    """ADR-544: the person's terminal of a window stays open for hours (the hub keeps the request as long); several
+    windows of a person run side by side, a reconnect of one window replaces its own former flow."""
+    assert service_module.expiry("terminal.attach") == 12 * 3600
+    assert service_module.expiry("vnc.open") == service_module.EXPIRY_S
+    window = uuid7()
+    body = {"session": uuid7(), "window": window, "public_key": "ssh-ed25519 x"}
+    request = service_module.Incoming(
+        id=uuid7(), user="u", kind="terminal.attach", follows="", ts=0.0, body=body, user_kem=b"", owner="u"
+    )
+    assert request.slot == window
