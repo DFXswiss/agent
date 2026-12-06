@@ -53,6 +53,13 @@ Every `TICK_S` seconds (`advance`), for every check:
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
+Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
+statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
+(`aggregate`), or both (`both`, the default of the transition). The aggregate is `pending` while a check waits for
+Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
+only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
+open. Its link is the task's, as for every status.
+
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
 
@@ -83,6 +90,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_runner.ci import aggregate
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
@@ -96,9 +104,9 @@ from agent_runner.metrics.textfile import Metric, render
 TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
-DEFINITION_CONTEXT = "agent/ci"
+DEFINITION_CONTEXT = aggregate.CONTEXT
 EVENT = "pull_request"
-HELD = "waiting for the defect-free Review 1 comment of this head"
+HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
@@ -190,10 +198,16 @@ class Head:
     """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
     review_read_at: float | None = None
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
+    summary_posted: tuple[str, str] | None = None
+    """The aggregate status (`aggregate.aggregate`) GitHub took last for this head."""
 
     @property
     def done(self) -> bool:
         return all(run.state in FINAL for run in self.runs)
+
+    def summary(self) -> tuple[str, str]:
+        """The aggregate status of the head's checks (`aggregate.aggregate`)."""
+        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=not self.reviewed)
 
 
 @dataclass
@@ -444,7 +458,10 @@ class Controller:
         }
 
     async def _end_head(self, head: Head, reason: str) -> None:
-        """Cancel the checks of a head that is no longer the head of an open pull request."""
+        """Cancel the checks of a head that is no longer the head of an open pull request; a superseded head's open
+        checks, and its aggregate while one was open, become `error` "superseded by a newer head"."""
+        repository = head.repository
+        superseded = reason == "superseded" and not head.done
         for run in head.runs:
             if run.state in FINAL:
                 continue
@@ -453,16 +470,17 @@ class Controller:
                     await self.link.call("cancel", check_id=run.check_id, reason=reason)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
-            if reason == "superseded":
+            if superseded and repository.per_check:
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
-                        head.repository,
-                        head.sha,
-                        state="error",
-                        context=run.check.context,
-                        description="superseded by a newer head",
+                        repository, head.sha, state="error", context=run.check.context, description=aggregate.SUPERSEDED
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+        if superseded and repository.aggregated:
+            with contextlib.suppress(GitHubUnavailable):
+                await self.github.status(
+                    repository, head.sha, state="error", context=aggregate.CONTEXT, description=aggregate.SUPERSEDED
+                )
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
@@ -690,16 +708,22 @@ class Controller:
         )
 
     async def _post(self, head: Head) -> None:
-        """Post every status of the head that GitHub does not have yet (module docstring)."""
+        """Post every status of the head that GitHub does not have yet (module docstring): per check while the
+        repository's `statuses` names them, the aggregate `agent/ci` while it names that."""
         link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
-        for run in head.runs:
-            if run.want is not None and run.want != run.posted:
-                state, description = run.want
-                if await self._status(head, run.check.context, state, description, link):
-                    run.posted = run.want
+        if head.repository.per_check:
+            for run in head.runs:
+                if run.want is not None and run.want != run.posted:
+                    state, description = run.want
+                    if await self._status(head, run.check.context, state, description, link):
+                        run.posted = run.want
+        if head.repository.aggregated and head.runs:
+            summary = head.summary()
+            if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, link):
+                head.summary_posted = summary
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
         try:

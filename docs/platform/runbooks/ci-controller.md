@@ -273,8 +273,9 @@ account owns.
   created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
   (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
   pull request leaves a read row `read.device.pr_link` of this device.
-- On GitHub the head commit carries the statuses `agent/<name>` (and `agent/ci` for a definition that does not fit),
-  each linked to the task.
+- On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
+  checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
+  fit), each linked to the task.
 - For a repository with a release rule whose head branch is ahead: an open pull request `Release: <head> -> <base>`
   exists (opened by a person or by the app's bot), the log shows `ci.release_opened ...` once when the app opened it,
   and `agent_ci_release_pulls_total{outcome="opened"}` counts the pull requests the app opened since the start.
@@ -293,3 +294,29 @@ half-way: run `install` again or `uninstall` directly), the program environments
 and names every directory it kept because it still holds files (the app key
 stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
+
+## 9. One status per head instead of one per check
+
+The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
+`pending` while a check waits for Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than
+`passed` (the description names it), `success` only when every check passed, `error` "superseded by a newer head" when
+the head is superseded while a check was open. The checks keep running separately and in parallel; their detail stays
+on the platform. Per repository of the configuration, `statuses` decides what GitHub gets:
+
+| `statuses` | GitHub gets |
+|---|---|
+| `checks` | one status per check, `agent/<name>` (the behaviour before the aggregate) |
+| `both` (default) | `agent/ci` and one status per check |
+| `aggregate` | only `agent/ci` |
+
+`both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed.
+Switch a repository to `aggregate` in this order:
+
+1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
+   required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
+2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, nothing changes:
+   it reads the state of all statuses of the head, which `agent/ci` alone carries.
+3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
+   `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
+   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
+   already on a commit stay there.

@@ -1424,6 +1424,16 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
    2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
    GitHub did not take is posted again on the next tick (10 s).
+   **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
+   one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
+   comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
+   `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
+   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
+   while a check was open. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
+   repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
+   `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
+   `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
    (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on

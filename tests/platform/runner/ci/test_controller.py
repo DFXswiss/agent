@@ -209,8 +209,13 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
     assert _statuses(github, "agent/lint")[-1] == ("failure", "failed in 2m05s: 1 passed, 2 failed")
     assert not archive.exists()  # every check ended
+    assert _statuses(github, "agent/ci") == [  # the aggregate of the transition default `both`
+        ("pending", HELD),
+        ("pending", "2 of 2 running"),
+        ("failure", "1 of 2 not passed: lint (failed)"),
+    ]
     _tick(control, poll=False)
-    assert len(github.statuses) == 6  # nothing posted twice
+    assert len(github.statuses) == 9  # nothing posted twice
     stages = [(audit["task_id"], audit["detail"]["stage"], audit["result"]) for audit in link.audits]
     assert stages == [(PR_TASK, "accepted", "ok"), (PR_TASK, "ended", "ok"), (PR_TASK, "ended", "failed")]
     ended = link.audits[1]
@@ -531,6 +536,93 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     _tick(control)  # back to the first head: it is checked again, and the new head's checks end
     assert ("cancel", {"check_id": "ck-000000000003", "reason": "superseded"}) in link.calls
     assert (NEW, "agent/unit", "error", "superseded by a newer head", None) in github.statuses
+
+
+def _mode_controller(tmp_path: Path, statuses: str) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
+    """A controller whose repository has the setting `statuses` (`repos.STATUS_MODES`)."""
+    repository = {**config_data()["repositories"][0], "statuses": statuses}
+    return _controller(tmp_path, repositories=[repository])
+
+
+def _contexts(github: FakeGitHub) -> set[str]:
+    return {context for _sha, context, _state, _description, _url in github.statuses}
+
+
+def test_the_setting_checks_reports_one_status_per_check_only(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, "checks")
+    _tick(control)
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    assert _contexts(github) == {"agent/unit", "agent/lint"}
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert _contexts(github) == {"agent/unit", "agent/lint"}
+
+
+def test_the_setting_aggregate_reports_one_status_per_head_until_every_check_passed(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    link.first[SHA] = False
+    _tick(control)
+    assert _contexts(github) == {"agent/ci"}
+    assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"  # the details live on the platform
+    assert _statuses(github, "agent/ci") == [("pending", HELD)]
+    link.first[SHA] = True
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci")[-1] == ("pending", "2 of 2 running")
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci")[-1] == ("pending", "1 of 2 running, 1 passed")
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci") == [
+        ("pending", HELD),
+        ("pending", "2 of 2 running"),
+        ("pending", "1 of 2 running, 1 passed"),
+        ("success", "2 of 2 passed"),
+    ]
+    assert _contexts(github) == {"agent/ci"}
+
+
+def test_one_red_check_turns_the_aggregate_red_at_once_and_it_stays_red(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    link.finish("ck-000000000002", "timed_out")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci")[-1] == ("failure", "1 of 2 not passed: lint (timed out)")
+    assert control.heads[(REPO, 7)].runs[0].state == "running"  # the other check still runs
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci")[-1] == ("failure", "1 of 2 not passed: lint (timed out)")
+    assert len(_statuses(github, "agent/ci")) == 3  # held, running, failure: the passed check changes nothing
+
+
+def test_a_superseded_head_ends_its_open_aggregate_and_a_decided_one_stays(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", None) in github.statuses
+    assert _contexts(github) == {"agent/ci"}
+    link.finish("ck-000000000003")
+    link.finish("ck-000000000004")
+    _tick(control, poll=False)
+    assert github.statuses[-1][:4] == (NEW, "agent/ci", "success", "2 of 2 passed")
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)  # the new head had ended: its aggregate stays as it was
+    assert (NEW, "agent/ci", "error", "superseded by a newer head", None) not in github.statuses
+
+
+def test_an_aggregate_github_did_not_take_is_posted_again(tmp_path: Path) -> None:
+    control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    github.fail["status"] = ["server_error", "server_error"]  # the queued and the running aggregate
+    _tick(control)
+    assert github.statuses == []
+    assert control.metrics.github == {"status": 2}
+    assert "ci.github_failed call=status error=server_error" in logs
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/ci") == [("pending", "2 of 2 running")]
 
 
 def test_a_closed_pull_request_ends_its_checks_without_a_status(tmp_path: Path) -> None:

@@ -35,6 +35,10 @@ only (it names the key file of the GitHub App, never the key itself).
   base are equal: no fork) with exactly that head and base branch is served whoever opened it, attributed to the fixed
   task, and its checks are not held for a Review 1 comment (`attribution.release_attribution`). Branch names are
   strict (`branch_name`), each rule once, head and base differ.
+- `statuses` (optional, `STATUS_MODES`, default `both`): which commit statuses the repository's pull request heads get
+  (`aggregate.py`): `checks` one per check (`agent/<name>`), `aggregate` only the aggregate of all checks (`agent/ci`),
+  `both` both of them - the default of the transition, so that a branch rule requiring `agent/<name>` keeps working
+  until it requires `agent/ci` instead and the repository is switched to `aggregate`.
 
 `load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
 named twice (GitHub names compare case-insensitively).
@@ -50,6 +54,8 @@ from pathlib import Path
 from typing import Any
 
 SIZES = ("standard", "large", "xlarge")
+STATUS_MODES = ("checks", "both", "aggregate")
+STATUS_DEFAULT = "both"
 OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
 NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -97,6 +103,18 @@ class Repository:
     size: str = "standard"
     releases: tuple[tuple[str, str], ...] = ()
     """Release rules `(head branch, base branch)` (module docstring)."""
+    statuses: str = STATUS_DEFAULT
+    """Which commit statuses the heads get (`STATUS_MODES`, module docstring)."""
+
+    @property
+    def per_check(self) -> bool:
+        """The heads get one status per check (`agent/<name>`)."""
+        return self.statuses != "aggregate"
+
+    @property
+    def aggregated(self) -> bool:
+        """The heads get the aggregate of their checks (`agent/ci`)."""
+        return self.statuses != "checks"
 
     @property
     def key(self) -> str:
@@ -167,6 +185,9 @@ def _repository(data: object, pointer: str) -> Repository:
     if repo is None:
         raise ConfigError(f"{pointer}/repo")
     releases = releases_of(data.get("releases", []), f"{pointer}/releases")
+    statuses = data.get("statuses", STATUS_DEFAULT)
+    if statuses not in STATUS_MODES:
+        raise ConfigError(f"{pointer}/statuses")
     return Repository(
         repo=repo,
         installation_id=installation,
@@ -176,6 +197,7 @@ def _repository(data: object, pointer: str) -> Repository:
         session_id=_text(data, "session_id", pointer, UUID),
         size=size,
         releases=releases,
+        statuses=str(statuses),
     )
 
 
