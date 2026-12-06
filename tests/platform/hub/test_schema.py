@@ -1242,6 +1242,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("mailbox_use", "USING gin (wgs)"),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
+        ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
