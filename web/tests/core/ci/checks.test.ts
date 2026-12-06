@@ -1,0 +1,190 @@
+// The checks of the platform's own CI (ADR-691): the body check of `ci.check` against the contract (also every
+// fixture of `contracts/fixtures/events/ci.check`), the state of a check and of a run (fail-closed), the memoized
+// selector of the runs of a task, the run parameter of a page address and the pull of the task's events.
+import { describe, expect, it } from 'vitest';
+import {
+  CI_CHECK_KIND,
+  CI_PAGES,
+  type CiCheck,
+  ciFailed,
+  parseCiCheck,
+  pullCiChecks,
+  runParam,
+  runState,
+  selectCiRuns,
+} from '../../../src/core/ci/checks';
+import { HIDDEN_KINDS } from '../../../src/core/chat/timeline';
+import { createStore } from '../../../src/core/store';
+import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { taskWorld } from '../tasks/world';
+
+const WG = '0190f000-0000-7000-8000-0000000000b1';
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const RUN = '0190f000-0000-7000-8000-00000000e001';
+const NEXT = '0190f000-0000-7000-8000-00000000e002';
+const SHA = 'a'.repeat(40);
+const FIXTURES: Record<string, unknown> = import.meta.glob('../../../../contracts/fixtures/events/ci.check/*/*.json', {
+  eager: true,
+  import: 'default',
+});
+
+const body = (overrides: Partial<Record<keyof CiCheck, unknown>> = {}): CiCheck =>
+  ({
+    repo: 'example-org/example-repo',
+    number: 7,
+    sha: SHA,
+    check: 'unit',
+    state: 'passed',
+    reason: null,
+    check_id: 'ck-0123456789ab',
+    job_id: 'j-0123456789ab',
+    queued_at: '2026-12-06T12:00:00.000Z',
+    started_at: '2026-12-06T12:00:20.000Z',
+    ended_at: '2026-12-06T12:02:25.000Z',
+    duration_ms: 125_000,
+    exit_code: 0,
+    summary: { passed: 3, failed: 0, skipped: null, errors: null },
+    log: { object_id: '0190f000-0000-7000-8000-00000000f001', bytes: 10, stored_bytes: 10, truncated: false },
+    ...overrides,
+  }) as CiCheck;
+
+let seq = 1;
+function entry(value: unknown, options: { ref?: string; task?: string; kind?: string; status?: string } = {}) {
+  const at = seq++;
+  const header = { kind: options.kind ?? CI_CHECK_KIND, task: options.task ?? TASK, ref: options.ref ?? RUN };
+  return {
+    org: 'org',
+    scopeId: WG,
+    scopeSeq: at,
+    receivedAt: null,
+    event: { header },
+    status: options.status ?? 'verified',
+    code: null,
+    header,
+    body: value,
+  } as unknown as EventEntry;
+}
+
+describe('parseCiCheck', () => {
+  it('accepts every valid fixture of the contract and refuses every invalid one', () => {
+    const fixtures = Object.entries(FIXTURES);
+    expect(fixtures.length).toBeGreaterThanOrEqual(10);
+    for (const [path, instance] of fixtures) {
+      expect(parseCiCheck(instance) !== null, path).toBe(path.includes('/valid/'));
+    }
+  });
+
+  it('refuses anything off the contract: free text, markup, other fields, a wrong type', () => {
+    expect(parseCiCheck(body())).toEqual(body());
+    for (const bad of [
+      body({ repo: '<img src=x onerror=alert(1)>' }),
+      body({ check: '<b>unit</b>' }),
+      body({ state: 'green' }),
+      body({ reason: 'the VM said <b>no</b>' }),
+      body({ sha: 'HEAD' }),
+      body({ number: 0 }),
+      body({ check_id: 'tr-0123456789ab' }),
+      body({ job_id: 'ck-0123456789ab' }),
+      body({ exit_code: 256 }),
+      body({ summary: { passed: '3' } }),
+      body({ log: '<script>alert(1)</script>' }),
+      { ...body(), command: 'pytest' },
+      { ...body(), queued_at: undefined },
+      null,
+      'x',
+    ]) {
+      expect(parseCiCheck(bad)).toBeNull();
+    }
+  });
+});
+
+describe('states', () => {
+  it('a check is red when it ended other than passed; open ones are not', () => {
+    expect(['held', 'queued', 'running', 'passed'].map((state) => ciFailed({ state } as CiCheck))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    for (const state of ['failed', 'timed_out', 'cancelled', 'error', 'superseded']) {
+      expect(ciFailed({ state } as CiCheck)).toBe(true);
+    }
+  });
+
+  it('a run is red at once, green only when every check passed, else in progress', () => {
+    const run = (...states: string[]) => runState({ checks: states.map((state) => body({ state })) });
+    expect(run('passed', 'passed')).toBe('passed');
+    expect(run('passed', 'running')).toBe('running');
+    expect(run('held', 'held')).toBe('running');
+    expect(run('failed', 'running')).toBe('failed');
+    expect(run('superseded', 'passed')).toBe('failed');
+    expect(run()).toBe('running');
+  });
+});
+
+describe('selectCiRuns', () => {
+  it('keeps the latest valid body per check, newest run first, and leaves out what does not belong', () => {
+    const store = createStore();
+    putEvents(store, WG, [
+      entry(body({ state: 'held', check_id: null, job_id: null, log: null })),
+      entry(body({ check: 'lint', state: 'held', check_id: null, job_id: null, log: null })),
+      entry(body({ state: 'running', job_id: null, log: null })),
+      entry(body()),
+      entry(body({ check: 'lint', state: 'failed', exit_code: 1 })),
+      // another head under the same run, a body off the contract, another task, kind, an unverified event, a bad ref
+      entry(body({ sha: 'b'.repeat(40), state: 'error' })),
+      entry({ ...body(), command: 'x' }),
+      entry(body({ state: 'error' }), { task: '0190f000-0000-7000-8000-000000000002' }),
+      entry(body({ state: 'error' }), { kind: 'test.run' }),
+      entry(body({ state: 'error' }), { status: 'unverifiable' }),
+      entry(body({ state: 'error' }), { ref: 'not-a-run' }),
+      entry(body({ queued_at: '2026-12-06T13:00:00.000Z', sha: 'c'.repeat(40), state: 'queued' }), { ref: NEXT }),
+    ]);
+    const select = selectCiRuns(WG, TASK);
+    const runs = select(store.getState());
+    expect(runs.map((run) => run.run)).toEqual([NEXT, RUN]);
+    const [next, first] = runs;
+    expect(next!.sha).toBe('c'.repeat(40));
+    expect(first).toMatchObject({ wg: WG, task: TASK, repo: 'example-org/example-repo', number: 7, sha: SHA });
+    expect(first!.checks.map((check) => [check.check, check.state])).toEqual([
+      ['unit', 'passed'],
+      ['lint', 'failed'],
+    ]);
+    expect(select(store.getState())).toBe(runs); // memoized on the scope
+    expect(selectCiRuns('other-wg', TASK)(store.getState())).toEqual([]);
+  });
+
+  it('keeps the order of the scope between runs queued at the same time', () => {
+    const store = createStore();
+    putEvents(store, WG, [entry(body(), { ref: RUN }), entry(body({ sha: 'd'.repeat(40) }), { ref: NEXT })]);
+    expect(selectCiRuns(WG, TASK)(store.getState()).map((run) => run.run)).toEqual([NEXT, RUN]);
+  });
+});
+
+describe('the chat', () => {
+  it('never shows a check: the tab "CI" does', () => {
+    expect(HIDDEN_KINDS.has(CI_CHECK_KIND)).toBe(true);
+  });
+});
+
+describe('runParam', () => {
+  it('takes a run ID and ignores anything else', () => {
+    expect(runParam(`?tab=ci&run=${RUN}`)).toBe(RUN);
+    expect(runParam('?tab=ci&run=<script>')).toBeNull();
+    expect(runParam('?tab=ci')).toBeNull();
+  });
+});
+
+describe('pullCiChecks', () => {
+  it('reads the newest pages of the task, or of one run, with the kind ci.check', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/scopes/${t.wg}/events`;
+    t.client.on(route, () => ({ events: [], next_before: null, head: 0 }));
+    expect(await pullCiChecks(t.context, t.org, t.wg, TASK)).toBe(0);
+    expect(await pullCiChecks(t.context, t.org, t.wg, TASK, RUN)).toBe(0);
+    const [all, one] = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams);
+    expect([all!.get('kinds'), all!.get('task'), all!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, null]);
+    expect([one!.get('kinds'), one!.get('task'), one!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, RUN]);
+    expect(CI_PAGES).toBe(4);
+  });
+});
