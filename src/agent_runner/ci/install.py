@@ -74,8 +74,10 @@ Install, in this order:
    --textfile-dir <dir>` as the controller's account, `RunAtLoad`, `KeepAlive`, logs in `<base>/log/`. It is loaded
    only with `--start` (`launchctl bootout` + `bootstrap system`): the controller serves only once `agent-ci setup`
    made the app (`ready`), so the operator starts it after the setup. `bootout` returns before launchd has removed
-   the service, so install waits until `launchctl print` no longer knows it (at most `UNLOAD_WAIT_S`) and tries the
-   bootstrap again while launchd answers `5: Input/output error` (`BOOTSTRAP_TRIES`). A load that still fails is
+   the service, so install waits until `launchctl print` no longer knows it and, while launchd answers a bootstrap
+   with `5: Input/output error`, waits again and tries anew - the window and the attempts of the firewall watcher's
+   reload for the same race (`workvm.firewall`: `UNLOAD_POLLS` polls `POLL_SECONDS` apart, `BOOTSTRAP_ATTEMPTS`
+   attempts). A load that still fails is
    `service_not_loaded`: the message says that the service is NOT running and names the command that loads it; the
    plist and the record stay written (without `loaded`), so a second `install --start` or that command loads it and
    `uninstall` removes it.
@@ -114,6 +116,7 @@ from typing import Any, Protocol
 from agent_runner.ci.repos import SIZES, UUID, ConfigError, parse, releases_of, repo_name
 from agent_runner.ci.setup import state_path
 from agent_runner.install.release import COMMIT_RE
+from agent_runner.workvm.firewall import BOOTSTRAP_ATTEMPTS, LAUNCHD_NOT_FOUND, UNLOAD_POLLS, until
 
 DSCL = "/usr/bin/dscl"
 LAUNCHCTL = "/bin/launchctl"
@@ -135,15 +138,8 @@ NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
 REPOSITORY_KEYS = REQUIRED | {"size"}
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
-UNLOAD_WAIT_S = 30.0
-"""How long install waits after `launchctl bootout` until launchd no longer knows the service: `bootout` returns
-before launchd has removed it, and a `bootstrap` meanwhile fails with `5: Input/output error` (above launchd's default
-`ExitTimeOut` of 20 s, which bounds how long the controller may take to stop)."""
-UNLOAD_POLL_S = 0.5
-BOOTSTRAP_TRIES = 5
-"""Attempts of `launchctl bootstrap` while launchd answers `5: Input/output error` (the service is still going)."""
-BOOTSTRAP_PAUSE_S = 2.0
 _BUSY = ("input/output error",)
+"""What launchd answers a `bootstrap` while the booted-out service is still going (module docstring step 6)."""
 CONTROLLER_USAGE = "usage: agent-ci "
 """The first words of the controller's `--help` (its parser's `prog`): what only the controller answers."""
 PYTHON_HINT = (
@@ -1156,38 +1152,45 @@ def plan_install(host: Host, options: Options) -> Plan:
     return plan
 
 
+def _gone(host: Host) -> bool:
+    """Wait until launchd no longer knows the service (`launchctl print` answers `LAUNCHD_NOT_FOUND`), within the
+    firewall watcher's window for the same race (`workvm.firewall.until`, `UNLOAD_POLLS` polls `POLL_SECONDS` apart)."""
+    return until(
+        lambda: host.run([LAUNCHCTL, "print", f"system/{LABEL}"])[0] == LAUNCHD_NOT_FOUND, UNLOAD_POLLS, host.sleep
+    )
+
+
 def _bootout(host: Host) -> None:
-    """Unload the service; `bootout` returns before launchd has removed it, so wait until `launchctl print` no longer
-    knows it, at most `UNLOAD_WAIT_S` (the bootstrap after it retries as well)."""
+    """Unload the service; `bootout` returns before launchd has removed it, so wait until it is gone (`_gone`; the
+    bootstrap after it tries again as well)."""
     code, out = host.run([LAUNCHCTL, "bootout", f"system/{LABEL}"])
     if code != 0:
         if not any(needle in out.lower() for needle in _UNLOADED):
             raise InstallFailed("command_failed", f"launchctl bootout: {out.strip()[:200]}")
         return
-    waited = 0.0
-    while host.run([LAUNCHCTL, "print", f"system/{LABEL}"])[0] == 0 and waited < UNLOAD_WAIT_S:
-        host.sleep(UNLOAD_POLL_S)
-        waited += UNLOAD_POLL_S
+    _gone(host)
 
 
 def _bootstrap(host: Host) -> None:
-    """Unload the service and load it from the plist; while launchd answers `5: Input/output error` (the service is
-    still going) the bootstrap is tried again, `BOOTSTRAP_TRIES` times in all. A load that still fails is
-    `service_not_loaded`: the service is not running, and the message names the command that loads it."""
+    """Unload the service and load it from the plist, as `workvm.firewall.reload_watcher` reloads its watcher: while
+    launchd answers `5: Input/output error` (the service is still going) wait until it is gone and try again,
+    `BOOTSTRAP_ATTEMPTS` attempts in all. A load that still fails is `service_not_loaded`: the service is not running,
+    and the message names the command that loads it."""
     _bootout(host)
     argv = [LAUNCHCTL, "bootstrap", "system", str(PLIST)]
-    tries = 1
-    while True:
+    tries, out = 0, ""
+    for tries in range(1, BOOTSTRAP_ATTEMPTS + 1):
         code, out = host.run(argv)
         if code == 0:
             return
-        if tries >= BOOTSTRAP_TRIES or not any(needle in out.lower() for needle in _BUSY):
-            raise InstallFailed(
-                "service_not_loaded",
-                f"{LABEL} is NOT running ({out.strip()[:200]}, {tries} tries); load it with: sudo {' '.join(argv)}",
-            )
-        host.sleep(BOOTSTRAP_PAUSE_S)
-        tries += 1
+        if not any(needle in out.lower() for needle in _BUSY):
+            break
+        if tries < BOOTSTRAP_ATTEMPTS:
+            _gone(host)
+    raise InstallFailed(
+        "service_not_loaded",
+        f"{LABEL} is NOT running ({out.strip()[:200]}, {tries} tries); load it with: sudo {' '.join(argv)}",
+    )
 
 
 # -- uninstall ---------------------------------------------------------------------------------------------------------

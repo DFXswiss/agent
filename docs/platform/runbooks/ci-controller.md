@@ -193,8 +193,8 @@ sudo <program> --config /var/agent-ci/config.json install --start
 Without `--repository` the repositories of the configuration stay, and without `--source` and `--program` the program
 the plist starts stays (checked again as the controller's account); `--start` loads
 `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. It unloads a loaded service first and waits until launchd has
-removed it (at most 30 s; `launchctl bootout` returns earlier), then loads it, trying again while launchd answers `5:
-Input/output error`. If that still fails, install ends with exit status 1 and `service_not_loaded swiss.dfx.agent-ci
+removed it (at most 30 s; `launchctl bootout` returns earlier), then loads it; while launchd answers `5: Input/output
+error` it waits again and tries anew (3 attempts). If that still fails, install ends with exit status 1 and `service_not_loaded swiss.dfx.agent-ci
 is NOT running (...); load it with: sudo /bin/launchctl bootstrap system
 /Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the service is down. Run that command (or `install --start` again)
 a few seconds later; the plist and the record are written, so uninstall stays correct as well. Every refusal and

@@ -1720,8 +1720,9 @@ for Review 1; without a rule it is still not checked.
   the controller serves only when the app is set up): `launchctl bootout`, then `bootstrap system`. `bootout` returns
   before launchd has removed the service, and a `bootstrap` meanwhile fails with `5: Input/output error` (seen on a
   pool device on every re-run while the service was loaded), so install waits until `launchctl print` no longer finds
-  the service (at most 30 s, above launchd's default `ExitTimeOut` of 20 s) and tries the bootstrap again while launchd
-  answers that error (5 tries, 2 s apart). A load that still fails is `service_not_loaded`: the message says that the
+  the service and, while launchd answers a bootstrap with that error, waits again and tries anew: the window and the
+  attempts of the firewall watcher's reload for the same race (`workvm.firewall.until`, 30 polls 1 s apart - above
+  launchd's default `ExitTimeOut` of 20 s -, 3 attempts). A load that still fails is `service_not_loaded`: the message says that the
   service is NOT running and names the command that loads it (`sudo /bin/launchctl bootstrap system
   /Library/LaunchDaemons/swiss.dfx.agent-ci.plist`). That run leaves the plist and the record written, without
   `loaded` (nothing is loaded) and without removing an environment, so a second `install --start` or that command

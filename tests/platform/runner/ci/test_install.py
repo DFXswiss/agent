@@ -35,6 +35,7 @@ from agent_runner.ci.install import (
     repository_option,
 )
 from agent_runner.ci.repos import parse
+from agent_runner.workvm import firewall
 
 from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
 
@@ -1058,23 +1059,23 @@ def test_a_reinstall_waits_until_launchd_has_removed_the_service() -> None:
     assert (code, lines[-1]) == (0, "agent-ci install: done")
     assert host.loaded
     launchctl = [call[1] for call in host.calls[calls:] if call[0] == LAUNCHCTL]
-    assert launchctl == ["bootout", *["print"] * 8, "bootstrap"]  # gone after 7 polls of 0.5 s, then one bootstrap
-    assert host.slept == [install.UNLOAD_POLL_S] * 7
+    assert launchctl == ["bootout", *["print"] * 5, "bootstrap"]  # gone at the fifth poll, then one bootstrap
+    assert host.slept == [firewall.POLL_SECONDS] * 4  # the firewall watcher's window for the same race
 
 
 def test_a_bootstrap_is_tried_again_while_launchd_answers_input_output_error() -> None:
-    """A service that takes longer to go than `UNLOAD_WAIT_S`: the bootstrap is tried again after
-    `BOOTSTRAP_PAUSE_S` while launchd answers `5: Input/output error`, and loads it."""
+    """A service that takes longer to go than the window: while launchd answers `5: Input/output error`, install waits
+    again until it is gone and tries anew (as the firewall watcher's reload), and loads it - within a bound."""
     host = FakeHost()
     assert _install(host, start=True)[0] == 0
-    host.exit_s = install.UNLOAD_WAIT_S + 3.0
+    window = firewall.UNLOAD_POLLS * firewall.POLL_SECONDS
+    host.exit_s = window + 3.0
     calls = len(host.calls)
     code, lines = _install(host, start=True)
     assert (code, lines[-1]) == (0, "agent-ci install: done")
     assert host.loaded
-    assert [call[1] for call in host.calls[calls:] if call[0] == LAUNCHCTL].count("bootstrap") == 3
-    assert host.slept[-2:] == [install.BOOTSTRAP_PAUSE_S] * 2
-    assert sum(host.slept) <= install.UNLOAD_WAIT_S + install.BOOTSTRAP_TRIES * install.BOOTSTRAP_PAUSE_S  # bounded
+    assert [call[1] for call in host.calls[calls:] if call[0] == LAUNCHCTL].count("bootstrap") == 2
+    assert sum(host.slept) <= window * firewall.BOOTSTRAP_ATTEMPTS  # bounded
     # another refusal of launchd is not tried again
     host.exit_s = 0.0
     host.fail["bootstrap system"] = (37, "Bootstrap failed: 37: Operation already in progress")
@@ -1086,7 +1087,7 @@ def test_a_bootstrap_is_tried_again_while_launchd_answers_input_output_error() -
 
 
 def test_a_load_that_still_fails_says_the_service_is_not_running_and_keeps_a_record() -> None:
-    """A service launchd never lets go of: after `BOOTSTRAP_TRIES` the run fails with exit status 1 and
+    """A service launchd never lets go of: after `BOOTSTRAP_ATTEMPTS` the run fails with exit status 1 and
     `service_not_loaded`, which says that the service is NOT running and names the command that loads it. The plist and
     the record are written (without `loaded`: nothing is loaded), no environment is removed, and a second run - or
     that command - loads it; uninstall removes everything."""
@@ -1100,7 +1101,7 @@ def test_a_load_that_still_fails_says_the_service_is_not_running_and_keeps_a_rec
     assert code == 1
     assert lines[-1] == (
         "agent-ci install failed: service_not_loaded swiss.dfx.agent-ci is NOT running (Bootstrap failed: 5: "
-        f"Input/output error, {install.BOOTSTRAP_TRIES} tries); load it with: {LOAD_COMMAND}"
+        f"Input/output error, {firewall.BOOTSTRAP_ATTEMPTS} tries); load it with: {LOAD_COMMAND}"
     )
     assert not host.loaded
     record = host.json(RECORD)
@@ -1124,10 +1125,10 @@ def test_a_load_that_still_fails_says_the_service_is_not_running_and_keeps_a_rec
 def test_a_bootout_waits_for_the_service_in_uninstall_as_well() -> None:
     host = FakeHost()
     assert _install(host, start=True)[0] == 0
-    host.exit_s = 1.0
+    host.exit_s = 1.5
     code, lines = _uninstall(host)
     assert code == 0, lines
-    assert host.slept == [install.UNLOAD_POLL_S] * 2
+    assert host.slept == [firewall.POLL_SECONDS] * 2
 
 
 def test_a_program_environment_that_fails_is_removed_and_the_plist_stays() -> None:
