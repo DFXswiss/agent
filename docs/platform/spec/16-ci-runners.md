@@ -1504,8 +1504,10 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
-device read answers the body sealed as adopted, and an adopted link under any epoch ends the lookup without an owner
-(a rotated epoch gets a link of its own), so no older link names a creator either. Until the device that adopted the
+device read answers the body sealed as adopted, and a link sealed as adopted vetoes every link of the same session
+under any epoch (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either; the
+link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
+under different epochs). Until the device that adopted the
 pull request runs this version against an updated hub, its older link still counts. The owner is the workgroup's
 organization (verified logs), the workgroup, the task and the session. Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
 request), so every lookup reads the links anew. A hub that does not answer is

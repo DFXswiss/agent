@@ -320,6 +320,30 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert "agent_ci_checks_running 2" in text
 
 
+def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.files[SHA] = json.dumps(
+        {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint"}]}
+    ).encode()
+    link.fits["standard"] = False
+    _tick(control)
+    assert [body["size"] for body in link.ops("capacity")] == ["standard"]  # the second check took the answer
+    assert control.metrics.deferred == 2
+    link.fits["standard"] = True
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit") == [("pending", "queued")]  # the running status of unit failed
+    assert _statuses(github, "agent/lint")[-1] == ("pending", "running")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    # a head without an owner (none the controller keeps) ends without an audit row
+    head = Head(control.config.repositories[0], 9, SHA, None, [Run(Check("unit", "pytest", "standard", 600), 1.0)])
+    audits = len(link.audits)
+    asyncio.run(control._end_head(head, "closed"))
+    assert head.runs[0].state == "cancelled"
+    assert len(link.audits) == audits
+
+
 def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> None:
     """ADR-655: no check of a head starts before its defect-free Review 1 comment; a new head asks again."""
     control, link, github, _clock, logs = _controller(tmp_path)

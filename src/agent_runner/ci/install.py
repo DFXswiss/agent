@@ -5,7 +5,9 @@ every step is idempotent, so a second run changes only what differs. `--dry-run`
 (it reads the directory service only). What install creates is recorded in `/var/db/agent-ci/install.json` (root's
 own directory, 0700, outside the base the controller's account owns, so that account cannot rewrite what root removes
 later), written **before** each step that creates something: a run that fails half-way leaves a record of everything
-it may have created, a second run goes on from there, and `uninstall` removes exactly what the record names and
+it may have created, a second run goes on from there (with the same `--account` and `--runner-account`; another one is
+refused as `account_changed`, so the record never names an account install did not create), and `uninstall` removes
+exactly what the record names and
 nothing else - and only paths where install puts them (the configuration given, below the base, the record directory,
 a recorded textfile directory or the runner's `ci/` directory; `record_invalid` otherwise).
 
@@ -168,7 +170,10 @@ class MacHost:
         return current
 
     def read(self, path: Path) -> bytes | None:
-        parent = self._parent(path)
+        try:
+            parent = self._parent(path)
+        except FileNotFoundError:
+            return None  # a directory on the way is missing (a fresh device); a link or a file there is refused
         try:  # non-blocking: a FIFO planted in place of the file never hangs the installer
             descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         except FileNotFoundError:
@@ -565,6 +570,9 @@ def plan_install(host: Host, options: Options) -> Plan:
         if NAME.fullmatch(name) is None:
             raise InstallFailed("account_invalid", name)
     plan = Plan(host, _load_record(host, options.record_dir), options.record_dir / RECORD)
+    for key, name in (("account", options.account), ("runner_account", options.runner_account)):
+        if plan.record.get(key, name) != name:  # the record names what uninstall removes: one account for good
+            raise InstallFailed("account_changed", f"{key} {plan.record[key]}")
     plan.record["account"], plan.record["runner_account"] = options.account, options.runner_account
     plan.record.setdefault("base", str(options.base))
     if not host.exists(options.record_dir):

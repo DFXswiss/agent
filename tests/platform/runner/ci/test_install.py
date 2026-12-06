@@ -11,6 +11,7 @@ import plistlib
 import stat
 import subprocess
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -472,6 +473,91 @@ def test_the_mac_host_refuses_links_below_a_less_privileged_home(tmp_path: Path)
     trusting = MacHost(trusted_uid=os.getuid())  # a link of the trusted owner in its own directory is followed
     trusting.write(home / "mine" / "ok.json", b"{}", mode=0o600, uid=uid, gid=gid)
     assert (outside / "ok.json").read_bytes() == b"{}"
+
+
+def test_a_second_install_with_another_account_is_refused() -> None:
+    """The record names the accounts uninstall removes: a run with another `--account` or `--runner-account` is
+    refused, so uninstall never removes an account install did not create."""
+    host = FakeHost()
+    assert _install(host)[0] == 0
+    host.users["otherci"] = {"UniqueID": "700", "PrimaryGroupID": "700"}
+    host.groups["otherci"] = {"PrimaryGroupID": "700", "GroupMembership": []}
+    assert _install(host, account="otherci")[1] == ["agent-ci install failed: account_changed account agentci"]
+    host.users["otherrunner"] = {"UniqueID": "701", "PrimaryGroupID": "20", "NFSHomeDirectory": HOME}
+    assert _install(host, runner_account="otherrunner")[1] == [
+        "agent-ci install failed: account_changed runner_account agentrunner"
+    ]
+    assert host.json(RECORD)["account"] == "agentci"
+    assert _uninstall(host)[0] == 0
+    assert "agentci" not in host.users
+    assert "otherci" in host.users
+    assert host.groups["otherci"]["GroupMembership"] == []
+
+
+def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`MacHost` end to end on an empty tree (no record directory, no base, no `ci/` in the runner's home): the
+    directory service and launchd are the double's, owners are recorded instead of set (the test does not run as
+    root); the files, modes, links and walks are the real ones."""
+    fake = FakeHost()
+    home = tmp_path / "home"
+    runner_home = home / ".local/share/agent-runner"
+    runner_home.mkdir(parents=True)
+    (tmp_path / "var" / "db").mkdir(parents=True)
+    (tmp_path / "LaunchDaemons").mkdir()
+    fake.users["agentrunner"]["NFSHomeDirectory"] = str(home)
+    owners: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "fchown", lambda _fd, uid, gid: owners.append((uid, gid)))
+    monkeypatch.setattr(install, "PLIST", tmp_path / "LaunchDaemons" / "swiss.dfx.agent-ci.plist")
+
+    def runner(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        code, out = fake.run(argv)
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+    class RootHost(MacHost):
+        def euid(self) -> int:
+            return 0
+
+    host = RootHost(runner=runner)
+    base, record_dir = tmp_path / "var" / "agent-ci", tmp_path / "var" / "db" / "agent-ci"
+    options = _options(config=base / "config.json", base=base, record_dir=record_dir)
+    assert host.read(record_dir / "install.json") is None  # a directory on the way is missing: no file
+    lines: list[str] = []
+    assert install.install(replace(options, dry_run=True), lines.append, host) == 0
+    assert not base.exists()
+    assert not record_dir.exists()
+    lines.clear()
+    assert install.install(options, lines.append, host) == 0, lines
+    assert stat.S_IMODE(record_dir.stat().st_mode) == 0o700
+    assert json.loads((record_dir / "install.json").read_text())["created"]["user"] is True
+    assert parse(json.loads((base / "config.json").read_text())).socket == base / "run" / "ci.sock"
+    area = json.loads((runner_home / "ci" / "area.json").read_text())
+    assert area == {"socket": str(base / "run" / "ci.sock"), "gid": 601, "spool": str(base / "spool")}
+    assert stat.S_IMODE((runner_home / "ci" / "area.json").stat().st_mode) == 0o640
+    assert (601, 601) in owners
+    assert (0, 0) in owners
+    assert install.install(options, lines.append, host) == 0  # a second run on the real tree
+    lines.clear()
+    assert (
+        install.uninstall(
+            base, base / "config.json", lines.append, purge=False, dry_run=False, host=host, record_dir=record_dir
+        )
+        == 0
+    ), lines
+    assert not base.exists()
+    assert not record_dir.exists()
+    assert not (runner_home / "ci").exists()
+    assert not install.PLIST.exists()
+    assert "agentci" not in fake.users
+    lines.clear()
+    assert (
+        install.uninstall(
+            base, base / "config.json", lines.append, purge=False, dry_run=False, host=host, record_dir=record_dir
+        )
+        == 1
+    )
+    assert lines == [f"agent-ci uninstall failed: nothing_installed {record_dir / 'install.json'}"]
 
 
 def test_repository_options() -> None:

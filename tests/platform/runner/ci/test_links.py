@@ -19,7 +19,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm.manager import WorkVms
 
 from ..workvm.kit import World
-from .kit import ORG, PR_SESSION, PR_TASK, REPO, WG
+from .kit import ORG, OTHER_SESSION, PR_SESSION, PR_TASK, REPO, WG
 
 STORAGE = bytes(range(100, 132))
 OLD_KEY, NEW_KEY, OTHER_KEY = bytes(range(32)), bytes(range(1, 33)), bytes(range(2, 34))
@@ -193,6 +193,22 @@ def test_an_adopted_mark_under_any_epoch_wins_over_a_link_sealed_before_ci_02(wo
         assert logs == [
             f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
             f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
+        ]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_an_adopted_mark_vetoes_only_its_own_session(world: World) -> None:
+    """After a key rotation: session A created the pull request (its link under epoch 1), session B of the task
+    adopted it later (its link under epoch 2, sealed as adopted). B's mark does not veto A's creation."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, number=7)  # A, created
+        hub.link(NEW_KEY, WG, 2, number=7, session=OTHER_SESSION, adopted=True)  # B, adopted
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+        assert logs == [
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
+            f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}",
         ]
 
     _run(world, body, (ORG, WG))
