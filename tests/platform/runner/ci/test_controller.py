@@ -286,6 +286,36 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     assert link.ops("review") == []
 
 
+def test_two_release_pairs_on_one_repository_are_each_matched_exactly(tmp_path: Path) -> None:
+    """A repository that moved to `develop` -> `staging` -> `main` names two rules: both release pull requests are
+    served under the fixed task without the Review 1 hold; `develop` -> `main` is no configured pair and is refused, and
+    a fork with matching branch names is refused as well."""
+    rules = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+    repository = {**config_data()["repositories"][0], "releases": rules}
+    control, link, github, _clock, logs = _controller(tmp_path, repositories=[repository])
+    link.first = {SHA: False}
+    github.open = [
+        Pull(20, SHA, "staging", head_ref="develop", same_repository=True),
+        Pull(21, SHA, "main", head_ref="staging", same_repository=True),
+        Pull(22, SHA, "main", head_ref="develop", same_repository=True),  # not a configured pair
+        Pull(23, SHA, "main", head_ref="staging", same_repository=False),  # a fork's `staging`
+    ]
+    _tick(control)
+    served = {number: head for (_repo, number), head in control.heads.items()}
+    assert sorted(served) == [20, 21]
+    assert all(head.reviewed and head.attribution is not None for head in served.values())
+    assert {head.attribution.owner for head in served.values() if head.attribution is not None} == {FIXED}
+    assert sorted(number for (_repo, number) in control.refused) == [22, 23]
+    assert sorted(body["number"] for body in link.ops("pull")) == [22, 23]  # the rule asks nobody
+    assert [body["owner"] for body in link.ops("check")] == [FIXED.body()] * 4
+    accepted = [audit for audit in link.audits if audit["detail"]["stage"] == "accepted"]
+    assert [audit["detail"]["reason"] for audit in accepted] == ["release_rule", "release_rule"]
+    refused = [audit for audit in link.audits if audit["detail"]["stage"] == "refused"]
+    assert [audit["detail"]["reason"] for audit in refused] == ["pull_request_not_from_agent"] * 2
+    assert link.ops("review") == []
+    assert sum("rule=release_rule" in line for line in logs) == 2
+
+
 def test_a_fork_or_other_branches_follow_the_rules_without_the_release_rule(tmp_path: Path) -> None:
     """The release rule names one pair of branches of the repository itself: a fork with the same branch names, another
     pair of branches and an unreadable head branch follow D-12 (refused unless a session created them) and ADR-655

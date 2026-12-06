@@ -1459,8 +1459,10 @@ operation pipeline (`tests/platform/runner/github/test_merge.py`).
 - **Release rule** (extension of D-12, decided 2026-12-06 by the owner's order, in translation: "I want CI to run
   there again", about a release pull request `develop` → `main` of a configured repository that a person opened on
   GitHub). Each repository of the controller's configuration may name release rules (`releases`:
-  `[{"head": "develop", "base": "main"}]`, several allowed; `agent-ci install --repository ...,release=develop>main`,
-  §18.7). Branch names are strict (`repos.branch_name`: segments of letters, digits, `.`, `_`, `-` that start with a
+  `[{"head": "develop", "base": "main"}]`; `agent-ci install --repository ...,release=develop>main`, §18.7). Several
+  pairs are allowed, each matched exactly: a repository that moves to `develop` → `staging` → `main` names
+  `release=develop>staging,release=staging>main`, and then `develop` → `main` is no release pull request unless it is
+  named too. Branch names are strict (`repos.branch_name`: segments of letters, digits, `.`, `_`, `-` that start with a
   letter or digit, at most 100 characters, no `..`, not ending in `.` or `.lock`); head and base differ, each rule
   once. An open pull request whose head repository is the base repository - GitHub's numeric repository IDs of `head`
   and `base` are equal, never the names; a fork never matches - with exactly that head branch and base branch is

@@ -670,6 +670,10 @@ def test_repository_options() -> None:
     assert "releases" not in repository_option(REPOSITORY)
     releases = repository_option(REPOSITORY + ",release=develop>main,release=release/2026.12>main")["releases"]
     assert releases == [{"head": "develop", "base": "main"}, {"head": "release/2026.12", "base": "main"}]
+    chain = repository_option(REPOSITORY + ",release=develop>staging,release=staging>main")["releases"]
+    assert chain == [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+    written = configuration(None, _options(repositories=({**repository_option(REPOSITORY), "releases": chain},)))
+    assert parse(written).repositories[0].releases == (("develop", "staging"), ("staging", "main"))
     for bad in (
         "repo=example-org/x",
         REPOSITORY + ",color=red",

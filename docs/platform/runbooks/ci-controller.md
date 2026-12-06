@@ -84,8 +84,18 @@ sudo <program> --config /var/agent-ci/config.json install \
   --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main'
 ```
 
-`release=<head>><base>` may repeat (for example `release=develop>main,release=hotfix>main`); a branch name or pair that
-does not fit is refused as `repository_invalid`. `--repository` is the repository's whole entry: a later install with
+`release=<head>><base>` may repeat, one per pair. A repository that moves to `develop` → `staging` → `main` names both
+steps:
+
+```sh
+sudo <program> --config /var/agent-ci/config.json install \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main'
+```
+
+In the configuration this is `"releases": [{"head": "develop", "base": "staging"}, {"head": "staging", "base":
+"main"}]`. Each pair matches exactly, head branch and base branch: with these two rules a pull request `develop` →
+`main` is not a release pull request (it needs its own `release=develop>main`), and a fork never matches. A branch name
+or pair that does not fit is refused as `repository_invalid`. `--repository` is the repository's whole entry: a later install with
 `--repository` repeats `release=...` to keep the rule (without `--repository` the repositories and their rules stay).
 The controller reads its configuration at its start, so restart it afterwards (`install --start`, step 6).
 
