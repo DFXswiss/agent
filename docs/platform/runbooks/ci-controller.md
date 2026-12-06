@@ -170,11 +170,11 @@ sudo <program> --config /var/agent-ci/config.json install --source <next release
 ```
 
 Install builds a new environment `<new env>` from that commit, checks it as the controller's account, points the plist
-at it and reloads the service; `<program>` is `<new env>/bin/python -m agent_runner.ci.controller` from then on. The
-environment before it stays until the next update, the older ones are removed (`+ remove the program environment
-...`). Without `--start` the service keeps running the environment it was last loaded with: install records that
-one at every `--start` and never removes it, however many updates follow, until a `--start` loads a newer one. A
-failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
+at it and reloads the service; `<program>` is `<new env>/bin/python -m agent_runner.ci.controller` from then on.
+After the service was loaded, the same run removes every environment except `<new env>` and the one made before it
+(the fallback; `+ remove the program environment ...`). Environments are removed only by a run with `--start`: an
+install without `--start` builds and points the plist at the new environment but removes none, because launchd runs
+whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then. A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
 Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
 
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
@@ -191,7 +191,8 @@ account owns.
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - For a pull request a platform session opened (on any pool device), `/var/agent-ci/log/agent-ci.log` shows, in this
   order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>`, then - while Review 1 is
-  missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this head"), then
+  missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this head"; a
+  release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
   `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device),
   `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of

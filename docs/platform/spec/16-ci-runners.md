@@ -28,7 +28,9 @@ not repeated here).
   deviation open until it is built).
 - **Which jobs run (D-12):** only jobs that belong to a pull request a session of agent.dfx.swiss created, the push
   after its merge, and the scheduled runs and deploys of a repository under its fixed task (§17.3). A pull request a
-  person opens directly on GitHub does not run on agent.dfx.swiss.
+  person opens directly on GitHub does not run on agent.dfx.swiss - except the release pull request a release rule of
+  the repository names (extension of D-12 of 2026-12-06, §18.2: from the repository's own branch, exactly a configured
+  head and base branch), which runs under the fixed task without the Review 1 hold.
 - Organisations in scope: the DFX organisations on GitHub, each with its own installation of the CI app (§4). The
   exact list of organisations, repositories and labels is the inventory of stage 0 (§12) and is kept in [OPS].
 - Public repositories documented with self-hosted CI in [OPS] include `DFXswiss/backend` and `DFXswiss/realunit-app`
@@ -187,8 +189,9 @@ not repeated here).
   (§17.1). With the app's organisation permission (§17.9) each repository's scale set is registered in the
   organisation's default runner group under the repository's label; jobs of other repositories that name it are not
   taken (§17.3). Repository runners cannot separate classes within one repository; with D-12 no foreign PR code runs (only
-  pull requests a session of the platform created), so one class per repository suffices and the separation problem of
-  the Free plan falls away.
+  pull requests a session of the platform created, and since 2026-12-06 the release pull request a release rule names
+  from the repository's own branch, §18.2 - never a fork), so one class per repository suffices and the separation
+  problem of the Free plan falls away.
 - Enterprise: groups can be shared across organisations and the scale-set client supports the scope. Whether DFX has
   an enterprise account is not documented; technically it is not needed.
 
@@ -213,7 +216,8 @@ not repeated here).
 ## 5. Trust classes
 
 **Note after D-9 and D-12 (2026-11-27):** with repository runners every repository is one scale set and one class,
-and only code of pull requests a session of the platform created runs (no fork or foreign PR code); classes are kept
+and only code of pull requests a session of the platform created runs (no fork or foreign PR code; since 2026-12-06
+also the release pull request a release rule names from the repository's own branch, §18.2); classes are kept
 apart by repository, not by runner groups. The class model below stays the reference for D-20 and D-26.
 
 **Recommendation, not decided** (research 1 §4.2; class model: decision D-26, separation per class: D-20). Labels are
@@ -317,7 +321,10 @@ es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen 
 - A push to develop/main after the merge belongs to the merged pull request and so to its task.
 - Scheduled runs and deploys run under a fixed task per repository (e.g. "CI DFXswiss/api") in the repository's
   workgroup.
-- A pull request a person opens directly on GitHub does not run on agent.dfx.swiss.
+- A pull request a person opens directly on GitHub does not run on agent.dfx.swiss. **Extended 2026-12-06** (§18.2):
+  the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
+  head and base branch, never a fork) runs whoever opened it, under the repository's fixed task, without the Review 1
+  hold.
 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
 ([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup. Job audit
@@ -991,7 +998,8 @@ GitHub-hosted. GitHub is only the place of the code and of the pull requests. Co
 - **D-1 (c) (extended):** the release `develop` → `main` also runs through agent: a fixed task per repository opens the
   release pull request and keeps it current, the check runs run on it as on every pull request, and after the merge
   into `main` the platform deploys by signed pull deployment. The client creates `main` at the live state.
-- **D-12, D-13, D-9 stay:** only pull requests started through agent.dfx.swiss are checked; billing follows check
+- **D-12, D-13, D-9 stay:** only pull requests started through agent.dfx.swiss are checked (extended on 2026-12-06
+  by the release rules of §18.2, see below); billing follows check
   run → pull request → task → workgroup; the Free plan stays.
 - The workflows under `.github/workflows/` become superfluous; they are removed in an own pull request under the rule
   for legacy files (R-P.2).
@@ -1245,7 +1253,8 @@ read by the sidecar from the key file of the controller's account and never leav
 | repository not configured | – | `repository_not_served` |
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
-pull request a person opened on GitHub or merely linked to a task is not taken. The lookup is the runner's own record
+pull request a person opened on GitHub or merely linked to a task is not taken - except, in the controller of §18,
+the release pull request a release rule names (§18.2, since 2026-12-06). The lookup is the runner's own record
 of the operation and, for a pull request created on another device, the hub's opaque link (04-crypto.md section
 4.11a), as §18.6 decided and built. A job that is not taken is not acquired and stays at GitHub.
 
@@ -1670,11 +1679,11 @@ for Review 1; without a rule it is still not checked.
     controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
     anything changes. A build that fails (`program_build_failed`) or whose program the controller's account cannot
     run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
-    (or a path) builds a new one. `--start` records the environment launchd was loaded with (`loaded`; a `--start`
-    of a program that is no such environment drops it). A run that builds a new environment removes every other one
-    except the one before it and the loaded one; with `--start` the new one is loaded first, so there the one loaded
-    before goes too unless it is the one before. Updates without `--start` therefore never remove what launchd still
-    runs. The record keeps the program directory, its environments, `current`, `loaded` and the source; another
+    (or a path) builds a new one. Environments are removed **only by a run with `--start`**, after the service was
+    loaded successfully: every one except the loaded one and the one made before it (the fallback). A run without
+    `--start` never removes an environment - the plist has `RunAtLoad`, so after a reboot launchd runs whatever the
+    plist names (the record's `current`), whether a `--start` loaded it or not. `--start` also records the environment
+    it loaded (`loaded`; a `--start` of a program that is no such environment drops it). The record keeps the program directory, its environments, `current`, `loaded` and the source; another
     `--program-dir` later is refused as `program_dir_changed`.
   - Without `--source` the service starts `--program`, else the recorded program environment, else the interpreter
     install runs with (`<python> -m agent_runner.ci.controller`).

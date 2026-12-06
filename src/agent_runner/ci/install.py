@@ -52,10 +52,10 @@ Install, in this order:
    leading to a place inside the checkout (`source_untrusted` with the first path that is not). Everything in the
    environment belongs to root, so the service cannot rewrite its own program. A build that fails, or whose program
    the controller's account cannot run, is removed again (rollback) and the plist stays as it was; a later run with
-   the same commit reuses the environment, another commit or a path builds a new one. `--start` records the
-   environment it loaded (`loaded`); a run that builds a new one then removes every environment except the new one,
-   the one before it and the loaded one (a run with `--start` loads the new one first, so there the one loaded before
-   goes too, unless it is the one before): an update without `--start` never removes what launchd still runs.
+   the same commit reuses the environment, another commit or a path builds a new one. Environments are removed only
+   by a run with `--start`, after the service was loaded: every one except the loaded one and the one made before it
+   (the fallback). A run without `--start` removes none, since the plist has `RunAtLoad` and launchd runs whatever it
+   names after a reboot, loaded by `--start` or not. `--start` also records the environment it loaded (`loaded`).
    Without `--source` the service starts `--program`, else the recorded environment, else this interpreter
    (`<python> -m agent_runner.ci.controller`); a `--start` that loads no environment of install drops `loaded`. In
    every case install runs the program with `--help` as the controller's account (its uid and group, also before the
@@ -743,14 +743,12 @@ def _unchanged(record: Mapping[str, Any], options: Options) -> None:
 
 @dataclass
 class Program:
-    """What the service starts, the name of its program environment (None: no environment of install), the mark of
-    the plist step (the environment becomes current) and the steps that remove the environments that are neither the
-    new one, the one before it nor the one the service is loaded with."""
+    """What the service starts, the name of its program environment (None: no environment of install) and the mark of
+    the plist step (the environment becomes current)."""
 
     argv: tuple[str, ...]
     env: str | None = None
     mark: Callable[[], None] | None = None
-    prune: list[Step] = field(default_factory=list)
 
 
 def _program_record(record: Mapping[str, Any]) -> tuple[Path, list[str]] | None:
@@ -866,7 +864,7 @@ def _program_steps(
     checked = host.euid() == 0  # only a dry run goes without root; then nothing runs as the controller's account
     recorded = _program_record(record)
     entry: dict[str, Any] = record["program"] if recorded is not None else {}
-    current, loaded = entry.get("current"), entry.get("loaded")
+    current = entry.get("current")
     current_env = None if current is None else options.program_dir / current
 
     def check(argv: tuple[str, ...], env: str | None = None) -> Program:
@@ -906,18 +904,27 @@ def _program_steps(
         lambda: _build(plan, python, requirement, env, lambda: _check_program(host, argv, controller)),
         mark,
     )
-    program = Program(argv, env.name, current_mark)
-    # Kept: the new one, the one before it (current until now) and the one launchd runs. A run with --start loads the
-    # new one before these steps, so the one loaded until now goes too (unless it is the one before).
-    kept = {current} if options.start else {current, loaded}
-    for old in [] if recorded is None else [name for name in recorded[1] if name not in kept]:
-        program.prune.append(Step(f"remove the program environment {options.program_dir / old}", _pruner(plan, old)))
-    return program
+    return Program(argv, env.name, current_mark)
+
+
+def _prune_steps(plan: Plan, options: Options, env: str) -> list[Step]:
+    """A run with `--start`, after the service was loaded with `env`: remove every program environment except `env` and
+    the one made before it (the fallback). A run without `--start` removes none: the plist has `RunAtLoad`, so after a
+    reboot launchd runs whatever the plist names, loaded or not (module docstring step 5)."""
+    recorded = _program_record(plan.record)
+    order = [] if recorded is None else list(recorded[1])
+    order += [] if env in order else [env]  # a new environment is recorded only when its build starts
+    index = order.index(env)
+    kept = {env, *order[max(0, index - 1) : index]}
+    return [
+        Step(f"remove the program environment {options.program_dir / name}", _pruner(plan, name))
+        for name in order
+        if name not in kept
+    ]
 
 
 def _load(plan: Plan, env: str | None) -> None:
-    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes), which no
-    later run removes until another `--start` loads a newer one (module docstring step 5)."""
+    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes)."""
     _bootstrap(plan.host)
     entry = plan.record.get("program")
     if isinstance(entry, dict):
@@ -1025,7 +1032,8 @@ def plan_install(host: Host, options: Options) -> Plan:
     if options.start:
         plan.add(f"load the service {LABEL}", lambda: _load(plan, program.env))
     plan.add(f"write {plan.record_path} (root, 0600)", plan.save)
-    plan.steps += program.prune
+    if options.start and program.env is not None:  # only after the load succeeded (the steps run in order)
+        plan.steps += _prune_steps(plan, options, program.env)
     return plan
 
 

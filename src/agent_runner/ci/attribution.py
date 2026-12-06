@@ -4,10 +4,10 @@ spec 16 section 18.1 step 1).
 `attribute(repo, number, config, pulls)` answers an `Attribution` (the task, its workgroup and organization, and the
 session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull request.
 
-- A pull request counts only when a session of agent.dfx.swiss created it (`github.create_pull_request`, origin
-  `device`): a pull request a person opened on GitHub, or merely linked to a task, is not checked
-  (`pull_request_not_from_agent`). Its runtime is borne by the session that created it (the hub books it to that
-  session's task and workgroup).
+- Apart from the release rule below, a pull request counts only when a session of agent.dfx.swiss created it
+  (`github.create_pull_request`, origin `device`): a pull request a person opened on GitHub, or merely linked to a
+  task, is not checked (`pull_request_not_from_agent`). Its runtime is borne by the session that created it (the hub
+  books it to that session's task and workgroup).
 - **Release rule** (extension of D-12, owner's order of 2026-12-06; spec 16 section 18.2): a pull request a release
   rule of the repository names (`repos.Repository.release`: the repository's own head branch - GitHub's repository IDs
   of head and base equal, no fork - and exactly that head and base branch) is served whoever opened it, attributed to

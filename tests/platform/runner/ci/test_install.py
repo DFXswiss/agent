@@ -878,10 +878,10 @@ def test_install_with_a_source_builds_the_controller_s_own_program_environment()
     code, lines = _install(host, program=None, source=COMMITS[2])
     assert code == 0, lines
     third = _program(host)["current"]
-    assert _program(host)["envs"] == [first, second, third]  # the loaded one stays as well
+    assert _program(host)["envs"] == [first, second, third]  # a run without --start removes none
     assert not any("remove the program environment" in line for line in lines)
-    # an environment that lost its interpreter is built again; with --start the new one is loaded first, so the one
-    # loaded before and the older ones go, only the one before stays
+    # an environment that lost its interpreter is built again; with --start the new one is loaded first, then all but
+    # it and the one made before it go
     del host.files[PROGRAM_DIR / third / "bin" / "python"]
     code, lines = _install(host, program=None, source=COMMITS[2], start=True)
     assert code == 0, lines
@@ -908,27 +908,54 @@ def test_a_dry_run_without_root_builds_and_runs_nothing() -> None:
     assert not any(call[0] == str(PYTHON) for call in host.calls)
 
 
-def test_two_updates_without_start_keep_the_environment_launchd_runs() -> None:
-    """A loaded with `--start`, then B and C without it: launchd still runs A, so A stays (with B, the one before C);
-    a `--start` of another program than an environment drops `loaded`, and the next build may remove A."""
+def test_only_a_run_with_start_removes_environments_also_across_a_reboot() -> None:
+    """A loaded with `--start`; B without it points the plist at B, and after a reboot launchd runs B (`RunAtLoad`),
+    whatever was loaded before; C and D without `--start` remove nothing. Then `--start` with D loads D and removes
+    everything except D and the one made before it (C). A `--start` of a program that is no environment removes none."""
     host = _python_host()
     assert _install(host, program=None, source=COMMITS[0], start=True)[0] == 0
     first = _program(host)["current"]
     assert _program(host)["loaded"] == first
-    assert _install(host, program=None, source=COMMITS[1])[0] == 0
+    code, lines = _install(host, program=None, source=COMMITS[1])
+    assert code == 0, lines
     second = _program(host)["current"]
-    code, lines = _install(host, program=None, source=COMMITS[2])
-    assert code == 0, lines
-    third = _program(host)["current"]
-    assert _program(host)["envs"] == [first, second, third]
+    # a reboot: launchd starts what the plist names - B, not the recorded `loaded` A
+    assert _service(host)[0] == str(PROGRAM_DIR / second / "bin" / "python")
     assert _program(host)["loaded"] == first
-    assert PROGRAM_DIR / first / "bin" / "python" in host.files
-    assert _install(host, start=True)[0] == 0  # --program: launchd runs no environment of install any more
-    assert "loaded" not in _program(host)
-    code, lines = _install(host, program=None, source="4" * 40)
+    for commit in (COMMITS[2], "4" * 40):
+        code, lines = _install(host, program=None, source=commit)
+        assert code == 0, lines
+        assert not any("remove the program environment" in line for line in lines)
+    third, fourth = _program(host)["envs"][2:]
+    assert _program(host)["envs"] == [first, second, third, fourth]
+    assert all(PROGRAM_DIR / name / "bin" / "python" in host.files for name in (first, second, third, fourth))
+    code, lines = _install(host, program=None, source="4" * 40, start=True, dry_run=True)
     assert code == 0, lines
-    assert _program(host)["envs"] == [third, _program(host)["current"]]  # the one before stays, A and B go
+    assert f"would remove the program environment {PROGRAM_DIR / first}" in lines
+    assert len(_program(host)["envs"]) == 4  # a dry run removes nothing
+    code, lines = _install(host, program=None, source="4" * 40, start=True)  # D is reused and loaded
+    assert code == 0, lines
+    assert lines.index(f"+ remove the program environment {PROGRAM_DIR / first}") > lines.index(
+        "+ load the service swiss.dfx.agent-ci"
+    )
+    assert _program(host)["envs"] == [third, fourth]
+    assert _program(host)["loaded"] == fourth
     assert PROGRAM_DIR / first not in host.dirs
+    assert PROGRAM_DIR / second not in host.dirs
+    assert _install(host, start=True)[0] == 0  # --program: no environment of install is loaded, none is removed
+    assert "loaded" not in _program(host)
+    assert _program(host)["envs"] == [third, fourth]
+
+
+def test_a_failed_load_removes_no_environment() -> None:
+    host = _python_host()
+    for commit in COMMITS:
+        assert _install(host, program=None, source=commit)[0] == 0
+    host.fail["bootstrap"] = (5, "Bootstrap failed: 5: Input/output error")
+    code, lines = _install(host, program=None, source=COMMITS[2], start=True)
+    assert code == 1
+    assert lines[-1].startswith("agent-ci install failed: command_failed /bin/launchctl bootstrap")
+    assert len(_program(host)["envs"]) == 3
 
 
 def test_a_program_environment_that_fails_is_removed_and_the_plist_stays() -> None:
