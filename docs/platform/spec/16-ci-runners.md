@@ -1565,7 +1565,10 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
 
 - **Account**: the controller's own hidden account and group (`--account`, default `agentci`; D-3 (b)) with one free ID
   of at least 600 for both; an existing account is taken as it is. The runner's account (`--runner-account`, default
-  `agentrunner`) becomes a member of that group, so the runner can give its socket the group and read the spool.
+  `agentrunner`) becomes a member of that group, so the runner can give its socket the group and read the spool. The
+  record (below) keeps both names: every later run repeats the same `--account` and `--runner-account` (or the same
+  defaults), a different one is refused as `account_changed` before anything changes, and changing an account means
+  `agent-ci uninstall` first, then `agent-ci install`.
 - **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
   (controller, 0750; the archives 0640, group-readable by the runner), `run/` (the socket directory: runner, group of
   the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
@@ -1581,7 +1584,8 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
 - Every step is idempotent; `--dry-run` prints every step and changes nothing. What install creates is recorded in
   `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),
   written **before** each step that creates something, so an install that fails half-way leaves a record of what it
-  may have created and a second run goes on from there. `agent-ci uninstall` removes exactly that (the service, the
+  may have created and a second run with the same `--account` and `--runner-account` goes on from there (another
+  account: `account_changed`; uninstall first, then install). `agent-ci uninstall` removes exactly that (the service, the
   plist, the configuration, the membership, account and group it created, the record and its directories when empty)
   and puts back the three keys of `area.json` it changed; it takes only paths where install puts them (the
   configuration given, below the base, the record directory, a recorded textfile directory, the runner's `ci/`

@@ -39,7 +39,10 @@ sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 
 The last line restarts the runner, which reads `<runner home>/ci/area.json` only at its start. Its log
 `<runner home>/log/runner.out.log` then shows `runner.ci listening`. `--repository` may be given several times; a
-second install changes only what differs and keeps what `agent-ci setup` wrote.
+second install changes only what differs and keeps what `agent-ci setup` wrote. The commands above use the default
+accounts (`--account agentci`, `--runner-account agentrunner`); if you give others, every later `install` (also
+step 6) repeats the same `--account` and `--runner-account`. A different account is refused as `account_changed`
+before anything changes; to change an account, uninstall first (step 8), then install again.
 
 ## 3. Create the app (controller account)
 
@@ -82,7 +85,10 @@ sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json install --start
 ```
 
 Without `--repository` the repositories of the configuration stay; `--start` loads
-`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`.
+`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. If step 2 used other accounts than the defaults, add the same
+`--account <controller account>` and `--runner-account <runner account>` here (and use that controller account instead
+of `agentci` in steps 3 to 5); a different account is refused as `account_changed`, and changing an account means
+uninstall (step 8) first, then install.
 
 ## 7. Verify
 
