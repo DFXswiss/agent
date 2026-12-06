@@ -176,7 +176,11 @@ bot is never counted as that human.
   account is no longer the way (the records of that kind were removed on 2026-12-05): the web no longer offers to
   connect a token as a company account, and `github connect --org` without `--app-id` stores only the operator's
   account of ADR-078 section 7 (`source:"operator"`) and refuses any other token (`github_app_refused`), storing
-  nothing. Section 3: for an App the signature is GitHub's, not a key of the record.
+  nothing. The device refuses first: a `github.connect` with an `org_id` that is not the operator's organization
+  (`operator.for_org`) ends `flow_unavailable` right after the admin check, before any call to GitHub - no device
+  code, no token minted or checked, no signing key registered, nothing remembered for revocation - and the agent tool
+  reports it as `github_app_refused` (`token_company`); the tool's check of the body stays for an older device that
+  still runs the flow. Section 3: for an App the signature is GitHub's, not a key of the record.
 - ADR-370 section 6: the App part is decided - for every type, not only reads, and per organization (its own App), not
   one platform App.
 
