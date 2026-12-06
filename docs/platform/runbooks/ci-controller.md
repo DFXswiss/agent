@@ -56,7 +56,9 @@ controller's group may read it) with the package of that commit, checks that the
 `<env>/bin/python -m agent_runner.ci.controller`. A refusal names its code before anything changes:
 `python_unusable` (see prerequisites, or `--python <path>`), `program_not_executable` (the controller's account cannot
 run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout outside
-the runner's home that root owns, in directories that root owns up to `/` and nobody else can write); `program_build_failed` (a failed download or build) removes the half-built
+the runner's home that root owns, in directories that root owns up to `/` and nobody else can write, and every file,
+directory and link in it must be root's and not writable by group or others, a link only leading inside the checkout;
+the refusal names the first path that is not - for example a checkout cloned with `sudo git clone`); `program_build_failed` (a failed download or build) removes the half-built
 environment again and leaves the plist as it was. Without `--source`, install would start the interpreter it runs with
 (or `--program <path>`) and refuses `program_not_executable` when the controller's account cannot run it, as for the
 runner's virtual environment.
@@ -81,6 +83,15 @@ The command prints the manifest, the URL of GitHub's form and the state, and wri
 computer whose browser is signed in as an owner of the organisation, open it there and confirm "Create GitHub App".
 GitHub then shows `https://github.com/organizations/<owner>/settings/apps?code=...&state=...`; copy that address
 (within an hour) and remove the form page.
+
+- **Confirm access:** when GitHub first asks the owner to "Confirm access" (password, passkey or two-factor; GitHub's
+  sudo mode), the posted manifest is lost and GitHub does not show the creation form afterwards. After confirming,
+  open (or submit) the form page again; the state stays valid within the hour, so the page needs no new
+  `setup manifest`.
+- **App name:** the app is called "agent CI" by default. App names are unique on GitHub: when GitHub says the name is
+  taken, run the command again with `--name '<app name>'` (for example `--name 'Example agent CI'`; up to 34 letters,
+  digits, spaces, `.`, `_` or `-`) and use the new form page. Step 4 prints the app's slug as GitHub chose it; the
+  installation addresses and the configuration take that slug, not the name.
 
 ## 4. Convert (controller account)
 

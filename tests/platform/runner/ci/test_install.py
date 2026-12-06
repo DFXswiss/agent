@@ -84,6 +84,8 @@ class FakeHost:
         """Answers of `run_as` by a part of the command line (once each), like `fail` for `run`."""
         self.real: dict[Path, tuple[Path, int, int]] = {}
         """`resolve` answers; any other existing path is its own real path, root's, 0755."""
+        self.links: dict[Path, Path] = {}
+        """Symbolic links of root inside a checkout and where they lead (`untrusted`)."""
         self.root = True
 
     # -- Host --------------------------------------------------------------------------------------------------------
@@ -136,13 +138,25 @@ class FakeHost:
             return self.real[path]
         return (path, 0, 0o755) if self.exists(path) else None
 
-    def trusted(self, path: Path) -> bool:
-        """The rule of `profiling.install.check_tree`: the directory and every one above it root's, 0o022 clear."""
+    def untrusted(self, path: Path) -> Path | None:
+        """The rule of `MacHost.untrusted`: the directory and every one above it root's with 0o022 clear (else `path`
+        itself), then the first entry below it (in sorted order) that is not root's, has 0o022 set or is a link
+        (`links`, root's) leading outside."""
         for part in (path, *path.parents):
             found = self.dirs.get(part)
             if found is None or found[1] != 0 or found[0] & 0o022:
-                return False
-        return True
+                return path
+        below = sorted(entry for entry in [*self.dirs, *self.files, *self.links] if path in entry.parents)
+        for entry in below:
+            if entry in self.links:
+                target = self.links[entry]
+                if target != path and path not in target.parents:
+                    return entry
+                continue
+            mode, uid = self.dirs[entry][:2] if entry in self.dirs else self.files[entry][1:3]
+            if uid != 0 or mode & 0o022:
+                return entry
+        return None
 
     def remove_tree(self, path: Path) -> None:
         for found in [*self.files, *self.dirs]:
@@ -967,7 +981,24 @@ def test_the_interpreter_and_the_source_of_a_program_environment() -> None:
         f"agent-ci install failed: source_untrusted {RUNNER_HOME / 'checkout'}"
     ]
     del host.real[CHECKOUT]
-    assert _install(host, program=None, source=str(CHECKOUT))[0] == 0
+    # every entry below the checkout: root's, not group/other-writable, a link only to a place inside
+    sub, module = CHECKOUT / "src", CHECKOUT / "src" / "module.py"
+    cases: list[tuple[dict[Path, Any], dict[Path, Any], dict[Path, Path], Path]] = [
+        ({module: (b"", 0o644, 501, 20)}, {}, {}, module),  # a file of another account
+        ({module: (b"", 0o664, 0, 20)}, {}, {}, module),  # a group-writable file
+        ({}, {sub: (0o755, 501, 20)}, {}, sub),  # a subdirectory of another account
+        ({}, {sub: (0o775, 0, 20)}, {}, sub),  # a group-writable subdirectory
+        ({}, {}, {sub / "escape": Path("/etc")}, sub / "escape"),  # a link leading outside the checkout
+    ]
+    for files, dirs, links, offending in cases:
+        host.dirs[sub], host.files[module], host.links = (0o755, 0, 0), (b"", 0o644, 0, 0), dict(links)
+        host.files.update(files)
+        host.dirs.update(dirs)
+        assert _install(host, program=None, source=str(CHECKOUT))[1] == [
+            f"agent-ci install failed: source_untrusted {offending}"
+        ]
+    host.dirs[sub], host.files[module], host.links = (0o755, 0, 0), (b"", 0o644, 0, 0), {sub / "same": module}
+    assert _install(host, program=None, source=str(CHECKOUT))[0] == 0  # a link to a place inside is fine
     entry = _program(host)
     assert entry["current"].startswith("path-")
     assert entry["source"] == str(CHECKOUT)
@@ -1062,16 +1093,42 @@ def test_the_mac_host_runs_as_an_account_resolves_and_removes_trees(tmp_path: Pa
     assert (outside / "keep").exists()  # a link below is removed, not followed
     walking.remove_tree(env)  # already gone
     walking.remove_tree(tmp_path / "missing" / "env")  # a directory on the way is missing
-    # `trusted` is `profiling.install.check_tree`: the checkout and every directory above it (up to `top`)
+
+
+def test_the_mac_host_checks_a_source_checkout_and_everything_in_it(tmp_path: Path) -> None:
+    """`untrusted`: `profiling.install.check_tree` on the checkout and every directory above it (up to `top`), then
+    every entry below it by `lstat`, never following a link; the first path that is not the owner's alone."""
     tree = tmp_path / "tree"
     checkout = tree / "checkout"
-    checkout.mkdir(parents=True)
-    tree.chmod(0o755)
-    checkout.chmod(0o755)
+    sub = checkout / "sub"
+    sub.mkdir(parents=True)
+    (sub / "module.py").write_text("", encoding="utf-8")
+    (checkout / "a.py").write_text("", encoding="utf-8")
+    (checkout / "inside").symlink_to(sub / "module.py")
+    for path in (tree, checkout, sub):
+        path.chmod(0o755)
+    for path in (sub / "module.py", checkout / "a.py"):
+        path.chmod(0o644)
     mine = MacHost(trusted_uid=os.getuid(), top=tree)
-    assert mine.trusted(checkout) is True
+    assert mine.untrusted(checkout) is None
     tree.chmod(0o777)  # a parent anyone can write
-    assert mine.trusted(checkout) is False
+    assert mine.untrusted(checkout) == checkout
     tree.chmod(0o755)
-    assert mine.trusted(tree / "missing") is False
-    assert MacHost(trusted_uid=None, top=tree).trusted(checkout) is (os.getuid() == 0)  # root's only
+    assert mine.untrusted(tree / "missing") == tree / "missing"
+    assert MacHost(trusted_uid=None, top=tree).untrusted(checkout) == (None if os.getuid() == 0 else checkout)
+    (sub / "module.py").chmod(0o664)  # a group-writable file inside
+    assert mine.untrusted(checkout) == sub / "module.py"
+    (sub / "module.py").chmod(0o644)
+    sub.chmod(0o775)  # a group-writable subdirectory
+    assert mine.untrusted(checkout) == sub
+    sub.chmod(0o755)
+    (sub / "escape").symlink_to(tmp_path)  # a link leading outside the checkout
+    assert mine.untrusted(checkout) == sub / "escape"
+    (sub / "escape").unlink()
+    if os.getuid() != 0:  # root reads every directory
+        sub.chmod(0o000)  # a directory that cannot be read is no proof
+        assert mine.untrusted(checkout) == sub
+        sub.chmod(0o755)
+    # an entry of another account (only root could make one here): its `lstat` as such
+    other = os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, os.getuid() + 1, 0, 0, 0, 0, 0))
+    assert install._owned(other, sub / "module.py", checkout, os.getuid()) is False

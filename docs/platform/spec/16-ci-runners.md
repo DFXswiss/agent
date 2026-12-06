@@ -1294,7 +1294,7 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
    platform browser ([ADR-085](../adr/085-browser-as-platform-operation.md)) of the repository's fixed task, driven
    by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
-   Manifest: name "agent CI", webhook off, no events, `public` only when several organisations install it, and only
+   Manifest: name "agent CI" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
    which is what an organisation scale set needs.
 2. **Convert**: GitHub redirects with a one-time code. The controller reads it from the browser's answer over the
@@ -1319,11 +1319,13 @@ setup (`not_an_owner`).
 three steps as commands of the controller's account, the platform-browser flow above stays (`agent-ci --config <file>
 setup` without a step):
 
-1. `setup manifest [--org <org>] [--form <file>]` keeps a new random `state` with its time and organisation in the
-   private file `<config>.setup.json` (0600) and prints the manifest JSON, the URL of GitHub's form
-   (`https://github.com/organizations/<org>/settings/apps/new?state=<state>`) and the state; `--form` also writes an
-   HTML page that posts the manifest there. The operator opens it in a browser signed in as an owner of the
-   organisation and confirms "Create GitHub App".
+1. `setup manifest [--org <org>] [--form <file>] [--name <app name>]` keeps a new random `state` with its time and
+   organisation in the private file `<config>.setup.json` (0600) and prints the manifest JSON, the URL of GitHub's
+   form (`https://github.com/organizations/<org>/settings/apps/new?state=<state>`) and the state; `--form` also writes
+   an HTML page that posts the manifest there. The operator opens it in a browser signed in as an owner of the
+   organisation and confirms "Create GitHub App". When GitHub first asks the owner to "Confirm access" (sudo mode),
+   the posted manifest is lost; after confirming, the owner opens the page again (the state stays valid for the
+   hour). `--name` names the app (default "agent CI", §18.4).
 2. `setup convert` reads GitHub's redirect URL (or its query `code=...&state=...`, or `<code> <state>`) from standard
    input, takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`),
    exchanges the code itself (`POST /app-manifests/{code}/conversions`), writes the private key straight into the key
@@ -1466,6 +1468,12 @@ read (head tarball, the commits and `REVIEW.md` the A38 guard's check reads,
 (`setup.PERMISSIONS`). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
 events, webhook off.
 
+Name: "agent CI" is the default name of the manifest; app names are unique on GitHub, so where it is taken,
+`agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
+`name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
+configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
+statuses keep their context `agent/<name>` of the check, whatever the app is called.
+
 ### 18.5 Stages
 | Stage | Content | Exit |
 |---|---|---|
@@ -1604,7 +1612,10 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
     0750) made by root, the package installed into it with `pip` from that commit of this repository or from a
     checkout outside the runner's home whose real path and every directory above it are root's and writable by nobody
     else, so no other account can swap it before root's `pip install` (the check of the profiler's wrapper folder,
-    `profiling.install.check_tree`; `source_untrusted` otherwise, `source_invalid` for anything that is neither). The program directory lies outside the base, which the controller's account owns and could rename, and
+    `profiling.install.check_tree`), and so is every entry below it: found by `lstat` without following a link, each
+    one root's and not writable by group or others, a symbolic link only one leading to a place inside the checkout,
+    so no other account can change the code root builds (`source_untrusted` with the first path that is not,
+    `source_invalid` for anything that is neither a commit nor a checkout). The program directory lies outside the base, which the controller's account owns and could rename, and
     outside the runner's home; everything in it belongs to root, so the service cannot rewrite its own program (and
     root never runs code the service could have changed). Its interpreter is `--python` or the first usable of
     `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
@@ -1625,6 +1636,9 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
     right after its build) instead of writing a plist that cannot start. Mode bits alone do not show a home or an
     interpreter the account cannot reach. Install itself runs as `python -m agent_runner.ci.controller`, so no
     console script is needed anywhere.
+- **App name**: install names no app; the app is made afterwards by `agent-ci setup manifest` (§17.9), whose
+  `--name <app name>` replaces the default name "agent CI" where GitHub already knows it (§18.4). Install keeps the
+  configuration's `app` entries, the slug among them, which comes from GitHub's conversion answer.
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
   <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
   `RunAtLoad`, `KeepAlive`, log `<base>/log/agent-ci.log`; loaded only with `--start` (after the setup of §17.9, since

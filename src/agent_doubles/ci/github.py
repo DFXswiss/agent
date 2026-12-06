@@ -81,6 +81,9 @@ class CiGitHub:
     codes: dict[str, dict[str, Any]] = field(default_factory=dict)
     """One-time codes of created apps -> the app (`create_app`)."""
     app: dict[str, Any] | None = None
+    slugs: dict[str, str] = field(default_factory=dict)
+    """The slug GitHub gives an app of this name (GitHub chooses it; without an entry: the name in lower case with
+    hyphens)."""
     origin: str = "https://api.github.test"
     """The double's own origin (API and codeload)."""
     pulls: dict[str, list[Any]] = field(default_factory=dict)
@@ -150,7 +153,8 @@ class CiGitHub:
     def create_app(self, owner: str, manifest: dict[str, Any]) -> str:
         """GitHub creates the app of `manifest` in `owner` and hands out a one-time code."""
         code = f"code{len(self.codes) + 1:04d}x"
-        slug = str(manifest["name"]).lower().replace(" ", "-")
+        name = str(manifest["name"])
+        slug = self.slugs.get(name, name.lower().replace(" ", "-"))
         self.app = {"id": 4242, "slug": slug, "client_id": "Iv23-created", "owner": owner, "manifest": manifest}
         self.codes[code] = self.app
         return code

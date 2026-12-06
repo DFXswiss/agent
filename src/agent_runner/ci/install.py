@@ -47,18 +47,19 @@ Install, in this order:
    account, or not starting as the controller's account with Python 3.11 or later), and the package installed into it
    with `pip` from the commit of this repository (`git+<SOURCE_URL>@<commit>`) or from a checkout outside the
    runner's home whose real path and every directory above it are root's and writable by nobody else
-   (`profiling.install.check_tree`; `source_untrusted` otherwise). Everything in it belongs to root, so the service
-   cannot rewrite its own program. A build that fails, or whose program the controller's account cannot run, is
-   removed again (rollback) and the plist stays as it was; a later run with the same commit reuses the environment,
-   another commit or a path builds a new one. `--start` records the environment it loaded (`loaded`); a run that
-   builds a new one then removes every environment except the new one, the one before it and the loaded one (a run
-   with `--start` loads the new one first, so there the one loaded before goes too, unless it is the one before): an
-   update without `--start` never removes what launchd still runs. Without `--source` the service starts
-   `--program`, else the recorded environment, else this interpreter (`<python> -m agent_runner.ci.controller`); a
-   `--start` that loads no environment of install drops `loaded`. In every case install
-   runs the program with `--help` as the controller's account (its uid and group, also before the account exists)
-   before anything changes, or right after the build, and refuses `program_not_executable` when it does not start:
-   mode bits alone do not show a home or an interpreter the account cannot reach.
+   (`profiling.install.check_tree`) and every entry below it too, found by `lstat` without following a link, a link
+   leading to a place inside the checkout (`source_untrusted` with the first path that is not). Everything in the
+   environment belongs to root, so the service cannot rewrite its own program. A build that fails, or whose program
+   the controller's account cannot run, is removed again (rollback) and the plist stays as it was; a later run with
+   the same commit reuses the environment, another commit or a path builds a new one. `--start` records the
+   environment it loaded (`loaded`); a run that builds a new one then removes every environment except the new one,
+   the one before it and the loaded one (a run with `--start` loads the new one first, so there the one loaded before
+   goes too, unless it is the one before): an update without `--start` never removes what launchd still runs.
+   Without `--source` the service starts `--program`, else the recorded environment, else this interpreter
+   (`<python> -m agent_runner.ci.controller`); a `--start` that loads no environment of install drops `loaded`. In
+   every case install runs the program with `--help` as the controller's account (its uid and group, also before the
+   account exists) before anything changes, or right after the build, and refuses `program_not_executable` when it
+   does not start: mode bits alone do not show a home or an interpreter the account cannot reach.
 6. **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist` (root, 0644): the program with `--config <file>
    --textfile-dir <dir>` as the controller's account, `RunAtLoad`, `KeepAlive`, logs in `<base>/log/`. It is loaded
    only with `--start` (`launchctl bootout` + `bootstrap system`): the controller serves only once `agent-ci setup`
@@ -162,8 +163,10 @@ class Host(Protocol):
         """`path` and everything below it (a missing path is fine), walked like every other file operation."""
         ...
 
-    def trusted(self, path: Path) -> bool:
-        """The real directory `path` and every directory above it are owned by root and writable by nobody else."""
+    def untrusted(self, path: Path) -> Path | None:
+        """None when the real directory `path`, every directory above it and every entry below it are root's and
+        writable by nobody else (a symbolic link below it: root's and leading to a place inside it), else the first
+        path that is not (`path` itself for a directory above it)."""
         ...
 
     def read(self, path: Path) -> bytes | None: ...
@@ -183,6 +186,17 @@ class Host(Protocol):
 
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY
 NOFOLLOW = DIRECTORY | os.O_NOFOLLOW
+
+
+def _owned(found: os.stat_result, entry: Path, top: Path, owner: int) -> bool:
+    """An entry below the checkout `top` of `--source` (its `lstat`): `owner`'s, and a symbolic link leading to a place
+    inside `top`, anything else writable by nobody else (the mode of a link means nothing)."""
+    if found.st_uid != owner:
+        return False
+    if stat.S_ISLNK(found.st_mode):
+        target = Path(os.path.realpath(entry))
+        return target == top or top in target.parents
+    return not found.st_mode & 0o022
 
 
 @dataclass
@@ -245,16 +259,32 @@ class MacHost:
         finally:
             os.close(parent)
 
-    def trusted(self, path: Path) -> bool:
-        """`profiling.install.check_tree` (the check of the profiler's wrapper folder) on `path` up to `top`."""
+    def untrusted(self, path: Path) -> Path | None:
+        """`profiling.install.check_tree` (the check of the profiler's wrapper folder) on `path` up to `top`, then
+        every entry below `path` by `lstat`, never following a link (`Host.untrusted`)."""
         from agent_runner.errors import RunnerError  # noqa: PLC0415
         from agent_runner.profiling.install import check_tree  # noqa: PLC0415 - only `--source <path>` needs it
 
+        owner = 0 if self.trusted_uid is None else self.trusted_uid
         try:
-            check_tree(path, root_uid=0 if self.trusted_uid is None else self.trusted_uid, top=self.top)
+            check_tree(path, root_uid=owner, top=self.top)
         except (RunnerError, OSError):
-            return False
-        return True
+            return path
+
+        def refuse(error: OSError) -> None:
+            raise error
+
+        current = path
+        try:
+            for directory, dirnames, filenames in os.walk(path, onerror=refuse):  # links are listed, never entered
+                dirnames.sort()
+                for name in sorted([*dirnames, *filenames]):
+                    current = Path(directory) / name
+                    if not _owned(os.lstat(current), current, path, owner):
+                        return current
+        except OSError:
+            return current
+        return None
 
     def _step(self, directory: int, name: str) -> int:
         """The descriptor of directory `name` below `directory` (class docstring)."""
@@ -782,16 +812,18 @@ def _python(
 
 def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
     """The `pip` requirement of `--source` and the prefix of its environment's name: a full commit of this
-    repository, or a checkout outside the runner's home whose real path and every directory above it are root's alone
-    (`Host.trusted`), so no other account can swap it before root's `pip install`."""
+    repository, or a checkout outside the runner's home whose real path, every directory above it and every entry
+    below it are root's alone (`Host.untrusted`), so no other account can swap or change what root's `pip install`
+    builds; `source_untrusted` names the first path that is not."""
     if COMMIT_RE.fullmatch(text):
         return f"{DISTRIBUTION} @ git+{SOURCE_URL}@{text}", text[:12]
     found = host.resolve(Path(text)) if text.startswith("/") else None
     if found is None:
         raise InstallFailed("source_invalid", "a full commit SHA or the absolute path of a checkout")
     real = found[0]
-    if _inside(real, homes) or not host.trusted(real):
-        raise InstallFailed("source_untrusted", str(real))
+    offending = real if _inside(real, homes) else host.untrusted(real)
+    if offending is not None:
+        raise InstallFailed("source_untrusted", str(offending))
     return str(real), "path"
 
 

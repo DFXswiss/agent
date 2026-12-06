@@ -675,9 +675,18 @@ def _owner_of(repository: Repository) -> dict[str, str]:
     }
 
 
-async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[[str], None], api: Any = None) -> int:
-    """`agent-ci setup` (`setup.py`): create the app in the first repository's organisation, install it in every
-    organisation of the configuration and write client ID and installation IDs into the configuration."""
+async def setup(
+    config: CiConfig,
+    config_path: Path,
+    link: Link,
+    line: Callable[[str], None],
+    api: Any = None,
+    *,
+    name: str | None = None,
+) -> int:
+    """`agent-ci setup [--name <app name>]` (`setup.py`): create the app in the first repository's organisation,
+    install it in every organisation of the configuration and write client ID and installation IDs into the
+    configuration."""
     from agent_runner.ci.setup import AppApi, AppSetup, RunnerBrowser, SetupFailed, update_config  # noqa: PLC0415
 
     flow = AppSetup(
@@ -688,7 +697,7 @@ async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[
     )
     organisations = config.organisations
     try:
-        app = await flow.create(organisations[0], public=len(organisations) > 1)
+        app = await flow.create(organisations[0], public=len(organisations) > 1, name=name)
         installations = await flow.install(app, organisations)
     except (SetupFailed, LinkDown, LinkRefused) as error:
         line(f"ci.setup failed code={getattr(error, 'code', type(error).__name__)}")
@@ -715,7 +724,7 @@ async def operator_setup(
     organisations = config.organisations
     try:
         if args.step == "manifest":
-            begin(organisations, config_path, args.org or organisations[0], line, form=args.form)
+            begin(organisations, config_path, args.org or organisations[0], line, form=args.form, name=args.name)
         elif args.step == "convert":
             await convert(organisations, config_path, config.key_file, read(), line=line, api=client)
         else:
@@ -739,6 +748,7 @@ def _parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
     setup_parser.add_argument("--org", default=None)
     setup_parser.add_argument("--form", type=Path, default=None)
+    setup_parser.add_argument("--name", default=None, help='the app\'s name (default "agent CI")')
     install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
     install_parser.add_argument("--repository", action="append", default=[])
     install_parser.add_argument("--task-url", default=None)
@@ -822,7 +832,7 @@ def main(
     if args.command == "setup" and args.step is not None:
         return int(run(operator_setup(config, args.config, args, line, read or sys.stdin.read)))
     if args.command == "setup":
-        return int(run(setup(config, args.config, RunnerLink(config.socket), line)))
+        return int(run(setup(config, args.config, RunnerLink(config.socket), line, name=args.name)))
     if not config.ready:
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
