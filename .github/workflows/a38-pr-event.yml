@@ -1,0 +1,24 @@
+# Pull-request event signal for the A38 guard (docs/a38-guard.md, "Installation without pull_request_target").
+# GitHub restricts pull_request_target on public repositories, so the guard no longer runs on it. This workflow runs on
+# pull_request with no permissions at all, checks out nothing and runs no code of the pull request: it only exists so
+# that its completion starts the guard workflow through workflow_run, where the guard runs from the default branch with
+# its write token and reads every fact from the API. A pull request from a fork waits here for the repository's
+# approval; the guard's schedule and every comment on the pull request reach it in the meantime.
+name: a38 pr event
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  event:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Signal the pull request event to the A38 guard
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: echo "pull request ${PR_NUMBER} ${ACTION}"

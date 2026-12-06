@@ -1,10 +1,10 @@
 // Slice `githubIdentities` (ADR-078, 06-web.md section 8.1): the user's GitHub identities as
 // `core/github/identities.ts` last loaded them – own records verified and opened (login, name, source, scopes,
 // whether a signing key exists; never a token or a key seed), company records by metadata only (no browser can open
-// them, KM-35) – with the defaults of the organizations and workgroups (`unknown` until loaded), the workgroups each
-// company record is enabled for (ADR-113; null from a hub that does not send them), and the logins of company records
-// this browser stored in this sign-in (`knownLogins`, record ID → login; reset on sign-out). Read by the GitHub
-// settings, the company accounts screen, the workgroup settings, the task's identity choice and the Operations tab.
+// them, KM-35; a GitHub App with its ID and slug, ADR-681) – with the defaults of the organizations and workgroups
+// (`unknown` until loaded) and the workgroups each company record is enabled for (ADR-113; null from a hub that does
+// not send them). Read by the GitHub settings, the company accounts screen, the workgroup settings, the task's identity
+// choice and the Operations tab.
 import type { GithubDefault, GithubEnablement, GithubIdentity } from '../../github/identities';
 import type { Slice, Store } from '../store';
 
@@ -13,7 +13,6 @@ export interface GithubIdentitiesState {
   readonly identities: readonly GithubIdentity[];
   readonly defaults: readonly GithubDefault[];
   readonly enablement: readonly GithubEnablement[] | null;
-  readonly knownLogins: Readonly<Record<string, string>>;
 }
 
 declare module '../store' {
@@ -24,7 +23,7 @@ declare module '../store' {
 
 export const slice: Slice<'githubIdentities'> = {
   name: 'githubIdentities',
-  initial: () => ({ status: 'unknown', identities: [], defaults: [], enablement: null, knownLogins: {} }),
+  initial: () => ({ status: 'unknown', identities: [], defaults: [], enablement: null }),
 };
 
 export function setGithubIdentities(
@@ -34,9 +33,4 @@ export function setGithubIdentities(
   enablement: readonly GithubEnablement[] | null,
 ): void {
   store.update('githubIdentities', (state) => ({ ...state, status: 'loaded', identities, defaults, enablement }));
-}
-
-/** The login of a company record this browser just stored. */
-export function noteCompanyLogin(store: Store, id: string, login: string): void {
-  store.update('githubIdentities', (state) => ({ ...state, knownLogins: { ...state.knownLogins, [id]: login } }));
 }
