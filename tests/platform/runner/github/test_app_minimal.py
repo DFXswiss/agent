@@ -1,0 +1,360 @@
+"""U-RUN-github (ADR-681 section 2): every permission a company account's App token is minted with is needed. For each
+`github.*` type, each parameter variant (a brief pull request, a pull request's body, an A38 review comment), each gate
+of `github.merge`, the keeper's merge and each background reader, its real path runs through the GitHub double -
+which refuses an installation token every route its permissions do not cover, as GitHub's "Permissions required for
+GitHub Apps" lists them - once with each single permission of its set left out, which must fail, and once with the
+whole set, which must succeed. `metadata` is not left out: GitHub grants it to every installation token, and a token
+without repository holds it alone.
+
+The App's installation grants every permission the table names, so nothing is narrowed by the installation.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
+from agent_doubles.github.repos import CheckRun, CommitStatus, Review
+from agent_runner.github import app, keeper, merge_base, migration_numbers, ops, pulls, rebase
+from agent_runner.github.client import GitHubClient, GitHubError
+
+from ..credentials.identity_kit import ORG_A, choose, operation_of
+from ..credentials.kit import ALICE
+from ..operations.kit import TASK, WG
+from .conftest import REPO
+from .run10_kit import R10, run10
+from .run10_kit import world as run10_world
+from .test_a38 import review_body
+from .test_app_pipeline import Kit, app_world
+from .test_app_refs import gated, with_app
+from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
+from .test_merge_base import advance, repo
+from .test_merge_base import world as keeper_base
+
+GRANTS = {"checks": "read", "statuses": "read", "workflows": "write"}
+"""Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
+MIGRATE = "octo-org/migrate"
+DROPPED: list[str] = []
+"""The permission the next minted tokens leave out (`dropping`)."""
+
+
+@pytest.fixture(autouse=True)
+def dropping(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """`app.wanted` without the permission named in `DROPPED`: every token minted meanwhile lacks it."""
+    real = app.wanted
+
+    def wanted(op_type: str | None, extra: frozenset[str] = frozenset(), reads: frozenset[str] = frozenset()) -> Any:
+        found = real(op_type, extra, reads)
+        for name in DROPPED:
+            found.pop(name, None)
+        return found
+
+    monkeypatch.setattr(app, "wanted", wanted)
+    yield
+    DROPPED.clear()
+
+
+def needed(op_type: str, params: dict[str, Any], gates: frozenset[str] = frozenset()) -> list[str]:
+    """The permissions of the type's token (`app.WANTED`, what the parameters and the gates add), `metadata` aside."""
+    found = app.wanted(op_type, reads=app.reads_of(op_type, params) | gates)
+    return sorted(name for name in found if name != "metadata")
+
+
+def world_with(*extra: str) -> dict[str, Any]:
+    """The RUN-10 world with the App installed for `hello` (and `extra`), granted `GRANTS`."""
+    data = app_world(GRANTS)
+    data["installations"][-1]["repositories"].extend(extra)
+    return data
+
+
+def done(op: Any, holds: Callable[[dict[str, Any]], bool]) -> bool:
+    """The operation did what it is for: it succeeded, and its answer holds what it was asked (`holds`)."""
+    return op.state == "succeeded" and op.result is not None and holds(op.result)
+
+
+def refusals(r: R10, since: int) -> list[str]:
+    """The requests the double refused (`403`) since record `since` - also those the path passes over (a brief answer
+    without its checks, the A38 guard's file listing)."""
+    records = r.github.double.journal.records()[since:]
+    return [f"{record['method']} {record['path']}" for record in records if record.get("status") == 403]
+
+
+async def exact(
+    r: R10,
+    sid: str,
+    company: str,
+    op_type: str,
+    params: dict[str, Any],
+    *,
+    gates: frozenset[str] = frozenset(),
+    holds: Callable[[dict[str, Any]], bool] = lambda _result: True,
+) -> dict[str, Any]:
+    """Without each permission of its set, one at a time, the operation fails or GitHub refuses a request of its path;
+    with the whole set it succeeds and GitHub refuses nothing (a brief pull request that goes without its checks has
+    not done what it is for: `holds`)."""
+    named = {**params, "github_identity": company}
+    variant = hashlib.sha256(json.dumps([op_type, params], sort_keys=True).encode()).hexdigest()[:16]
+    for name in needed(op_type, params, gates):
+        DROPPED[:] = [name]
+        since = len(r.github.double.journal.records())
+        op = await r.run(sid, op_type, named, key=f"{variant}:without:{name}")
+        assert not done(op, holds) or refusals(r, since), (op_type, params, name, "is not needed")
+    DROPPED.clear()
+    since = len(r.github.double.journal.records())
+    op = await r.run(sid, op_type, named, key=f"{variant}:exact")
+    assert done(op, holds), (op_type, params, op.answer)
+    assert not refusals(r, since), (op_type, params, refusals(r, since))  # nothing missing either
+    result: dict[str, Any] = op.result
+    return result
+
+
+def na_review(*, head: str, earlier: str) -> str:
+    """A first-run review whose lanes are `n_a` for a markdown-only rebase of the head reviewed at `earlier`."""
+    evidence = f"markdown-only rebase, previously approved at {earlier}"
+    lanes = [{"id": lane, "result": "n_a", "evidence": evidence} for lane in ("conformity-a", "logic-a")]
+    payload = {"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": lanes}
+    visible = (  # an `n_a` run names no model
+        "EN:\nFirst review\nReady after 2 review passes.\nThe change is covered.\n\n"
+        "DE:\nErster Review\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
+    )
+    return (
+        visible
+        + "<details>\n<summary>Details</summary>\n\n"
+        + render_review_record(payload, rules_bound=False)
+        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n"
+    )
+
+
+# --- every type and parameter variant through the pipeline --------------------------------------------------
+
+
+def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world_with())
+    head = repo(github).refs["refs/heads/feature"]
+    repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        pull = {"repo": REPO, "number": 1}
+        await exact(r, sid, company, "github.get_pull_request", pull)
+        brief = {**pull, "brief": True}
+        await exact(r, sid, company, "github.get_pull_request", brief, holds=lambda found: "checks" in found)
+        await exact(r, sid, company, "github.list_pull_requests", {"repo": REPO})
+        await exact(r, sid, company, "github.list_reviews", pull)
+        await exact(r, sid, company, "github.list_commits", pull)
+        await exact(r, sid, company, "github.get_checks", {"repo": REPO, "ref": "feature"})
+        await exact(r, sid, company, "github.bundle", {"repo": REPO, "ref": "feature", "base": "main"})
+        await exact(r, sid, company, "github.list_issues", {"repo": REPO})
+        created = await exact(r, sid, company, "github.create_issue", {"repo": REPO, "title": "A bug"})
+        await exact(r, sid, company, "github.get_issue", {"repo": REPO, "number": created["number"]})
+        closed = {"repo": REPO, "number": created["number"], "state": "closed"}
+        await exact(r, sid, company, "github.update_issue", closed)
+        await exact(r, sid, company, "github.update_pull_request", {**pull, "title": "Change", "labels": ["ready"]})
+        await exact(r, sid, company, "github.update_pull_request", {**pull, "body": "Closes #17."})
+        opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
+        await exact(r, sid, company, "github.create_pull_request", opened)  # #1 exists: found, not opened again
+        await exact(r, sid, company, "github.comment", {**pull, "body": "Done."})
+        # the branch writes: a new branch, a commit on it, its push, the merge of the base into the workspace
+        await exact(r, sid, company, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
+        await exact(r, sid, company, "github.checkout", {"repo": REPO, "ref": "work"})
+        kit.change(sid)
+        made = await exact(r, sid, company, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
+        params = {"repo": REPO, "branch": "work", "commit_sha": made["commit_sha"]}
+        await exact(r, sid, company, "github.push", params)
+        # an A38 review comment: the guard counts only the pull request's own author, here the App's bot
+        mine = {"repo": REPO, "head": "work", "base": "main", "title": "Work", "body": "Closes #17."}
+        number = (await exact(r, sid, company, "github.create_pull_request", mine))["number"]
+        reviewed = made["commit_sha"]
+        first = {"repo": REPO, "number": number, "body": review_body(head=reviewed)}
+        await exact(r, sid, company, "github.comment", first)
+        # a markdown-only rebase reviewed `n_a`: counted only when the guard reads the pull request's files and finds it
+        # markdown-only (`pull_requests`); without them it is refused as not markdown-only
+        kit.change(sid)
+        again = await exact(r, sid, company, "github.commit", {"repo": REPO, "branch": "work", "message": "Docs."})
+        await exact(r, sid, company, "github.push", {**params, "commit_sha": again["commit_sha"]})
+        body = na_review(head=again["commit_sha"], earlier=reviewed)
+        await exact(r, sid, company, "github.comment", {"repo": REPO, "number": number, "body": body})
+        await exact(r, sid, company, "github.checkout", {"repo": REPO, "ref": "feature"})
+        await exact(r, sid, company, "github.merge_base", pull)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_rebase_needs_each_permission_of_its_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    fork = "octo-org/hello-fork"
+    data = copy.deepcopy(run10_world())
+    data["repositories"].append({"full_name": fork, "fork_of": REPO})
+    github = start_github(world=with_app(data, extra=(fork,)))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        made = await r.run(sid, "github.create_branch", {"repo": fork, "branch": "work", "from": "main", **named})
+        assert made.state == "succeeded", made.answer
+        assert (await r.run(sid, "github.checkout", {"repo": fork, **named})).state == "succeeded"
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello-fork" / "README.md").write_text("changed in the fork\n")
+        commit = await r.run(sid, "github.commit", {"repo": fork, "branch": "work", "message": "Change.", **named})
+        assert commit.state == "succeeded", commit.answer
+        assert commit.result is not None
+        push = {"repo": fork, "branch": "work", "commit_sha": commit.result["commit_sha"], **named}
+        assert (await r.run(sid, "github.push", push)).state == "succeeded"
+        advance(github, "main", {"NEWS.md": "news\n"})  # the upstream moved on
+        await exact(r, sid, company, "github.rebase", {"repo": fork, "branch": "work", "onto": "main"})
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, fork))
+
+
+# --- the gates of github.merge -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gate", ["none", "checks_green", "agent_ci", "separate_duties", "github_approvals"])
+def test_a_merge_needs_each_permission_its_gates_read(
+    store_dsn: str, start_github: Any, tmp_path: Path, gate: str
+) -> None:
+    github = start_github(world=world_with())
+    head = repo(github).refs["refs/heads/feature"]
+    repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
+    repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+    repo(github).reviews.append(Review(901, 1, "other-user", "APPROVED", head, "", 1_800_000_000))
+    criteria = {"checks_green": {"checks_green": True}, "github_approvals": {"github_approvals": 1}}.get(gate, {})
+    reads = {
+        "checks_green": frozenset({"checks", "statuses"}),
+        "agent_ci": frozenset({"checks", "statuses"}),
+        "separate_duties": frozenset({"pull_requests"}),
+        "github_approvals": frozenset({"pull_requests"}),
+    }.get(gate, frozenset())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        await r.ok.settings([REPO], protected=[], merge_criteria=criteria, separate_duties=gate == "separate_duties")
+        if gate == "agent_ci":
+            gated(r, tmp_path)
+        sid = await kit.started()
+        params = {"repo": REPO, "number": 1, "head_sha": head}
+        await exact(r, sid, company, "github.merge", params, gates=reads)
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+# --- the keeper's merge ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("left_out", [None, "contents", "pull_requests"])
+def test_the_keepers_merge_needs_each_permission_of_its_set(
+    store_dsn: str, start_github: Any, tmp_path: Path, left_out: str | None
+) -> None:
+    """The base switched the branch's series to IDs and took the branch's own ID (ADR-504 section 6): the keeper
+    converts and restamps in its merge with `keeper.MERGE_TYPE`'s token, reading the other open pull requests of the
+    base for the tie-break (`pull_requests`). Each round runs in its own world, so a refused round leaves nothing
+    behind for the next."""
+    assert needed(keeper.MERGE_TYPE, {}) == ["contents", "pull_requests"]
+    own = "-- requires: 0002_mine\nCREATE TABLE own ();\n"
+    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n", OWN_ID: own})))
+    advance(github, "main", IDS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid, deliverer = await ready(r)
+        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
+        DROPPED[:] = [left_out] if left_out else []
+        try:
+            outcome = await keeper.keep(deliverer, item(sid))
+        except (GitHubError, keeper.Skip):
+            outcome = None
+        assert (outcome == keeper.MERGED) is (left_out is None), outcome
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+# --- the background readers ------------------------------------------------------------------------------------
+
+
+def migrate_repository() -> dict[str, Any]:
+    """`octo-org/migrate`: `main` declares the series `db`, #1 adds `db/0002_one.sql` (as in `test_pull_status.py`)."""
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    return {
+        "full_name": MIGRATE,
+        "private": True,
+        "branches": [
+            {"name": "main", "commits": [{"files": {".agent/migrations.json": declaration, "db/0001_a.sql": "x"}}]},
+            {"name": "one", "from": "main", "commits": [{"files": {"db/0002_one.sql": "y"}}]},
+        ],
+        "pulls": [{"title": "One", "head": "one", "base": "main", "user": "octo-user"}],
+    }
+
+
+Reader = Callable[[GitHubClient], Awaitable[Any]]
+
+
+async def pull_status(client: GitHubClient) -> None:  # `pull_status._pull_state`, `_migrations`
+    await pulls.read_pull(client, MIGRATE, 1)
+    assert await migration_numbers.Reader(client).inputs(MIGRATE, 1, "main") is not False
+
+
+async def outcome(client: GitHubClient) -> None:  # `contexts.outcomes._read`
+    await client.request("GET", f"/repos/{REPO}/pulls/1")
+
+
+async def moved_target(client: GitHubClient) -> None:  # `moved_target.conflicted`
+    await pulls.read_pull(client, REPO, 1)
+
+
+async def fork_watch(client: GitHubClient) -> None:  # `keeper.watch` (and `merge_note`'s git commit)
+    await pulls.read_pull(client, REPO, 1)
+    await merge_base._tip(client, REPO, "main")
+
+
+async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip`
+    await rebase._tip(client, REPO, "main")
+
+
+READERS: list[tuple[str, str, Reader]] = [
+    (ops.READ_PULL_STATUS, MIGRATE, pull_status),
+    (ops.READ_PULLS, REPO, outcome),
+    (ops.READ_PULLS, REPO, moved_target),
+    (ops.READ_CONTENTS, REPO, fork_watch),
+    (ops.READ_CONTENTS, REPO, upstream_tip),
+]
+
+
+def test_every_background_reader_needs_each_permission_of_its_type(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    data = world_with(MIGRATE)
+    data["repositories"].append(migrate_repository())
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        identity = {"github_identity": company, "identity_owner": ORG_A, "identity_kind": "org"}
+        data = {**identity, "identity_primary": False}
+        for reader_type, target, read in READERS:
+            scoped = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), target, reader_type)
+            for name in needed(reader_type, {}):
+                DROPPED[:] = [name]
+                with pytest.raises((GitHubError, migration_numbers.SeriesError)):
+                    async with ops.identity_client(kit.env.context, scoped, data) as client:
+                        await read(client)
+            DROPPED.clear()
+            async with ops.identity_client(kit.env.context, scoped, data) as client:
+                await read(client)
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, MIGRATE))
+    # every background reader's type ran
+    assert {reader for reader, _target, _read in READERS} == {ops.READ_PULL_STATUS, ops.READ_PULLS, ops.READ_CONTENTS}

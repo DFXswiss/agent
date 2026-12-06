@@ -321,8 +321,8 @@ def test_a_public_profile_is_answered_without_a_credential(gh: Any) -> None:
 
 def test_an_installation_token_reads_only_with_its_read_permissions(gh: Any) -> None:
     """GitHub checks the read permission of a route too (ADR-681): a token narrowed without `contents` reads no git
-    data and fetches nothing, one without `pull_requests` lists no pull request, an issue route takes either `issues`
-    or `pull_requests`, and `metadata` (the repository itself) every installation token holds."""
+    data and fetches nothing, one without `pull_requests` lists no pull request, the comments of an issue take either
+    `issues` or `pull_requests`, and `metadata` (the repository itself) every installation token holds."""
     pulls = token_of(gh, {"permissions": {"pull_requests": "read"}})
     assert gh.api("GET", f"/repos/{REPO}", token=pulls).status == 200  # metadata
     refused = gh.api("GET", f"/repos/{REPO}/git/ref/heads/main", token=pulls)
@@ -339,6 +339,24 @@ def test_an_installation_token_reads_only_with_its_read_permissions(gh: Any) -> 
     fetch = {"authorization": f"Basic {secret}", "git-protocol": "version=2"}
     fetched = gh.client.request("POST", f"/{REPO}.git/git-upload-pack", b"0000", fetch)
     assert fetched.status == 404  # a Git fetch needs `contents` too
+
+
+def test_a_pull_request_reads_with_pull_requests_or_contents_and_an_issue_with_issues_only(gh: Any) -> None:
+    """GitHub's "Permissions required for GitHub Apps": `GET /pulls/{n}` takes pull requests or contents read, `GET
+    /issues/{n}` issues read alone (also for a pull request's number)."""
+    token = token_of(gh)
+    number = gh.api(
+        "POST", f"/repos/{REPO}/pulls", {"title": "Change", "head": "feature", "base": "main"}, token=token
+    ).json()["number"]
+    pulls = token_of(gh, {"permissions": {"pull_requests": "read"}})
+    contents = token_of(gh, {"permissions": {"contents": "read"}})
+    issues = token_of(gh, {"permissions": {"issues": "read"}})
+    assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=pulls).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=contents).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=issues).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=issues).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=pulls).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/pulls/{number}/files", token=contents).status == 403
 
 
 def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_unsigned(gh: Any) -> None:
@@ -383,6 +401,27 @@ def test_pull_requests_and_comments_of_the_app_are_the_bots(gh: Any) -> None:
     assert (merge.status, merge.json()["message"]) == (403, "Resource not accessible by integration")
     merged = gh.api("PUT", f"/repos/{REPO}/pulls/{pull['number']}/merge", {}, token=token)
     assert merged.status != 403  # with `contents: write` the merge reaches the double's own answer
+
+
+def test_the_review_threads_of_a_pull_request_need_pull_requests_read(gh: Any) -> None:
+    """The A38 guard's GraphQL query of a pull request's review threads: one empty page for a token that reads pull
+    requests; `FORBIDDEN` for an installation token without, `NOT_FOUND` for a pull request that does not exist."""
+    token = token_of(gh)
+    number = gh.api(
+        "POST", f"/repos/{REPO}/pulls", {"title": "Change", "head": "feature", "base": "main"}, token=token
+    ).json()["number"]
+    owner, name = REPO.split("/")
+    query = "query($owner: String!) { repository { pullRequest { reviewThreads { nodes { isResolved } } } } }"
+
+    def threads(variables: dict[str, Any], with_token: str) -> Any:
+        return gh.api("POST", "/graphql", {"query": query, "variables": variables}, token=with_token).json()
+
+    pull = {"owner": owner, "name": name, "number": number}
+    found = threads(pull, token_of(gh, {"permissions": {"pull_requests": "read"}}))
+    assert found["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"] == []
+    refused = threads(pull, token_of(gh, {"permissions": {"contents": "read"}}))
+    assert refused["errors"][0]["type"] == "FORBIDDEN"
+    assert threads({"owner": owner, "name": name, "number": 999}, token)["errors"][0]["type"] == "NOT_FOUND"
 
 
 def test_pull_requests_write_stands_in_for_issues_write_on_a_pull_request_only(gh: Any) -> None:

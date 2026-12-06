@@ -335,18 +335,19 @@ READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "get_commit": ("contents",),
     "compare": ("contents",),
     "list_pulls": ("pull_requests",),
-    "get_pull": ("pull_requests",),
+    "get_pull": ("pull_requests", "contents"),
     "pull_files": ("pull_requests",),
     "pull_commits": ("pull_requests",),
     "list_reviews": ("pull_requests",),
     "list_issues": ("issues",),
-    "get_issue": ("issues", "pull_requests"),
+    "get_issue": ("issues",),
     "list_comments": ("issues", "pull_requests"),
     "list_check_runs": ("checks",),
     "combined_status": ("statuses",),
 }
-"""Which installation permission a read route needs at ``read`` or more (ADR-681; one of them where GitHub takes
-either: an issue route also serves a pull request); ``metadata`` every installation token holds."""
+"""Which installation permission a read route needs at ``read`` or more, as GitHub's "Permissions required for GitHub
+Apps" lists them (ADR-681): one of them where GitHub takes either (`GET /pulls/{n}`: pull requests or contents; the
+comments of an issue: issues or pull requests); ``metadata`` every installation token holds."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
 JWT_ROUTES = frozenset({"app", "app_installations", "app_installation", "app_access_token", "repo_installation"})
@@ -1789,9 +1790,12 @@ class _Handler(DoubleHandler):
         """``POST /graphql`` (HOT-30): the two mutations of a pull request's draft state,
         ``convertPullRequestToDraft`` and ``markPullRequestReadyForReview`` with ``variables.id``, answered like GitHub:
         ``200`` with ``data`` or ``errors`` (``NOT_FOUND`` for a node the token cannot see, ``FORBIDDEN`` without the
-        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request). Any other query is a failure."""
+        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request), and the A38 guard's query of a pull
+        request's ``reviewThreads`` (`_review_threads`). Any other query is a failure."""
         body = call.json_body()
         query, variables = body.get("query"), body.get("variables")
+        if isinstance(query, str) and "reviewThreads" in query and isinstance(variables, dict):
+            return self._review_threads(call, variables)
         mutation = next((name for name in GRAPHQL_MUTATIONS if isinstance(query, str) and name in query), None)
         if mutation is None or not isinstance(variables, dict):
             self.double.fail(f"{call.route.key}: unsupported GraphQL request")
@@ -1812,6 +1816,21 @@ class _Handler(DoubleHandler):
             return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
         pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
         return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+
+    def _review_threads(self, call: Call, variables: dict[str, Any]) -> Result:
+        """The review threads of a pull request (the A38 guard's query): the double keeps none, so one empty page. A
+        token that does not reach the repository is ``NOT_FOUND``; an App's installation token needs ``pull_requests:
+        read`` (GitHub's "Permissions required for GitHub Apps"), else ``FORBIDDEN``."""
+        owner, name, number = variables.get("owner"), variables.get("name"), variables.get("number")
+        named = isinstance(owner, str) and isinstance(name, str)
+        repo = self.double.world.repo(str(owner), str(name)) if named else None
+        token = call.the_token
+        if repo is None or not isinstance(number, int) or number not in repo.pulls or not token.reaches(repo):
+            return 200, graphql_error(None, "NOT_FOUND", "Could not resolve to a PullRequest."), []
+        if token.kind == "installation" and not token.reads("pull_requests"):
+            return 200, graphql_error(None, "FORBIDDEN", "Resource not accessible by integration"), []
+        threads = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+        return 200, {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}, []
 
     def _r_pull_files(self, call: Call) -> Result:
         repo = call.the_repo

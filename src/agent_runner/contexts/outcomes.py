@@ -149,7 +149,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
-        scoped = ops.on_repo(operation, pull.repo, ops.READS)  # a read-only token: the read type of `ops.READS`
+        scoped = ops.on_repo(operation, pull.repo, ops.READ_PULLS)  # `GET /pulls/{n}` alone: pull requests read
         async with ops.identity_client(sessions.context, scoped, found.data()) as client:
             answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
             return state_of(ops.obj(answer.data))

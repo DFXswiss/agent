@@ -153,9 +153,11 @@ async def app_installation_lists(
     return lists
 
 
-READS = "github.background_read"
-"""The type of a background read and of an upstream's tip (`app.WANTED`: `app.READ`, contents and pull requests read);
-no operation of that type exists, only clients opened for it (`on_repo`; `github.` opens the GitHub credential)."""
+READ_PULL_STATUS, READ_PULLS, READ_CONTENTS = "github.read_pull_status", "github.read_pulls", "github.read_contents"
+"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the pull status with its
+migration check (contents and pull requests), the outcomes and the moved-target check (`GET /pulls/{n}`: pull requests),
+the keeper's watch of a pull request from a fork and an upstream's tip (`GET /pulls/{n}` and a git ref: contents). No
+operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub credential)."""
 
 
 class OnRepo:

@@ -69,22 +69,30 @@ The runner mints the tokens (`agent_runner.github.app`, the JWT code of `agent_r
 both):
 - the JWT for at most 10 minutes (60 s back for clock skew), the installation token per **(installation, repository,
   permission set)**, narrowed to the operation's repository and to exactly the permissions of the endpoints its path
-  calls, pre-check included (`metadata` read for every token; git refs, commits, trees, blobs, compare, contents,
-  tarball and upload-pack `contents`; pull requests, their files, commits and reviews `pull_requests`; issues and
-  their comments `issues`; check runs `checks`; the combined status `statuses`):
-  `github.create_branch`, `github.commit`, `github.push`, `github.rebase`: `contents` write;
-  `github.merge_base` and the keeper's merge: `contents` write, `pull_requests` read;
-  `github.merge`: `contents` write, `pull_requests`, `checks` and `statuses` read (its gates);
+  calls, pre-check included, as GitHub's "Permissions required for GitHub Apps" lists them (`metadata` read for every
+  token; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; `GET /pulls/{n}`
+  `pull_requests` or `contents`; the list of pull requests, their files, commits and reviews `pull_requests`; issues
+  `issues`; check runs `checks`; the combined status `statuses`):
+  `github.create_branch`, `github.commit`, `github.push`, `github.rebase`, `github.merge_base`: `contents` write;
+  the keeper's merge (`github.keeper_merge`): `contents` write and `pull_requests` read (the open pull requests of
+  the base for an ID series);
+  `github.merge`: `contents` write, and what its gates read: `pull_requests` for separate duties, verdicts and GitHub
+  approvals, `checks` and `statuses` for green checks and agent CI's gate (from the workgroup's settings);
   `github.create_pull_request`, `github.update_pull_request`: `pull_requests` write (labels through `PATCH
-  /issues/{n}` of a pull request, which GitHub accepts with it), `contents` read (CONTRIBUTING);
-  `github.comment`: `issues` write, `pull_requests` and `contents` read (the comment gate and the A38 guard);
+  /issues/{n}` of a pull request, which GitHub accepts with it), with a `body` also `contents` read (the comment
+  gate reads `CONTRIBUTING.md`);
+  `github.comment`: `issues` write; an A38 review comment (`text_rules.kind`) also `contents` and `pull_requests`
+  read (the A38 guard's commits, compare, `REVIEW.md` and the pull request's files);
   `github.create_issue`, `github.update_issue`: `issues` write; `github.list_issues`, `github.get_issue`: `issues`
   read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
   `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
-  `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; every background read (pull
-  status, outcomes, the moved-target check, the keeper's watch of a pull request from a fork, an upstream's tip):
-  `contents` and `pull_requests` read; any other type, and a token without repository (`github.list_repositories`
-  reads `GET /installation/repositories`): `metadata` read alone. Commit statuses are never written. Workflow files:
+  `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
+  status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
+  `pull_requests` read, the keeper's watch of a pull request from a fork and an upstream's tip `contents` read; any
+  other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
+  `metadata` read alone. A test drives every type and variant through the GitHub double with each permission left
+  out once (it must fail or be refused) and with the whole set (it must succeed). Commit statuses are never written.
+  Workflow files:
   `workflows` write for every ref move of the App that brings a change below `.github/workflows/` - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
   the ref's old and new tip - and never for a commit (GitHub gates the move of a ref, not the writing of git objects)

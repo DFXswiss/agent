@@ -142,7 +142,7 @@ async def _upstream_tip(ctx: OperationContext, github: GitHubClient, upstream: s
     objects, a public upstream answers anyone)."""
     if github.company_app is None:
         return await _tip(github, upstream, onto)
-    reading = ops.on_repo(ctx.operation, upstream, ops.READS)
+    reading = ops.on_repo(ctx.operation, upstream, ops.READ_CONTENTS)
     try:
         async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
             return await _tip(reader, upstream, onto)

@@ -2487,17 +2487,20 @@ Pipeline for every `request_operation`:
    /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
    permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
-   included; `metadata` read always): branch writes `contents` write; `github.merge_base` and the keeper's merge
-   (`keeper.MERGE_TYPE`) `contents` write and `pull_requests` read; `github.merge` `contents` write with
-   `pull_requests`, `checks` and `statuses` read; `github.create_pull_request` and `github.update_pull_request`
-   `pull_requests` write and `contents` read; `github.comment` `issues` write with `pull_requests` and `contents` read;
+   included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
+   (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
+   write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate); `github.create_pull_request` and
+   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
+   `github.comment` `issues` write, an A38 review comment also `contents` and `pull_requests` read;
    `github.create_issue`/`update_issue` `issues` write; `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
-   `github.get_pull_request` also `checks` and `statuses` read, `app.scope_of`); `github.get_checks` `checks` and
-   `statuses` read; `github.checkout`/`bundle` `contents` read; a background read (`ops.READS`: pull status,
-   outcomes, the moved-target check, the keeper's watch of a pull request from a fork, an upstream's tip) `contents`
-   and `pull_requests` read; any other type and a token without repository (`github.list_repositories`) `metadata`
-   read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
+   `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
+   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
+   upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
+   `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
    installation grants. A read of

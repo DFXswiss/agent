@@ -315,8 +315,8 @@ def test_a_mint_never_waits_for_another_repository_and_one_key_mints_once() -> N
 
 def test_the_moved_target_check_of_an_app_mints_a_token_without_contents_write() -> None:
     """The moved-target check opens its client of a repository for the keeper's stand-in scoped to a reading type
-    (`ops.on_repo(operation, repo, ops.READS)`, `moved_target._github`): the App's installation grants `contents:
-    write`, yet the token minted for the check holds only the read permissions of that one repository."""
+    (`ops.on_repo(operation, repo, ops.READ_PULLS)`, `moved_target._github`): the App's installation grants `contents:
+    write`, yet the token minted for the check holds only `pull_requests: read` of that one repository."""
     found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
     assert found is not None
     granted = {"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
@@ -332,12 +332,12 @@ def test_the_moved_target_check_of_an_app_mints_a_token_without_contents_write()
 
     async def main() -> None:
         async with mock_client(answer) as client:
-            scope = app.scope_of(ops.on_repo(stand_in, REPO, ops.READS))
+            scope = app.scope_of(ops.on_repo(stand_in, REPO, ops.READ_PULLS))
             await app.AppTokens().grant(client, found, scope, 1_800_000_000.0)
 
     asyncio.run(main())
-    assert bodies == [{"repositories": ["hello"], "permissions": dict(app.READ)}]
-    assert bodies[0]["permissions"]["contents"] == "read"
+    assert bodies == [{"repositories": ["hello"], "permissions": dict(app.PULLS)}]
+    assert "contents" not in bodies[0]["permissions"]
 
 
 # --- GitHub's refusals of a mint (ADR-681 section 2) ---------------------------------------------------------

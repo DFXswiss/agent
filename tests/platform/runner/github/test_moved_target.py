@@ -808,8 +808,8 @@ async def read_only_check(
     finally:
         monkeypatch.setattr(ops, "identity_client", identity_client)
     scope = app.scope_of(opened_for[-1])
-    assert (scope.type, scope.repo) == (ops.READS, items[0].repo)
-    assert app.wanted(scope.type, scope.extra) == dict(app.READ)
+    assert (scope.type, scope.repo) == (ops.READ_PULLS, items[0].repo)
+    assert app.wanted(scope.type, scope.extra) == dict(app.PULLS)  # `GET /pulls/{n}` alone
     return answer
 
 

@@ -87,19 +87,22 @@ PULLS = {**META, "pull_requests": "read"}
 ISSUES = {**META, "issues": "read"}
 CHECKS = {**META, "checks": "read", "statuses": "read"}
 READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
-"""The background reads (`ops.READS`): pull requests, their files, refs, trees and blobs, the migration listing."""
+"""Contents and pull requests read: the pull status with its migration check (`ops.READ_PULL_STATUS`)."""
 BRANCH = {**META, "contents": "write"}
 WANTED: Mapping[str, Mapping[str, str]] = {
-    # every endpoint the type's path calls, pre-check included, and no more (ADR-681 section 2); a type not named
-    # here gets `META`. Git refs, commits, trees, blobs, compare, contents, tarball, upload-pack: `contents`; pulls,
-    # their files, commits and reviews: `pull_requests`; issues and their comments: `issues`; check runs: `checks`;
-    # the combined status: `statuses`.
-    **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
-    "github.merge_base": {**BRANCH, "pull_requests": "read"},  # reads the pull request, writes hidden blobs
-    "github.merge": {**BRANCH, **CHECKS, "pull_requests": "read"},  # PUT .../merge; its gates: commits, reviews, checks
-    "github.create_pull_request": {**CONTENTS, "pull_requests": "write"},  # CONTRIBUTING of the base, POST /pulls
-    "github.update_pull_request": {**CONTENTS, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
-    "github.comment": {**READ, "issues": "write"},  # the gate: the pull request's base, CONTRIBUTING, the A38 guard
+    # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
+    # required for GitHub Apps"); a type not named here gets `META`. Git refs, commits, trees, blobs, compare,
+    # contents, tarball, upload-pack: `contents`; `GET /pulls/{n}`: `pull_requests` or `contents`; the list of pull
+    # requests, their files, commits, reviews and review threads: `pull_requests`; issues: `issues`; check runs:
+    # `checks`; the combined status: `statuses`. What parameters or the merge's gates add is read (`scope_of`).
+    **dict.fromkeys(
+        ("github.create_branch", "github.commit", "github.push", "github.rebase", "github.merge_base"), BRANCH
+    ),
+    "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
+    "github.merge": BRANCH,  # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`)
+    "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
+    "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
+    "github.comment": {**META, "issues": "write"},  # an A38 review also reads (`REVIEW`)
     "github.create_issue": {**META, "issues": "write"},
     "github.update_issue": {**META, "issues": "write"},
     "github.list_issues": ISSUES,
@@ -109,10 +112,17 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.get_checks": CHECKS,
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
-    "github.background_read": READ,  # `ops.READS`
+    "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
+    "github.read_pulls": PULLS,
+    "github.read_contents": CONTENTS,
 }
 BRIEF = frozenset({"checks", "statuses"})
-"""What a `brief` `github.get_pull_request` also reads, at `read` (the head's check runs and status, `scope_of`)."""
+"""What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
+TEXT = frozenset({"contents"})
+"""What a pull request's body also reads: the base's `CONTRIBUTING.md` of the comment gate (`scope_of`)."""
+REVIEW = frozenset({"contents", "pull_requests"})
+"""What an A38 review comment also reads: the A38 guard's pull request, review threads, commits, compare and
+`REVIEW.md` (`scope_of`, `comments.comment`)."""
 
 
 class NotInstalled(Exception):
@@ -283,7 +293,7 @@ def may_write(granted: Mapping[str, Any]) -> bool:
 class Scope:
     """What the running operation needs of an App client: its type, its repository (`owner/name`), the permissions a
     ref move that brings a change below `.github/workflows/` widens it by (`workflows`, `widened`) and what its
-    parameters add to read (`BRIEF` for a brief `github.get_pull_request`)."""
+    parameters and the running block add to read (`reads_of`, `READING`)."""
 
     type: str | None
     repo: str | None
@@ -293,22 +303,49 @@ class Scope:
 
 EXTRA: ContextVar[frozenset[str]] = ContextVar("github_app_extra", default=frozenset())
 """The permissions the running block widens the scope by (`widened`)."""
+READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=frozenset())
+"""The permissions the running block also reads (`reading`: the gates of `github.merge`)."""
+
+
+def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
+    """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
+    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`)."""
+    from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
+
+    if op_type == "github.get_pull_request" and params.get("brief") is True:
+        return BRIEF
+    if op_type in ("github.create_pull_request", "github.update_pull_request") and isinstance(params.get("body"), str):
+        return TEXT
+    body = params.get("body")
+    if op_type == "github.comment" and isinstance(body, str):
+        found = text_rules.kind(body, a38_review=params.get("a38_review") is True)
+        return REVIEW if found == text_rules.REVIEW else frozenset()
+    return frozenset()
 
 
 def scope_of(operation: Any) -> Scope:
     """The scope of the operation a client is opened for: its type and the `repo` of its parameters (None when it
-    names none or none in the form `owner/name`), widened by `EXTRA`; a `github.get_pull_request` with `brief: true`
-    also reads the head's checks (`BRIEF`). An operation without type gets `META`."""
+    names none or none in the form `owner/name`), widened by `EXTRA`, with what its parameters (`reads_of`) and the
+    running block (`READING`) add to read. An operation without type gets `META`."""
     op_type, params = getattr(operation, "type", None), getattr(operation, "params", None)
     found = params if isinstance(params, Mapping) else {}
     repo = found.get("repo")
-    brief = op_type == "github.get_pull_request" and found.get("brief") is True
     return Scope(
         op_type if isinstance(op_type, str) else None,
         repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None,
         EXTRA.get(),
-        BRIEF if brief else frozenset(),
+        reads_of(op_type, found) | READING.get(),
     )
+
+
+@contextmanager
+def reading(*names: str) -> Iterator[None]:
+    """Let the clients opened in the block also read `names` (the gates of `github.merge`, `merge.gate_reads`)."""
+    token = READING.set(READING.get() | frozenset(names))
+    try:
+        yield
+    finally:
+        READING.reset(token)
 
 
 @contextmanager

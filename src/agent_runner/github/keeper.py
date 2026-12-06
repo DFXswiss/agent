@@ -188,9 +188,10 @@ NAMED_MAX = 50
 ACTIVE = frozenset({"idle", "suspended"})
 STAND_IN_TYPE = "github.push"
 """The operation type of the stand-in operation of the identity resolution: a write to a branch."""
-MERGE_TYPE = "github.merge_base"
-"""The scope of a round's client of a company account's App (`Stand.on`): the merge of the base reads the pull request
-and writes git objects and the ref (`contents: write`, `pull_requests: read`, ADR-681 section 2)."""
+MERGE_TYPE = "github.keeper_merge"
+"""The scope of a round's client of a company account's App (`Stand.on`, `app.WANTED`): the round lists the open pull
+requests and reads a pull request's files for the migration check (`pull_requests: read`) and writes git objects and
+the ref (`contents: write`, ADR-681 section 2)."""
 LINE = speaker.check(speaker.PLATFORM_BRANCH)
 CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
@@ -1081,7 +1082,7 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))
     try:
-        scoped = ops.on_repo(operation, item.repo, ops.READS) if item.fork else operation.on(item.repo)
+        scoped = ops.on_repo(operation, item.repo, ops.READ_CONTENTS) if item.fork else operation.on(item.repo)
         async with ops.identity_client(env.context, scoped, data) as client:
             if item.fork:  # step 7 only reads: an App's token without `contents: write` (ADR-681 section 2)
                 return await watch(deliverer, session, item, client)

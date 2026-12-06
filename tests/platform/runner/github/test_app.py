@@ -19,7 +19,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from agent_runner.github import app, ops
+from agent_runner.github import app, keeper, ops
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate
 from agent_runner.github.executors import EXECUTORS
 
@@ -211,11 +211,11 @@ SCOPES = {
     "github.commit": {**META, "contents": "write"},
     "github.push": {**META, "contents": "write"},
     "github.rebase": {**META, "contents": "write"},
-    "github.merge_base": {**META, "contents": "write", "pull_requests": "read"},
-    "github.merge": {**META, "contents": "write", "pull_requests": "read", "checks": "read", "statuses": "read"},
-    "github.create_pull_request": {**META, "contents": "read", "pull_requests": "write"},
-    "github.update_pull_request": {**META, "contents": "read", "pull_requests": "write"},
-    "github.comment": {**META, "contents": "read", "pull_requests": "read", "issues": "write"},
+    "github.merge_base": {**META, "contents": "write"},
+    "github.merge": {**META, "contents": "write"},
+    "github.create_pull_request": {**META, "pull_requests": "write"},
+    "github.update_pull_request": {**META, "pull_requests": "write"},
+    "github.comment": {**META, "issues": "write"},
     "github.create_issue": {**META, "issues": "write"},
     "github.update_issue": {**META, "issues": "write"},
     "github.list_issues": {**META, "issues": "read"},
@@ -233,21 +233,41 @@ SCOPES = {
 }
 
 
+READERS = {
+    ops.READ_PULL_STATUS: {**META, "contents": "read", "pull_requests": "read"},  # the pull and its migration check
+    ops.READ_PULLS: {**META, "pull_requests": "read"},  # `GET /pulls/{n}`: outcomes, the moved-target check
+    ops.READ_CONTENTS: {**META, "contents": "read"},  # `GET /pulls/{n}` and a git ref: the fork watch, an upstream
+}
+REVIEW = "EN:\nA review.\n\n<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->\n"
+VARIANTS = [
+    ("github.get_pull_request", {"brief": True}, app.BRIEF),
+    ("github.get_pull_request", {"brief": False}, frozenset()),
+    ("github.list_issues", {"brief": True}, frozenset()),
+    ("github.create_pull_request", {"body": "EN:\nA change."}, app.TEXT),
+    ("github.update_pull_request", {"body": "EN:\nA change."}, app.TEXT),
+    ("github.update_pull_request", {"title": "A change"}, frozenset()),
+    ("github.comment", {"body": "Done."}, frozenset()),
+    ("github.comment", {"body": "Done.", "a38_review": True}, app.REVIEW),
+    ("github.comment", {"body": REVIEW}, app.REVIEW),  # the review marker alone makes it a review
+]
+
+
 def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
     assert set(SCOPES) == set(EXECUTORS)  # every type of the executors has its row
     for name in EXECUTORS:
         assert app.wanted(name) == SCOPES[name], name
-    assert app.wanted(ops.READS) == {**META, "contents": "read", "pull_requests": "read"}  # every background read
+    for reader, wants in READERS.items():  # each background reader: exactly its path's reads
+        assert app.wanted(reader) == wants, reader
+    assert app.wanted(keeper.MERGE_TYPE) == {**META, "contents": "write", "pull_requests": "read"}
     assert app.wanted(None) == META
     assert app.wanted("github.push", frozenset({"workflows"}))["workflows"] == "write"
-    brief = app.scope_of(SimpleNamespace(type="github.get_pull_request", params={"repo": REPO, "brief": True}))
-    assert app.wanted(brief.type, brief.extra, brief.reads) == {**SCOPES["github.get_pull_request"], **app.CHECKS}
-    full = app.scope_of(SimpleNamespace(type="github.get_pull_request", params={"repo": REPO, "brief": False}))
-    assert full.reads == frozenset()  # only a brief answer reads the checks
-    other = app.scope_of(SimpleNamespace(type="github.list_issues", params={"repo": REPO, "brief": True}))
-    assert other.reads == frozenset()
+    for op_type, params, reads in VARIANTS:  # what the parameters add to read
+        found = app.scope_of(SimpleNamespace(type=op_type, params={"repo": REPO, **params}))
+        assert found.reads == reads, (op_type, params)
+    with app.reading("checks"):  # what the running block adds (the gates of `github.merge`)
+        assert app.scope_of(SimpleNamespace(type="github.merge", params={"repo": REPO})).reads == {"checks"}
     granted = {"contents": "read", "pull_requests": "write", "metadata": "read", "issues": 5}
-    assert app.narrowed(app.wanted("github.comment"), granted) == {
+    assert app.narrowed(app.wanted("github.merge", reads=frozenset({"pull_requests"})), granted) == {
         "contents": "read",
         "metadata": "read",
         "pull_requests": "read",

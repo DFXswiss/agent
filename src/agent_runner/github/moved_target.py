@@ -602,7 +602,7 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
                 read-only token of exactly that repository, ADR-681 section 2 - never the keeper stand-in's push
                 scope, the check only reads)."""
                 if repo.lower() not in opened:
-                    scoped = ops.identity_client(env.context, ops.on_repo(operation, repo, ops.READS), data)
+                    scoped = ops.identity_client(env.context, ops.on_repo(operation, repo, ops.READ_PULLS), data)
                     opened[repo.lower()] = await stack.enter_async_context(scoped)
                 return opened[repo.lower()]
 

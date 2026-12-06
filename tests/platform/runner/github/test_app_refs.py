@@ -336,7 +336,7 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
         assert repo(github).pulls[1].state == "closed"
 
     run10(store_dsn, github, tmp_path, body)
-    merging = {**app.CHECKS, "contents": "write", "pull_requests": "read"}  # the merge and its gates' reads
+    merging = {**app.CHECKS, "contents": "write"}  # the merge, and its gate's check runs and status
     assert {"repositories": ["hello"], "permissions": merging} in minted(github)
     assert all(body["permissions"].get("pull_requests") != "write" for body in minted(github))
 
@@ -345,8 +345,7 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """`github.get_pull_request` with `brief` of an App reads the head's checks with `checks` and `statuses` read (they
-    were dropped silently before); the reading type of background reads (`ops.READS`) still mints only the read
-    permissions."""
+    were dropped silently before); a background reader's type (`ops.READ_PULLS`) mints only what its path reads."""
     github = start_github(world=with_checks(with_app(run10_world())))
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(903, "ci", head, "completed", "success"))
@@ -359,7 +358,7 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
         found = ok(await r.run(sid, "github.get_pull_request", params))
         assert found["checks"] == {"state": "success"}
         # a background read for the keeper's stand-in (`github.push`), scoped as every background reader scopes it
-        operation = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), REPO, ops.READS)
+        operation = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), REPO, ops.READ_PULLS)
         data = {"github_identity": company, "identity_owner": ORG_A, "identity_kind": "org", "identity_primary": False}
         async with ops.identity_client(kit.env.context, operation, data) as client:
             await client.request("GET", f"/repos/{REPO}/pulls/1")
@@ -367,7 +366,7 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
     run10(store_dsn, github, tmp_path, body)
     bodies = [body["permissions"] for body in minted(github)]
     assert {**app.PULLS, **app.CHECKS} in bodies  # the brief answer: the pull request and the head's checks
-    assert dict(app.READ) in bodies  # the background read
+    assert dict(app.PULLS) in bodies  # the background read of the pull request
 
 
 def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_token(
@@ -389,4 +388,4 @@ def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_
     run10(store_dsn, github, tmp_path, body, guest=files)
     assert f"GET /repos/{REPO}/pulls/1" in github.paths()
     assert minted(github)
-    assert all(body["permissions"] == dict(app.READ) for body in minted(github))
+    assert all(body["permissions"] == dict(app.CONTENTS) for body in minted(github))  # the pull and the base's ref
