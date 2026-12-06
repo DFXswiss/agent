@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     HELD,
@@ -34,7 +35,7 @@ from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import FIXED_TASK, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
+from .kit import FIXED_TASK, ORG, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
 
 NEW = "b" * 40
 DEFINITION = json.dumps(
@@ -105,6 +106,9 @@ class FakeGitHub:
         self.statuses: list[tuple[str, str, str, str, str | None]] = []
         self.fail: dict[str, list[str]] = {}
         self.archives: list[Path] = []
+        self.reviewed: set[str] = set()
+        """Heads whose Review 1 comment GitHub's comments show (posted on another device)."""
+        self.reviews: list[tuple[int, str]] = []
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -118,6 +122,11 @@ class FakeGitHub:
     async def definition(self, repository: Repository, sha: str) -> bytes | None:
         self._fail("definition")
         return self.files.get(sha)
+
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
+        self._fail("first_review")
+        self.reviews.append((number, sha))
+        return sha in self.reviewed
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")
@@ -166,7 +175,7 @@ def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
     control, link, github, clock, logs = _controller(tmp_path)
     asyncio.run(control.poll())
-    assert link.ops("pull") == [{"repo": REPO, "number": 7}]
+    assert link.ops("pull") == [{"repo": REPO, "number": 7, "org_id": ORG}]  # the hub is asked in this org only
     assert _statuses(github, "agent/unit") == [("pending", "queued")]
     assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"
     archive = github.archives[0]
@@ -237,6 +246,38 @@ def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp
     assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
 
 
+def test_a_young_pull_request_waits_for_the_link_of_its_creating_device(tmp_path: Path) -> None:
+    """Spec 16 section 18.6: the creating device registers its hub link asynchronously, so a pull request without an
+    owner is asked again on every poll for `LINK_WAIT_S` after it was opened, and refused and audited only then."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    opened = 1_000_000.0 - 60.0  # the controller's wall clock is 1_000_000
+    github.open = [Pull(9, SHA, "develop", created_at=opened)]
+    _tick(control)
+    _tick(control)
+    assert link.audits == []
+    assert control.refused == {}
+    assert logs.count(f"ci.head_unattributed number=9 wait_s={int(LINK_WAIT_S)}") == 1
+    assert len(link.ops("pull")) == 2  # asked on every poll
+    link.pulls[9] = OTHER_OWNER  # the other device's link arrived
+    _tick(control)
+    assert (REPO, 9) in control.heads
+    assert control.unattributed == set()
+    assert [audit["detail"]["stage"] for audit in link.audits] == ["accepted"]
+    # past the bound the head is refused once, under the fixed task
+    stale = 1_000_000.0 - LINK_WAIT_S - 1
+    github.open = [Pull(10, SHA, "develop", created_at=stale)]
+    _tick(control)
+    assert control.refused == {(REPO, 10): SHA}
+    assert link.audits[-1]["detail"]["reason"] == "pull_request_not_from_agent"
+    # a pull request that closes while it waits is forgotten
+    github.open = [Pull(11, SHA, "develop", created_at=opened)]
+    _tick(control)
+    assert control.unattributed == {(REPO, 11)}
+    github.open = []
+    _tick(control)
+    assert control.unattributed == set()
+
+
 def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.files = {}
@@ -279,6 +320,30 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert "agent_ci_checks_running 2" in text
 
 
+def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.files[SHA] = json.dumps(
+        {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint"}]}
+    ).encode()
+    link.fits["standard"] = False
+    _tick(control)
+    assert [body["size"] for body in link.ops("capacity")] == ["standard"]  # the second check took the answer
+    assert control.metrics.deferred == 2
+    link.fits["standard"] = True
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit") == [("pending", "queued")]  # the running status of unit failed
+    assert _statuses(github, "agent/lint")[-1] == ("pending", "running")
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    # a head without an owner (none the controller keeps) ends without an audit row
+    head = Head(control.config.repositories[0], 9, SHA, None, [Run(Check("unit", "pytest", "standard", 600), 1.0)])
+    audits = len(link.audits)
+    asyncio.run(control._end_head(head, "closed"))
+    assert head.runs[0].state == "cancelled"
+    assert len(link.audits) == audits
+
+
 def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> None:
     """ADR-655: no check of a head starts before its defect-free Review 1 comment; a new head asks again."""
     control, link, github, _clock, logs = _controller(tmp_path)
@@ -297,7 +362,8 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     link.first[SHA] = True
     link.fits["standard"] = False
     _tick(control, poll=False)
-    assert "ci.review_found number=7" in logs
+    assert "ci.review_found number=7 source=runner" in logs
+    assert github.reviews == [(7, SHA)]  # GitHub was read once in the poll interval while the runner said no
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
     assert _statuses(github, "agent/unit")[-1] == ("pending", "queued")  # no longer held: waits for capacity
     reviews = len(link.ops("review"))
@@ -310,6 +376,29 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     _tick(control)
     assert link.ops("review")[-1] == {"repo": REPO, "sha": NEW}
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
+
+
+def test_a_review_1_comment_posted_on_another_device_is_read_from_github(tmp_path: Path) -> None:
+    """Spec 16 section 18.6: the runner of this device does not know the comment; GitHub's comments, read at most once
+    per poll interval and judged by the A38 guard's own check, release the checks."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    link.first[SHA] = False
+    github.fail["first_review"] = ["rate_limited"]
+    _tick(control)
+    assert "ci.github_failed call=review error=rate_limited" in logs
+    assert control.metrics.github == {"review": 1}
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert github.reviews == []  # within the poll interval GitHub is not read again
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert github.reviews == [(7, SHA)]
+    assert link.ops("check") == []
+    github.reviewed.add(SHA)
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert "ci.review_found number=7 source=github" in logs
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
 
 
 def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> None:
@@ -405,6 +494,18 @@ def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
         link.call = call  # type: ignore[method-assign,assignment]
         return await control.pulls.find(REPO, 7)
 
+    seen: list[dict[str, Any]] = []
+
+    async def unconfigured() -> Any:
+        async def call(_op: str, **body: Any) -> Any:
+            seen.append(body)
+            return {"owner": None}
+
+        link.call = call  # type: ignore[method-assign,assignment]
+        return await control.pulls.find("other-org/other", 7)
+
+    assert asyncio.run(unconfigured()) is None
+    assert seen == [{"repo": "other-org/other", "number": 7}]  # no organization to name
     assert asyncio.run(find({"owner": "x"})) is None
     assert asyncio.run(find({"owner": {"org_id": 5}})) is None
     assert asyncio.run(find({"owner": PR_OWNER.body()})) == PR_OWNER

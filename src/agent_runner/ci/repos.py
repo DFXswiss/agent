@@ -5,7 +5,7 @@ only (it names the key file of the GitHub App, never the key itself).
 {
   "api_url": "https://api.github.com",
   "app": {"client_id": "Iv23...", "key_file": "/var/agent-ci/app.pem"},
-  "socket": "/var/run/agent-ci/ci.sock",
+  "socket": "/var/agent-ci/run/ci.sock",
   "spool": "/var/agent-ci/spool",
   "poll_seconds": 60,
   "task_url": "https://agent.dfx.swiss/o/<org id>/t/{task_id}",

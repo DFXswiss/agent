@@ -27,3 +27,4 @@ device, runner device, second device. The cutover to production is a separate pl
 | [vm-disk-full.md](vm-disk-full.md) | A workgroup VM short of disk: what the runner and the guest do by themselves, what to look at, the one manual step for VMs of a guest from before ADR-539 |
 | [profiling.md](profiling.md) | A py-spy profile of a guest VM's control or API process or of the runner, for platform operators: prerequisites, the command, reading the flame graph and the hottest frames, faults (ADR-465) |
 | [work-vms.md](work-vms.md) | Work VMs on a runner device: rehearsal on a test device, installation (`install --plan`), operation, faults (hook, order, egress), removal (ADR-059) |
+| [ci-controller.md](ci-controller.md) | The CI controller `agent-ci` on a pool device: `install`, the GitHub App by the operator (`setup manifest`, `convert`, `finish`), start, verification by log lines, metrics and audit rows, uninstall (spec 16 §18.6, §18.7) |

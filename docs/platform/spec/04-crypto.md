@@ -420,6 +420,11 @@ A link carries a body that names the pull request for a reader with `WK_e` (ADR-
 
 - plaintext = `canonical({"number":n,"repo":"<owner>/<name>"})` with the repository as GitHub spells it (the tag stays
   over the lower-case name), padded with zero bytes to 256 bytes, so the ciphertext does not show the name's length;
+  a device link of a pull request the session **adopted** (its `github.create_pull_request` found the pull request
+  open already, `result.existing`) seals `canonical({"adopted":true,"number":n,"repo":"<owner>/<name>"})` instead
+  (CI-02): the task learns the link, but no reader takes the session for the pull request's creator (the CI
+  controller's attribution, 16-ci-runners.md §18.6). `adopted` is only ever `true`; `false` or any other key is
+  refused (`header_invalid`);
 - `sealed = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` (284 bytes, 379 characters), with
   `AAD = P‖"pr-link-body\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin` (epoch in decimal) and
   `origin` = `device:<session_id>` for a link the device registered, `user:<linked_by>` for one a person linked.
@@ -430,8 +435,9 @@ b64u (`header_invalid`), a body that does not open (`decrypt_failed`), padding t
 that is not exactly the canonical form with these two keys, or a recomputed tag other than the row's
 (`header_invalid`). A hub can therefore neither move a link to another task, workgroup, epoch or pull request nor turn
 a device link into a person's link. Implementations: `seal_pr_link`/`open_pr_link` of `agent_hub.crypto.context` (and
-its runner copy), `sealPrLink`/`openPrLink` of `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` and the
-`pr_body_*` negatives of `contracts/vectors/context.json`.
+its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`openPrLink` of
+`web/src/core/crypto/context.ts`; vectors `pr_link_bodies` (the third body is adopted) and the `pr_body_*` negatives
+(`pr_body_adopted_false`, `pr_body_adopted_other_task` among them) of `contracts/vectors/context.json`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
