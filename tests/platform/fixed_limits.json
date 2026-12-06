@@ -1478,6 +1478,7 @@
    "str(answer.get('title', ''))[:1024]": "size"
   },
   "src/agent_runner/ci/install.py": {
+   "lines[-1][:200]": "size",
    "out.strip()[:200]": "size"
   }
  },

@@ -11,7 +11,8 @@ only (it names the key file of the GitHub App, never the key itself).
   "task_url": "https://agent.dfx.swiss/o/<org id>/t/{task_id}",
   "repositories": [
     {"repo": "example-org/example-repo", "installation_id": 1,
-     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard"}
+     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard",
+     "releases": [{"head": "develop", "base": "main"}]}
   ]
 }
 ```
@@ -26,8 +27,14 @@ only (it names the key file of the GitHub App, never the key itself).
   may be absent and the controller does not start (`ready`).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
-  opens the release pull request `develop` -> `main` and carries the audit rows of pull requests that are not checked.
+  bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
+  of pull requests that are not checked.
 - `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
+- `releases` (optional, extension of D-12 of 2026-12-06, spec 16 section 18.2): release rules `{"head", "base"}` of the
+  repository. An open pull request whose head is a branch of the repository itself (GitHub's repository IDs of head and
+  base are equal: no fork) with exactly that head and base branch is served whoever opened it, attributed to the fixed
+  task, and its checks are not held for a Review 1 comment (`attribution.release_attribution`). Branch names are
+  strict (`branch_name`), each rule once, head and base differ.
 
 `load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
 named twice (GitHub names compare case-insensitively).
@@ -47,6 +54,8 @@ OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
 NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CLIENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}")
+"""A branch of a release rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
 DEFAULT_API = "https://api.github.com"
 POLL_DEFAULT, POLL_MIN, POLL_MAX = 60, 15, 3600
 
@@ -67,6 +76,16 @@ def repo_name(value: object) -> str | None:
     return value
 
 
+def branch_name(value: object) -> str | None:
+    """`value` when it is a branch name a release rule takes (`BRANCH`, at most 100 characters, no `..`, not ending in
+    `.` or `.lock`), else None."""
+    if not isinstance(value, str) or len(value) > 100 or BRANCH.fullmatch(value) is None:
+        return None
+    if ".." in value or value.endswith((".", ".lock")):
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class Repository:
     repo: str
@@ -76,10 +95,16 @@ class Repository:
     task_id: str
     session_id: str
     size: str = "standard"
+    releases: tuple[tuple[str, str], ...] = ()
+    """Release rules `(head branch, base branch)` (module docstring)."""
 
     @property
     def key(self) -> str:
         return self.repo.lower()
+
+    def release(self, head_ref: str | None, base_ref: str, same_repository: bool) -> bool:
+        """A pull request from the repository's own branch `head_ref` into `base_ref` that a release rule names."""
+        return same_repository and head_ref is not None and (head_ref, base_ref) in self.releases
 
     @property
     def owner(self) -> str:
@@ -141,6 +166,7 @@ def _repository(data: object, pointer: str) -> Repository:
     repo = repo_name(data.get("repo"))
     if repo is None:
         raise ConfigError(f"{pointer}/repo")
+    releases = releases_of(data.get("releases", []), f"{pointer}/releases")
     return Repository(
         repo=repo,
         installation_id=installation,
@@ -149,7 +175,23 @@ def _repository(data: object, pointer: str) -> Repository:
         task_id=_text(data, "task_id", pointer, UUID),
         session_id=_text(data, "session_id", pointer, UUID),
         size=size,
+        releases=releases,
     )
+
+
+def releases_of(data: object, pointer: str) -> tuple[tuple[str, str], ...]:
+    """The release rules of a repository (module docstring)."""
+    if not isinstance(data, list):
+        raise ConfigError(pointer)
+    found: list[tuple[str, str]] = []
+    for index, rule in enumerate(data):
+        if not isinstance(rule, dict) or set(rule) != {"head", "base"}:
+            raise ConfigError(f"{pointer}/{index}")
+        head, base = branch_name(rule["head"]), branch_name(rule["base"])
+        if head is None or base is None or head == base or (head, base) in found:
+            raise ConfigError(f"{pointer}/{index}")
+        found.append((head, base))
+    return tuple(found)
 
 
 def _absolute(data: Mapping[str, Any], key: str) -> Path:

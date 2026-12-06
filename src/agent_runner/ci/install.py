@@ -1,17 +1,19 @@
 """`agent-ci install` and `agent-ci uninstall`: the CI controller on a macOS pool device (spec 16 section 18.7).
 
-The operator runs `sudo <venv>/bin/agent-ci --config <file> install ...` once per pool device (passwordless `sudo`);
+The operator runs `sudo <python> -m agent_runner.ci.controller --config <file> install ...` once per pool device
+(passwordless `sudo`), with any interpreter that can import this package (a console script `agent-ci` is not assumed);
 every step is idempotent, so a second run changes only what differs. `--dry-run` prints every step and changes nothing
-(it reads the directory service only). What install creates is recorded in `/var/db/agent-ci/install.json` (root's
+(it reads the directory service only; as root it also runs the checks of the program below as the controller's
+account, which change nothing). What install creates is recorded in `/var/db/agent-ci/install.json` (root's
 own directory, 0700, outside the base the controller's account owns, so that account cannot rewrite what root removes
 later), written **before** each step that creates something: a run that fails half-way leaves a record of everything
-it may have created, a second run goes on from there (with the same `--account`, `--runner-account`, `--base` and
-runner home; another account is refused as `account_changed`, another base as `base_changed`, another runner home as
-`runner_home_changed`, all before anything changes, so the record never names an account install did not create or a
-path uninstall would refuse), and `uninstall` removes
-exactly what the record names and
-nothing else - and only paths where install puts them (the configuration given, below the base, the record directory,
-a recorded textfile directory or the runner's `ci/` directory; `record_invalid` otherwise).
+it may have created, a second run goes on from there (with the same `--account`, `--runner-account`, `--base`,
+runner home and `--program-dir`; another account is refused as `account_changed`, another base as `base_changed`,
+another runner home as `runner_home_changed`, another program directory as `program_dir_changed`, all before anything
+changes, so the record never names an account install did not create or a path uninstall would refuse), and
+`uninstall` removes exactly what the record names and nothing else - and only paths where install puts them (the
+configuration given, below the base, the record directory, a recorded textfile directory, the runner's `ci/` directory
+or a program environment below the recorded program directory; `record_invalid` otherwise).
 
 Root writes into directories less privileged accounts own (the runner's home, the controller's base); `MacHost` walks
 every path with directory descriptors and refuses a symbolic link such an account could have planted (class
@@ -28,24 +30,48 @@ Install, in this order:
    the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot) and the
    textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`, controller, 0755).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
-   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>]`, repeatable; the fixed task of each
-   repository, D-12), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and `app.key_file`
+   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,release=<head>><base>]...`,
+   repeatable; the fixed task of each repository, D-12; `release=` repeatable, the release rules of `repos.py`, e.g.
+   `release=develop>main`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and `app.key_file`
    (`<base>/app.pem`). An existing configuration keeps its `app` entries (`client_id`, `app_id`, `slug`, `key_file`) and
    the `installation_id` of every repository it names: install never overwrites what `agent-ci setup` wrote. Without
    `--repository` the existing repositories stay.
 4. **The runner's switch** `<runner home>/ci/area.json` (`--runner-home`, default `<home of the runner account>/
    .local/share/agent-runner`; runner, 0640): `socket`, `gid` (the controller's group) and `spool`; every other key -
    `merge_gate` above all - stays as it is and is never written by install. The runner reads it at its next start.
-5. **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist` (root, 0644): `agent-ci --config <file>
+5. **Program**: what the service starts. With `--source <commit|path>` install provisions the controller's own
+   program environment: a virtual environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`:
+   root, group the controller's, 0750; outside the base, which the controller's account owns and could rename, and
+   outside the runner's home, whose checkout, `.venv` and interpreter the controller cannot read) made by root with an
+   interpreter the controller's account can run (`--python`, else the first usable of `PYTHONS`; refused as
+   `python_unusable` when none is: missing, below the runner's home, owned by the runner's or the controller's
+   account, or not starting as the controller's account with Python 3.11 or later), and the package installed into it
+   with `pip` and the extra the controller needs (`EXTRA`) from the commit of this repository
+   (`dfx-agent[platform] @ git+<SOURCE_URL>@<commit>`) or from a checkout (`<checkout>[platform]`) outside the
+   runner's home whose real path and every directory above it are root's and writable by nobody else
+   (`profiling.install.check_tree`) and every entry below it too, found by `lstat` without following a link, a link
+   leading to a place inside the checkout (`source_untrusted` with the first path that is not). Everything in the
+   environment belongs to root, so the service cannot rewrite its own program. A build that fails, or whose program
+   the controller's account cannot run, is removed again (rollback) and the plist stays as it was; a later run with
+   the same commit reuses the environment, another commit or a path builds a new one. Environments are removed only
+   by a run with `--start`, after the service was loaded: every one except the loaded one and the one made before it
+   (the fallback). A run without `--start` removes none, since the plist has `RunAtLoad` and launchd runs whatever it
+   names after a reboot, loaded by `--start` or not. `--start` also records the environment it loaded (`loaded`).
+   Without `--source` the service starts `--program`, else the recorded environment, else this interpreter
+   (`<python> -m agent_runner.ci.controller`); a `--start` that loads no environment of install drops `loaded`. In
+   every case install runs the program with `--help` as the controller's account (its uid and group, also before the
+   account exists) before anything changes, or right after the build, and refuses `program_not_executable` when it
+   does not start: mode bits alone do not show a home or an interpreter the account cannot reach.
+6. **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist` (root, 0644): the program with `--config <file>
    --textfile-dir <dir>` as the controller's account, `RunAtLoad`, `KeepAlive`, logs in `<base>/log/`. It is loaded
    only with `--start` (`launchctl bootout` + `bootstrap system`): the controller serves only once `agent-ci setup`
    made the app (`ready`), so the operator starts it after the setup.
 
 Uninstall (`--purge` also removes the app key and the setup state of `agent-ci setup`) unloads the service, removes the
 plist if install wrote it, restores the three keys of `area.json` it changed (or removes the file it created),
-removes the configuration it created, the membership it added, the account and group it created, the record, and the
-directories it created (the record directory last) when they are empty (a directory that still holds files, or a link
-in its place, is kept and named).
+removes the configuration it created, the program environments it built, the membership it added, the account and
+group it created, the record, and the directories it created (the record directory last) when they are empty (a
+directory that still holds files, or a link in its place, is kept and named).
 
 The system calls go through `Host` (`MacHost` on the device); the tests use a double of it.
 """
@@ -59,15 +85,18 @@ import os
 import plistlib
 import re
 import secrets
+import shutil
 import stat
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_runner.ci.repos import SIZES, UUID, ConfigError, parse, repo_name
+from agent_runner.ci.repos import SIZES, UUID, ConfigError, parse, releases_of, repo_name
 from agent_runner.ci.setup import state_path
+from agent_runner.install.release import COMMIT_RE
 
 DSCL = "/usr/bin/dscl"
 LAUNCHCTL = "/bin/launchctl"
@@ -89,6 +118,29 @@ NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
 REPOSITORY_KEYS = REQUIRED | {"size"}
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
+SERVICE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+"""`PATH` of the service (plist) and of the checks run as the controller's account."""
+MODULE = "agent_runner.ci.controller"
+PROGRAM_DIR = Path("/usr/local/agent-ci")
+"""The controller's program environments (root, group the controller's, 0750; module docstring step 5)."""
+SOURCE_URL = "https://github.com/DFXswiss/agent"
+DISTRIBUTION = "dfx-agent"
+EXTRA = "platform"
+"""The extra the controller needs (`pyproject.toml`): `agent_runner.ci.controller` imports `psycopg_pool` through the
+runner's metrics and store at import time, and only the extra `platform` installs it."""
+PYTHONS = (
+    Path("/opt/homebrew/bin/python3"),
+    Path("/usr/local/bin/python3"),
+    Path("/Library/Frameworks/Python.framework/Versions/Current/bin/python3"),
+    Path("/usr/bin/python3"),
+)
+"""The interpreters tried in this order when `--python` is not given."""
+PYTHON_CHECK = "import sys, venv, ensurepip; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+"""What the interpreter of a program environment must do as the controller's account (`requires-python`)."""
+PIP_INSTALL = ("-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check")
+BUILD_TIMEOUT = 1800.0
+"""Seconds for `python -m venv` and `pip install` of a program environment (a download and a build)."""
+ENV_ID = re.compile(r"[0-9a-z][0-9a-z-]{0,63}")
 
 
 class InstallFailed(Exception):
@@ -101,7 +153,26 @@ class InstallFailed(Exception):
 class Host(Protocol):
     """The system calls of install and uninstall (module docstring)."""
 
-    def run(self, argv: Sequence[str]) -> tuple[int, str]: ...
+    def run(self, argv: Sequence[str], *, timeout: float | None = None) -> tuple[int, str]: ...
+
+    def run_as(self, argv: Sequence[str], *, uid: int, gid: int) -> tuple[int, str]:
+        """`argv` with the user ID `uid` and the group `gid` only (also when no account has them yet), in `/`, with
+        the `PATH` of the service."""
+        ...
+
+    def resolve(self, path: Path) -> tuple[Path, int, int] | None:
+        """The real path of `path` with its owner and mode, None when it does not exist."""
+        ...
+
+    def remove_tree(self, path: Path) -> None:
+        """`path` and everything below it (a missing path is fine), walked like every other file operation."""
+        ...
+
+    def untrusted(self, path: Path) -> Path | None:
+        """None when the real directory `path`, every directory above it and every entry below it are root's and
+        writable by nobody else (a symbolic link below it: root's and leading to a place inside it), else the first
+        path that is not (`path` itself for a directory above it)."""
+        ...
 
     def read(self, path: Path) -> bytes | None: ...
 
@@ -122,6 +193,17 @@ DIRECTORY = os.O_RDONLY | os.O_DIRECTORY
 NOFOLLOW = DIRECTORY | os.O_NOFOLLOW
 
 
+def _owned(found: os.stat_result, entry: Path, top: Path, owner: int) -> bool:
+    """An entry below the checkout `top` of `--source` (its `lstat`): `owner`'s, and a symbolic link leading to a place
+    inside `top`, anything else writable by nobody else (the mode of a link means nothing)."""
+    if found.st_uid != owner:
+        return False
+    if stat.S_ISLNK(found.st_mode):
+        target = Path(os.path.realpath(entry))
+        return target == top or top in target.parents
+    return not found.st_mode & 0o022
+
+
 @dataclass
 class MacHost:
     """`Host` on the device: `dscl`, `launchctl` and the file system as root.
@@ -138,13 +220,76 @@ class MacHost:
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     trusted_uid: int | None = 0
     """The owner whose symbolic links are followed (root); None follows none (tests)."""
+    top: Path = Path("/")
+    """Where `trusted` stops going up (tests: their temporary directory)."""
 
-    def run(self, argv: Sequence[str]) -> tuple[int, str]:
+    def run(self, argv: Sequence[str], *, timeout: float | None = None) -> tuple[int, str]:
+        return self._call(argv, timeout=timeout or self.timeout)
+
+    def run_as(self, argv: Sequence[str], *, uid: int, gid: int) -> tuple[int, str]:
+        return self._call(
+            argv,
+            timeout=self.timeout,
+            user=uid,
+            group=gid,
+            extra_groups=[gid],
+            cwd="/",
+            env={"PATH": SERVICE_PATH},
+        )
+
+    def _call(self, argv: Sequence[str], *, timeout: float, **extra: Any) -> tuple[int, str]:
         try:
-            done = self.runner(list(argv), capture_output=True, text=True, timeout=self.timeout, check=False)
+            done = self.runner(list(argv), capture_output=True, text=True, timeout=timeout, check=False, **extra)
         except (OSError, subprocess.TimeoutExpired) as error:
             return 127, type(error).__name__
         return done.returncode, done.stdout + done.stderr
+
+    def resolve(self, path: Path) -> tuple[Path, int, int] | None:
+        try:
+            real = os.path.realpath(path, strict=True)
+            found = os.stat(real)
+        except OSError:
+            return None
+        return Path(real), found.st_uid, stat.S_IMODE(found.st_mode)
+
+    def remove_tree(self, path: Path) -> None:
+        try:
+            parent = self._parent(path)
+        except FileNotFoundError:
+            return
+        try:
+            shutil.rmtree(path.name, dir_fd=parent)  # by descriptors: a link below is removed, never followed
+        except FileNotFoundError:
+            pass
+        finally:
+            os.close(parent)
+
+    def untrusted(self, path: Path) -> Path | None:
+        """`profiling.install.check_tree` (the check of the profiler's wrapper folder) on `path` up to `top`, then
+        every entry below `path` by `lstat`, never following a link (`Host.untrusted`)."""
+        from agent_runner.errors import RunnerError  # noqa: PLC0415
+        from agent_runner.profiling.install import check_tree  # noqa: PLC0415 - only `--source <path>` needs it
+
+        owner = 0 if self.trusted_uid is None else self.trusted_uid
+        try:
+            check_tree(path, root_uid=owner, top=self.top)
+        except (RunnerError, OSError):
+            return path
+
+        def refuse(error: OSError) -> None:
+            raise error
+
+        current = path
+        try:
+            for directory, dirnames, filenames in os.walk(path, onerror=refuse):  # links are listed, never entered
+                dirnames.sort()
+                for name in sorted([*dirnames, *filenames]):
+                    current = Path(directory) / name
+                    if not _owned(os.lstat(current), current, path, owner):
+                        return current
+        except OSError:
+            return current
+        return None
 
     def _step(self, directory: int, name: str) -> int:
         """The descriptor of directory `name` below `directory` (class docstring)."""
@@ -257,8 +402,13 @@ class Options:
     """The arguments of `agent-ci install` (module docstring)."""
 
     config: Path
-    program: Path
-    repositories: tuple[dict[str, str], ...] = ()
+    program: tuple[str, ...] | None = None
+    """`--program`: what the service starts; None: the recorded program environment, else this interpreter."""
+    source: str | None = None
+    """`--source <commit|path>`: build the controller's own program environment (module docstring step 5)."""
+    python: Path | None = None
+    program_dir: Path = PROGRAM_DIR
+    repositories: tuple[dict[str, Any], ...] = ()
     task_url: str | None = None
     poll_seconds: int | None = None
     account: str = ACCOUNT
@@ -271,17 +421,28 @@ class Options:
     record_dir: Path = RECORD_DIR
 
 
-def repository_option(text: str) -> dict[str, str]:
-    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>]` as a configuration entry."""
+def repository_option(text: str) -> dict[str, Any]:
+    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,release=<head>><base>]...`
+    as a configuration entry; `release=` may repeat (the release rules of `repos.py`, e.g. `release=develop>main`)."""
     pairs = [part.partition("=") for part in text.split(",")]
-    found = {key.strip(): value.strip() for key, sep, value in pairs if sep}
-    if len(found) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
-        raise InstallFailed("repository_invalid", "repo=,org=,wg=,task=,session= are required, size= is optional")
+    rules = [value.strip() for key, sep, value in pairs if sep and key.strip() == "release"]
+    found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() != "release"}
+    if len(found) + len(rules) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
+        raise InstallFailed(
+            "repository_invalid", "repo=,org=,wg=,task=,session= are required, size= and release= are optional"
+        )
     if repo_name(found["repo"]) is None or found.get("size", "standard") not in SIZES:
         raise InstallFailed("repository_invalid", "repo or size")
     if not all(UUID.fullmatch(found[key]) for key in ("org", "wg", "task", "session")):
         raise InstallFailed("repository_invalid", "the IDs are UUIDv7")
-    entry = {
+    releases = [dict(zip(("head", "base"), rule.partition(">")[::2], strict=True)) for rule in rules]
+    try:
+        if any(rule.count(">") != 1 for rule in rules):
+            raise ConfigError("release")
+        releases_of(releases, "release")
+    except ConfigError:
+        raise InstallFailed("repository_invalid", "release=<head branch>><base branch>, each once") from None
+    entry: dict[str, Any] = {
         "repo": found["repo"],
         "org_id": found["org"],
         "wg_id": found["wg"],
@@ -289,6 +450,8 @@ def repository_option(text: str) -> dict[str, str]:
         "session_id": found["session"],
         "size": found.get("size", "standard"),
     }
+    if releases:
+        entry["releases"] = releases
     return entry
 
 
@@ -444,12 +607,12 @@ def configuration(existing: Mapping[str, Any] | None, options: Options) -> dict[
     return data
 
 
-def service_plist(options: Options, textfile_dir: Path) -> dict[str, Any]:
+def service_plist(options: Options, program: Sequence[str], textfile_dir: Path) -> dict[str, Any]:
     log = options.base / "log"
     return {
         "Label": LABEL,
         "ProgramArguments": [
-            str(options.program),
+            *program,
             "--config",
             str(options.config),
             "--textfile-dir",
@@ -459,7 +622,7 @@ def service_plist(options: Options, textfile_dir: Path) -> dict[str, Any]:
         "GroupName": options.account,
         "RunAtLoad": True,
         "KeepAlive": True,
-        "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+        "EnvironmentVariables": {"PATH": SERVICE_PATH},
         "StandardOutPath": str(log / "agent-ci.log"),
         "StandardErrorPath": str(log / "agent-ci.log"),
     }
@@ -574,6 +737,244 @@ def _unchanged(record: Mapping[str, Any], options: Options) -> None:
             raise InstallFailed("account_changed", f"{key} {record[key]}")
     if record.get("base", str(options.base)) != str(options.base):
         raise InstallFailed("base_changed", str(record["base"]))
+    program = _program_record(record)
+    if program is not None and program[0] != options.program_dir:
+        raise InstallFailed("program_dir_changed", str(program[0]))
+
+
+# -- the program the service starts (module docstring step 5) ---------------------------------------------------------
+
+
+@dataclass
+class Program:
+    """What the service starts, the name of its program environment (None: no environment of install) and the mark of
+    the plist step (the environment becomes current)."""
+
+    argv: tuple[str, ...]
+    env: str | None = None
+    mark: Callable[[], None] | None = None
+
+
+def _program_record(record: Mapping[str, Any]) -> tuple[Path, list[str]] | None:
+    """The recorded program directory and environments; `record_invalid program` for any other shape or a path
+    install never uses (absolute, no `..`, at least two levels below `/`, environment names of `ENV_ID`)."""
+    entry = record.get("program")
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("dir"), str) or not isinstance(entry.get("envs"), list):
+        raise InstallFailed("record_invalid", "program")
+    directory, envs = Path(entry["dir"]), entry["envs"]
+    if not directory.is_absolute() or ".." in directory.parts or len(directory.parts) < 3:
+        raise InstallFailed("record_invalid", "program")
+    if not all(isinstance(name, str) and ENV_ID.fullmatch(name) for name in envs):
+        raise InstallFailed("record_invalid", "program")
+    if any(entry.get(key) is not None and entry[key] not in envs for key in ("current", "loaded")):
+        raise InstallFailed("record_invalid", "program")
+    return directory, envs
+
+
+def _env_program(env: Path) -> tuple[str, ...]:
+    """The service's program in the environment `env`: its interpreter with the module, no console script."""
+    return (str(env / "bin" / "python"), "-m", MODULE)
+
+
+def _last_line(code: int, out: str) -> str:
+    lines = out.strip().splitlines()
+    return f"exit {code}: {lines[-1][:200]}" if lines else f"exit {code}"
+
+
+def _runs(host: Host, argv: Sequence[str], controller: tuple[int, int]) -> str | None:
+    """None when `argv` ends with 0 as the controller's account, else why not."""
+    code, out = host.run_as(argv, uid=controller[0], gid=controller[1])
+    return None if code == 0 else _last_line(code, out)
+
+
+def _check_program(host: Host, argv: Sequence[str], controller: tuple[int, int]) -> None:
+    """The service's program starts as the controller's account (module docstring step 5)."""
+    reason = _runs(host, [*argv, "--help"], controller)
+    if reason is not None:
+        raise InstallFailed("program_not_executable", f"{argv[0]} ({reason})")
+
+
+def _python_unusable(
+    host: Host, python: Path, controller: tuple[int, int], owners: set[int], homes: Sequence[Path]
+) -> str | None:
+    """None when `python` can be the interpreter of a program environment, else why not (module docstring step 5)."""
+    found = host.resolve(python)
+    if found is None:
+        return "missing"
+    real, owner, _mode = found
+    if _inside(real, homes):
+        return "below the runner's home"
+    if owner in owners:
+        return f"owned by uid {owner}"
+    reason = _runs(host, [str(python), "-I", "-c", PYTHON_CHECK], controller)
+    return None if reason is None else f"not Python 3.11 with venv as the controller's account ({reason})"
+
+
+def _python(
+    host: Host, options: Options, controller: tuple[int, int], owners: set[int], homes: Sequence[Path], *, checked: bool
+) -> Path:
+    """`--python`, else the first usable of `PYTHONS`; unchecked only in a dry run without root."""
+    candidates = [options.python] if options.python is not None else [path for path in PYTHONS if host.exists(path)]
+    reasons: list[str] = []
+    for candidate in candidates:
+        reason = _python_unusable(host, candidate, controller, owners, homes) if checked else None
+        if reason is None:
+            return candidate
+        reasons.append(f"{candidate}: {reason}")
+    raise InstallFailed("python_unusable", "; ".join(reasons) or "none of " + ", ".join(map(str, PYTHONS)))
+
+
+def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
+    """The `pip` requirement of `--source` and the prefix of its environment's name: a full commit of this
+    repository, or a checkout outside the runner's home whose real path, every directory above it and every entry
+    below it are root's alone (`Host.untrusted`), so no other account can swap or change what root's `pip install`
+    builds; `source_untrusted` names the first path that is not."""
+    if COMMIT_RE.fullmatch(text):
+        return f"{DISTRIBUTION}[{EXTRA}] @ git+{SOURCE_URL}@{text}", text[:12]
+    found = host.resolve(Path(text)) if text.startswith("/") else None
+    if found is None:
+        raise InstallFailed("source_invalid", "a full commit SHA or the absolute path of a checkout")
+    real = found[0]
+    offending = real if _inside(real, homes) else host.untrusted(real)
+    if offending is not None:
+        raise InstallFailed("source_untrusted", str(offending))
+    return f"{real}[{EXTRA}]", "path"
+
+
+def _build(plan: Plan, python: Path, requirement: str, env: Path, check: Callable[[], None]) -> None:
+    """`python -m venv` and `pip install` into `env`, then `check`; a failure removes `env` again (rollback)."""
+    host = plan.host
+    try:
+        for argv in ([str(python), "-m", "venv", str(env)], [str(env / "bin" / "python"), *PIP_INSTALL, requirement]):
+            code, out = host.run(argv, timeout=BUILD_TIMEOUT)
+            if code != 0:
+                raise InstallFailed("program_build_failed", f"{' '.join(argv[1:4])} ({_last_line(code, out)})")
+        check()
+    except (InstallFailed, OSError):
+        host.remove_tree(env)
+        plan.record["program"]["envs"].remove(env.name)
+        plan.save()
+        raise
+
+
+def _program_steps(
+    plan: Plan, options: Options, controller: tuple[int, int], runner_uid: int, homes: Sequence[Path]
+) -> Program:
+    """Module docstring step 5: the program the plist names, checked as the controller's account before anything
+    changes or, for a new environment, right after its build."""
+    host, record = plan.host, plan.record
+    checked = host.euid() == 0  # only a dry run goes without root; then nothing runs as the controller's account
+    recorded = _program_record(record)
+    entry: dict[str, Any] = record["program"] if recorded is not None else {}
+    current = entry.get("current")
+    current_env = None if current is None else options.program_dir / current
+
+    def check(argv: tuple[str, ...], env: str | None = None) -> Program:
+        if checked:
+            _check_program(host, argv, controller)
+        plan.add(f"check that {options.account} can run {' '.join(argv)}", lambda: None)
+        return Program(argv, env)
+
+    if options.source is None:
+        if options.python is not None:
+            raise InstallFailed("python_without_source", str(options.python))
+        if options.program is not None:
+            return check(options.program)
+        if current_env is None:
+            return check((sys.executable, "-m", MODULE))
+        return check(_env_program(current_env), current)
+    requirement, prefix = _source(host, options.source, homes)
+    reusable = entry.get("source") == options.source and prefix != "path"
+    if reusable and current_env is not None and host.exists(current_env / "bin" / "python"):
+        return check(_env_program(current_env), current)
+    if not host.exists(options.program_dir.parent):
+        raise InstallFailed("program_dir_invalid", str(options.program_dir.parent))
+    python = _python(host, options, controller, {runner_uid, controller[0]}, homes, checked=checked)
+    env = options.program_dir / f"{prefix}-{secrets.token_hex(3)}"
+    argv = _env_program(env)
+    # The program directory goes into the record with the plan (like `textfile_dirs`), so the record the `_dir` step's
+    # mark saves already names it: an install stopped between that step and the build leaves a record uninstall takes.
+    environments = record.setdefault("program", {"dir": str(options.program_dir), "envs": []})["envs"]
+    _dir(plan, options.program_dir, 0o750, (0, controller[1]), "program environments, root, group of the controller")
+
+    def mark() -> None:
+        environments.append(env.name)
+
+    def current_mark() -> None:
+        record["program"].update(current=env.name, source=options.source)
+
+    plan.add(
+        f"build the program environment {env} from {requirement} with {python}, then check that {options.account} "
+        "can run it (removed again when either fails)",
+        lambda: _build(plan, python, requirement, env, lambda: _check_program(host, argv, controller)),
+        mark,
+    )
+    return Program(argv, env.name, current_mark)
+
+
+def _prune_steps(plan: Plan, options: Options, env: str) -> list[Step]:
+    """A run with `--start`, after the service was loaded with `env`: remove every program environment except `env` and
+    the one made before it (the fallback). A run without `--start` removes none: the plist has `RunAtLoad`, so after a
+    reboot launchd runs whatever the plist names, loaded or not (module docstring step 5)."""
+    recorded = _program_record(plan.record)
+    order = [] if recorded is None else list(recorded[1])
+    order += [] if env in order else [env]  # a new environment is recorded only when its build starts
+    index = order.index(env)
+    kept = {env, *order[max(0, index - 1) : index]}
+    return [
+        Step(f"remove the program environment {options.program_dir / name}", _pruner(plan, name))
+        for name in order
+        if name not in kept
+    ]
+
+
+def _load(plan: Plan, env: str | None) -> None:
+    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes)."""
+    _bootstrap(plan.host)
+    entry = plan.record.get("program")
+    if isinstance(entry, dict):
+        if env is None:
+            entry.pop("loaded", None)
+        else:
+            entry["loaded"] = env
+
+
+def _pruner(plan: Plan, name: str) -> Callable[[], None]:
+    def prune() -> None:
+        entry = plan.record["program"]
+        plan.host.remove_tree(Path(entry["dir"]) / name)
+        entry["envs"].remove(name)
+        plan.save()
+
+    return prune
+
+
+def _marks(*marks: Callable[[], None] | None) -> Callable[[], None] | None:
+    """One mark of all the given ones, None when there is none."""
+    given = [mark for mark in marks if mark is not None]
+    if not given:
+        return None
+
+    def mark() -> None:
+        for each in given:
+            each()
+
+    return mark
+
+
+def _runner_homes(host: Host, options: Options) -> tuple[Path, list[Path]]:
+    """The runner's home of the CI area (`--runner-home`, else below the home of the runner's account) and every home
+    no interpreter or source of a program environment may lie below (that one and the account's home)."""
+    home = _read_attribute(host, f"/Users/{options.runner_account}", "NFSHomeDirectory")
+    account_home = Path(home) if home is not None and home.startswith("/") else None
+    runner_home = options.runner_home
+    if runner_home is None:
+        if account_home is None:
+            raise InstallFailed("runner_home_unknown", options.runner_account)
+        runner_home = account_home / RUNNER_HOME
+    return runner_home, [runner_home, *([] if account_home is None else [account_home])]
 
 
 def plan_install(host: Host, options: Options) -> Plan:
@@ -595,12 +996,7 @@ def plan_install(host: Host, options: Options) -> Plan:
     runner_gid = _ident(
         _read_attribute(host, f"/Users/{options.runner_account}", "PrimaryGroupID"), options.runner_account
     )
-    runner_home = options.runner_home
-    if runner_home is None:
-        home = _read_attribute(host, f"/Users/{options.runner_account}", "NFSHomeDirectory")
-        if home is None or not home.startswith("/"):
-            raise InstallFailed("runner_home_unknown", options.runner_account)
-        runner_home = Path(home) / RUNNER_HOME
+    runner_home, homes = _runner_homes(host, options)
     recorded = plan.record.get("area")
     if isinstance(recorded, dict) and recorded.get("path") != str(runner_home / AREA):  # the area uninstall restores
         raise InstallFailed("runner_home_changed", str(recorded.get("path")))
@@ -636,12 +1032,15 @@ def plan_install(host: Host, options: Options) -> Plan:
         "spool": str(options.base / "spool"),
     }
     _write(plan, area_path, _text(settings), (0o640, *runner), "runner", mark=area_mark)
-    plist_mark = None if host.exists(PLIST) else _setter(plan.record, "plist", True)
-    plist = plistlib.dumps(service_plist(options, textfile_dir), sort_keys=True)
+    program = _program_steps(plan, options, controller, runner_uid, homes)
+    plist_mark = _marks(None if host.exists(PLIST) else _setter(plan.record, "plist", True), program.mark)
+    plist = plistlib.dumps(service_plist(options, program.argv, textfile_dir), sort_keys=True)
     _write(plan, PLIST, plist, (0o644, 0, 0), "root", mark=plist_mark)
     if options.start:
-        plan.add(f"load the service {LABEL}", lambda: _bootstrap(host))
+        plan.add(f"load the service {LABEL}", lambda: _load(plan, program.env))
     plan.add(f"write {plan.record_path} (root, 0600)", plan.save)
+    if options.start and program.env is not None:  # only after the load succeeded (the steps run in order)
+        plan.steps += _prune_steps(plan, options, program.env)
     return plan
 
 
@@ -702,6 +1101,10 @@ def _remover(host: Host, path: Path) -> Callable[[], None]:
     return lambda: host.remove(path)
 
 
+def _tree_remover(host: Host, path: Path) -> Callable[[], None]:
+    return lambda: host.remove_tree(path)
+
+
 def _inside(path: Path, roots: Sequence[Path]) -> bool:
     """`path` is absolute, has no `..` and is one of `roots` or below one of them."""
     return path.is_absolute() and ".." not in path.parts and any(path == root or root in path.parents for root in roots)
@@ -716,7 +1119,9 @@ def _checked(record: Mapping[str, Any], base: Path, config: Path, record_dir: Pa
     if isinstance(record.get("config"), str) and Path(record["config"]) != config:
         raise InstallFailed("record_invalid", "config")
     textfiles = [Path(text) for text in record.get("textfile_dirs") or [] if isinstance(text, str)]
+    program = _program_record(record)
     roots = [base, record_dir, *textfiles, *([] if area_path is None else [area_path.parent])]
+    roots += [] if program is None else [program[0]]
     for text in record.get("dirs") or []:
         if not isinstance(text, str) or not _inside(Path(text), roots):
             raise InstallFailed("record_invalid", "dirs")
@@ -738,6 +1143,10 @@ def plan_uninstall(host: Host, base: Path, config: Path, *, purge: bool, record_
     removed += [base / KEY_FILE, state_path(config)] if purge else []
     for path in removed:
         plan.add(f"remove {path}", _remover(host, path))
+    program = _program_record(record)
+    if program is not None:
+        for name in program[1]:
+            plan.add(f"remove the program environment {program[0] / name}", _tree_remover(host, program[0] / name))
     _directory_steps(plan, record)
     plan.add(f"remove {record_dir / RECORD}", _remover(host, record_dir / RECORD))
     dirs = list(record.get("dirs") or [])
