@@ -1105,7 +1105,6 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
 async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient) -> str | None:
     """A pull request from a fork (step 7): `CONFLICT` when GitHub reports that it no longer merges and its notice was
     handed over now, None otherwise. The keeper never merges into a fork; it tells the conflict once per base tip."""
-    env: SessionEnv = deliverer.env
     if client.low():
         raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
     found = await pulls.read_pull(client, item.repo, item.number)
