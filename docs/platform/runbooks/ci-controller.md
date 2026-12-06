@@ -15,8 +15,17 @@ CI" without the platform browser, starting it and checking that the pull request
 - `agent-runner` installed and running on the device under its runner account (default `agentrunner`,
   [runner-installation.md](runner-installation.md)), with work VMs switched on, and the device assigned to the
   workgroup of the repository's tasks.
-- The virtual environment of the runner (`<venv>`) holds this version; `<venv>/bin/agent-ci` must be readable and
-  executable by every account (the controller runs under its own account).
+- An interpreter root can run that imports this version (`<installer python>`), only to run the installer: for
+  example `<runner venv>/bin/python` of the runner's virtual environment once its checkout is at the release commit
+  (root may run it; the controller's account cannot, and it need not). Do not assume a console script `agent-ci` in
+  the runner's virtual environment: an older editable install has none. Every command below starts the program as
+  `<python> -m agent_runner.ci.controller`.
+- The release commit `<release commit>` (40 hexadecimal characters) whose package the controller runs.
+- A Python 3.11 or later that every account can run and that does not live below the runner's home: Homebrew's
+  (`/opt/homebrew/bin/python3`), `/usr/local/bin/python3` or the python.org framework; otherwise name one with
+  `--python <path>`. Install refuses `python_unusable` (with the reason of every interpreter it tried) when none
+  starts as the controller's account.
+- `git` for `pip` (the Xcode Command Line Tools) and access to github.com from the device.
 - An operator account with passwordless `sudo`.
 - The repository's **fixed task** on agent.dfx.swiss (decision D-12, for example a task titled "CI <owner>/<name>"):
   its organization, workgroup, task and main session IDs.
@@ -28,14 +37,29 @@ CI" without the platform browser, starting it and checking that the pull request
 Check every step first, then install:
 
 ```sh
-sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json install \
+sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
+  --source <release commit> \
   --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60 --dry-run
-sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json install \
+sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
+  --source <release commit> \
   --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
+
+`--source` builds the controller's own program environment `<env>` = `/usr/local/agent-ci/<id>` (root's; the
+controller's group may read it) with the package of that commit, checks that the controller's account can run
+`<env>/bin/python -m agent_runner.ci.controller` and writes the plist with it; the output names it
+(`+ build the program environment <env> ...`), and `sudo plutil -extract program.current raw
+/var/db/agent-ci/install.json` prints its `<id>` later. From here on `<program>` stands for
+`<env>/bin/python -m agent_runner.ci.controller`. A refusal names its code before anything changes:
+`python_unusable` (see prerequisites, or `--python <path>`), `program_not_executable` (the controller's account cannot
+run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout of
+root outside the runner's home); `program_build_failed` (a failed download or build) removes the half-built
+environment again and leaves the plist as it was. Without `--source`, install would start the interpreter it runs with
+(or `--program <path>`) and refuses `program_not_executable` when the controller's account cannot run it, as for the
+runner's virtual environment.
 
 The last line restarts the runner, which reads `<runner home>/ci/area.json` only at its start. Its log
 `<runner home>/log/runner.out.log` then shows `runner.ci listening`. `--repository` may be given several times; a
@@ -43,13 +67,14 @@ second install changes only what differs and keeps what `agent-ci setup` wrote. 
 accounts (`--account agentci`, `--runner-account agentrunner`); if you give others, every later `install` (also
 step 6) repeats the same `--account` and `--runner-account`. A different account is refused as `account_changed`
 before anything changes; to change an account, uninstall first (step 8), then install again. The same holds for
-`--base` and `--runner-home`: a later `install` with another base is refused as `base_changed`, with another runner
-home as `runner_home_changed`; to move either, uninstall first, then install.
+`--base`, `--runner-home` and `--program-dir`: a later `install` with another base is refused as `base_changed`, with
+another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
+uninstall first, then install.
 
 ## 3. Create the app (controller account)
 
 ```sh
-sudo -u agentci <venv>/bin/agent-ci --config /var/agent-ci/config.json setup manifest --form /var/agent-ci/log/manifest.html
+sudo -u agentci <program> --config /var/agent-ci/config.json setup manifest --form /var/agent-ci/log/manifest.html
 ```
 
 The command prints the manifest, the URL of GitHub's form and the state, and writes the form page. Copy the page to a
@@ -60,7 +85,7 @@ GitHub then shows `https://github.com/organizations/<owner>/settings/apps?code=.
 ## 4. Convert (controller account)
 
 ```sh
-sudo -u agentci <venv>/bin/agent-ci --config /var/agent-ci/config.json setup convert
+sudo -u agentci <program> --config /var/agent-ci/config.json setup convert
 ```
 
 Paste the address, then press Ctrl-D. The output is `ci.setup app_created app_id=<id> slug=<slug>` and one line
@@ -74,7 +99,7 @@ organisation. The private key is in `/var/agent-ci/app.pem` (0600) and is printe
 The owner opens each printed installation address, chooses the repositories and confirms "Install". Then:
 
 ```sh
-sudo -u agentci <venv>/bin/agent-ci --config /var/agent-ci/config.json setup finish
+sudo -u agentci <program> --config /var/agent-ci/config.json setup finish
 ```
 
 It ends with `ci.setup installed organisations=<n>` and `ci.setup done`; an organisation without the app is named
@@ -83,15 +108,34 @@ It ends with `ci.setup installed organisations=<n>` and `ci.setup done`; an orga
 ## 6. Start (root)
 
 ```sh
-sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json install --start
+sudo <program> --config /var/agent-ci/config.json install --start
 ```
 
-Without `--repository` the repositories of the configuration stay; `--start` loads
+Without `--repository` the repositories of the configuration stay, and without `--source` the recorded program
+environment stays the program (checked again as the controller's account); `--start` loads
 `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. If step 2 used other accounts than the defaults, add the same
 `--account <controller account>` and `--runner-account <runner account>` here (and use that controller account instead
-of `agentci` in steps 3 to 5), and the same `--base` and `--runner-home` if step 2 named them; a different one is
-refused as `account_changed`, `base_changed` or `runner_home_changed`, and changing one means uninstall (step 8)
-first, then install.
+of `agentci` in steps 3 to 5), and the same `--base`, `--runner-home` and `--program-dir` if step 2 named them; a
+different one is refused as `account_changed`, `base_changed`, `runner_home_changed` or `program_dir_changed`, and
+changing one means uninstall (step 8) first, then install.
+
+### Update to the next release (root)
+
+```sh
+sudo <program> --config /var/agent-ci/config.json install --source <next release commit> --dry-run
+sudo <program> --config /var/agent-ci/config.json install --source <next release commit> --start
+```
+
+Install builds a new environment `<new env>` from that commit, checks it as the controller's account, points the plist
+at it and reloads the service; `<program>` is `<new env>/bin/python -m agent_runner.ci.controller` from then on. The
+environment before it stays until the next update, the older ones are removed (`+ remove the program environment
+...`). A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
+Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
+
+A program environment that was made by hand before install provisioned its own (for example a virtual environment
+below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/swiss.dfx.agent-ci` shows the service
+running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
+account owns.
 
 ## 7. Verify
 
@@ -117,12 +161,14 @@ first, then install.
 ## 8. Uninstall (root)
 
 ```sh
-sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json uninstall --dry-run
-sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json uninstall
+sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json uninstall --dry-run
+sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json uninstall
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
+Run uninstall with the installer's interpreter, not with `<program>`: it removes the program environments.
 It removes exactly what install recorded in `/var/db/agent-ci/install.json` (also after an install that failed
-half-way: run `install` again or `uninstall` directly) and names every directory it kept because it still holds files (the app key
+half-way: run `install` again or `uninstall` directly), the program environments and `/usr/local/agent-ci` included,
+and names every directory it kept because it still holds files (the app key
 stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.

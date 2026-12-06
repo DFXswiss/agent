@@ -728,7 +728,7 @@ async def operator_setup(
 
 
 def _parser() -> argparse.ArgumentParser:
-    from agent_runner.ci.install import ACCOUNT, BASE, RUNNER_ACCOUNT  # noqa: PLC0415
+    from agent_runner.ci.install import ACCOUNT, BASE, PROGRAM_DIR, RUNNER_ACCOUNT  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
@@ -747,7 +747,11 @@ def _parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--runner-account", default=RUNNER_ACCOUNT)
     install_parser.add_argument("--runner-home", type=Path, default=None)
     install_parser.add_argument("--base", type=Path, default=BASE)
-    install_parser.add_argument("--program", type=Path, default=Path(sys.argv[0]).absolute())
+    program = install_parser.add_mutually_exclusive_group()
+    program.add_argument("--program", type=Path, default=None)
+    program.add_argument("--source", default=None)
+    install_parser.add_argument("--python", type=Path, default=None)
+    install_parser.add_argument("--program-dir", type=Path, default=PROGRAM_DIR)
     install_parser.add_argument("--start", action="store_true")
     install_parser.add_argument("--dry-run", action="store_true")
     uninstall_parser = commands.add_parser("uninstall", help="remove what install created (root)")
@@ -769,7 +773,10 @@ def _install(args: argparse.Namespace, line: Callable[[str], None], host: Any) -
         return 2
     options = install.Options(
         config=args.config,
-        program=args.program,
+        program=None if args.program is None else (str(args.program.absolute()),),
+        source=args.source,
+        python=args.python,
+        program_dir=args.program_dir,
         repositories=repositories,
         task_url=args.task_url,
         poll_seconds=args.poll_seconds,
@@ -793,7 +800,8 @@ def main(
 ) -> int:
     """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
     `agent-ci --config <file> setup [manifest|convert|finish]`: create and install the GitHub App (`setup`, or the
-    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`)."""
+    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`).
+    `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
@@ -834,3 +842,7 @@ def main(
 
     run(service())
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

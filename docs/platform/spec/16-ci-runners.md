@@ -1202,7 +1202,8 @@ JIT runners, runner process, rebind, push attribution) was removed from the code
 in §18.1 and §18.4. The text below is kept as the record of the first cut.
 
 ### 17.1 Parts and configuration
-- **`agent-ci`** (`src/agent_runner/ci/controller.py`, entry point `agent-ci --config <file> [--textfile-dir <dir>]`):
+- **`agent-ci`** (`src/agent_runner/ci/controller.py`, entry point `agent-ci --config <file> [--textfile-dir <dir>]`,
+  the same as `python -m agent_runner.ci.controller`):
   the controller, a service of its own under its own macOS account (D-3 (b)). Its JSON configuration
   (`src/agent_runner/ci/repos.py`) names the app's client ID and key file, the listener binary, the runner's socket and
   one entry per repository: installation ID, scale-set name (= label), the repository's fixed task (organization,
@@ -1594,26 +1595,56 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
   An existing `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
   all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
-- **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: `agent-ci --config <file> --textfile-dir <dir>` as
-  the controller's account, `RunAtLoad`, `KeepAlive`, log `<base>/log/agent-ci.log`; loaded only with `--start`
-  (after the setup of §17.9, since the controller serves only when the app is set up).
-- Every step is idempotent; `--dry-run` prints every step and changes nothing. What install creates is recorded in
+- **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
+  controller's account can run the program the operator started install with. The runner account's home is 0750 and
+  its checkout, `.venv` and the uv-managed interpreter below it are 0700, and an older editable install of the runner
+  has no console script `agent-ci` at all. Therefore:
+  - With `--source <commit|path>` install provisions the controller's **own program environment**: a virtual
+    environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`, root, group of the controller,
+    0750) made by root, the package installed into it with `pip` from that commit of this repository or from a
+    checkout root owns outside the runner's home (`source_untrusted` otherwise, `source_invalid` for anything that is
+    neither). The program directory lies outside the base, which the controller's account owns and could rename, and
+    outside the runner's home; everything in it belongs to root, so the service cannot rewrite its own program (and
+    root never runs code the service could have changed). Its interpreter is `--python` or the first usable of
+    `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
+    means not below the runner's home, not owned by the runner's or the controller's account, and starting as the
+    controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
+    anything changes. A build that fails (`program_build_failed`) or whose program the controller's account cannot
+    run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
+    (or a path) builds a new one, and once the plist names it only it and the one before stay, since the loaded
+    service may run the one before until `--start`. The record keeps the program directory and its environments;
+    another `--program-dir` later is refused as `program_dir_changed`.
+  - Without `--source` the service starts `--program`, else the recorded program environment, else the interpreter
+    install runs with (`<python> -m agent_runner.ci.controller`).
+  - In every case install runs that program with `--help` as the controller's account (its uid and group, also
+    before the account exists) and refuses `program_not_executable` before anything changes (for a new environment:
+    right after its build) instead of writing a plist that cannot start. Mode bits alone do not show a home or an
+    interpreter the account cannot reach. Install itself runs as `python -m agent_runner.ci.controller`, so no
+    console script is needed anywhere.
+- **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
+  <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
+  `RunAtLoad`, `KeepAlive`, log `<base>/log/agent-ci.log`; loaded only with `--start` (after the setup of §17.9, since
+  the controller serves only when the app is set up).
+- Every step is idempotent; `--dry-run` prints every step and changes nothing (as root it also runs the checks of the
+  program as the controller's account). What install creates is recorded in
   `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),
   written **before** each step that creates something, so an install that fails half-way leaves a record of what it
-  may have created and a second run with the same `--account`, `--runner-account`, `--base` and runner home
-  (`--runner-home`, or the one the runner's account names) goes on from there; another account is refused as
-  `account_changed`, another base as `base_changed`, another runner home as `runner_home_changed`, each before
-  anything changes (uninstall first, then install, to change one). `agent-ci uninstall` removes exactly that (the service, the
-  plist, the configuration, the membership, account and group it created, the record and its directories when empty)
-  and puts back the three keys of `area.json` it changed; it takes only paths where install puts them (the
-  configuration given, below the base, the record directory, a recorded textfile directory, the runner's `ci/`
-  directory; `record_invalid` otherwise). `--purge` also removes the app key and the setup state.
+  may have created and a second run with the same `--account`, `--runner-account`, `--base`, runner home
+  (`--runner-home`, or the one the runner's account names) and `--program-dir` goes on from there; another account is
+  refused as `account_changed`, another base as `base_changed`, another runner home as `runner_home_changed`, another
+  program directory as `program_dir_changed`, each before anything changes (uninstall first, then install, to change
+  one). `agent-ci uninstall` removes exactly that (the service, the plist, the configuration, the program
+  environments, the membership, account and group it created, the record and its directories when empty) and puts
+  back the three keys of `area.json` it changed; it takes only paths where install puts them (the configuration given,
+  below the base, the record directory, a recorded textfile directory, the runner's `ci/` directory, environments
+  below the recorded program directory; `record_invalid` otherwise). `--purge` also removes the app key and the setup
+  state.
 - Root writes into directories less privileged accounts own (the runner's home, the controller's base): every file
   operation walks its path with directory descriptors and refuses a symbolic link that is not root's own in a
   directory of root (`MacHost`), and sets modes and owners on the opened descriptor; a link planted as
   `<runner home>/ci` or `area.json` stops the install instead of changing a file elsewhere.
 
-Tests: `tests/platform/runner/ci/test_install.py` against a double of the system calls (`dscl`, `launchctl`, files as
-root); `test_links.py` (the hub's link, real PostgreSQL store), `test_controller.py` and `test_github.py` (Review 1
+Tests: `tests/platform/runner/ci/test_install.py` against a double of the system calls (`dscl`, `launchctl`, the
+interpreter and `pip`, commands as the controller's account, files as root); `test_links.py` (the hub's link, real PostgreSQL store), `test_controller.py` and `test_github.py` (Review 1
 from GitHub with the guard's real check against `agent_doubles.ci.github`), the hub's route and rules in
 `tests/platform/hub/contexts/` and `tests/platform/hub/outbox/test_workvm_metrics.py`.
