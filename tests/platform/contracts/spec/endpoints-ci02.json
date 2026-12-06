@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by CI-02 (spec 16 section 18.6): a device reads one pull-request link of a workgroup it is assigned to, so the CI controller attributes a pull request created on another device; 03-api.md section 6.1.",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/pr-links/{wg}/{epoch}/{tag}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
