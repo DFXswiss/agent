@@ -159,8 +159,10 @@ account again. At GitHub, uninstall the App (organization → Settings → GitHu
 
 What only GitHub can show is checked by `scripts/probes/probe_github_app.py`, run by an admin after the merge, never in
 CI: with a **test App** installed on a **test repository** (not a production repository and not the organization's
-company App) it makes a REST commit with an installation token and no author, committer or signature and prints
+company App; the test App needs the repository permissions Contents, Pull requests and Issues, each read and write)
+it makes a REST commit with an installation token and no author, committer or signature and prints
 GitHub's verification (expected `verified`, reason `valid`, attributed to `<slug>[bot]`), the same commit with an
 author (expected `unsigned`), whether a `Co-authored-by` trailer is kept, that a token narrowed to the test repository is
-refused for another repository, that `GET /user` with an installation token is refused, and that a pull request opened
-with it is the bot's. Its usage and options are in the script's `--help`; it prints no key and no token.
+refused for another repository, that `GET /user` with an installation token is refused, that a pull request opened
+with it is the bot's, and that a comment and an issue update on that pull request's number are refused with a token of
+Issues write alone and accepted with one of Pull requests write (why `github.comment` asks both). Its usage and options are in the script's `--help`; it prints no key and no token.

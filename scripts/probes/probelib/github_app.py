@@ -19,7 +19,8 @@ mints an installation token narrowed to that repository with `contents`, `pull_r
 6. `pull_request.issue_writes`: before it is closed, a comment on the pull request (`POST /issues/{n}/comments`) and
    an update of its issue (`PATCH /issues/{n}`, empty labels) with a token of `issues` write alone and with one of
    `pull_requests` write alone - does GitHub refuse the first (expected `403`) and accept the second (`201`, `200`),
-   which is why `github.comment` and `github.update_issue` ask both (ADR-681 section 2)?
+   which is why `github.comment` asks both; `github.update_issue` refuses a pull request's number before it writes
+   (ADR-681 section 2)?
 
 The commits of 3 and 4 are created without a ref. The key is read from a file and used only to sign the JWT; neither the
 key, the JWT nor the token is ever printed. The result is one JSON object.
