@@ -47,7 +47,7 @@
   "company.workgroups.edit": "Choose workgroups",
   "company.workgroups.save": "Save workgroups",
   "company.none": "This organization has no company account yet.",
-  "company.unverifiable": "Not verifiable (author_not_writer): its newest version was written by an agent that was replaced or disconnected since, so the devices no longer use this account. An admin connects the App again with the agent tool or removes the account.",
+  "company.unverifiable": "Not verifiable (author_not_writer): its newest version was written by an agent that was replaced or disconnected since, so the devices no longer use this account. An admin connects it again with the agent tool (a GitHub App with its App ID and key, the operator's account as before) or removes the account.",
   "company.remove.body": "The account is deleted on the hub and on every execution device. A GitHub App stays installed at GitHub; revoke its private key in the App's settings when it is no longer needed. Defaults naming it are removed.",
   "org-default": "Default of the organization",
   "default.set": "Make default",
@@ -60,7 +60,7 @@
   "task.automatic": "Automatic",
   "task.own": "the own GitHub account of the person who gives the instruction",
   "task.private": "Private organization: commits, pushes, pull requests and comments always use the own GitHub account of the person who gives the instruction.",
-  "task.company": "The company account commits, signs and opens the pull requests; the person who gave the instruction is named as co-author when they have their own GitHub account.",
+  "task.company": "The company account commits and opens the pull requests (GitHub signs a GitHub App's commits); the person who gave the instruction is named as co-author when they have their own GitHub account.",
   "task.current": "GitHub account:",
   "task.change": "Change",
   "task.save": "Save"

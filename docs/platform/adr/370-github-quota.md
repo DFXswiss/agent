@@ -81,7 +81,9 @@ platform used the same GitHub account.
 
 The rate gate belongs to the GitHub account (`ops.quota_owner`: the account ID the identity check of ADR-078 §4
 confirmed), per resource: every record of one account - a person's own and a company record of the same login - shares
-it, and a used-up `graphql` no longer stops `core`.
+it, and a used-up `graphql` no longer stops `core`. A company record that holds a GitHub App (ADR-681) has no login of
+its own to share: its installation tokens use the gate of their installation (`installation:<id>`) and its JWT
+requests the gate `app:<app_id>`.
 
 ### 4. At the end of the quota: wait, do not fail
 

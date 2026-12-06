@@ -153,8 +153,10 @@ of HOT-43: the walks run in worker threads, `bulkio`), so that shared wait is go
 added went with them. What signing costs: a committer whose record holds a key asks nothing more; a committer without
 one looks for a key of its account among the cached records first and lists the owners at the hub only when none
 holds one (FIX-02); the preference of section 3 runs only for the writes of a task's branch (never on a round of the
-branch keeper) and only while the primary record does not sign, cached records first; the account check (`GET /user`)
-is asked once per record version and `GET /repos` is answered by the response cache.
+branch keeper) and only while the primary record does not sign, cached records first; the account check (`GET /user`;
+for a GitHub App `GET /app` with its JWT, ADR-681) is asked once per record version and `GET /repos` is answered by
+the response cache. A GitHub App's commit costs no key lookup: GitHub signs it, and the App signs when its installation
+grants `contents: write` (ADR-681).
 
 ## 7. The rules for sessions
 

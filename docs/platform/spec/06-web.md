@@ -1500,7 +1500,8 @@ see instead how to register one – the agent-tool command `agent-platform githu
 account and set or clear the organization's default. One whose newest version a revoked agent wrote (its header's
 author, ADR-082 §9.14) stays listed and says "not verifiable (author_not_writer)": the devices refuse it, so no task,
 workgroup default or organization default offers it (a default it already is can be cleared, and the workgroup
-settings and the task's GitHub account say the same), until an admin connects the App again with the agent tool.
+settings and the task's GitHub account say the same), until an admin connects it again with the agent tool (a GitHub
+App with its App ID and key, the operator's account as before).
 The workgroup settings offer the workgroup's default (company accounts of its organization; admins and writers). The
 composer offers "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
@@ -1516,8 +1517,8 @@ own account of the person who gives the instruction, and offers no company accou
 composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
 where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
-signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
+and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
 
