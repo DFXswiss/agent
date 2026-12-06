@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review
-from agent_runner.github import app, keeper, merge_base, migration_numbers, ops, pulls, rebase
+from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, rebase
 from agent_runner.github.client import GitHubClient, GitHubError
 
 from ..credentials.identity_kit import ORG_A, choose, operation_of
@@ -33,8 +33,10 @@ from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
 from .test_a38 import review_body
 from .test_app_pipeline import Kit, app_world
-from .test_app_refs import gated, with_app
+from .test_app_refs import WORKFLOW, gated, with_app
 from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
+from .test_merge import REVIEW as REVIEW_PROFILE
+from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
 from .test_merge_base import world as keeper_base
 
@@ -61,9 +63,12 @@ def dropping(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     DROPPED.clear()
 
 
-def needed(op_type: str, params: dict[str, Any], gates: frozenset[str] = frozenset()) -> list[str]:
-    """The permissions of the type's token (`app.WANTED`, what the parameters and the gates add), `metadata` aside."""
-    found = app.wanted(op_type, reads=app.reads_of(op_type, params) | gates)
+def needed(
+    op_type: str, params: dict[str, Any], gates: frozenset[str] = frozenset(), extra: frozenset[str] = frozenset()
+) -> list[str]:
+    """The permissions of the type's tokens (`app.WANTED`, what the parameters and the gates add to read, what a ref
+    move that brings a workflow change widens them by: `extra`), `metadata` aside."""
+    found = app.wanted(op_type, extra, reads=app.reads_of(op_type, params) | gates)
     return sorted(name for name in found if name != "metadata")
 
 
@@ -94,14 +99,16 @@ async def exact(
     params: dict[str, Any],
     *,
     gates: frozenset[str] = frozenset(),
+    extra: frozenset[str] = frozenset(),
     holds: Callable[[dict[str, Any]], bool] = lambda _result: True,
 ) -> dict[str, Any]:
     """Without each permission of its set, one at a time, the operation fails or GitHub refuses a request of its path;
     with the whole set it succeeds and GitHub refuses nothing (a brief pull request that goes without its checks has
-    not done what it is for: `holds`)."""
+    not done what it is for: `holds`). `extra`: what the move of a ref widens its token by (`workflows`)."""
     named = {**params, "github_identity": company}
-    variant = hashlib.sha256(json.dumps([op_type, params], sort_keys=True).encode()).hexdigest()[:16]
-    for name in needed(op_type, params, gates):
+    key = [op_type, params, sorted(extra)]
+    variant = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
+    for name in needed(op_type, params, gates, extra):
         DROPPED[:] = [name]
         since = len(r.github.double.journal.records())
         op = await r.run(sid, op_type, named, key=f"{variant}:without:{name}")
@@ -114,6 +121,40 @@ async def exact(
     assert op.result is not None
     result: dict[str, Any] = op.result
     return result
+
+
+async def either(r: R10, sid: str, company: str, op_type: str, variants: list[dict[str, Any]]) -> None:
+    """A type whose set serves numbers of two kinds (`app.EITHER`: an issue or a pull request): without each permission
+    of the set at least one variant fails or GitHub refuses a request of its path, and with the whole set every variant
+    succeeds and GitHub refuses nothing."""
+    named = [{**params, "github_identity": company} for params in variants]
+    sets = {tuple(needed(op_type, params)) for params in variants}
+    assert len(sets) == 1, sets  # one set for every variant
+    for name in sets.pop():
+        DROPPED[:] = [name]
+        failed = []
+        for index, params in enumerate(named):
+            since = len(r.github.double.journal.records())
+            op = await r.run(sid, op_type, params, key=f"{op_type}:{index}:without:{name}")
+            failed.append(not done(op, lambda _result: True) or bool(refusals(r, since)))
+        assert any(failed), (op_type, name, "is not needed")
+    DROPPED.clear()
+    for index, params in enumerate(named):
+        since = len(r.github.double.journal.records())
+        op = await r.run(sid, op_type, params, key=f"{op_type}:{index}:exact")
+        assert op.state == "succeeded", (op_type, params, op.answer)
+        assert not refusals(r, since), (op_type, params, refusals(r, since))
+
+
+async def no_issue_update_of_a_pull_request(r: R10, sid: str, company: str, params: dict[str, Any]) -> None:
+    """`github.update_issue` refuses a pull request's number before it writes (`issues.PULL_REQUEST`), so `issues`
+    alone serves it: GitHub refuses nothing and nothing is changed."""
+    since = len(r.github.double.journal.records())
+    on_pull = await r.run(sid, "github.update_issue", {**params, "github_identity": company})
+    assert on_pull.state == "failed"
+    assert issues.PULL_REQUEST in str(on_pull.answer)
+    assert not refusals(r, since)
+    assert not [record for record in r.github.double.journal.records()[since:] if record["method"] == "PATCH"]
 
 
 def na_review(*, head: str, earlier: str) -> str:
@@ -159,11 +200,14 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
         await exact(r, sid, company, "github.get_issue", {"repo": REPO, "number": created["number"]})
         closed = {"repo": REPO, "number": created["number"], "state": "closed"}
         await exact(r, sid, company, "github.update_issue", closed)
+        await no_issue_update_of_a_pull_request(r, sid, company, {**pull, "labels": ["ready"]})
+        # a comment on an issue needs `issues: write`, on a pull request `pull_requests: write`
+        on_issue = {"repo": REPO, "number": created["number"], "body": "Noted."}
+        await either(r, sid, company, "github.comment", [{**pull, "body": "Done."}, on_issue])
         await exact(r, sid, company, "github.update_pull_request", {**pull, "title": "Change", "labels": ["ready"]})
         await exact(r, sid, company, "github.update_pull_request", {**pull, "body": "Closes #17."})
         opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
         await exact(r, sid, company, "github.create_pull_request", opened)  # #1 exists: found, not opened again
-        await exact(r, sid, company, "github.comment", {**pull, "body": "Done."})
         # the branch writes: a new branch, a commit on it, its push, the merge of the base into the workspace
         await exact(r, sid, company, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
         await exact(r, sid, company, "github.checkout", {"repo": REPO, "ref": "work"})
@@ -190,7 +234,12 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_rebase_needs_each_permission_of_its_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+@pytest.mark.parametrize("changed", ["NEWS.md", WORKFLOW])
+def test_a_rebase_needs_each_permission_of_its_set(
+    store_dsn: str, start_github: Any, tmp_path: Path, changed: str
+) -> None:
+    """The upstream moved on; when it changed a workflow, the forced move of the rebased branch also needs
+    `workflows` (`extra`)."""
     fork = "octo-org/hello-fork"
     data = copy.deepcopy(run10_world())
     data["repositories"].append({"full_name": fork, "fork_of": REPO})
@@ -210,31 +259,72 @@ def test_a_rebase_needs_each_permission_of_its_set(store_dsn: str, start_github:
         assert commit.result is not None
         push = {"repo": fork, "branch": "work", "commit_sha": commit.result["commit_sha"], **named}
         assert (await r.run(sid, "github.push", push)).state == "succeeded"
-        advance(github, "main", {"NEWS.md": "news\n"})  # the upstream moved on
-        await exact(r, sid, company, "github.rebase", {"repo": fork, "branch": "work", "onto": "main"})
+        advance(github, "main", {changed: "on: push\n"})  # the upstream moved on
+        extra = frozenset({"workflows"}) if changed == WORKFLOW else frozenset()
+        await exact(r, sid, company, "github.rebase", {"repo": fork, "branch": "work", "onto": "main"}, extra=extra)
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, fork))
+
+
+def test_each_ref_move_of_a_workflow_change_needs_workflows(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """A new branch at a commit that differs from the default branch in a workflow, the push of a commit that changes
+    one and the merge of a pull request that does: each also needs `workflows` (`extra`), which is left out once like
+    every other permission of its set."""
+    github = start_github(world=world_with())
+    wide = frozenset({"workflows"})
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        await r.ok.settings([REPO], protected=[])
+        sid = await kit.started()
+        named = {"github_identity": company}
+        made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main", **named})
+        assert made.state == "succeeded", made.answer
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "work", **named})).state == "succeeded"
+        kit.change(sid, WORKFLOW)
+        commit = await exact(r, sid, company, "github.commit", {"repo": REPO, "branch": "work", "message": "CI."})
+        pushed = {"repo": REPO, "branch": "work", "commit_sha": commit["commit_sha"]}
+        assert needed("github.push", pushed, extra=wide) == ["contents", "workflows"]
+        await exact(r, sid, company, "github.push", pushed, extra=wide)
+        # the push above already moved `work`: a second branch at the same commit is a new ref with the change
+        copy = {"repo": REPO, "branch": "copy", "from": "work"}
+        await exact(r, sid, company, "github.create_branch", copy, extra=wide)
+        head = advance(github, "feature", {WORKFLOW: "on: pull_request\n"})  # pull request #1 changes a workflow
+        await exact(r, sid, company, "github.merge", {"repo": REPO, "number": 1, "head_sha": head}, extra=wide)
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 # --- the gates of github.merge -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("gate", ["none", "checks_green", "agent_ci", "separate_duties", "github_approvals"])
+@pytest.mark.parametrize(
+    "gate", ["none", "checks_green", "agent_ci", "separate_duties", "passed_verdicts", "github_approvals"]
+)
 def test_a_merge_needs_each_permission_its_gates_read(
-    store_dsn: str, start_github: Any, tmp_path: Path, gate: str
+    store_dsn: str, start_github: Any, tmp_path: Path, gate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world_with())
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
     repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
     repo(github).reviews.append(Review(901, 1, "other-user", "APPROVED", head, "", 1_800_000_000))
-    criteria = {"checks_green": {"checks_green": True}, "github_approvals": {"github_approvals": 1}}.get(gate, {})
+    criteria = {
+        "checks_green": {"checks_green": True},
+        "passed_verdicts": {"passed_verdicts": 1},
+        "github_approvals": {"github_approvals": 1},
+    }.get(gate, {})
     reads = {
         "checks_green": frozenset({"checks", "statuses"}),
         "agent_ci": frozenset({"checks", "statuses"}),
         "separate_duties": frozenset({"pull_requests"}),
+        "passed_verdicts": frozenset({"pull_requests"}),  # the pull request's commits, against the verdicts' heads
         "github_approvals": frozenset({"pull_requests"}),
     }.get(gate, frozenset())
+    if gate == "passed_verdicts":
+        with_reviews(monkeypatch)
 
     async def body(r: R10) -> None:
         kit = Kit(r)
@@ -242,6 +332,11 @@ def test_a_merge_needs_each_permission_its_gates_read(
         await r.ok.settings([REPO], protected=[], merge_criteria=criteria, separate_duties=gate == "separate_duties")
         if gate == "agent_ci":
             gated(r, tmp_path)
+        if gate == "passed_verdicts":  # a review session's passed verdict on the head (no GitHub request)
+            reviewer = await r.session(2)
+            await profiles(r, {reviewer: REVIEW_PROFILE})
+            given = await r.run(reviewer, "review.verdict", verdict(head))
+            assert given.state == "succeeded", given.answer
         sid = await kit.started()
         params = {"repo": REPO, "number": 1, "head_sha": head}
         await exact(r, sid, company, "github.merge", params, gates=reads)

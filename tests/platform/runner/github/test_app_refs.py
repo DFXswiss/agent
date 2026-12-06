@@ -189,15 +189,49 @@ def test_an_apps_merge_without_a_workflow_change_asks_for_no_workflows(
 # --- github.rebase and github.create_branch of an App --------------------------------------------------------
 
 
-def fork_world(*, fork_only: bool = False) -> dict[str, Any]:
+def fork_world(*, fork_only: bool = False, workflows: bool = True) -> dict[str, Any]:
     """The RUN-10 world with the organization's fork `octo-org/hello-fork` of `hello`; the App reaches both - or, with
-    `fork_only`, the fork alone, and `hello` is public."""
+    `fork_only`, the fork alone, and `hello` is public -, granted `workflows` unless told not."""
     data = copy.deepcopy(run10_world())
     data["repositories"].append({"full_name": FORK, "fork_of": REPO})
     if fork_only:
         data["repositories"][0]["private"] = False
-        return with_app(data, only=(FORK,))
-    return with_app(data, extra=(FORK,))
+        return with_app(data, only=(FORK,), workflows=workflows)
+    return with_app(data, extra=(FORK,), workflows=workflows)
+
+
+def test_an_apps_new_branch_and_rebase_of_a_workflow_change_fail_when_the_installation_lacks_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The installation does not grant `workflows`: a new branch at a commit that differs from the default branch in a
+    workflow is refused by GitHub and not created, and the forced move of a rebase onto an upstream that changed a
+    workflow is refused and leaves the branch where it was; neither token asks for `workflows`."""
+    github = start_github(world=fork_world(workflows=False))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main", **named}))
+        assert ok(await r.run(sid, "github.checkout", {"repo": FORK, **named}))
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello-fork" / "README.md").write_text("changed in the fork\n")
+        made = ok(await r.run(sid, "github.commit", {"repo": FORK, "branch": "work", "message": "Change.", **named}))
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "work", "commit_sha": mine, **named}))
+        advance(github, "main", {WORKFLOW: "on: push\n"})  # the upstream changed a workflow
+        moved = await r.run(sid, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main", **named})
+        assert moved.state == "failed", moved.answer
+        fork_repo: Any = github.double.world.repo("octo-org", "hello-fork")
+        assert fork_repo.refs["refs/heads/work"] == mine
+        # a new branch of the fork at the upstream's tip, which differs from the fork's default branch in a workflow
+        tip = repo(github).refs["refs/heads/main"]
+        created = await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "wf", "from": tip, **named})
+        assert created.state == "failed", created.answer
+        assert "refs/heads/wf" not in fork_repo.refs
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
+    assert not asked_workflows(github)
 
 
 def ok(op: Any) -> dict[str, Any]:
