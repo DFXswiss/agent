@@ -42,7 +42,9 @@ The last line restarts the runner, which reads `<runner home>/ci/area.json` only
 second install changes only what differs and keeps what `agent-ci setup` wrote. The commands above use the default
 accounts (`--account agentci`, `--runner-account agentrunner`); if you give others, every later `install` (also
 step 6) repeats the same `--account` and `--runner-account`. A different account is refused as `account_changed`
-before anything changes; to change an account, uninstall first (step 8), then install again.
+before anything changes; to change an account, uninstall first (step 8), then install again. The same holds for
+`--base` and `--runner-home`: a later `install` with another base is refused as `base_changed`, with another runner
+home as `runner_home_changed`; to move either, uninstall first, then install.
 
 ## 3. Create the app (controller account)
 
@@ -87,8 +89,9 @@ sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json install --start
 Without `--repository` the repositories of the configuration stay; `--start` loads
 `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. If step 2 used other accounts than the defaults, add the same
 `--account <controller account>` and `--runner-account <runner account>` here (and use that controller account instead
-of `agentci` in steps 3 to 5); a different account is refused as `account_changed`, and changing an account means
-uninstall (step 8) first, then install.
+of `agentci` in steps 3 to 5), and the same `--base` and `--runner-home` if step 2 named them; a different one is
+refused as `account_changed`, `base_changed` or `runner_home_changed`, and changing one means uninstall (step 8)
+first, then install.
 
 ## 7. Verify
 

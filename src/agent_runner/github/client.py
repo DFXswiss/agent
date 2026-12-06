@@ -343,6 +343,9 @@ class GitHubClient:
         """The kind of the token (`token_kind`), kept after `aclose` for the next step of a refusal (KOR-65)."""
         self.source: str | None = None
         """How the connection was made (`device_flow`, `token`; credential body), set by `ops.actor_client`."""
+        self.account: int | None = None
+        """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
+        ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the

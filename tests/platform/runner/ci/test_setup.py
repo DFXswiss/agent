@@ -304,7 +304,16 @@ def test_the_operator_makes_the_app_without_the_platform_browser(tmp_path: Path)
     # the owner submits the form; GitHub creates the app and redirects with a one-time code
     code_value = double.create_app("example-org", document)
     redirect = f"https://github.com/organizations/example-org/settings/apps?code={code_value}&state={record['state']}"
+    # an organisation that cannot be read stops the conversion before the one-time code is spent
+    double.faults[f"/orgs/{SECOND}"] = [(502, {"message": "Bad Gateway"})]
     code, lines = _operator(path, "convert", double, redirect + "\n")
+    assert code == 1
+    assert len(lines) == 1
+    assert lines[0].startswith("ci.setup failed code=")
+    assert state_path(path).exists()
+    assert not (tmp_path / "app.pem").exists()
+    assert "client_id" not in json.loads(path.read_text(encoding="utf-8"))["app"]
+    code, lines = _operator(path, "convert", double, redirect + "\n")  # the same address once more
     assert code == 0, lines
     assert lines == [
         "ci.setup app_created app_id=4242 slug=agent-ci",

@@ -494,6 +494,25 @@ def test_a_second_install_with_another_account_is_refused() -> None:
     assert host.groups["otherci"]["GroupMembership"] == []
 
 
+def test_a_second_install_with_another_base_or_runner_home_is_refused() -> None:
+    """Uninstall takes only paths below the recorded base and the recorded `area.json`: a run with another `--base` or
+    `--runner-home` is refused before anything changes, so uninstall still accepts the record."""
+    host = FakeHost()
+    assert _install(host)[0] == 0
+    before = dict(host.files)
+    other = Path("/var/other-ci")
+    assert _install(host, base=other)[1] == [f"agent-ci install failed: base_changed {BASE}"]
+    assert _install(host, runner_home=Path("/var/elsewhere"))[1] == [
+        f"agent-ci install failed: runner_home_changed {AREA}"
+    ]
+    assert host.files == before
+    assert not any(path == other or other in path.parents for path in host.files)
+    assert _install(host, runner_home=RUNNER_HOME)[0] == 0  # the same home, named explicitly
+    assert _uninstall(host)[0] == 0
+    assert not host.exists(RECORD)
+    assert not host.exists(AREA)
+
+
 def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

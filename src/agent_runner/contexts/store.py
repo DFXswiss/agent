@@ -581,9 +581,17 @@ async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
     return cursor.rowcount
 
 
+ADOPTED_WAIT_S = 1800.0
+"""How long after its operation an adopted pull request is registered at the earliest: the creating session of the
+same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
+outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
+same bound as the controller's wait for a late link (`ci.controller.LINK_WAIT_S`, spec 16 section 18.6)."""
+
+
 async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[PullRequest]:
-    """Succeeded `github.create_pull_request` operations of this device not registered yet (and due); an operation
-    that adopted a pull request its own session created is settled by `settle_own_adoptions` instead."""
+    """Succeeded `github.create_pull_request` operations of this device not registered yet (and due; an adopted pull
+    request `ADOPTED_WAIT_S` after its operation at the earliest); an operation that adopted a pull request its own
+    session created is settled by `settle_own_adoptions` instead."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -591,11 +599,11 @@ async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16
         f" (o.result->>'number')::bigint AS number, COALESCE(l.attempts, 0) AS attempts, {ADOPTED} AS adopted"
         " FROM runner.operation o LEFT JOIN runner.context_pr_link l ON l.operation_id = o.id"
         " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
-        f" AND NOT ({ADOPTED} AND {OWN_CREATION})"
+        f" AND NOT ({ADOPTED} AND {OWN_CREATION}) AND (NOT {ADOPTED} OR o.updated_at <= %s)"
         " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"
         " AND (l.operation_id IS NULL OR (l.state = 'pending' AND (l.next_at IS NULL OR l.next_at <= %s)))"
         " ORDER BY o.updated_at, o.id LIMIT %s",
-        (at, limit),
+        (at - timedelta(seconds=ADOPTED_WAIT_S), at, limit),
     )
     return [PullRequest(**row) for row in await cursor.fetchall()]
 

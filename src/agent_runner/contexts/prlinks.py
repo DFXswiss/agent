@@ -6,7 +6,9 @@ workgroup) with `tag = crypto.context.pr_link_tag(WK_e, repo, number)` under the
 sealed body `crypto.context.seal_pr_link` under the same `WK_e`, bound to the workgroup, epoch, tag, the session's
 task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Repository and number never leave the device
 in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
-with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02). An
+with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02); it is
+registered `store.ADOPTED_WAIT_S` after the operation at the earliest, so the link of a creating session of the same
+task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). An
 operation that found open a pull request its own session created is no adoption: it is settled `done` without a
 registration (`store.settle_own_adoptions`), so the creation's link stays sealed as created. Such a
 registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body

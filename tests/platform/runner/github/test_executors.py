@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,8 +23,10 @@ from agent_runner.github import branches, comments, merge, pulls, repos, text_ga
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
+from agent_runner.orgs.db import session
 
 from ..credentials.identity_kit import session_of
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
@@ -30,6 +34,7 @@ from ..sync.fakehub import CONTRACTS
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 
 SCHEMAS = SchemaSet(CONTRACTS)
+AT = "2026-12-06T00:00:00.000Z"
 Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 
 
@@ -423,6 +428,83 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
             assert (await fails(env, "github.create_pull_request", params)).code == "upstream_error"
             server = await fails(env, "github.create_pull_request", params)
             assert (server.code, server.retryable) == ("upstream_error", True)
+
+    asyncio.run(main())
+
+
+def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adoption(store_dsn: str) -> None:
+    """D-12, CI-02: a retry (or a later operation of the same session after a restart) that finds the pull request an
+    earlier `POST` of the session opened answers it without `existing`, so its link is sealed as created; a pull
+    request of another account, or one opened before the session first asked, stays `existing`."""
+    opened: list[dict[str, Any]] = []
+    posts: list[httpx.Response] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return posts.pop(0)
+        return httpx.Response(200, json=list(opened))
+
+    def pull(at: datetime, author: int = 101) -> dict[str, Any]:
+        stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"number": 7, "html_url": "https://github.com/o/r/pull/7", "id": 70, "draft": True,
+                "user": {"id": author, "login": "octo-user"}, "created_at": stamp}  # fmt: skip
+
+    def ctx(env: Env, params: dict[str, Any], created: datetime, session_id: str | None = None) -> OperationContext:
+        found = context_for(env, params)
+        operation = SimpleNamespace(**vars(found.operation), created_at=created, session_id=session_id)
+        return replace(found, operation=operation)  # type: ignore[arg-type]
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
+            run = EXECUTORS["github.create_pull_request"]
+            start = datetime.now(UTC)
+            # attempt 1: GitHub opens the pull request, but its answer is lost (502)
+            posts.append(httpx.Response(502, json={"message": "Bad Gateway"}))
+            with pytest.raises(OperationFailed) as lost:
+                await run(ctx(env, params, start))
+            assert lost.value.retryable
+            opened.append(pull(start + timedelta(seconds=1)))
+            # attempt 2 of the same operation finds it: the session's own creation
+            assert "existing" not in await run(ctx(env, params, start))
+            # another account's pull request, or one opened before the operation, is an adoption
+            opened[0] = pull(start + timedelta(seconds=1), author=102)
+            assert (await run(ctx(env, params, start)))["existing"] is True
+            opened[0] = pull(start - timedelta(seconds=pulls.OWN_SKEW_S + 5))
+            assert (await run(ctx(env, params, start)))["existing"] is True
+            for stamp in ("not a time", "2026-12-06T00:00:00", None):  # no time GitHub vouches for: an adoption
+                opened[0] = {**pull(start + timedelta(seconds=1)), "created_at": stamp}
+                assert (await run(ctx(env, params, start)))["existing"] is True
+            # after a restart the operation failed as `timeout`; the session's next operation finds the pull request
+            # its first operation opened (the first request of the session for this head and base counts)
+            session_id = uuid7()
+            async with session(env.context.pool) as conn:
+                await records.insert(conn, operation_id=uuid7(), session_id=session_id, task_id=uuid7(),
+                                     wg_id=uuid7(), org_id=uuid7(), vm_id="vm-00000001", pending_id=uuid7(),
+                                     op_type="github.create_pull_request", params=params, requested_at=AT,
+                                     idempotency_key=None, local_error=None, actor_id=ALICE)  # fmt: skip
+                await conn.execute(
+                    "UPDATE runner.operation SET created_at = %s WHERE session_id = %s", (start, session_id)
+                )
+            later = start + timedelta(minutes=10)
+            opened[0] = pull(start + timedelta(seconds=1))
+            assert "existing" not in await run(ctx(env, params, later, session_id))
+            assert (await run(ctx(env, params, later, uuid7())))["existing"] is True  # another session
+            # the 422 of a pull request opened meanwhile is judged the same way
+            opened.clear()
+
+            def meanwhile(request: httpx.Request) -> httpx.Response:
+                if request.method == "POST":
+                    opened.append(pull(later + timedelta(seconds=1)))
+                    return httpx.Response(422, json={"message": "A pull request already exists for o:h."})
+                return httpx.Response(200, json=list(opened))
+
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(meanwhile))
+            vars(env.context).pop("github_settings", None)
+            assert "existing" not in await run(ctx(env, params, later))
 
     asyncio.run(main())
 

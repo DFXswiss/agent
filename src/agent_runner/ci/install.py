@@ -5,8 +5,10 @@ every step is idempotent, so a second run changes only what differs. `--dry-run`
 (it reads the directory service only). What install creates is recorded in `/var/db/agent-ci/install.json` (root's
 own directory, 0700, outside the base the controller's account owns, so that account cannot rewrite what root removes
 later), written **before** each step that creates something: a run that fails half-way leaves a record of everything
-it may have created, a second run goes on from there (with the same `--account` and `--runner-account`; another one is
-refused as `account_changed`, so the record never names an account install did not create), and `uninstall` removes
+it may have created, a second run goes on from there (with the same `--account`, `--runner-account`, `--base` and
+runner home; another account is refused as `account_changed`, another base as `base_changed`, another runner home as
+`runner_home_changed`, all before anything changes, so the record never names an account install did not create or a
+path uninstall would refuse), and `uninstall` removes
 exactly what the record names and
 nothing else - and only paths where install puts them (the configuration given, below the base, the record directory,
 a recorded textfile directory or the runner's `ci/` directory; `record_invalid` otherwise).
@@ -564,15 +566,23 @@ def _setter(record: dict[str, Any], key: str, value: object) -> Callable[[], Non
     return mark
 
 
+def _unchanged(record: Mapping[str, Any], options: Options) -> None:
+    """The accounts and the base of a later run are those of the record (module docstring): uninstall removes the
+    recorded accounts only and takes paths below the recorded base only."""
+    for key, name in (("account", options.account), ("runner_account", options.runner_account)):
+        if record.get(key, name) != name:
+            raise InstallFailed("account_changed", f"{key} {record[key]}")
+    if record.get("base", str(options.base)) != str(options.base):
+        raise InstallFailed("base_changed", str(record["base"]))
+
+
 def plan_install(host: Host, options: Options) -> Plan:
     """Every step of `install` (module docstring), nothing applied yet."""
     for name in (options.account, options.runner_account):
         if NAME.fullmatch(name) is None:
             raise InstallFailed("account_invalid", name)
     plan = Plan(host, _load_record(host, options.record_dir), options.record_dir / RECORD)
-    for key, name in (("account", options.account), ("runner_account", options.runner_account)):
-        if plan.record.get(key, name) != name:  # the record names what uninstall removes: one account for good
-            raise InstallFailed("account_changed", f"{key} {plan.record[key]}")
+    _unchanged(plan.record, options)
     plan.record["account"], plan.record["runner_account"] = options.account, options.runner_account
     plan.record.setdefault("base", str(options.base))
     if not host.exists(options.record_dir):
@@ -591,6 +601,9 @@ def plan_install(host: Host, options: Options) -> Plan:
         if home is None or not home.startswith("/"):
             raise InstallFailed("runner_home_unknown", options.runner_account)
         runner_home = Path(home) / RUNNER_HOME
+    recorded = plan.record.get("area")
+    if isinstance(recorded, dict) and recorded.get("path") != str(runner_home / AREA):  # the area uninstall restores
+        raise InstallFailed("runner_home_changed", str(recorded.get("path")))
     uid, gid = _account_steps(plan, options)
     controller, runner = (uid, gid), (runner_uid, runner_gid)
     textfile_dir = options.textfile_dir or options.base / "metrics"

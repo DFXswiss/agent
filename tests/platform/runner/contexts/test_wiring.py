@@ -4,6 +4,7 @@ pull-request links and the settings (ADR-072 sections 4, 6 and 8)."""
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner import registry
+from agent_runner.ci.controller import LINK_WAIT_S
 from agent_runner.config import load_config
 from agent_runner.contexts import prlinks, session_request, store, tasks
 from agent_runner.contexts.env import ContextEnv, contexts_for, existing
@@ -20,7 +22,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
-from ..sessions.kit import KEY, TASK, WG, session_id
+from ..sessions.kit import KEY, NOW, TASK, WG, session_id
 from .kit import ckit, transport_error
 from .test_checkpoint import objects
 
@@ -147,9 +149,16 @@ def test_the_task_runs_rounds_until_stopped_and_survives_a_failing_round(rig: Ri
 
 
 async def succeeded_pull(
-    env: Any, n: int = 1, *, repo: str = "Owner/Repo", number: object = 7, existing: bool = False
+    env: Any,
+    n: int = 1,
+    *,
+    repo: str = "Owner/Repo",
+    number: object = 7,
+    existing: bool = False,
+    age_s: float | None = None,
 ) -> str:
-    """A succeeded `github.create_pull_request` operation of session 1 (`existing`: it adopted an open one)."""
+    """A succeeded `github.create_pull_request` operation of session 1 (`existing`: it adopted an open one), finished
+    `age_s` seconds ago (an adoption: past `store.ADOPTED_WAIT_S` unless given)."""
     op_id = f"01930007-0000-7000-8000-{n:012d}"
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 
@@ -171,6 +180,10 @@ async def succeeded_pull(
                     | ({"existing": True} if existing else {})
                 ),
             ),
+        )
+        age = age_s if age_s is not None else (store.ADOPTED_WAIT_S + 60.0 if existing else 0.0)
+        await conn.execute(  # the sessions' wall clock of the kit (`ContextEnv.now`)
+            "UPDATE runner.operation SET updated_at = %s WHERE id = %s", (NOW - timedelta(seconds=age), op_id)
         )
     return op_id
 
@@ -400,6 +413,45 @@ def test_an_adopted_registration_of_a_link_another_session_holds_is_settled(rig:
             )
             assert await cur.fetchone() == ("done", 1, tag)
         assert await prlinks.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_an_adoption_waits_so_a_late_creator_keeps_its_link(rig: Rig) -> None:
+    """Session B of the task adopts the pull request before the registration of its creator A arrives (A's device was
+    cut off from the hub). B registers only `ADOPTED_WAIT_S` after its operation, so the hub takes A's link first, B's
+    registration finds it and is settled, and the CI area finds A as the creator."""
+    from agent_runner.ci.area import Owner  # noqa: PLC0415
+    from agent_runner.ci.links import HubPulls  # noqa: PLC0415
+
+    from ..sessions.kit import ORG  # noqa: PLC0415
+
+    class Book:
+        def assignments(self) -> list[tuple[str, str]]:
+            return [(ORG, WG)]
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        op_id = await succeeded_pull(env, existing=True, age_s=60.0)  # B (session 1) adopted it a minute ago
+        assert await prlinks.round(ck.contexts) == 0
+        assert ck.store.links == []
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        creator = session_id(2)
+        binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": f"device:{creator}"}
+        created = crypto.seal_pr_link(crypto.pr_link_body_key(wk), **binding, repo="Owner/Repo", number=7)
+        ck.store.stored[(1, tag)] = {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}  # A arrives
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET updated_at = %s WHERE id = %s",
+                (NOW - timedelta(seconds=store.ADOPTED_WAIT_S + 1.0), op_id),
+            )
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)]["sealed"] == created
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        pulls = HubPulls(ck.contexts.hub, ck.contexts.db, ck.contexts.sessions.storage_key, Book(), ck.lines.append)
+        assert await pulls.find("Owner/Repo", 7, ORG) == Owner(ORG, WG, TASK, creator)
+        assert store.ADOPTED_WAIT_S == LINK_WAIT_S
 
     run(rig, body)
 

@@ -406,16 +406,20 @@ async def convert(
     api: AppApi,
     wall: Callable[[], float] = time.time,
 ) -> App:
-    """`setup convert`: check the pasted `state`, exchange the one-time code (the key goes into `key_file` only),
-    store the app in the configuration, drop the state file and print the installation URL of every organisation."""
+    """`setup convert`: check the pasted `state`, read the ID of every organisation, exchange the one-time code (the
+    key goes into `key_file` only), store the app in the configuration, drop the state file and print the installation
+    URL of every organisation. The IDs are read before the code is spent: a failed read leaves the state and the code
+    unused, so the same address can be pasted again."""
     state = stored_state(config_path, wall)
     code, given = pasted(text)
-    app = await api.convert(code_of("?" + urlencode({"code": code, "state": given}), state), key_file)
+    exchange = code_of("?" + urlencode({"code": code, "state": given}), state)
+    ids = [(org, await api.organisation_id(org)) for org in organisations]
+    app = await api.convert(exchange, key_file)
     store_app(config_path, app)
     state_path(config_path).unlink(missing_ok=True)
     line(f"ci.setup app_created app_id={app.app_id} slug={app.slug}")
-    for org in organisations:
-        line(f"install {org} {install_url(app.slug, await api.organisation_id(org))}")
+    for org, ident in ids:
+        line(f"install {org} {install_url(app.slug, ident)}")
     return app
 
 

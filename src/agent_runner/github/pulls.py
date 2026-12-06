@@ -23,11 +23,20 @@ checks). A `422` because such a pull request was opened meanwhile is answered th
 `not_found`; other refusals are `upstream_error`. An identity that may only read the repository opens the pull request
 from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the
 result names the fork (`fork`).
+
+`existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
+open pull request found for the same head and base counts as the session's own creation when GitHub names the
+identity's own account as its author (`user.id` = the client's `account`) and it was opened at most `OWN_SKEW_S` before
+this session first asked for it (the oldest `github.create_pull_request` operation of the session for the same
+repository, head and base, this one included): then an earlier `POST` of this operation, or of an earlier operation of
+the session that ended without its answer (a lost answer, a retry, a restart that failed the operation as `timeout`),
+opened it, and its link is sealed as created.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
@@ -35,6 +44,7 @@ from agent_runner.github import merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
+from agent_runner.orgs.db import session
 
 PATCH_LIMIT = 1024 * 1024
 RESULT_BUDGET = 200 * 1024
@@ -48,6 +58,9 @@ EXISTS_TEXT = "a pull request already exists"
 REREAD_DELAYS = (1.0, 2.0)
 """Seconds before the second and the third read of an open pull request whose `mergeable` is still null."""
 MERGEABLE_STATE_RE = re.compile(r"^[a-z_]{1,32}$")
+OWN_SKEW_S = 30.0
+"""How much earlier than the session's first request GitHub's `created_at` of its own pull request may lie (the clocks
+of GitHub and of this device differ by a few seconds)."""
 
 
 def ref_of(value: object) -> dict[str, str]:
@@ -209,14 +222,63 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     return found
 
 
-async def _open_pull(client: GitHubClient, repo: str, head: str, base: str) -> dict[str, Any] | None:
-    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`."""
+def _time(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+async def _first_request(ctx: OperationContext) -> datetime | None:
+    """When the session first asked to open this pull request (module docstring); None when the operation names no
+    time."""
+    operation = ctx.operation
+    started = getattr(operation, "created_at", None)
+    session_id = getattr(operation, "session_id", None)
+    if not isinstance(started, datetime):
+        return None
+    if session_id is None:
+        return started
+    params = ctx.params
+    async with session(ctx.context.pool) as conn:
+        cursor = await conn.execute(
+            "SELECT min(created_at) FROM runner.operation WHERE session_id = %s AND type = 'github.create_pull_request'"
+            " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
+            " AND params->>'head' = %s AND params->>'base' = %s",
+            (session_id, str(params["repo"]), str(params["head"]), str(params["base"])),
+        )
+        row = await cursor.fetchone()
+    earlier = None if row is None else row[0]
+    return min(started, earlier) if isinstance(earlier, datetime) else started
+
+
+async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any]) -> bool:
+    """The session opened `pull` itself (module docstring)."""
+    user, created = pull.get("user"), _time(pull.get("created_at"))
+    author = user.get("id") if isinstance(user, dict) else None
+    if client.account is None or author != client.account or created is None:
+        return False
+    first = await _first_request(ctx)
+    return first is not None and created >= first - timedelta(seconds=OWN_SKEW_S)
+
+
+async def _open_pull(
+    ctx: OperationContext, client: GitHubClient, repo: str, head: str, base: str
+) -> dict[str, Any] | None:
+    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
+    unless the session opened it itself."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
     if not isinstance(answer.data, list):
         raise ops.invalid()
-    return _created(answer.data[0], True) if answer.data else None
+    if not answer.data:
+        return None
+    pull = ops.obj(answer.data[0])
+    return _created(pull, not await _own(ctx, client, pull))
 
 
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -226,7 +288,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     forked: dict[str, str] = {}
     if isinstance(routed, dict):  # the head is a branch of the identity's fork (HOT-33)
         head, forked = str(routed["head"]), {"fork": ops.text(routed["repo"], ops.REPO_RE)}
-    existing = await _open_pull(client, repo, head, base)
+    existing = await _open_pull(ctx, client, repo, head, base)
     if existing is not None:
         return {**existing, **forked}
     body: dict[str, object] = {"title": params["title"], "head": head, "base": base, "draft": bool(params["draft"])}
@@ -238,7 +300,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         if error.kind != "unprocessable":
             raise
         if EXISTS_TEXT in error.message.lower():
-            found = await _open_pull(client, repo, head, base)
+            found = await _open_pull(ctx, client, repo, head, base)
             if found is not None:
                 return {**found, **forked}
         if "field:head" in error.message or "field:base" in error.message:

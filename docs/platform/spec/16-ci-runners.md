@@ -1500,7 +1500,17 @@ names exactly this repository and number, and is not sealed as adopted (04-crypt
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12). A session that asks again for a pull request it created itself (`existing` with a
 succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
-without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created. Links
+without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created. `existing`
+itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
+head and base whose author is the identity's own account (numeric `user.id`) and which GitHub opened at most 30 s
+before the session's first `github.create_pull_request` for that repository, head and base is the session's own
+creation - a retry after a lost answer, or the session's next operation after a restart failed the first one as
+`timeout` - and its link is sealed as created. An adoption is registered `contexts.store.ADOPTED_WAIT_S` (30 minutes,
+the bound of "Late links" below) after its operation at the earliest: the hub keeps the first link of a tag, and only
+the registering session may seal its body again, so an adopter of the same task that registered first would keep a late
+creator's registration from counting; waiting lets the creation's link arrive first, and the adopter's registration then
+finds it and is settled. A creator's registration that comes later than that bound comes too late for the controller as
+well (it has refused the pull request by then). Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
@@ -1584,8 +1594,10 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
 - Every step is idempotent; `--dry-run` prints every step and changes nothing. What install creates is recorded in
   `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),
   written **before** each step that creates something, so an install that fails half-way leaves a record of what it
-  may have created and a second run with the same `--account` and `--runner-account` goes on from there (another
-  account: `account_changed`; uninstall first, then install). `agent-ci uninstall` removes exactly that (the service, the
+  may have created and a second run with the same `--account`, `--runner-account`, `--base` and runner home
+  (`--runner-home`, or the one the runner's account names) goes on from there; another account is refused as
+  `account_changed`, another base as `base_changed`, another runner home as `runner_home_changed`, each before
+  anything changes (uninstall first, then install, to change one). `agent-ci uninstall` removes exactly that (the service, the
   plist, the configuration, the membership, account and group it created, the record and its directories when empty)
   and puts back the three keys of `area.json` it changed; it takes only paths where install puts them (the
   configuration given, below the base, the record directory, a recorded textfile directory, the runner's `ci/`
