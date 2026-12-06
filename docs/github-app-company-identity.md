@@ -33,14 +33,15 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 |---|---|---|
 | Metadata | Read-only | mandatory for every App |
 | Contents | Read and write | checkouts, branches, commits, pushes, merge bases |
-| Pull requests | Read and write | pull requests, reviews, review comments |
-| Issues | Read and write | issues and comments on pull requests |
-| Checks | Read-only | `github.get_checks` reads the check runs of a commit |
-| Commit statuses | Read-only | `github.get_checks` reads the combined status of a commit; Read and write only if tasks post commit statuses |
+| Pull requests | Read and write | opening and updating pull requests; reading them, their files, commits and reviews |
+| Issues | Read and write | issues, labels and comments on issues and pull requests |
+| Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
+| Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
 The runner narrows every token to the permissions the operation needs and the installation grants: an App without
-Checks and Commit statuses read cannot read the checks of a private repository.
+Checks and Commit statuses read cannot read the checks of a private repository, its brief pull request answers carry
+no checks, and `github.merge` fails where the workgroup requires green checks or agent CI gates the merge.
 
 The runner asks for Workflows write for a commit that changes a file under `.github/workflows/`, and for every move of
 a branch by the App that brings such a change, compared between the branch's old and new tip: a push, a new branch,

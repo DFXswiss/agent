@@ -2486,9 +2486,12 @@ Pipeline for every `request_operation`:
    installation of the operation's repository from the record's `installations` by owner login, else `GET
    /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
-   permissions of the operation's type (reads `contents`, `pull_requests`, `issues`, `metadata` read; branch writes
-   `contents` write; pull requests, comments `pull_requests`/`issues` write; `github.get_checks` also `checks` and
-   `statuses` read; `workflows` write only for a commit whose tree changes `.github/workflows/` and for a move of a ref
+   permissions of the operation's type (`app.WANTED`: reads and background reads `contents`, `pull_requests`, `issues`,
+   `metadata` read - a background read opens its client with the reading type `ops.READS`, also the keeper's watch of a
+   pull request from a fork; branch writes `contents` write; `github.create_pull_request` `pull_requests` write;
+   `github.update_pull_request` `pull_requests` and `issues` write; comments and issues `issues` write;
+   `github.get_checks` and `github.get_pull_request` also `checks` and `statuses` read; `github.merge` `contents` write
+   with `checks` and `statuses` read; `workflows` write only for a commit whose tree changes `.github/workflows/` and for a move of a ref
    that brings such a change - a push, a new branch, a merge of a pull request, the forced move of a rebase and the
    branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`), narrowed to what the installation grants. A read of

@@ -1078,11 +1078,11 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))
     try:
-        async with ops.identity_client(env.context, operation.on(item.repo), data) as client:
-            if item.fork:
+        scoped = ops.on_repo(operation, item.repo, ops.READS) if item.fork else operation.on(item.repo)
+        async with ops.identity_client(env.context, scoped, data) as client:
+            if item.fork:  # step 7 only reads: an App's token without `contents: write` (ADR-681 section 2)
                 return await watch(deliverer, session, item, client)
             signer = await signer_of(env, operation, data)
-            scoped = operation.on(item.repo)
 
             def widen() -> AbstractAsyncContextManager[GitHubClient]:
                 return ops.widened_client(env.context, scoped, data, "workflows")

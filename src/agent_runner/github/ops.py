@@ -153,8 +153,8 @@ async def app_installation_lists(
     return lists
 
 
-READS = "github.get_pull_request"
-"""A reading type: the read permissions of a company account's App token (`app.READ`)."""
+READS = "github.list_pull_requests"
+"""A reading type not in `app.WANTED`: exactly `app.READ` for an App's token (background reads, an upstream's tip)."""
 
 
 class OnRepo:

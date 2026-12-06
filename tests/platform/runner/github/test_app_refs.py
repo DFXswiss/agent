@@ -11,16 +11,20 @@ Against the GitHub double, whose installation tokens are refused such moves with
 from __future__ import annotations
 
 import copy
+import dataclasses
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_runner.github import keeper, ops, rebase
+from agent_doubles.github.repos import CheckRun, CommitStatus
+from agent_runner.github import app, keeper, ops, rebase
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.sessions import records as session_records
 
-from ..credentials.identity_kit import choose
+from ..credentials.identity_kit import ORG_A, choose, operation_of
+from ..credentials.kit import ALICE
 from ..operations.kit import TASK, WG
 from .conftest import REPO, GitHub
 from .run10_kit import R10, run10
@@ -285,3 +289,103 @@ def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operat
     assert f"GET /repos/{REPO}/installation" in paths  # asked for the upstream's installation: there is none
     assert ["hello"] not in [body.get("repositories") for body in minted(github)]
     assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # read with the fork's token
+
+
+# --- the permissions each path needs (ADR-681 section 2) ------------------------------------------------------
+
+
+def with_checks(data: dict[str, Any]) -> dict[str, Any]:
+    """`data` whose App installation also grants `checks` and `statuses` read."""
+    installation = data["installations"][-1]
+    installation["permissions"] = {**installation.get("permissions", {}), "checks": "read", "statuses": "read"}
+    return data
+
+
+def gated(r: R10, tmp_path: Path) -> None:
+    """Agent CI's merge gate on for `hello` (spec 16 section 18.5, as in `test_merge.py`)."""
+    home = tmp_path / "home"
+    r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
+    (home / "ci").mkdir(parents=True, exist_ok=True)
+    area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO]}
+    (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+
+
+@pytest.mark.parametrize("gate", ["checks_green", "agent_ci"])
+def test_an_apps_merge_reads_the_checks_its_gate_needs(
+    store_dsn: str, start_github: Any, tmp_path: Path, gate: str
+) -> None:
+    """`github.merge` of an App where the workgroup requires green checks, or agent CI gates the merge: its token holds
+    `checks` and `statuses` read, so the gate reads the head's check runs and status (GitHub refused them before:
+    `upstream_error`), and `contents: write` for the merge itself - no `pull_requests: write`, which the merge does not
+    need."""
+    github = start_github(world=with_checks(with_app(run10_world())))
+    head = repo(github).refs["refs/heads/feature"]
+    repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
+    repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        criteria = {"checks_green": True} if gate == "checks_green" else {}
+        await r.ok.settings([REPO], protected=[], merge_criteria=criteria)
+        if gate == "agent_ci":
+            gated(r, tmp_path)
+        sid = await kit.started()
+        op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
+        assert op.state == "succeeded", op.answer
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+    assert {"repositories": ["hello"], "permissions": {**app.CHECKS, "contents": "write"}} in minted(github)
+    assert all(body["permissions"].get("pull_requests") != "write" for body in minted(github))
+
+
+def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_stay_read_only(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """`github.get_pull_request` with `brief` of an App reads the head's checks with `checks` and `statuses` read (they
+    were dropped silently before); the reading type of background reads (`ops.READS`) still mints only the read
+    permissions."""
+    github = start_github(world=with_checks(with_app(run10_world())))
+    head = repo(github).refs["refs/heads/feature"]
+    repo(github).check_runs.append(CheckRun(903, "ci", head, "completed", "success"))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        params = {"repo": REPO, "number": 1, "brief": True, "github_identity": company}
+        found = ok(await r.run(sid, "github.get_pull_request", params))
+        assert found["checks"] == {"state": "success"}
+        # a background read for the keeper's stand-in (`github.push`), scoped as every background reader scopes it
+        operation = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), REPO, ops.READS)
+        data = {"github_identity": company, "identity_owner": ORG_A, "identity_kind": "org", "identity_primary": False}
+        async with ops.identity_client(kit.env.context, operation, data) as client:
+            await client.request("GET", f"/repos/{REPO}/pulls/1")
+
+    run10(store_dsn, github, tmp_path, body)
+    bodies = [body["permissions"] for body in minted(github)]
+    assert dict(app.CHECKS) in bodies  # the brief answer
+    assert dict(app.READ) in bodies  # the background read
+
+
+def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_token(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-497 step 7 for a company account's App: the keeper only watches a pull request from a fork (it never merges
+    into a fork), so its round's client holds a token without `contents: write`."""
+    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid, deliverer = await ready(r)
+        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
+        watched = dataclasses.replace(item(sid), fork="someone/hello")
+        assert await keeper.keep(deliverer, watched) is None  # it merges: nothing to tell
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+    assert f"GET /repos/{REPO}/pulls/1" in github.paths()
+    assert minted(github)
+    assert all(body["permissions"] == dict(app.READ) for body in minted(github))

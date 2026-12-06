@@ -83,21 +83,21 @@ BRANCH = {**READ, "contents": "write"}
 PULLS = {**READ, "pull_requests": "write", "issues": "write"}
 ISSUES = {**READ, "issues": "write"}
 CHECKS = {**READ, "checks": "read", "statuses": "read"}
-WANTED: Mapping[str, Mapping[str, str]] = {
+WANTED: Mapping[str, Mapping[str, str]] = {  # per type (ADR-681 section 2); a type not named here reads (`READ`)
     "github.create_branch": BRANCH,
     "github.commit": BRANCH,
     "github.push": BRANCH,
     "github.rebase": BRANCH,
     "github.merge_base": BRANCH,
-    "github.merge": {**BRANCH, "pull_requests": "write"},
-    "github.create_pull_request": PULLS,
-    "github.update_pull_request": PULLS,
-    "github.comment": PULLS,
+    "github.merge": {**CHECKS, "contents": "write"},  # PUT .../merge: contents; the gate reads checks and statuses
+    "github.create_pull_request": {**READ, "pull_requests": "write"},
+    "github.update_pull_request": PULLS,  # labels: PATCH /issues/{n}
+    "github.comment": ISSUES,  # POST /issues/{n}/comments: issues write alone also comments a pull request
     "github.create_issue": ISSUES,
     "github.update_issue": ISSUES,
     "github.get_checks": CHECKS,
+    "github.get_pull_request": CHECKS,  # `brief` reads the head's check runs and status
 }
-"""The permissions per operation type (ADR-681 section 2); every type not named here reads (`READ`)."""
 
 
 class NotInstalled(Exception):

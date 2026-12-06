@@ -307,7 +307,7 @@ async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed:
                 (`ops.on_repo`, ADR-681 section 2); a token of a person is the same for every repository."""
                 key = repo.lower()
                 if key not in opened:
-                    scoped = ops.on_repo(operation, repo)
+                    scoped = ops.on_repo(operation, repo, ops.READS)  # read-only: never the checks of the type
                     opened[key] = await stack.enter_async_context(
                         ops.identity_client(flow.context, scoped, found.data())
                     )

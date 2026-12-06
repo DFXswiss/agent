@@ -68,10 +68,13 @@ stays unknown to the hub (ADR-078 section 1).
 The runner mints the tokens (`agent_runner.github.app`, the JWT code of `agent_runner.ci.github` moved there and used by
 both):
 - the JWT for at most 10 minutes (60 s back for clock skew), the installation token per **(installation, repository,
-  permission set)**, narrowed to the operation's repository and to the permissions its type needs (reads: `contents`,
-  `pull_requests`, `issues`, `metadata` read; writes of a branch: `contents` write; pull requests, reviews and comments:
-  `pull_requests`/`issues` write; the checks of a commit (`github.get_checks`): `checks` and `statuses` read; commit
-  statuses: `statuses` write, only for a type that posts one; workflow files: `workflows` write for a commit whose
+  permission set)**, narrowed to the operation's repository and to the permissions its type needs, each covering every
+  endpoint its path calls and no more (reads and every background read: `contents`, `pull_requests`, `issues`,
+  `metadata` read; writes of a branch: `contents` write; `github.create_pull_request`: `pull_requests` write;
+  `github.update_pull_request`: `pull_requests` and `issues` write (labels); `github.comment`, `github.create_issue`,
+  `github.update_issue`: `issues` write; `github.get_checks` and `github.get_pull_request` (whose `brief` answer reads
+  the head's checks): also `checks` and `statuses` read; `github.merge`: `contents` write and `checks` and `statuses`
+  read for its gates; commit statuses: `statuses` write, only for a type that posts one - none does; workflow files: `workflows` write for a commit whose
   tree changes `.github/workflows/` and for every ref move of the App that brings such a change - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
   the ref's old and new tip - and never for anything else; a keeper merge that needs it while the installation does

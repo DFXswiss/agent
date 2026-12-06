@@ -19,8 +19,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from agent_runner.github import app
+from agent_runner.github import app, ops
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate
+from agent_runner.github.executors import EXECUTORS
 
 from .conftest import PUBLIC, REPO, GitHub, seed
 
@@ -200,13 +201,30 @@ def test_an_app_form_that_does_not_fit_is_none(fields: dict[str, Any]) -> None:
 # --- permissions and scope ----------------------------------------------------------------------------
 
 
+READ = {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"}
+CHECKS = {**READ, "checks": "read", "statuses": "read"}
+SCOPES = {
+    # every endpoint the type's path calls, and no more (ADR-681 section 2): a branch write moves refs and writes git
+    # objects; `PUT /pulls/{n}/merge` needs `contents: write` and the merge gates read check runs and the status;
+    # `POST /pulls` needs `pull_requests: write`; labels go through `PATCH /issues/{n}`; `POST /issues/{n}/comments`
+    # comments issues and pull requests with `issues: write`; a brief pull request answer reads the head's checks
+    **{f"github.{name}": {**READ, "contents": "write"} for name in ("create_branch", "commit", "push", "rebase")},
+    "github.merge_base": {**READ, "contents": "write"},
+    "github.merge": {**CHECKS, "contents": "write"},
+    "github.create_pull_request": {**READ, "pull_requests": "write"},
+    "github.update_pull_request": {**READ, "pull_requests": "write", "issues": "write"},
+    **{f"github.{name}": {**READ, "issues": "write"} for name in ("comment", "create_issue", "update_issue")},
+    "github.get_checks": CHECKS,
+    "github.get_pull_request": CHECKS,
+}
+
+
 def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
-    assert app.wanted("github.get_pull_request") == dict(app.READ)
+    for name in EXECUTORS:  # every type: its own set, a type not named reads
+        assert app.wanted(name) == SCOPES.get(name, READ), name
+    assert app.wanted(ops.READS) == READ  # the reading type of background reads (no checks)
     assert app.wanted(None) == dict(app.READ)
-    assert app.wanted("github.commit")["contents"] == "write"
     assert app.wanted("github.commit", frozenset({"workflows"}))["workflows"] == "write"
-    assert app.wanted("github.comment")["pull_requests"] == "write"
-    assert app.wanted("github.get_checks")["checks"] == "read"
     granted = {"contents": "read", "pull_requests": "write", "metadata": "read", "issues": 5}
     assert app.narrowed(app.wanted("github.commit"), granted) == {
         "contents": "read",
