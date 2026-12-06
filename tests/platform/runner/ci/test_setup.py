@@ -94,7 +94,8 @@ def _flow(tmp_path: Path, double: CiGitHub, web: GitHubWeb, **changes: Any) -> t
 def test_the_manifest_asks_only_for_pull_requests_contents_and_statuses() -> None:
     document = manifest("example-org", public=True)
     assert document["default_permissions"] == PERMISSIONS
-    assert PERMISSIONS == {"pull_requests": "read", "contents": "read", "statuses": "write"}
+    # Pull requests: write since stage R4: the controller opens the release pull requests (spec 16 section 18.2)
+    assert PERMISSIONS == {"pull_requests": "write", "contents": "read", "statuses": "write"}
     assert not any(name.startswith(("organization_", "actions")) for name in PERMISSIONS)  # no GitHub Actions
     assert document["default_events"] == []
     assert document["hook_attributes"]["active"] is False
@@ -277,7 +278,7 @@ def _operator_config(tmp_path: Path) -> Path:
 
 def _operator(path: Path, step: str, double: CiGitHub, text: str = "", **options: Any) -> tuple[int, list[str]]:
     lines: list[str] = []
-    args = argparse.Namespace(step=step, org=options.get("org"), form=options.get("form"))
+    args = argparse.Namespace(step=step, org=options.get("org"), form=options.get("form"), name=options.get("name"))
     setup = controller_module.operator_setup(load(path), path, args, lines.append, lambda: text, api=_api(double))
     return asyncio.run(setup), lines
 
@@ -339,6 +340,40 @@ def test_the_operator_makes_the_app_without_the_platform_browser(tmp_path: Path)
     assert not any("PRIVATE KEY" in line for line in lines)
 
 
+def test_the_app_takes_another_name_and_the_slug_github_gives_it(tmp_path: Path) -> None:
+    """A name GitHub already knows is taken: `--name` sets the manifest's name; the slug of the installation URLs and
+    of the configuration is the one of GitHub's conversion answer, never derived from the name."""
+    double = _github()
+    double.slugs = {"Example agent CI": "example-ci-app"}
+    path = _operator_config(tmp_path)
+    code, lines = _operator(path, "manifest", double, name="Example agent CI")
+    assert code == 0, lines
+    document = json.loads("\n".join(lines[: lines.index(next(line for line in lines if line.startswith("url ")))]))
+    assert document["name"] == "Example agent CI"
+    assert document == manifest("example-org", name="Example agent CI", public=True)
+    state = json.loads(state_path(path).read_text(encoding="utf-8"))["state"]
+    code_value = double.create_app("example-org", document)
+    code, lines = _operator(path, "convert", double, f"{code_value} {state}")
+    assert code == 0, lines
+    assert lines == [
+        "ci.setup app_created app_id=4242 slug=example-ci-app",
+        "install example-org https://github.com/apps/example-ci-app/installations/new/permissions?target_id=11",
+        f"install {SECOND} https://github.com/apps/example-ci-app/installations/new/permissions?target_id=22",
+    ]
+    assert json.loads(path.read_text(encoding="utf-8"))["app"]["slug"] == "example-ci-app"
+    for bad in ("", " leading", "trailing ", "with/slash", "x" * 35):
+        assert _operator(path, "manifest", double, name=bad) == (1, ["ci.setup failed code=name_invalid"])
+    # the flow in the platform browser takes the same name
+    web = GitHubWeb(double, owner_of={"example-org"}, confirm=False, signed_in=True)
+    flow, _lines, _slept = _flow(tmp_path, double, web)
+    app = asyncio.run(flow.create("example-org", public=False, name="Example agent CI"))
+    assert app.slug == "example-ci-app"
+    assert double.app is not None
+    assert double.app["manifest"]["name"] == "Example agent CI"
+    with pytest.raises(SetupFailed, match="name_invalid"):
+        asyncio.run(flow.create("example-org", public=False, name="bad/name"))
+
+
 def test_what_the_operator_may_paste(tmp_path: Path) -> None:
     assert pasted(" https://github.com/x?code=abcdefgh&state=s1\n") == ("abcdefgh", "s1")
     assert pasted("code=abcdefgh&state=s1") == ("abcdefgh", "s1")
@@ -396,9 +431,12 @@ def test_controller_setup_command(
             page = await web.act(body["tool"], body["arguments"])
             return {"url": page.url, "title": page.title, "ok": page.ok}
 
-    assert asyncio.run(controller_module.setup(config, path, Link(), lines.append, _api(double))) == 0
+    setup = controller_module.setup(config, path, Link(), lines.append, _api(double), name="Example agent CI")
+    assert asyncio.run(setup) == 0
     assert lines[-1] == "ci.setup done"
     assert load(path).ready
+    assert double.app is not None
+    assert double.app["manifest"]["name"] == "Example agent CI"
 
     class Down:
         async def call(self, op: str, **body: Any) -> dict[str, Any]:

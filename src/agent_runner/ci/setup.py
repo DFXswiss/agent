@@ -1,6 +1,10 @@
 """`agent-ci setup`: the GitHub App "agent CI" created and installed by agent.dfx.swiss itself (spec 16 section 17.9,
 decision D-4).
 
+"agent CI" is the default name of the manifest (`APP_NAME`); `--name <app name>` gives another one, for example when
+GitHub already knows the name (app names are unique on GitHub). The app's slug, which its installation URLs name,
+is always the one of GitHub's conversion answer, never derived from the name.
+
 The steps in the browser run in a session of the platform browser (ADR-085) of the repositories' fixed task, driven
 by the controller through the runner's CI area (`Browser`, ops `browser` of `area.py`); the steps at GitHub's API run
 in the controller (`AppApi`):
@@ -21,10 +25,12 @@ in the controller (`AppApi`):
 **By the operator** (spec 16 section 17.9), the same steps without the platform browser, as three commands of the
 controller's account:
 
-- `setup manifest [--org <org>] [--form <file>]` (`begin`): a new random `state` with its time and organisation in
-  the private state file `<config>.setup.json` (0600), then the manifest JSON, the URL of GitHub's form
-  (`organizations/<org>/settings/apps/new?state=<state>`) and the state; with `--form` also an HTML page that posts the
-  manifest there when the operator opens it in a browser signed in as an owner of the organisation;
+- `setup manifest [--org <org>] [--form <file>] [--name <app name>]` (`begin`): a new random `state` with its time and
+  organisation in the private state file `<config>.setup.json` (0600), then the manifest JSON, the URL of GitHub's
+  form (`organizations/<org>/settings/apps/new?state=<state>`) and the state; with `--form` also an HTML page that
+  posts the manifest there when the operator opens it in a browser signed in as an owner of the organisation (when
+  GitHub first asks the owner to "Confirm access", the post is lost: the owner opens the page again, the state stays
+  valid for `STATE_MAX_S`);
 - `setup convert` (`convert`): reads GitHub's redirect URL (or its query, or `<code> <state>`) from standard input,
   takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`), exchanges
   the code itself (step 2: the key goes straight into the key file, never to the output or a log), stores app ID, slug
@@ -32,8 +38,9 @@ controller's account:
 - `setup finish` (`finish`): reads the installations with the app's JWT and writes each repository's installation ID;
   an organisation without the app is named (`not_installed`) and the command can run again once it is installed.
 
-The manifest asks only for the repository permissions **Pull requests: read** (the open pull requests and their
-heads), **Contents: read** (`.agent/ci.json` and the head archive) and **Commit statuses: write** (the result of each
+The manifest asks only for the repository permissions **Pull requests: write** (the open pull requests and their
+heads, and the release pull requests the controller opens, spec 16 section 18.2), **Contents: read** (`.agent/ci.json`,
+the head archive and the comparison of a release rule's branches) and **Commit statuses: write** (the result of each
 check, spec 16 section 18.4); `Metadata: read` is granted to every app. No organisation permission, no Actions
 permission, no events, the webhook off: no GitHub Actions and no GitHub runner (decision of 2026-11-30).
 
@@ -66,11 +73,14 @@ from agent_runner.ci.repos import OWNER
 from agent_runner.github.app import app_jwt
 
 APP_NAME = "agent CI"
+"""The app's default name; `--name` gives another one (a name GitHub already knows is taken)."""
+APP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,33}")
+"""A name GitHub takes for an app: up to 34 characters, letters, digits, spaces, `.`, `_` and `-`."""
 APP_URL = "https://agent.dfx.swiss"
 WEB = "https://github.com"
 POLL_S = 10.0
 PERSON_WAIT_S = 1800.0
-PERMISSIONS = {"pull_requests": "read", "contents": "read", "statuses": "write"}
+PERMISSIONS = {"pull_requests": "write", "contents": "read", "statuses": "write"}
 PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")
@@ -95,6 +105,15 @@ class Page:
 
 class Browser(Protocol):
     async def act(self, tool: str, arguments: Mapping[str, Any]) -> Page: ...
+
+
+def app_name(name: str | None) -> str:
+    """`--name` of `agent-ci setup`, `APP_NAME` without it; `name_invalid` for a name GitHub would not take."""
+    if name is None:
+        return APP_NAME
+    if APP_NAME_RE.fullmatch(name) is None or name != name.strip():
+        raise SetupFailed("name_invalid")
+    return name
 
 
 def manifest(owner: str, *, name: str = APP_NAME, public: bool) -> dict[str, Any]:
@@ -261,16 +280,15 @@ class AppSetup:
                 self.notify(f"ci.setup person_done step={step}")
         return page
 
-    async def create(self, owner: str, *, public: bool) -> App:
-        """Module docstring steps 1 and 2."""
+    async def create(self, owner: str, *, public: bool, name: str | None = None) -> App:
+        """Module docstring steps 1 and 2; `name` of the app (`app_name`)."""
+        document = manifest(owner, name=app_name(name), public=public)
         state = secrets.token_urlsafe(24)
         new = f"{WEB}/organizations/{owner}/settings/apps/new"
         page = await self._act("open", "browser_navigate", {"url": new, "snapshot": False})
         if not urlsplit(page.url).path.startswith(f"/organizations/{owner}/settings/apps"):
             raise SetupFailed("not_an_owner")
-        await self._act(
-            "manifest", "browser_evaluate", {"expression": post_script(owner, state, manifest(owner, public=public))}
-        )
+        await self._act("manifest", "browser_evaluate", {"expression": post_script(owner, state, document)})
         page = await self._act("create", "browser_click", {"target": "text=Create GitHub App", "snapshot": False})
         app = await self.api.convert(code_of(page.url, state), self.key_file)
         self.notify(f"ci.setup app_created app_id={app.app_id} slug={app.slug}")
@@ -348,14 +366,16 @@ def begin(
     line: Callable[[str], None],
     *,
     form: Path | None = None,
+    name: str | None = None,
     wall: Callable[[], float] = time.time,
 ) -> None:
-    """`setup manifest`: a new `state` in the private state file (with its time and organisation), then the manifest,
-    the URL of GitHub's form and the state on standard output (and the form page into `form` when given)."""
+    """`setup manifest`: a new `state` in the private state file (with its time and organisation), then the manifest
+    with the app's name (`--name`, `app_name`), the URL of GitHub's form and the state on standard output (and the form
+    page into `form` when given)."""
     if OWNER.fullmatch(org) is None:
         raise SetupFailed("org_invalid")
+    document = manifest(org, name=app_name(name), public=len(organisations) > 1)
     state = secrets.token_urlsafe(24)
-    document = manifest(org, public=len(organisations) > 1)
     record = {"state": state, "org": org, "created_at": wall()}
     write_private(state_path(config_path), (json.dumps(record) + "\n").encode())
     line(json.dumps(document, indent=2))

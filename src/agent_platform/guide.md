@@ -467,7 +467,9 @@ Sessions run lint, formatting and tests of private repositories as test runs (op
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
 it (ADR-552). The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
-session runs only targeted tests of the changed files (ADR-655). `test list` gives the
+session runs only targeted tests of the changed files (ADR-655). The one exception are the CI checks of the release
+pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
+branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
 `log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of

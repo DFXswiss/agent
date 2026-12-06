@@ -80,10 +80,11 @@ MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
 USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
-MAX_SUBSCRIPTIONS = 40
-"""At most this many `claude_subscription` records per user (ADR-090 section 1)."""
-MAX_MAILBOXES = 100
-"""At most this many `mailbox` records per user (ADR-099 section 2; a technical bound)."""
+MAX_SUBSCRIPTIONS = 200
+"""At most this many `claude_subscription` records per user, the primary one included (ADR-090 section 1; 40 until
+2026-12-04)."""
+MAX_MAILBOXES = 200
+"""At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
 MAX_PERSONAL_RULES = 200
 """At most this many `personal_rules` records per user: the general one and one per workgroup (ADR-478 section 3)."""
 MAX_RECORDS = {

@@ -1,7 +1,9 @@
 """`agent-ci install` / `agent-ci uninstall` (`agent_runner.ci.install`, spec 16 section 18.7) against a double of the
-system calls (`dscl`, `launchctl`, files as root): the controller's account and group, the directories, the
-configuration, the runner's `area.json`, the launchd service, idempotent re-runs, `--dry-run` and an uninstall that
-removes exactly what install created. `MacHost` itself is exercised on the test machine's file system."""
+system calls (`dscl`, `launchctl`, the interpreter and `pip`, commands as the controller's account, files as root): the
+controller's account and group, the directories, the configuration, the runner's `area.json`, the program the service
+starts and the controller's own program environment, the launchd service, idempotent re-runs, `--dry-run` and an
+uninstall that removes exactly what install created. `MacHost` itself is exercised on the test machine's file
+system."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import os
 import plistlib
 import stat
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -18,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import install
-from agent_runner.ci.controller import main
+from agent_runner.ci.controller import _parser, main
 from agent_runner.ci.install import (
     DSCL,
     LAUNCHCTL,
@@ -32,6 +35,7 @@ from agent_runner.ci.install import (
     repository_option,
 )
 from agent_runner.ci.repos import parse
+from agent_runner.workvm import firewall
 
 from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
 
@@ -47,6 +51,17 @@ USERS = "/Users"
 """The directory service's record path of the accounts (`dscl . -read <USERS>/<name>`)."""
 AREA = RUNNER_HOME / "ci" / "area.json"
 REPOSITORY = f"repo={REPO},org={ORG},wg={WG},task={FIXED_TASK},session={FIXED_SESSION}"
+PROGRAM_DIR = Path("/usr/local/agent-ci")
+PYTHON = Path("/opt/homebrew/bin/python3")
+"""The first interpreter of `install.PYTHONS`."""
+COMMITS = ("1" * 40, "2" * 40, "3" * 40)
+CHECKOUT = Path("/opt/agent-checkout")
+"""A checkout root owns, outside the runner's home (`--source <path>`)."""
+CONTROLLER_HELP = _parser().format_help()
+"""What the controller answers to `--help`: the real parser's text, so the double cannot drift from it."""
+METRICS = BASE / "metrics"
+SERVICE_ARGS = ["--config", str(CONFIG), "--textfile-dir", str(METRICS)]
+"""The arguments the plist gives the program, which the check of the program passes too."""
 
 
 class FakeHost:
@@ -59,36 +74,147 @@ class FakeHost:
         }
         self.groups: dict[str, dict[str, Any]] = {"staff": {"PrimaryGroupID": "20", "GroupMembership": []}}
         self.dirs: dict[Path, tuple[int, int, int]] = {
-            Path(p): (0o755, 0, 0) for p in ("/", "/var", "/var/db", "/Library", "/Library/LaunchDaemons")
+            Path(p): (0o755, 0, 0)
+            for p in ("/", "/var", "/var/db", "/Library", "/Library/LaunchDaemons", "/usr", "/usr/local")
         }
         for path in (HOME, f"{HOME}/.local", f"{HOME}/.local/share", str(RUNNER_HOME)):
             self.dirs[Path(path)] = (0o700, 600, 20)
         self.files: dict[Path, tuple[bytes, int, int, int]] = {}
         self.calls: list[list[str]] = []
+        self.as_calls: list[tuple[list[str], int, int]] = []
+        """What ran as another account: argv, uid and gid."""
+        self.timeouts: list[float | None] = []
         self.loaded = False
         self.fail: dict[str, tuple[int, str]] = {}
+        self.fail_as: dict[str, tuple[int, str]] = {}
+        """Answers of `run_as` by a part of the command line (once each), like `fail` for `run`."""
+        self.real: dict[Path, tuple[Path, int, int]] = {}
+        """`resolve` answers; any other existing path is its own real path, root's, 0755."""
+        self.links: dict[Path, Path] = {}
+        """Symbolic links of root inside a checkout and where they lead (`untrusted`)."""
+        self.installed: dict[Path, str | None] = {}
+        """Program environments this double made -> the requirement `pip` installed into them (None: nothing yet)."""
         self.root = True
+        self.clock = 0.0
+        """Seconds that passed (`sleep`)."""
+        self.slept: list[float] = []
+        self.exit_s = 0.0
+        """How long launchd still knows the service after `bootout` returned (the controller stopping): meanwhile
+        `launchctl print` finds it and `bootstrap` fails with `5: Input/output error`, as on the device."""
+        self.gone_at = 0.0
 
     # -- Host --------------------------------------------------------------------------------------------------------
 
-    def run(self, argv: Sequence[str]) -> tuple[int, str]:
+    def run(self, argv: Sequence[str], *, timeout: float | None = None) -> tuple[int, str]:
         call = list(argv)
         self.calls.append(call)
+        self.timeouts.append(timeout)
         for needle, answer in list(self.fail.items()):
             if needle in " ".join(call):
                 del self.fail[needle]
                 return answer
         if call[0] == DSCL:
             return self._dscl(call[2:])
-        assert call[0] == LAUNCHCTL
+        if call[0] != LAUNCHCTL:
+            return self._python(call)
+        return self._launchctl(call)
+
+    def _launchctl(self, call: list[str]) -> tuple[int, str]:
+        going = self.clock < self.gone_at  # `bootout` returned, launchd still removes the service
         if call[1] == "bootout":
             if not self.loaded:
                 return 3, "Boot-out failed: 3: No such process"
             self.loaded = False
+            self.gone_at = self.clock + self.exit_s
             return 0, ""
+        if call[1] == "print":
+            assert call[2] == "system/swiss.dfx.agent-ci"
+            if self.loaded or going:
+                return 0, "system/swiss.dfx.agent-ci = {\n\tstate = running\n}\n"
+            return 113, 'Could not find service "swiss.dfx.agent-ci" in domain for system'
         assert call[1:3] == ["bootstrap", "system"]
+        if going:
+            return 5, "Bootstrap failed: 5: Input/output error\n"
         self.loaded = True
         return 0, ""
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.clock += seconds
+
+    def _python(self, call: list[str]) -> tuple[int, str]:
+        """`python -m venv <env>` makes the environment's directories and interpreter; `<env>/bin/python -m pip install
+        <requirement>` records what the environment holds (`installed`); `--help` succeeds."""
+        if call[1:3] == ["-m", "venv"]:
+            env = Path(call[3])
+            if env.parent not in self.dirs:
+                return 1, "Error: [Errno 2] No such file or directory"
+            self.dirs[env] = self.dirs[env / "bin"] = (0o755, 0, 0)
+            self.files[env / "bin" / "python"] = (b"", 0o755, 0, 0)
+            self.files[env / "pyvenv.cfg"] = (f"home = {Path(call[0]).parent}\n".encode(), 0o644, 0, 0)
+            self.installed[env] = None
+            return 0, ""
+        if call[1:4] == ["-m", "pip", "install"]:
+            self.installed[Path(call[0]).parent.parent] = call[-1]
+        return 0, CONTROLLER_HELP
+
+    def run_as(self, argv: Sequence[str], *, uid: int, gid: int) -> tuple[int, str]:
+        """As the real program: the controller module of an environment this double made imports `psycopg_pool` at
+        start, which only the extra `platform` installs - without it `--help` fails as `python -m` does; a bare
+        interpreter (`python3` without `-m`, `-I` or `-c`) refuses the controller's options as CPython does and
+        answers its own usage to `--help` alone; the controller answers its usage."""
+        call = list(argv)
+        self.as_calls.append((call, uid, gid))
+        for needle, answer in list(self.fail_as.items()):
+            if needle in " ".join(call):
+                del self.fail_as[needle]
+                return answer
+        env = Path(call[0]).parent.parent
+        if Path(call[0]).name.startswith("python") and call[1] not in ("-m", "-I", "-c"):
+            if call[1] == "--help":
+                return 0, "usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
+            return 2, (
+                f"unknown option {call[1]}\nusage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
+                "Try `python -h' for more information.\n"
+            )
+        if call[1:3] == ["-m", install.MODULE] and env in self.installed:
+            requirement = self.installed[env] or ""
+            if "[platform]" not in requirement.split(" @ ")[0]:
+                return 1, "ModuleNotFoundError: No module named 'psycopg_pool'"
+        return 0, CONTROLLER_HELP
+
+    def resolve(self, path: Path) -> tuple[Path, int, int] | None:
+        if path in self.real:
+            return self.real[path]
+        return (path, 0, 0o755) if self.exists(path) else None
+
+    def untrusted(self, path: Path, *, below: bool = True) -> Path | None:
+        """The rule of `MacHost.untrusted`: the directory and every one above it root's with 0o022 clear (else `path`
+        itself), then (with `below`) the first entry below it (in sorted order) that is not root's, has 0o022 set or
+        is a link (`links`, root's) leading outside."""
+        for part in (path, *path.parents):
+            found = self.dirs.get(part)
+            if found is None or found[1] != 0 or found[0] & 0o022:
+                return path
+        if not below:
+            return None
+        entries = sorted(entry for entry in [*self.dirs, *self.files, *self.links] if path in entry.parents)
+        for entry in entries:
+            if entry in self.links:
+                target = self.links[entry]
+                if target != path and path not in target.parents:
+                    return entry
+                continue
+            mode, uid = self.dirs[entry][:2] if entry in self.dirs else self.files[entry][1:3]
+            if uid != 0 or mode & 0o022:
+                return entry
+        return None
+
+    def remove_tree(self, path: Path) -> None:
+        for found in [*self.files, *self.dirs]:
+            if found == path or path in found.parents:
+                self.files.pop(found, None)
+                self.dirs.pop(found, None)
 
     def _records(self, path: str) -> tuple[dict[str, dict[str, Any]], str]:
         kind, _, name = path.strip("/").partition("/")
@@ -162,7 +288,7 @@ class FakeHost:
 def _options(**changes: Any) -> Options:
     values: dict[str, Any] = {
         "config": CONFIG,
-        "program": PROGRAM,
+        "program": (str(PROGRAM),),
         "repositories": (repository_option(REPOSITORY),),
         "task_url": "https://agent.example/o/x/t/{task_id}",
         "poll_seconds": 30,
@@ -265,10 +391,10 @@ def test_a_second_install_keeps_what_setup_wrote_and_starts_the_service() -> Non
     assert record["area"]["previous"] == {"socket": "/old.sock", "gid": 5}  # the first run's view stays
     assert record["created"] == {"group": True, "user": True, "membership": True}
     assert host.loaded
-    assert [call[1] for call in host.calls if call[0] == LAUNCHCTL] == ["bootout", "bootstrap"]
+    assert [call[1] for call in host.calls if call[0] == LAUNCHCTL] == ["bootout", "bootstrap"]  # nothing to unload
     assert _install(host, repositories=(), start=True)[0] == 0  # without --repository the repositories stay
     assert len(host.json(CONFIG)["repositories"]) == 2
-    assert [call[1] for call in host.calls if call[0] == LAUNCHCTL][-2:] == ["bootout", "bootstrap"]
+    assert [call[1] for call in host.calls if call[0] == LAUNCHCTL][-3:] == ["bootout", "print", "bootstrap"]
 
 
 def test_uninstall_removes_exactly_what_install_created() -> None:
@@ -530,7 +656,11 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     monkeypatch.setattr(os, "fchown", lambda _fd, uid, gid: owners.append((uid, gid)))
     monkeypatch.setattr(install, "PLIST", tmp_path / "LaunchDaemons" / "swiss.dfx.agent-ci.plist")
 
-    def runner(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    accounts: list[dict[str, Any]] = []
+
+    def runner(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "user" in kwargs:
+            accounts.append({key: kwargs[key] for key in ("user", "group", "extra_groups", "cwd", "env")})
         code, out = fake.run(argv)
         return subprocess.CompletedProcess(argv, code, out, "")
 
@@ -548,6 +678,14 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     assert not record_dir.exists()
     lines.clear()
     assert install.install(options, lines.append, host) == 0, lines
+    # the program ran with the controller's planned uid and group before its account existed
+    assert accounts[-1] == {
+        "user": 601,
+        "group": 601,
+        "extra_groups": [601],
+        "cwd": "/",
+        "env": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+    }
     assert stat.S_IMODE(record_dir.stat().st_mode) == 0o700
     assert json.loads((record_dir / "install.json").read_text())["created"]["user"] is True
     assert parse(json.loads((base / "config.json").read_text())).socket == base / "run" / "ci.sock"
@@ -581,6 +719,13 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
 
 def test_repository_options() -> None:
     assert repository_option(REPOSITORY + ",size=xlarge")["size"] == "xlarge"
+    assert "releases" not in repository_option(REPOSITORY)
+    releases = repository_option(REPOSITORY + ",release=develop>main,release=release/2026.12>main")["releases"]
+    assert releases == [{"head": "develop", "base": "main"}, {"head": "release/2026.12", "base": "main"}]
+    chain = repository_option(REPOSITORY + ",release=develop>staging,release=staging>main")["releases"]
+    assert chain == [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+    written = configuration(None, _options(repositories=({**repository_option(REPOSITORY), "releases": chain},)))
+    assert parse(written).repositories[0].releases == (("develop", "staging"), ("staging", "main"))
     for bad in (
         "repo=example-org/x",
         REPOSITORY + ",color=red",
@@ -588,9 +733,33 @@ def test_repository_options() -> None:
         REPOSITORY.replace(REPO, "no-slash"),
         REPOSITORY + ",size=huge",
         REPOSITORY.replace(ORG, "not-a-uuid"),
+        REPOSITORY + ",release=develop",
+        REPOSITORY + ",release=develop>main>x",
+        REPOSITORY + ",release=main>main",
+        REPOSITORY + ",release=dev elop>main",
+        REPOSITORY + ",release=develop>main,release=develop>main",
     ):
         with pytest.raises(InstallFailed, match="repository_invalid"):
             repository_option(bad)
+
+
+def test_install_writes_and_changes_the_release_rules() -> None:
+    """`--repository ...,release=develop>main` goes into the configuration; a later install without it keeps the
+    repository's `installation_id` and drops the rule, as every other key of `--repository` (the option is the
+    repository's whole entry)."""
+    host = FakeHost()
+    rule = repository_option(REPOSITORY + ",release=develop>main")
+    assert _install(host, repositories=(rule,))[0] == 0
+    assert host.json(CONFIG)["repositories"][0]["releases"] == [{"head": "develop", "base": "main"}]
+    assert parse(host.json(CONFIG)).repositories[0].releases == (("develop", "main"),)
+    data = host.json(CONFIG)
+    data["repositories"][0]["installation_id"] = 77
+    host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
+    assert _install(host, repositories=())[0] == 0  # without --repository the repositories and their rules stay
+    assert host.json(CONFIG)["repositories"][0]["releases"] == [{"head": "develop", "base": "main"}]
+    assert _install(host)[0] == 0
+    assert "releases" not in host.json(CONFIG)["repositories"][0]
+    assert host.json(CONFIG)["repositories"][0]["installation_id"] == 77
 
 
 def test_the_configuration_keeps_unknown_shapes_out() -> None:
@@ -662,3 +831,731 @@ def test_the_mac_host_on_the_file_system(tmp_path: Path, monkeypatch: pytest.Mon
     assert host.rmdir(folder) is True
     assert host.rmdir(folder) is True
     assert host.euid() == os.geteuid()
+
+
+# -- the program the service starts and the controller's own program environment (module docstring step 5) ----------
+
+
+def _python_host() -> FakeHost:
+    host = FakeHost()
+    host.files[PYTHON] = (b"", 0o755, 0, 0)
+    return host
+
+
+def _program(host: FakeHost) -> dict[str, Any]:
+    entry: dict[str, Any] = host.json(RECORD)["program"]
+    return entry
+
+
+def _service(host: FakeHost) -> list[str]:
+    arguments: list[str] = plistlib.loads(host.files[PLIST][0])["ProgramArguments"]
+    return arguments
+
+
+def test_install_refuses_a_program_the_controller_cannot_run_before_anything_changes() -> None:
+    """The program the plist would start runs with `--help` as the controller's account (its planned uid and group,
+    before the account exists); one it cannot run - a home of 0750, a `.venv` or interpreter of 0700 - is refused
+    before anything changes instead of a plist that never starts."""
+    host = FakeHost()
+    host.fail_as["--help"] = (127, "env: python3: Permission denied\n")
+    assert _install(host) == (
+        1,
+        [
+            f"agent-ci install failed: program_not_executable {PROGRAM} (exit 127: env: python3: Permission denied)"
+            + install.PROGRAM_HINT
+        ],
+    )
+    assert host.as_calls == [([str(PROGRAM), *SERVICE_ARGS, "--help"], 601, 601)]
+    assert host.files == {}
+    assert "agentci" not in host.users
+    assert not any(call[2] == "-create" for call in host.calls if call[0] == DSCL)
+    host.fail_as["--help"] = (1, "")
+    assert _install(host)[1] == [
+        f"agent-ci install failed: program_not_executable {PROGRAM} (exit 1){install.PROGRAM_HINT}"
+    ]
+    # without --program and without a program environment the service starts this interpreter with the module
+    code, lines = _install(host, program=None)
+    assert code == 0, lines
+    assert _service(host)[:3] == [sys.executable, "-m", "agent_runner.ci.controller"]
+    assert f"+ check that agentci can run {sys.executable} -m agent_runner.ci.controller as the controller" in lines
+    # a dry run without root runs nothing as the controller's account
+    host.root = False
+    calls = len(host.as_calls)
+    code, lines = _install(host, dry_run=True)
+    assert code == 0
+    assert f"would check that agentci can run {PROGRAM} as the controller" in lines
+    assert len(host.as_calls) == calls
+
+
+def test_install_with_a_source_builds_the_controller_s_own_program_environment() -> None:
+    """`--source <commit>`: a virtual environment of root below the program directory (group the controller's, 0750),
+    the package from that commit, the service started from its interpreter with the module; the same commit again
+    keeps it, another commit builds a new one and keeps the one before, and uninstall removes them all."""
+    host = _python_host()
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert code == 0, lines
+    first = _program(host)["current"]
+    assert _program(host) == {"dir": str(PROGRAM_DIR), "envs": [first], "current": first, "source": COMMITS[0]}
+    env = PROGRAM_DIR / first
+    python = str(env / "bin" / "python")
+    assert host.dirs[PROGRAM_DIR] == (0o750, 0, 601)  # root's: the service cannot rewrite its own program
+    assert str(PROGRAM_DIR) in host.json(RECORD)["dirs"]
+    assert [call for call in host.calls if call[0] in (str(PYTHON), python)] == [
+        [str(PYTHON), "-m", "venv", str(env)],
+        [
+            python,
+            "-m",
+            "pip",
+            "install",
+            "--no-cache-dir",
+            "--disable-pip-version-check",
+            f"dfx-agent[platform] @ git+https://github.com/DFXswiss/agent@{COMMITS[0]}",
+        ],
+    ]
+    assert install.BUILD_TIMEOUT in host.timeouts
+    program = [python, "-m", "agent_runner.ci.controller"]
+    assert ([str(PYTHON), "-I", "-c", install.PYTHON_CHECK], 601, 601) in host.as_calls
+    assert host.as_calls[-1] == ([*program, *SERVICE_ARGS, "--help"], 601, 601)
+    assert _service(host)[:3] == program
+    # the same commit again: the environment stays, nothing is built
+    calls = len(host.calls)
+    code, lines = _install(host, program=None, source=COMMITS[0], start=True)
+    assert code == 0, lines
+    assert f"+ check that agentci can run {' '.join(program)} as the controller" in lines
+    assert not any("venv" in call or "pip" in call for call in host.calls[calls:])
+    assert _program(host)["loaded"] == first  # --start records what launchd runs
+    # without --source the recorded environment stays the program
+    assert _install(host, program=None)[0] == 0
+    assert _service(host)[:3] == program
+    # another commit builds a new environment; the one before stays
+    assert _install(host, program=None, source=COMMITS[1])[0] == 0
+    second = _program(host)["current"]
+    assert second.startswith("222222222222-")
+    assert _program(host)["envs"] == [first, second]
+    code, lines = _install(host, program=None, source=COMMITS[2])
+    assert code == 0, lines
+    third = _program(host)["current"]
+    assert _program(host)["envs"] == [first, second, third]  # a run without --start removes none
+    assert not any("remove the program environment" in line for line in lines)
+    # an environment that lost its interpreter is built again; with --start the new one is loaded first, then all but
+    # it and the one made before it go
+    del host.files[PROGRAM_DIR / third / "bin" / "python"]
+    code, lines = _install(host, program=None, source=COMMITS[2], start=True)
+    assert code == 0, lines
+    fourth = _program(host)["current"]
+    assert _program(host)["envs"] == [third, fourth]
+    assert _program(host)["loaded"] == fourth
+    assert f"+ remove the program environment {env}" in lines
+    assert f"+ remove the program environment {PROGRAM_DIR / second}" in lines
+    assert env not in host.dirs
+    assert Path(python) not in host.files
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert not any(path == PROGRAM_DIR or PROGRAM_DIR in path.parents for path in [*host.files, *host.dirs])
+
+
+def test_the_environment_needs_the_platform_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The controller imports `psycopg_pool` at start (runner metrics and store), which only the extra `platform`
+    installs: install asks `pip` for `dfx-agent[platform]`; without the extra the program check refuses it and the
+    environment goes again (the double fails `--help` as the real interpreter does)."""
+    host = _python_host()
+    monkeypatch.setattr(install, "EXTRA", "test")  # an extra that does not bring psycopg-pool
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert code == 1
+    assert lines[-1].endswith("/bin/python (exit 1: ModuleNotFoundError: No module named 'psycopg_pool')")
+    assert lines[-1].startswith(f"agent-ci install failed: program_not_executable {PROGRAM_DIR}/111111111111-")
+    assert _program(host)["envs"] == []
+    assert [path for path in host.dirs if path.parent == PROGRAM_DIR] == []
+    monkeypatch.undo()
+    assert _install(host, program=None, source=COMMITS[0])[0] == 0
+    requirement = host.installed[PROGRAM_DIR / _program(host)["current"]]
+    assert requirement == f"dfx-agent[platform] @ git+https://github.com/DFXswiss/agent@{COMMITS[0]}"
+
+
+def test_an_install_stopped_before_the_build_leaves_a_record_uninstall_takes() -> None:
+    """The program directory is named in the record the `_dir` step's mark saves, so an install that stops between
+    creating it and the build (here: the directory cannot be made) still leaves a record uninstall accepts."""
+    host = _python_host()
+    made = host.mkdir
+
+    def refuse(path: Path, *, mode: int, uid: int, gid: int) -> None:
+        if path == PROGRAM_DIR:
+            raise PermissionError(str(path))
+        made(path, mode=mode, uid=uid, gid=gid)
+
+    host.mkdir = refuse  # type: ignore[method-assign]
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert (code, lines[-1]) == (1, "agent-ci install failed: PermissionError")
+    record = host.json(RECORD)
+    assert str(PROGRAM_DIR) in record["dirs"]
+    assert record["program"] == {"dir": str(PROGRAM_DIR), "envs": []}
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert RECORD not in host.files
+
+
+def test_a_dry_run_without_root_builds_and_runs_nothing() -> None:
+    host = _python_host()
+    host.root = False
+    code, lines = _install(host, program=None, source=COMMITS[0], dry_run=True)
+    assert code == 0, lines
+    assert any(line.startswith(f"would build the program environment {PROGRAM_DIR}/111111111111-") for line in lines)
+    assert PROGRAM_DIR not in host.dirs
+    assert host.as_calls == []
+    assert not any(call[0] == str(PYTHON) for call in host.calls)
+
+
+def test_only_a_run_with_start_removes_environments_also_across_a_reboot() -> None:
+    """A loaded with `--start`; B without it points the plist at B, and after a reboot launchd runs B (`RunAtLoad`),
+    whatever was loaded before; C and D without `--start` remove nothing. Then `--start` with D loads D and removes
+    everything except D and the one made before it (C). A `--start` of a program that is no environment removes none."""
+    host = _python_host()
+    assert _install(host, program=None, source=COMMITS[0], start=True)[0] == 0
+    first = _program(host)["current"]
+    assert _program(host)["loaded"] == first
+    code, lines = _install(host, program=None, source=COMMITS[1])
+    assert code == 0, lines
+    second = _program(host)["current"]
+    # a reboot: launchd starts what the plist names - B, not the recorded `loaded` A
+    assert _service(host)[0] == str(PROGRAM_DIR / second / "bin" / "python")
+    assert _program(host)["loaded"] == first
+    for commit in (COMMITS[2], "4" * 40):
+        code, lines = _install(host, program=None, source=commit)
+        assert code == 0, lines
+        assert not any("remove the program environment" in line for line in lines)
+    third, fourth = _program(host)["envs"][2:]
+    assert _program(host)["envs"] == [first, second, third, fourth]
+    assert all(PROGRAM_DIR / name / "bin" / "python" in host.files for name in (first, second, third, fourth))
+    code, lines = _install(host, program=None, source="4" * 40, start=True, dry_run=True)
+    assert code == 0, lines
+    assert f"would remove the program environment {PROGRAM_DIR / first}" in lines
+    assert len(_program(host)["envs"]) == 4  # a dry run removes nothing
+    code, lines = _install(host, program=None, source="4" * 40, start=True)  # D is reused and loaded
+    assert code == 0, lines
+    assert lines.index(f"+ remove the program environment {PROGRAM_DIR / first}") > lines.index(
+        "+ load the service swiss.dfx.agent-ci"
+    )
+    assert _program(host)["envs"] == [third, fourth]
+    assert _program(host)["loaded"] == fourth
+    assert PROGRAM_DIR / first not in host.dirs
+    assert PROGRAM_DIR / second not in host.dirs
+    assert _install(host, start=True)[0] == 0  # --program: no environment of install is loaded, none is removed
+    assert "loaded" not in _program(host)
+    assert _program(host)["envs"] == [third, fourth]
+
+
+LOAD_COMMAND = f"sudo {LAUNCHCTL} bootstrap system {PLIST}"
+
+
+def test_a_reinstall_waits_until_launchd_has_removed_the_service() -> None:
+    """Defect of live operation: `bootout` returns before launchd has removed the service, and the `bootstrap` right
+    after it failed with `5: Input/output error`, leaving the service unloaded. Install waits until `launchctl print`
+    no longer finds the service, then loads it at the first try."""
+    host = FakeHost()
+    assert _install(host, start=True)[0] == 0
+    host.exit_s = 3.2  # the controller takes 3.2 s to stop
+    calls = len(host.calls)
+    code, lines = _install(host, start=True)
+    assert (code, lines[-1]) == (0, "agent-ci install: done")
+    assert host.loaded
+    launchctl = [call[1] for call in host.calls[calls:] if call[0] == LAUNCHCTL]
+    assert launchctl == ["bootout", *["print"] * 5, "bootstrap"]  # gone at the fifth poll, then one bootstrap
+    assert host.slept == [firewall.POLL_SECONDS] * 4  # the firewall watcher's window for the same race
+
+
+def test_a_bootstrap_is_tried_again_while_launchd_answers_input_output_error() -> None:
+    """A service that takes longer to go than the window: while launchd answers `5: Input/output error`, install waits
+    again until it is gone and tries anew (as the firewall watcher's reload), and loads it - within a bound."""
+    host = FakeHost()
+    assert _install(host, start=True)[0] == 0
+    window = firewall.UNLOAD_POLLS * firewall.POLL_SECONDS
+    host.exit_s = window + 3.0
+    calls = len(host.calls)
+    code, lines = _install(host, start=True)
+    assert (code, lines[-1]) == (0, "agent-ci install: done")
+    assert host.loaded
+    assert [call[1] for call in host.calls[calls:] if call[0] == LAUNCHCTL].count("bootstrap") == 2
+    assert sum(host.slept) <= window * firewall.BOOTSTRAP_ATTEMPTS  # bounded
+    # another refusal of launchd is not tried again
+    host.exit_s = 0.0
+    host.fail["bootstrap system"] = (37, "Bootstrap failed: 37: Operation already in progress")
+    code, lines = _install(host, start=True)
+    assert lines[-1] == (
+        "agent-ci install failed: service_not_loaded swiss.dfx.agent-ci is NOT running (Bootstrap failed: 37: "
+        f"Operation already in progress, 1 tries); load it with: {LOAD_COMMAND}"
+    )
+
+
+def test_a_load_that_still_fails_says_the_service_is_not_running_and_keeps_a_record() -> None:
+    """A service launchd never lets go of: after `BOOTSTRAP_ATTEMPTS` the run fails with exit status 1 and
+    `service_not_loaded`, which says that the service is NOT running and names the command that loads it. The plist and
+    the record are written (without `loaded`: nothing is loaded), no environment is removed, and a second run - or
+    that command - loads it; uninstall removes everything."""
+    host = _python_host()
+    for commit in COMMITS:
+        assert _install(host, program=None, source=commit)[0] == 0
+    assert _install(host, program=None, source=COMMITS[2], start=True)[0] == 0
+    assert "loaded" in _program(host)
+    host.exit_s = 10_000.0
+    code, lines = _install(host, program=None, source=COMMITS[2], start=True)
+    assert code == 1
+    assert lines[-1] == (
+        "agent-ci install failed: service_not_loaded swiss.dfx.agent-ci is NOT running (Bootstrap failed: 5: "
+        f"Input/output error, {firewall.BOOTSTRAP_ATTEMPTS} tries); load it with: {LOAD_COMMAND}"
+    )
+    assert not host.loaded
+    record = host.json(RECORD)
+    assert "loaded" not in record["program"]  # nothing is loaded
+    assert record["plist"] is True
+    assert record["service_program"] == _service(host)[:3]
+    assert len(record["program"]["envs"]) == 2  # pruned by the earlier --start, not by this one
+    assert not any("remove the program environment" in line for line in lines)
+    host.exit_s = 0.0
+    host.clock = host.gone_at  # launchd let go meanwhile
+    code, lines = _install(host, program=None, start=True)  # the second run loads it
+    assert code == 0, lines
+    assert host.service_loaded()
+    assert _program(host)["loaded"] == _program(host)["current"]
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert not host.service_loaded()
+    assert PLIST not in host.files
+
+
+def test_a_bootout_waits_for_the_service_in_uninstall_as_well() -> None:
+    host = FakeHost()
+    assert _install(host, start=True)[0] == 0
+    host.exit_s = 1.5
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert host.slept == [firewall.POLL_SECONDS] * 2
+
+
+def test_a_program_environment_that_fails_is_removed_and_the_plist_stays() -> None:
+    """A build or check that fails removes the new environment again (rollback): the record names only what exists,
+    and the plist still starts the program before it."""
+    fresh = _python_host()
+    fresh.fail["-m venv"] = (1, "")
+    code, lines = _install(fresh, program=None, source=COMMITS[0])
+    assert code == 1
+    assert lines[-1].startswith(f"agent-ci install failed: program_build_failed -m venv {PROGRAM_DIR}/111111111111-")
+    assert lines[-1].endswith(" (exit 1)")
+    assert PLIST not in fresh.files
+    assert _program(fresh) == {"dir": str(PROGRAM_DIR), "envs": []}
+    assert "plist" not in fresh.json(RECORD)
+    host = _python_host()
+    assert _install(host, program=None, source=COMMITS[0])[0] == 0
+    plist, first = host.files[PLIST], _program(host)["current"]
+    host.fail["pip install"] = (1, "Collecting dfx-agent\nERROR: could not fetch\n")
+    code, lines = _install(host, program=None, source=COMMITS[1])
+    assert code == 1
+    assert lines[-1] == "agent-ci install failed: program_build_failed -m pip install (exit 1: ERROR: could not fetch)"
+    assert host.files[PLIST] == plist
+    assert _program(host)["envs"] == [first]
+    assert [path.name for path in host.dirs if path.parent == PROGRAM_DIR] == [first]
+    host.fail_as["-m agent_runner.ci.controller --config"] = (1, "ModuleNotFoundError: No module named 'httpx'\n")
+    code, lines = _install(host, program=None, source=COMMITS[1])
+    assert code == 1
+    assert lines[-1].startswith(f"agent-ci install failed: program_not_executable {PROGRAM_DIR}/222222222222-")
+    assert lines[-1].endswith("/bin/python (exit 1: ModuleNotFoundError: No module named 'httpx')")
+    assert host.files[PLIST] == plist
+    assert _program(host) == {"dir": str(PROGRAM_DIR), "envs": [first], "current": first, "source": COMMITS[0]}
+    assert [path.name for path in host.dirs if path.parent == PROGRAM_DIR] == [first]
+
+
+def test_the_interpreter_and_the_source_of_a_program_environment() -> None:
+    """The interpreter must not lie below the runner's home, must not belong to the runner's or the controller's
+    account and must start as the controller's account; a path source must be a checkout of root outside the runner's
+    home."""
+    host = FakeHost()
+    hint = "; " + install.PYTHON_HINT
+    assert _install(host, program=None, source=COMMITS[0])[1] == [
+        "agent-ci install failed: python_unusable none of " + ", ".join(str(path) for path in install.PYTHONS) + hint
+    ]
+    other = install.PYTHONS[1]
+    host.files[PYTHON] = host.files[other] = (b"", 0o755, 0, 0)
+    host.real[PYTHON] = (Path(HOME) / ".local/share/uv/python/bin/python3.12", 0, 0o700)
+    host.real[other] = (other, 600, 0o755)
+    assert _install(host, program=None, source=COMMITS[0])[1] == [
+        f"agent-ci install failed: python_unusable {PYTHON}: below the runner's home; {other}: owned by uid 600{hint}"
+    ]
+    host.real[other] = (other, 0, 0o755)
+    host.fail_as["-I -c"] = (1, "")
+    assert _install(host, program=None, source=COMMITS[0])[1] == [
+        f"agent-ci install failed: python_unusable {PYTHON}: below the runner's home; "
+        f"{other}: not Python 3.11 with venv as the controller's account (exit 1){hint}"
+    ]
+    assert _install(host, program=None, source=COMMITS[0])[0] == 0  # the next usable interpreter
+    assert next(call for call in host.calls if "venv" in call)[0] == str(other)
+    explicit = Path("/opt/python/bin/python3")
+    assert _install(host, program=None, source=COMMITS[1], python=explicit)[1] == [
+        f"agent-ci install failed: python_unusable {explicit}: missing{hint}"
+    ]
+    assert _install(host, python=explicit)[1] == [f"agent-ci install failed: python_without_source {explicit}"]
+    for text in ("main", "relative/checkout", "/missing"):
+        assert _install(host, program=None, source=text)[1] == [
+            "agent-ci install failed: source_invalid a full commit SHA or the absolute path of a checkout"
+        ]
+    opt = CHECKOUT.parent
+    for checkout, parent in (
+        ((0o755, 501, 20), (0o755, 0, 0)),  # the checkout of another account
+        ((0o775, 0, 0), (0o755, 0, 0)),  # group-writable
+        ((0o755, 0, 0), (0o777, 0, 0)),  # root's, but in a directory anyone can write: swappable before pip runs
+        ((0o755, 0, 0), (0o755, 501, 20)),  # root's, but in a directory of another account
+    ):
+        host.dirs[CHECKOUT], host.dirs[opt] = checkout, parent
+        assert _install(host, program=None, source=str(CHECKOUT))[1] == [
+            f"agent-ci install failed: source_untrusted {CHECKOUT}"
+        ]
+    host.dirs[CHECKOUT], host.dirs[opt] = (0o755, 0, 0), (0o755, 0, 0)
+    host.real[CHECKOUT] = (RUNNER_HOME / "checkout", 0, 0o755)  # a link into the runner's home
+    assert _install(host, program=None, source=str(CHECKOUT))[1] == [
+        f"agent-ci install failed: source_untrusted {RUNNER_HOME / 'checkout'}"
+    ]
+    del host.real[CHECKOUT]
+    # every entry below the checkout: root's, not group/other-writable, a link only to a place inside
+    sub, module = CHECKOUT / "src", CHECKOUT / "src" / "module.py"
+    cases: list[tuple[dict[Path, Any], dict[Path, Any], dict[Path, Path], Path]] = [
+        ({module: (b"", 0o644, 501, 20)}, {}, {}, module),  # a file of another account
+        ({module: (b"", 0o664, 0, 20)}, {}, {}, module),  # a group-writable file
+        ({}, {sub: (0o755, 501, 20)}, {}, sub),  # a subdirectory of another account
+        ({}, {sub: (0o775, 0, 20)}, {}, sub),  # a group-writable subdirectory
+        ({}, {}, {sub / "escape": Path("/etc")}, sub / "escape"),  # a link leading outside the checkout
+    ]
+    for files, dirs, links, offending in cases:
+        host.dirs[sub], host.files[module], host.links = (0o755, 0, 0), (b"", 0o644, 0, 0), dict(links)
+        host.files.update(files)
+        host.dirs.update(dirs)
+        assert _install(host, program=None, source=str(CHECKOUT))[1] == [
+            f"agent-ci install failed: source_untrusted {offending}"
+        ]
+    host.dirs[sub], host.files[module], host.links = (0o755, 0, 0), (b"", 0o644, 0, 0), {sub / "same": module}
+    assert _install(host, program=None, source=str(CHECKOUT))[0] == 0  # a link to a place inside is fine
+    entry = _program(host)
+    assert entry["current"].startswith("path-")
+    assert entry["source"] == str(CHECKOUT)
+    assert next(call for call in reversed(host.calls) if "pip" in call)[-1] == f"{CHECKOUT}[platform]"
+    assert _install(host, program=None, source=str(CHECKOUT))[0] == 0  # a path is built again: it may have changed
+    assert _program(host)["current"] != entry["current"]
+
+
+def test_the_program_directory_and_its_record() -> None:
+    """The program directory needs its parent, stays the same on every later run (`program_dir_changed`), and a
+    record that names anything else than environments below it is refused by install and uninstall alike."""
+    host = _python_host()
+    assert _install(host, program=None, source=COMMITS[0], program_dir=Path("/missing/agent-ci"))[1] == [
+        "agent-ci install failed: program_dir_invalid /missing"
+    ]
+    assert _install(host, program=None, source=COMMITS[0])[0] == 0
+    assert _install(host, program_dir=Path("/opt/other-ci"))[1] == [
+        f"agent-ci install failed: program_dir_changed {PROGRAM_DIR}"
+    ]
+    good = host.json(RECORD)
+    for program in (
+        "x",
+        {"dir": 5, "envs": []},
+        {"dir": str(PROGRAM_DIR), "envs": "x"},
+        {"dir": "relative/agent-ci", "envs": []},
+        {"dir": "/usr", "envs": []},
+        {"dir": "/usr/local/../etc", "envs": []},
+        {"dir": str(PROGRAM_DIR), "envs": ["../etc"]},
+        {"dir": str(PROGRAM_DIR), "envs": [5]},
+        {"dir": str(PROGRAM_DIR), "envs": [], "current": "gone"},
+        {"dir": str(PROGRAM_DIR), "envs": [], "loaded": "gone"},
+    ):
+        host.files[RECORD] = (json.dumps({**good, "program": program}).encode(), 0o600, 0, 0)
+        assert _install(host)[1] == ["agent-ci install failed: record_invalid program"]
+        assert _uninstall(host) == (1, ["agent-ci uninstall failed: record_invalid program"])
+
+
+def test_the_command_line_of_the_program_environment(capsys: pytest.CaptureFixture[str]) -> None:
+    host = _python_host()
+    argv = ["--config", str(CONFIG), "install", "--repository", REPOSITORY]
+    with pytest.raises(SystemExit):
+        main([*argv, "--program", str(PROGRAM), "--source", COMMITS[0]], host=host)
+    assert "not allowed with argument" in capsys.readouterr().err
+    other = Path("/opt/agent-programs")
+    host.dirs[Path("/opt")] = (0o755, 0, 0)
+    assert main([*argv, "--source", COMMITS[0], "--python", str(PYTHON), "--program-dir", str(other)], host=host) == 0
+    assert _program(host)["dir"] == str(other)
+    assert any(call[:3] == [str(PYTHON), "-m", "venv"] for call in host.calls)
+    assert _service(host)[0].startswith(f"{other}/111111111111-")
+
+
+def test_the_mac_host_runs_as_an_account_resolves_and_removes_trees(tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def runner(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs)
+        if kwargs.get("user") == 99:
+            raise PermissionError("not root")
+        return subprocess.CompletedProcess(argv, 0, "ok", "")
+
+    host = MacHost(runner=runner, timeout=7.0)
+    assert host.run(["/bin/true"], timeout=60.0) == (0, "ok")
+    assert seen[-1]["timeout"] == 60.0
+    assert host.run(["/bin/true"]) == (0, "ok")
+    assert seen[-1]["timeout"] == 7.0
+    assert host.run_as(["/bin/true"], uid=601, gid=602) == (0, "ok")
+    assert {key: seen[-1][key] for key in ("user", "group", "extra_groups", "cwd", "env", "timeout")} == {
+        "user": 601,
+        "group": 602,
+        "extra_groups": [602],
+        "cwd": "/",
+        "env": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+        "timeout": 7.0,
+    }
+    assert host.run_as(["/bin/true"], uid=99, gid=99) == (127, "PermissionError")
+    interpreter = tmp_path / "python3.12"
+    interpreter.write_text("", encoding="utf-8")
+    interpreter.chmod(0o755)
+    (tmp_path / "python3").symlink_to(interpreter)
+    assert host.resolve(tmp_path / "python3") == (interpreter.resolve(), os.getuid(), 0o755)
+    assert host.resolve(tmp_path / "missing") is None
+    env = tmp_path / "programs" / "env"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").write_text("", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("x", encoding="utf-8")
+    (env / "link").symlink_to(outside)
+    walking = MacHost(trusted_uid=None)
+    walking.remove_tree(env)
+    assert not os.path.lexists(env)
+    assert (outside / "keep").exists()  # a link below is removed, not followed
+    walking.remove_tree(env)  # already gone
+    walking.remove_tree(tmp_path / "missing" / "env")  # a directory on the way is missing
+
+
+def test_the_mac_host_checks_a_source_checkout_and_everything_in_it(tmp_path: Path) -> None:
+    """`untrusted`: `profiling.install.check_tree` on the checkout and every directory above it (up to `top`), then
+    every entry below it by `lstat`, never following a link; the first path that is not the owner's alone."""
+    tree = tmp_path / "tree"
+    checkout = tree / "checkout"
+    sub = checkout / "sub"
+    sub.mkdir(parents=True)
+    (sub / "module.py").write_text("", encoding="utf-8")
+    (checkout / "a.py").write_text("", encoding="utf-8")
+    (checkout / "inside").symlink_to(sub / "module.py")
+    for path in (tree, checkout, sub):
+        path.chmod(0o755)
+    for path in (sub / "module.py", checkout / "a.py"):
+        path.chmod(0o644)
+    mine = MacHost(trusted_uid=os.getuid(), top=tree)
+    assert mine.untrusted(checkout) is None
+    tree.chmod(0o777)  # a parent anyone can write
+    assert mine.untrusted(checkout) == checkout
+    tree.chmod(0o755)
+    assert mine.untrusted(tree / "missing") == tree / "missing"
+    assert MacHost(trusted_uid=None, top=tree).untrusted(checkout) == (None if os.getuid() == 0 else checkout)
+    (sub / "module.py").chmod(0o664)  # a group-writable file inside
+    assert mine.untrusted(checkout) == sub / "module.py"
+    assert mine.untrusted(checkout, below=False) is None  # the directory and those above it only (`--program-dir`)
+    tree.chmod(0o777)
+    assert mine.untrusted(checkout, below=False) == checkout
+    tree.chmod(0o755)
+    (sub / "module.py").chmod(0o644)
+    sub.chmod(0o775)  # a group-writable subdirectory
+    assert mine.untrusted(checkout) == sub
+    sub.chmod(0o755)
+    (sub / "escape").symlink_to(tmp_path)  # a link leading outside the checkout
+    assert mine.untrusted(checkout) == sub / "escape"
+    (sub / "escape").unlink()
+    if os.getuid() != 0:  # root reads every directory
+        sub.chmod(0o000)  # a directory that cannot be read is no proof
+        assert mine.untrusted(checkout) == sub
+        sub.chmod(0o755)
+    # an entry of another account (only root could make one here): its `lstat` as such
+    other = os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, os.getuid() + 1, 0, 0, 0, 0, 0))
+    assert install._owned(other, sub / "module.py", checkout, os.getuid()) is False
+
+
+def test_the_mac_host_sleeps_with_its_sleeper() -> None:
+    seen: list[float] = []
+    MacHost(sleeper=seen.append).sleep(0.5)
+    assert seen == [0.5]
+
+
+# -- defects of live operation ----------------------------------------------------------------------------------------
+
+
+def test_the_controller_answers_the_usage_the_program_check_expects(capsys: pytest.CaptureFixture[str]) -> None:
+    """The check of the program (`_check_program`) runs it with the plist's arguments and `--help`; the real controller
+    answers exactly what install expects, before it reads any configuration."""
+    with pytest.raises(SystemExit) as done:
+        main([*SERVICE_ARGS, "--help"])
+    assert done.value.code == 0
+    assert capsys.readouterr().out.startswith(install.CONTROLLER_USAGE)
+    assert CONTROLLER_HELP.startswith(install.CONTROLLER_USAGE)
+
+
+def test_install_refuses_a_program_that_is_not_the_controller_before_anything_changes() -> None:
+    """Defect of live operation: `--program <venv>/bin/python --start` passed the check `python --help` and wrote a
+    plist launchd restarted as `python --config ...` in a loop. The check runs the program with the plist's own
+    arguments: a bare interpreter refuses `--config`, a program that starts but is no controller does not answer its
+    usage; both are refused before anything is written or loaded."""
+    host = FakeHost()
+    python = "/opt/venv/bin/python"
+    code, lines = _install(host, program=(python,), start=True)
+    assert code == 1
+    assert lines == [
+        f"agent-ci install failed: program_not_executable {python} (exit 2: Try `python -h' for more information.)"
+        + install.PROGRAM_HINT
+    ]
+    assert host.as_calls == [([python, *SERVICE_ARGS, "--help"], 601, 601)]
+    assert (host.files, host.loaded, "agentci" in host.users) == ({}, False, False)
+    assert not any(call[0] == LAUNCHCTL for call in host.calls)
+    host.fail_as["/usr/bin/true"] = (0, "")
+    code, lines = _install(host, program=("/usr/bin/true",), start=True)
+    assert (code, lines) == (
+        1,
+        [
+            "agent-ci install failed: program_not_controller /usr/bin/true (no `usage: agent-ci` on --help)"
+            + install.PROGRAM_HINT
+        ],
+    )
+    assert (host.files, host.loaded) == ({}, False)
+    # a program environment install built is checked the same way, without the hint of --program
+    built = _python_host()
+    built.fail_as["-m agent_runner.ci.controller --config"] = (0, "usage: something else\n")
+    code, lines = _install(built, program=None, source=COMMITS[0])
+    assert code == 1
+    assert lines[-1].startswith(f"agent-ci install failed: program_not_controller {PROGRAM_DIR}/111111111111-")
+    assert lines[-1].endswith("/bin/python (no `usage: agent-ci` on --help)")
+    assert _program(built)["envs"] == []  # removed again
+    assert PLIST not in built.files
+
+
+def test_a_change_of_the_configuration_alone_keeps_the_recorded_program() -> None:
+    """Defect of live operation: changing only `--repository` (a release rule) needed `--program` or `--source` again.
+    Without both, install keeps the program the record names as the one the plist starts, says so (also in a dry run)
+    and checks it again."""
+    host = FakeHost()
+    assert _install(host)[0] == 0
+    assert host.json(RECORD)["service_program"] == [str(PROGRAM)]
+    rule = repository_option(REPOSITORY + ",release=develop>main")
+    code, lines = _install(host, program=None, repositories=(rule,), dry_run=True)
+    assert code == 0, lines
+    assert f"would keep the recorded program {PROGRAM} (neither --program nor --source given)" in lines
+    calls = len(host.as_calls)
+    code, lines = _install(host, program=None, repositories=(rule,), start=True)
+    assert code == 0, lines
+    assert f"+ keep the recorded program {PROGRAM} (neither --program nor --source given)" in lines
+    assert _service(host)[0] == str(PROGRAM)
+    assert host.as_calls[calls:] == [([str(PROGRAM), *SERVICE_ARGS, "--help"], 601, 601)]  # checked again
+    assert host.json(CONFIG)["repositories"][0]["releases"] == [{"head": "develop", "base": "main"}]
+    assert host.loaded
+    # `--program` after a program environment: the plist's program, not the environment, is kept
+    envs = _python_host()
+    assert _install(envs, program=None, source=COMMITS[0], start=True)[0] == 0
+    current = _program(envs)["current"]
+    assert envs.json(RECORD)["service_program"] == [str(PROGRAM_DIR / current / "bin/python"), "-m", install.MODULE]
+    assert _install(envs, program=None, start=True)[0] == 0  # the environment is kept and recorded as loaded
+    assert _program(envs)["loaded"] == current
+    assert _install(envs, start=True)[0] == 0
+    assert _install(envs, program=None, start=True)[0] == 0
+    assert _service(envs)[0] == str(PROGRAM)
+    assert "loaded" not in _program(envs)
+    # a record from before `service_program` keeps the recorded environment, as before
+    record = envs.json(RECORD)
+    record.pop("service_program")
+    envs.files[RECORD] = (json.dumps(record).encode(), 0o600, 0, 0)
+    assert _install(envs, program=None)[0] == 0
+    assert _service(envs)[:3] == [str(PROGRAM_DIR / current / "bin/python"), "-m", install.MODULE]
+    for bad in ("x", [], ["relative/agent-ci"], [str(PROGRAM), 5], [str(PROGRAM), ""]):
+        envs.files[RECORD] = (json.dumps({**record, "service_program": bad}).encode(), 0o600, 0, 0)
+        assert _install(envs, program=None)[1] == ["agent-ci install failed: record_invalid service_program"]
+
+
+def test_python_unusable_names_the_version_and_the_documented_way() -> None:
+    """Defect of live operation: a device whose only Python was 3.9 got `python_unusable` without a way out. The
+    refusal names the version and the runbook section, which exists; install downloads nothing."""
+    assert "Python 3.11 or later outside the runner's home" in install.PYTHON_HINT
+    runbook = Path(__file__).parents[4] / "docs/platform/runbooks/ci-controller.md"
+    assert "docs/platform/runbooks/ci-controller.md, section 1.1" in install.PYTHON_HINT
+    assert "### 1.1 A Python for the program environment" in runbook.read_text(encoding="utf-8")
+    host = FakeHost()
+    host.files[Path("/usr/bin/python3")] = (b"", 0o755, 0, 0)
+    host.fail_as["-I -c"] = (1, "")  # Python 3.9: the check ends with 1
+    code, lines = _install(host, program=None, source=COMMITS[0])
+    assert code == 1
+    assert lines == [
+        "agent-ci install failed: python_unusable /usr/bin/python3: not Python 3.11 with venv as the controller's "
+        f"account (exit 1); {install.PYTHON_HINT}"
+    ]
+    assert not any("curl" in call or "installer" in call for call in host.calls)
+    assert host.files == {Path("/usr/bin/python3"): (b"", 0o755, 0, 0)}
+
+
+def test_the_program_directory_is_checked_before_anything_is_recorded() -> None:
+    """Review finding of #684: `--program-dir` went into the record unchecked, and a shape the record reader refuses
+    blocked every later install and uninstall. Now the shape, the place and the owners are checked first."""
+    host = _python_host()
+    host.dirs[Path("/opt")] = (0o755, 0, 0)
+    host.dirs[Path("/srv")] = (0o755, 0, 0)
+    shape = "(absolute, without .., two levels below / at least)"
+    place = "(inside the base or a runner's home, or holds one)"
+    owners = "(not root's alone, or a directory above it is not)"
+    cases: list[tuple[Path, dict[str, Any], str]] = [
+        (Path("relative/agent-ci"), {}, f"relative/agent-ci {shape}"),
+        (Path("/opt"), {}, f"/opt {shape}"),
+        (Path("/usr/local/../agent-ci"), {}, f"/usr/local/../agent-ci {shape}"),
+        (BASE / "programs", {}, f"{BASE / 'programs'} {place}"),
+        (RUNNER_HOME / "programs", {}, f"{RUNNER_HOME / 'programs'} {place}"),
+        (Path(HOME) / "programs", {}, f"{Path(HOME) / 'programs'} {place}"),
+        (Path("/srv/ci"), {"base": Path("/srv/ci/base")}, f"/srv/ci {place}"),
+    ]
+    for directory, changes, reason in cases:
+        assert _install(host, program=None, source=COMMITS[0], program_dir=directory, **changes)[1] == [
+            f"agent-ci install failed: program_dir_invalid {reason}"
+        ]
+    for opt in ((0o775, 0, 0), (0o755, 501, 20)):  # a parent others can write or own
+        host.dirs[Path("/opt")] = opt
+        assert _install(host, program=None, source=COMMITS[0], program_dir=Path("/opt/agent-ci"))[1] == [
+            f"agent-ci install failed: program_dir_invalid /opt {owners}"
+        ]
+    host.dirs[Path("/opt")] = (0o755, 0, 0)
+    host.dirs[Path("/opt/agent-ci")] = (0o755, 501, 20)  # the directory itself belongs to another account
+    assert _install(host, program=None, source=COMMITS[0], program_dir=Path("/opt/agent-ci"))[1] == [
+        f"agent-ci install failed: program_dir_invalid /opt/agent-ci {owners}"
+    ]
+    host.real[Path("/opt")] = (Path(HOME) / "opt", 600, 0o755)  # a link to a directory of the runner
+    assert _install(host, program=None, source=COMMITS[0], program_dir=Path("/opt/agent-ci"))[1] == [
+        f"agent-ci install failed: program_dir_invalid {Path(HOME) / 'opt'} {owners}"
+    ]
+    assert host.files == {PYTHON: (b"", 0o755, 0, 0)}  # nothing recorded, nothing written
+    del host.real[Path("/opt")]
+    host.dirs[Path("/opt/agent-ci")] = (0o750, 0, 0)
+    code, lines = _install(host, program=None, source=COMMITS[0], program_dir=Path("/opt/agent-ci"))
+    assert code == 0, lines
+    assert _program(host)["dir"] == "/opt/agent-ci"
+    assert _uninstall(host)[0] == 0
+
+
+def test_every_failure_ends_with_a_non_zero_exit_status(tmp_path: Path) -> None:
+    """Defect of live operation: an operator script must rely on the exit status of `install` and `uninstall`, not on
+    their text. The process itself (`python -m agent_runner.ci.controller`, as the runbook runs it) ends with 1 when
+    install or uninstall fails; `main` returns 1 for a load that fails and 0 only when done."""
+    config = str(tmp_path / "config.json")
+    for argv in (
+        ["install", "--dry-run", "--runner-account", "nosuchrunner", "--program", "/bin/false"],
+        ["uninstall", "--dry-run", "--base", str(tmp_path)],
+    ):
+        done = subprocess.run(
+            [sys.executable, "-m", "agent_runner.ci.controller", "--config", config, *argv],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert f"agent-ci {argv[0]} failed: " in done.stdout
+    host = FakeHost()
+    argv = ["--config", str(CONFIG), "install", "--repository", REPOSITORY, "--program", str(PROGRAM), "--start"]
+    assert main(argv, host=host) == 0
+    host.exit_s = 10_000.0
+    assert main(argv, host=host) == 1
+    assert main(["--config", str(CONFIG), "uninstall"], host=host) == 0
+    host.fail[f"-delete {USERS}/agentci"] = (1, "refused")
+    assert _install(host)[0] == 0
+    assert main(["--config", str(CONFIG), "uninstall"], host=host) == 1

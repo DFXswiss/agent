@@ -63,17 +63,28 @@ Status: Accepted (2026-11-26)
   per mailbox on the device), so the next login's mail window, which starts 5 s before its address, begins after the
   mail the previous login took was received while the mail server's clock and the device's differ by less than 5 s
   either way; logins with different mailboxes are not held up.
-- **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (40, `MAX_SUBSCRIPTIONS`)
+- **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (`MAX_SUBSCRIPTIONS`: 200
+  since 2026-12-04, 40 before)
   slots per owner and kind (a further root is answered `busy`, so one user cannot queue unbounded logins on a
   device); the slot of `claude.login` is the
   `subscription_id` of the **decrypted** body, never the hub's plaintext (a hub that lies about the slot can only make
   the owner's own logins replace or not replace each other, which it can do anyway by not delivering).
 - Every login has its own working directory (`tmp/login-<request>`, PTY, `HOME`, `CLAUDE_CONFIG_DIR`; 05-runner
   §11.2) and its own browser sandbox (§3). Nothing of one login is visible to another.
-- **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry at
-  once (each with its own record and slot) and shows the progress of each from that request's responses – in the web
-  ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. The limit is the
-  device's capacity (§3), never a fixed number.
+- **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry (each
+  with its own record and slot) and shows the progress of each from that request's responses as soon as it started –
+  in the web ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. Since
+  2026-12-04 a batch holds at most 200 entries (the subscriptions a user may hold) and its requests are planned at
+  half of the hub's rate limit per browser session or agent (600 a minute): the web starts one login every
+  `START_SPACING_MS` (2 s: five requests a start, the row's first read included, 150 a minute), its rows' fallback
+  reads together stay at 150 a minute (`watchRequest`) and the list is read again at most every 5 s after finished
+  rows; the agent tool starts one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s and follows the logins in
+  rounds within 300 a minute. The other half carries what is not planned (reads of pushed responses, other pages). A
+  web start the hub still refuses for the rate waits its `Retry-After` (1 s without one) and is tried again, three
+  attempts in all; a web row's read refused for the rate shows "read failed" and is read again on its next fallback
+  tick or pushed response. The agent tool waits the `Retry-After` of a refused following-up read (1 s without one)
+  and reads it again; its starts alone stay well within the limit. How many logins run at once is the device's
+  capacity (§3).
 
 ### 3. Every login in its own sandbox
 - `LOGIN_SANDBOX` (runner setting, `vm` default, `process`):

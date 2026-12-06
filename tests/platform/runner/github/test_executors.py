@@ -522,8 +522,10 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
 
 
 def test_a_pull_request_found_after_a_422_is_judged_by_the_operation_s_own_span(store_dsn: str) -> None:
-    """The `422` of a pull request that exists: this operation may have sent the `POST`, so a pull request of the same
-    account opened within its span is its creation; one opened before it is an adoption."""
+    """The `422` of a pull request that exists answers the attempt's own `POST`, which created nothing: on the first
+    attempt a pull request of the same account opened within the operation's span is somebody else's (a race of
+    another session of that account), an adoption; on a later attempt a lost answer of an earlier one may have opened
+    it, so it is the operation's creation; one opened before the operation is an adoption either way."""
     opened: list[dict[str, Any]] = []
     lists = [0]
     now = datetime.now(UTC)
@@ -541,9 +543,10 @@ def test_a_pull_request_found_after_a_422_is_judged_by_the_operation_s_own_span(
             await env.add_ck()
             run = EXECUTORS["github.create_pull_request"]
             opened.append(pull(now))
-            assert "existing" not in await run(ctx(env, PR_PARAMS, now - timedelta(seconds=2)))
-            opened[0] = pull(now - timedelta(hours=1))
             assert (await run(ctx(env, PR_PARAMS, now - timedelta(seconds=2))))["existing"] is True
+            assert "existing" not in await run(ctx(env, PR_PARAMS, now - timedelta(seconds=2), attempt=2))
+            opened[0] = pull(now - timedelta(hours=1))
+            assert (await run(ctx(env, PR_PARAMS, now - timedelta(seconds=2), attempt=2)))["existing"] is True
 
     asyncio.run(main())
 

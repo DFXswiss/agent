@@ -96,11 +96,43 @@ def test_the_open_pull_requests_are_listed() -> None:
     found = asyncio.run(app.open_pulls(config().repositories[0]))
     double.pulls[REPO].append(pull_item(12, base="main"))  # no `created_at` at all
     found += asyncio.run(app.open_pulls(config().repositories[0]))[2:]
-    assert found[2] == Pull(12, SHA, "main")
+    assert found[2] == Pull(12, SHA, "main", head_ref="feature")
     found = found[:2]
     opened = datetime(2026, 12, 5, 12, tzinfo=UTC).timestamp()
-    assert found == [Pull(7, SHA, "develop", created_at=opened), Pull(8, "b" * 40, "main", draft=True)]
+    assert found == [
+        Pull(7, SHA, "develop", created_at=opened, head_ref="feature"),
+        Pull(8, "b" * 40, "main", draft=True, head_ref="feature"),
+    ]
     assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
+
+
+def test_a_pull_request_from_the_repository_itself_is_told_from_a_fork_by_repository_id() -> None:
+    """A release rule serves no fork (spec 16 section 18.2): head and base are the same repository only when GitHub's
+    numeric repository IDs are equal - a fork may have the same owner/name text in its head label, never the ID."""
+    double = _github()
+
+    def item(number: int, head_repo: object, base_repo: object, ref: object = "develop") -> dict[str, Any]:
+        found = pull_item(number, head={"sha": SHA, "ref": ref, "repo": head_repo})
+        found["base"] = {"ref": "main", "repo": base_repo}
+        return found
+
+    double.pulls[REPO] = [
+        item(20, {"id": 501, "full_name": REPO}, {"id": 501, "full_name": REPO}),  # the repository's own branch
+        item(21, {"id": 777, "full_name": REPO}, {"id": 501, "full_name": REPO}),  # a fork, even with the same name
+        item(22, None, {"id": 501}),  # a deleted fork: GitHub's head has no repository
+        item(23, {"id": True}, {"id": True}),  # a boolean is no ID
+        item(24, {"id": 501}, {"id": 501}, ref="bad ref!"),  # an unreadable head branch
+        item(25, {"id": 501}, "x"),
+    ]
+    found = asyncio.run(_app(double).open_pulls(config().repositories[0]))
+    assert [(pull.number, pull.head_ref, pull.same_repository) for pull in found] == [
+        (20, "develop", True),
+        (21, "develop", False),
+        (22, "develop", False),
+        (23, "develop", False),
+        (24, None, True),
+        (25, "develop", False),
+    ]
 
 
 def test_the_definition_is_read_at_the_head() -> None:
