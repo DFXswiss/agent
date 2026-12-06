@@ -564,11 +564,15 @@ class Controller:
             return False
         return self.wall() - pull.created_at < LINK_WAIT_S
 
-    async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
-        # a head that comes back is checked anew: the last word of its earlier turn no longer applies
+    def _store(self, head: Head) -> None:
+        """Follow `head`; a head that comes back is followed anew, so the last word of its earlier turn (a leftover)
+        no longer applies. Until then - also when its acceptance ends early - the leftover stays."""
         self.leftovers = [
-            item for item in self.leftovers if (item.repository.key, item.sha) != (repository.key, pull.head_sha)
+            item for item in self.leftovers if (item.repository.key, item.sha) != (head.repository.key, head.sha)
         ]
+        self.heads[(head.repository.key, head.number)] = head
+
+    async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
         try:
             raw = await self.github.definition(repository, pull.head_sha)
         except GitHubUnavailable as error:
@@ -578,7 +582,7 @@ class Controller:
         # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
         head = Head(repository, pull.number, pull.head_sha, attribution, reviewed=attribution.release)
         if raw is None:
-            self.heads[(repository.key, pull.number)] = head  # nothing to check
+            self._store(head)  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
             return
         try:
@@ -586,7 +590,7 @@ class Controller:
         except DefinitionError as error:
             self.metrics.invalid += 1
             head.extra.append((DEFINITION_CONTEXT, "error", str(error)))
-            self.heads[(repository.key, pull.number)] = head
+            self._store(head)
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
             await self._post(head)
             return
@@ -600,7 +604,7 @@ class Controller:
         now = self.clock()
         head.archive = target
         head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
-        self.heads[(repository.key, pull.number)] = head
+        self._store(head)
         self.metrics.accepted += 1
         rule = f" rule={RELEASE_RULE}" if attribution.release else ""
         self.log(

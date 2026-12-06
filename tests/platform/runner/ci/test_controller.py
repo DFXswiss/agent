@@ -673,6 +673,43 @@ def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path
     )
 
 
+@pytest.mark.parametrize("call", ["definition", "archive"])
+def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(tmp_path: Path, call: str) -> None:
+    """The leftover of a head that comes back goes only once the head is followed again: a failed read of its
+    definition or archive keeps it, so it is posted and the head does not stay pending if the pull request moves on."""
+    control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    github.open = [Pull(7, SHA, "develop")]
+    github.fail["status"] = ["server_error"]  # the new head's superseded status is refused as well
+    github.fail[call] = ["server_error"]
+    asyncio.run(control.poll())
+    assert (REPO, 7) not in control.heads
+    assert sorted(item.sha for item in control.leftovers) == sorted([SHA, NEW])
+    asyncio.run(control.advance())
+    assert control.leftovers == []
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", f"https://agent.test/tasks/{PR_TASK}") in (
+        github.statuses
+    )
+
+
+@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x"}]}'])
+def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Path, definition: bytes | None) -> None:
+    control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    github.files[SHA] = definition
+    github.open = [Pull(7, SHA, "develop")]
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    assert control.heads[(REPO, 7)].sha == SHA
+    assert [item.sha for item in control.leftovers] == [NEW]
+
+
 def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
     """A leftover GitHub refuses for good, one older than `LEFTOVER_KEEP_S` and the oldest beyond `LEFTOVER_MAX` are
     dropped; a passing refusal keeps it; a newly superseded head posts only its own leftover at once."""
