@@ -358,15 +358,15 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         # claims the committer's account, but its token is another account's at GitHub (`identity.check_account`)
         claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key(), source="operator")
         kit.hub.add(claimed, owner=ORG_A, kind="org")
+        # a person's token stored as a company record of the same account, with a key, lends none (ADR-681 section 7)
+        kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
         sid = await r.session()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)  # octo-bot may not act: no preference
         await kit.checkout(sid)
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
-        assert refused(op) == "identity_unavailable"  # only another account has a key: refused, never unsigned
+        assert refused(op) == "identity_unavailable"  # only another account and a person's token: refused, not unsigned
         keyed = kit.hub.add(identity_body(signing_key=signing_key(), source="operator"), owner=ORG_A, kind="org")
-        # a person's token stored as a company record of the same account lends no key (ADR-681 section 7)
-        kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
         assert op.state == "succeeded", op.answer

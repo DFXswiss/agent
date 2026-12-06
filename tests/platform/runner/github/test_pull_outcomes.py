@@ -345,9 +345,40 @@ def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: 
         await session_state(r, sid, "idle")
         await opened(r, sid)
         assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
-        assert any("pr_outcome_unread" in line and "reason=identity" in line for line in r.ok.lines)
+        unread = [line for line in r.ok.lines if "pr_outcome_unread" in line]
+        assert [line.rsplit(" ", 1)[-1] for line in unread] == ["reason=identity_github_not_connected"]
 
     run10(store_dsn, github, tmp_path, body, token="not a token")
+
+
+@pytest.mark.parametrize("failure", [HubTransportError("hub_unreachable"), ops.NotConnected("github")])
+def test_an_identity_the_hub_or_the_device_cannot_open_is_unread(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """The identity's client cannot be opened - the hub does not answer, or the record does not open on this device:
+    the read is `identity` (no code) and GitHub is not asked."""
+    github = start_github(world=world())
+
+    class Unopened:
+        async def __aenter__(self) -> Any:
+            raise failure
+
+        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+            return None
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        made = await opened(r, sid)
+        monkeypatch.setattr(ops, "identity_client", lambda *_args: Unopened())
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        unread = [line for line in r.ok.lines if "pr_outcome_unread" in line]
+        assert [line.split("runner.contexts ", 1)[-1] for line in unread] == [
+            f"pr_outcome_unread operation_id={made} reason=identity"
+        ]
+        assert reads(github) == 0
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 @pytest.mark.parametrize(
