@@ -1565,8 +1565,9 @@ itself names only a pull request the operation did not open (`github.pulls`): an
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
 GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
 have sent the `POST` without getting its answer, each end widened by `github.pulls.OWN_SKEW_S` (30 s): this operation
-from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer, or the `422` of a
-pull request that exists), or an earlier operation that ended without a pull-request number (failed, expired, or failed
+from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
+pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
+request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
 as `timeout` after a restart) from its `created_at` to its `updated_at`. Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption. An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
@@ -1610,8 +1611,9 @@ The one exception since 2026-12-06 is a release rule's pull request (§18.2): it
 CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller. The hub therefore accepts
 from the controller's device a `workvm` metric sample and a `kind: log` upload that name a session of a workgroup the
-device is assigned to on another device (`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session`
-with `elsewhere`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
+device is assigned to on another device, when that session registered a pull-request link
+(`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session` with `elsewhere`; the hub finds such a link
+by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`): the runner's record of this device first, every tick;
 else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
@@ -1667,7 +1669,10 @@ for Review 1; without a rule it is still not checked.
   has no console script `agent-ci` at all. Therefore:
   - With `--source <commit|path>` install provisions the controller's **own program environment**: a virtual
     environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`, root, group of the controller,
-    0750; its parent must exist, else `program_dir_invalid`) made by root, the package installed into it with `pip`
+    0750; checked before anything is recorded, else `program_dir_invalid`: absolute, without `..`, at least two levels
+    below `/` - the shape the record reader takes -, outside the base and the runner's homes and holding none of them,
+    its parent existing, and the directory, when it exists, and every directory above it root's and writable by nobody
+    else) made by root, the package installed into it with `pip`
     and its extra `platform` (`dfx-agent[platform] @ git+…@<commit>` or `<checkout>[platform]`: the controller imports
     `psycopg_pool` through the runner's metrics and store at start) from that commit of this repository or from a
     checkout outside the runner's home whose real path and every directory above it are root's and writable by nobody
@@ -1681,29 +1686,48 @@ for Review 1; without a rule it is still not checked.
     `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
     means not below the runner's home, not owned by the runner's or the controller's account, and starting as the
     controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
-    anything changes. A build that fails (`program_build_failed`) or whose program the controller's account cannot
+    anything changes, with the reason of each interpreter tried and the way out: a Python 3.11 or later that root owns,
+    outside every home, as `--python` or one of these paths (the runbook's section 1.1 installs the python.org
+    framework). Install never downloads an interpreter itself. A build that fails (`program_build_failed`) or whose program the controller's account cannot
     run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
     (or a path) builds a new one. Environments are removed **only by a run with `--start`**, after the service was
     loaded successfully: every one except the loaded one and the one made before it (the fallback). A run without
     `--start` never removes an environment - the plist has `RunAtLoad`, so after a reboot launchd runs whatever the
     plist names (the record's `current`), whether a `--start` loaded it or not. `--start` also records the environment
-    it loaded (`loaded`; a `--start` of a program that is no such environment drops it). The record keeps the program directory, its environments, `current`, `loaded` and the source; another
+    it loaded (`loaded`; a `--start` of a program that is no such environment drops it). The record keeps the program directory, its environments, `current`, `loaded`, the source and the program the plist
+    starts (`service_program`); another
     `--program-dir` later is refused as `program_dir_changed`.
-  - Without `--source` the service starts `--program`, else the recorded program environment, else the interpreter
-    install runs with (`<python> -m agent_runner.ci.controller`). `--python` without `--source` is refused as
+  - Without `--source` the service starts `--program`, else the program the record names as the one the plist starts
+    (`service_program`, written with every plist: a run that changes only the configuration, such as a release rule,
+    keeps the program and says so, `keep the recorded program ...`, also in a dry run), else - for a record from before
+    `service_program` - the recorded program environment, else the interpreter install runs with (`<python> -m
+    agent_runner.ci.controller`). `--program` names an executable that is the controller itself (such as
+    `<env>/bin/agent-ci`), never a bare interpreter. `--python` without `--source` is refused as
     `python_without_source` (it names the interpreter of a program environment only).
-  - In every case install runs that program with `--help` as the controller's account (its uid and group, also
-    before the account exists) and refuses `program_not_executable` before anything changes (for a new environment:
-    right after its build) instead of writing a plist that cannot start. Mode bits alone do not show a home or an
-    interpreter the account cannot reach. Install itself runs as `python -m agent_runner.ci.controller`, so no
-    console script is needed anywhere.
+  - In every case install runs that program as the controller's account (its uid and group, also before the account
+    exists) with the plist's own `--config <file> --textfile-dir <dir>` and `--help`, before anything changes (for a
+    new environment: right after its build), instead of writing a plist that cannot start: `program_not_executable`
+    when it does not end with 0 (the account cannot reach it - mode bits alone do not show a home or an interpreter
+    the account cannot reach -, or it is a bare interpreter, which refuses `--config`), `program_not_controller` when
+    its answer does not begin with the controller's usage (`usage: agent-ci `). Install itself runs as `python -m
+    agent_runner.ci.controller`, so no console script is needed anywhere.
 - **App name**: install names no app; the app is made afterwards by `agent-ci setup manifest` (§17.9), whose
   `--name <app name>` replaces the default name "agent CI" where GitHub already knows it (§18.4). Install keeps the
   configuration's `app` entries, the slug among them, which comes from GitHub's conversion answer.
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
   <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
   `RunAtLoad`, `KeepAlive`, log `<base>/log/agent-ci.log`; loaded only with `--start` (after the setup of §17.9, since
-  the controller serves only when the app is set up).
+  the controller serves only when the app is set up): `launchctl bootout`, then `bootstrap system`. `bootout` returns
+  before launchd has removed the service, and a `bootstrap` meanwhile fails with `5: Input/output error` (seen on a
+  pool device on every re-run while the service was loaded), so install waits until `launchctl print` no longer finds
+  the service (at most 30 s, above launchd's default `ExitTimeOut` of 20 s) and tries the bootstrap again while launchd
+  answers that error (5 tries, 2 s apart). A load that still fails is `service_not_loaded`: the message says that the
+  service is NOT running and names the command that loads it (`sudo /bin/launchctl bootstrap system
+  /Library/LaunchDaemons/swiss.dfx.agent-ci.plist`). That run leaves the plist and the record written, without
+  `loaded` (nothing is loaded) and without removing an environment, so a second `install --start` or that command
+  loads it and `uninstall` removes it.
+- **Exit status**: every refusal and failure of `install` and `uninstall` ends the process with 1 (2 for an option the
+  parser or `--repository` refuses), a run that is done or a dry run with 0, so an operator's script can rely on it.
 - Every step is idempotent; `--dry-run` prints every step and changes nothing (as root it also runs the checks of the
   program as the controller's account). What install creates is recorded in
   `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),

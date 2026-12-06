@@ -44,8 +44,9 @@ Install, in this order:
    root, group the controller's, 0750; outside the base, which the controller's account owns and could rename, and
    outside the runner's home, whose checkout, `.venv` and interpreter the controller cannot read) made by root with an
    interpreter the controller's account can run (`--python`, else the first usable of `PYTHONS`; refused as
-   `python_unusable` when none is: missing, below the runner's home, owned by the runner's or the controller's
-   account, or not starting as the controller's account with Python 3.11 or later), and the package installed into it
+   `python_unusable`, with the way to provide one (`PYTHON_HINT`; install downloads nothing), when none is: missing,
+   below the runner's home, owned by the runner's or the controller's account, or not starting as the controller's
+   account with Python 3.11 or later), and the package installed into it
    with `pip` and the extra the controller needs (`EXTRA`) from the commit of this repository
    (`dfx-agent[platform] @ git+<SOURCE_URL>@<commit>`) or from a checkout (`<checkout>[platform]`) outside the
    runner's home whose real path and every directory above it are root's and writable by nobody else
@@ -57,15 +58,30 @@ Install, in this order:
    by a run with `--start`, after the service was loaded: every one except the loaded one and the one made before it
    (the fallback). A run without `--start` removes none, since the plist has `RunAtLoad` and launchd runs whatever it
    names after a reboot, loaded by `--start` or not. `--start` also records the environment it loaded (`loaded`).
-   Without `--source` the service starts `--program`, else the recorded environment, else this interpreter
-   (`<python> -m agent_runner.ci.controller`); a `--start` that loads no environment of install drops `loaded`. In
-   every case install runs the program with `--help` as the controller's account (its uid and group, also before the
-   account exists) before anything changes, or right after the build, and refuses `program_not_executable` when it
-   does not start: mode bits alone do not show a home or an interpreter the account cannot reach.
+   `--program-dir` is checked before anything is recorded (`program_dir_invalid`): absolute, without `..`, at least
+   two levels below `/` (the shape the record reader takes), outside the base and the runner's homes and holding none
+   of them, its parent existing, and the directory (when it exists) and every directory above it root's and writable
+   by nobody else. Without `--source` the service starts `--program`, else the program the record names as the one
+   the plist starts (`service_program`, written with every plist: a run that changes only the configuration keeps the
+   program, and says so), else - for a record from before `service_program` - the recorded environment, else this
+   interpreter (`<python> -m agent_runner.ci.controller`); a `--start` that loads no environment of install drops
+   `loaded`. In every case install runs the program as the controller's account (its uid and group, also before the
+   account exists) with the plist's own arguments and `--help` before anything changes, or right after the build: it
+   refuses `program_not_executable` when that does not end with 0 (a bare interpreter refuses `--config`; mode bits
+   alone do not show a home or an interpreter the account cannot reach) and `program_not_controller` when the answer
+   is not the controller's usage (`CONTROLLER_USAGE`).
 6. **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist` (root, 0644): the program with `--config <file>
    --textfile-dir <dir>` as the controller's account, `RunAtLoad`, `KeepAlive`, logs in `<base>/log/`. It is loaded
    only with `--start` (`launchctl bootout` + `bootstrap system`): the controller serves only once `agent-ci setup`
-   made the app (`ready`), so the operator starts it after the setup.
+   made the app (`ready`), so the operator starts it after the setup. `bootout` returns before launchd has removed
+   the service, so install waits until `launchctl print` no longer knows it (at most `UNLOAD_WAIT_S`) and tries the
+   bootstrap again while launchd answers `5: Input/output error` (`BOOTSTRAP_TRIES`). A load that still fails is
+   `service_not_loaded`: the message says that the service is NOT running and names the command that loads it; the
+   plist and the record stay written (without `loaded`), so a second `install --start` or that command loads it and
+   `uninstall` removes it.
+
+Every refusal and failure of `install` and `uninstall` ends the command with exit status 1 (2 for an option the parser
+or `--repository` refuses); only a run that is done, or a dry run, ends with 0.
 
 Uninstall (`--purge` also removes the app key and the setup state of `agent-ci setup`) unloads the service, removes the
 plist if install wrote it, restores the three keys of `area.json` it changed (or removes the file it created),
@@ -89,6 +105,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -118,6 +135,27 @@ NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
 REPOSITORY_KEYS = REQUIRED | {"size"}
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
+UNLOAD_WAIT_S = 30.0
+"""How long install waits after `launchctl bootout` until launchd no longer knows the service: `bootout` returns
+before launchd has removed it, and a `bootstrap` meanwhile fails with `5: Input/output error` (above launchd's default
+`ExitTimeOut` of 20 s, which bounds how long the controller may take to stop)."""
+UNLOAD_POLL_S = 0.5
+BOOTSTRAP_TRIES = 5
+"""Attempts of `launchctl bootstrap` while launchd answers `5: Input/output error` (the service is still going)."""
+BOOTSTRAP_PAUSE_S = 2.0
+_BUSY = ("input/output error",)
+CONTROLLER_USAGE = "usage: agent-ci "
+"""The first words of the controller's `--help` (its parser's `prog`): what only the controller answers."""
+PYTHON_HINT = (
+    "install --source needs Python 3.11 or later that root owns, outside every home, as --python <path> or one of "
+    "the paths above (runbook docs/platform/runbooks/ci-controller.md, section 1.1)"
+)
+"""The way out `python_unusable` names; install itself never downloads an interpreter."""
+PROGRAM_HINT = (
+    "; --program names an executable that is the controller itself (such as <env>/bin/agent-ci), never a bare "
+    "interpreter; --source builds one"
+)
+"""What a refused `--program` adds to its reason."""
 SERVICE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 """`PATH` of the service (plist) and of the checks run as the controller's account."""
 MODULE = "agent_runner.ci.controller"
@@ -168,10 +206,14 @@ class Host(Protocol):
         """`path` and everything below it (a missing path is fine), walked like every other file operation."""
         ...
 
-    def untrusted(self, path: Path) -> Path | None:
-        """None when the real directory `path`, every directory above it and every entry below it are root's and
-        writable by nobody else (a symbolic link below it: root's and leading to a place inside it), else the first
-        path that is not (`path` itself for a directory above it)."""
+    def untrusted(self, path: Path, *, below: bool = True) -> Path | None:
+        """None when the real directory `path`, every directory above it and (with `below`) every entry below it are
+        root's and writable by nobody else (a symbolic link below it: root's and leading to a place inside it), else
+        the first path that is not (`path` itself for a directory above it)."""
+        ...
+
+    def sleep(self, seconds: float) -> None:
+        """Wait `seconds` (install is a command of its own; nothing else runs meanwhile)."""
         ...
 
     def read(self, path: Path) -> bytes | None: ...
@@ -222,6 +264,10 @@ class MacHost:
     """The owner whose symbolic links are followed (root); None follows none (tests)."""
     top: Path = Path("/")
     """Where `trusted` stops going up (tests: their temporary directory)."""
+    sleeper: Callable[[float], None] = time.sleep
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeper(seconds)
 
     def run(self, argv: Sequence[str], *, timeout: float | None = None) -> tuple[int, str]:
         return self._call(argv, timeout=timeout or self.timeout)
@@ -264,17 +310,19 @@ class MacHost:
         finally:
             os.close(parent)
 
-    def untrusted(self, path: Path) -> Path | None:
+    def untrusted(self, path: Path, *, below: bool = True) -> Path | None:
         """`profiling.install.check_tree` (the check of the profiler's wrapper folder) on `path` up to `top`, then
-        every entry below `path` by `lstat`, never following a link (`Host.untrusted`)."""
+        (with `below`) every entry below `path` by `lstat`, never following a link (`Host.untrusted`)."""
         from agent_runner.errors import RunnerError  # noqa: PLC0415
-        from agent_runner.profiling.install import check_tree  # noqa: PLC0415 - only `--source <path>` needs it
+        from agent_runner.profiling.install import check_tree  # noqa: PLC0415 - only `--source` needs it
 
         owner = 0 if self.trusted_uid is None else self.trusted_uid
         try:
             check_tree(path, root_uid=owner, top=self.top)
         except (RunnerError, OSError):
             return path
+        if not below:
+            return None
 
         def refuse(error: OSError) -> None:
             raise error
@@ -764,13 +812,47 @@ def _program_record(record: Mapping[str, Any]) -> tuple[Path, list[str]] | None:
     if not isinstance(entry, dict) or not isinstance(entry.get("dir"), str) or not isinstance(entry.get("envs"), list):
         raise InstallFailed("record_invalid", "program")
     directory, envs = Path(entry["dir"]), entry["envs"]
-    if not directory.is_absolute() or ".." in directory.parts or len(directory.parts) < 3:
+    if not _program_dir_shape(directory):
         raise InstallFailed("record_invalid", "program")
     if not all(isinstance(name, str) and ENV_ID.fullmatch(name) for name in envs):
         raise InstallFailed("record_invalid", "program")
     if any(entry.get(key) is not None and entry[key] not in envs for key in ("current", "loaded")):
         raise InstallFailed("record_invalid", "program")
     return directory, envs
+
+
+def _program_dir_shape(directory: Path) -> bool:
+    """A program directory install uses: absolute, without `..`, at least two levels below `/`."""
+    return directory.is_absolute() and ".." not in directory.parts and len(directory.parts) >= 3
+
+
+def _check_program_dir(host: Host, directory: Path, roots: Sequence[Path]) -> None:
+    """`--program-dir` before anything is recorded (module docstring step 5): the shape the record reader takes, outside
+    the base and the runner's homes (`roots`) and holding none of them, and the directory (when it exists) and every
+    directory above it root's and writable by nobody else, so no other account can rename or swap it."""
+    if not _program_dir_shape(directory):
+        raise InstallFailed("program_dir_invalid", f"{directory} (absolute, without .., two levels below / at least)")
+    if _inside(directory, roots) or any(_inside(root, [directory]) for root in roots):
+        raise InstallFailed("program_dir_invalid", f"{directory} (inside the base or a runner's home, or holds one)")
+    parent = host.resolve(directory.parent)
+    if parent is None:
+        raise InstallFailed("program_dir_invalid", str(directory.parent))
+    real = parent[0] / directory.name
+    offending = host.untrusted(real if host.exists(real) else parent[0], below=False)
+    if offending is not None:
+        raise InstallFailed("program_dir_invalid", f"{offending} (not root's alone, or a directory above it is not)")
+
+
+def _service_program(record: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """The program the plist names (`service_program`, written with the plist; module docstring step 5), None for a
+    record without one; `record_invalid service_program` for any other shape than absolute program and its words."""
+    argv = record.get("service_program")
+    if argv is None:
+        return None
+    words = argv if isinstance(argv, list) and argv else [""]
+    if not all(isinstance(word, str) and word for word in words) or not words[0].startswith("/"):
+        raise InstallFailed("record_invalid", "service_program")
+    return tuple(words)
 
 
 def _env_program(env: Path) -> tuple[str, ...]:
@@ -789,11 +871,18 @@ def _runs(host: Host, argv: Sequence[str], controller: tuple[int, int]) -> str |
     return None if code == 0 else _last_line(code, out)
 
 
-def _check_program(host: Host, argv: Sequence[str], controller: tuple[int, int]) -> None:
-    """The service's program starts as the controller's account (module docstring step 5)."""
-    reason = _runs(host, [*argv, "--help"], controller)
-    if reason is not None:
-        raise InstallFailed("program_not_executable", f"{argv[0]} ({reason})")
+def _check_program(
+    host: Host, argv: Sequence[str], controller: tuple[int, int], arguments: Sequence[str], hint: str = ""
+) -> None:
+    """The service's program is the controller and starts as the controller's account (module docstring step 5): with
+    the plist's own `arguments` and `--help` it ends with 0 and answers the controller's usage (`CONTROLLER_USAGE`).
+    A bare interpreter refuses `--config` (`unknown option`), another program does not answer that usage. `hint`
+    follows the reason (for `--program`)."""
+    code, out = host.run_as([*argv, *arguments, "--help"], uid=controller[0], gid=controller[1])
+    if code != 0:
+        raise InstallFailed("program_not_executable", f"{argv[0]} ({_last_line(code, out)}){hint}")
+    if not out.lstrip().startswith(CONTROLLER_USAGE):
+        raise InstallFailed("program_not_controller", f"{argv[0]} (no `{CONTROLLER_USAGE.strip()}` on --help){hint}")
 
 
 def _python_unusable(
@@ -823,7 +912,8 @@ def _python(
         if reason is None:
             return candidate
         reasons.append(f"{candidate}: {reason}")
-    raise InstallFailed("python_unusable", "; ".join(reasons) or "none of " + ", ".join(map(str, PYTHONS)))
+    tried = "; ".join(reasons) or "none of " + ", ".join(map(str, PYTHONS))
+    raise InstallFailed("python_unusable", f"{tried}; {PYTHON_HINT}")
 
 
 def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
@@ -860,10 +950,16 @@ def _build(plan: Plan, python: Path, requirement: str, env: Path, check: Callabl
 
 
 def _program_steps(
-    plan: Plan, options: Options, controller: tuple[int, int], runner_uid: int, homes: Sequence[Path]
+    plan: Plan,
+    options: Options,
+    controller: tuple[int, int],
+    runner_uid: int,
+    homes: Sequence[Path],
+    *,
+    arguments: Sequence[str],
 ) -> Program:
-    """Module docstring step 5: the program the plist names, checked as the controller's account before anything
-    changes or, for a new environment, right after its build."""
+    """Module docstring step 5: the program the plist names (with the plist's `arguments`), checked as the
+    controller's account before anything changes or, for a new environment, right after its build."""
     host, record = plan.host, plan.record
     checked = host.euid() == 0  # only a dry run goes without root; then nothing runs as the controller's account
     recorded = _program_record(record)
@@ -871,26 +967,30 @@ def _program_steps(
     current = entry.get("current")
     current_env = None if current is None else options.program_dir / current
 
-    def check(argv: tuple[str, ...], env: str | None = None) -> Program:
+    def check(argv: tuple[str, ...], env: str | None = None, hint: str = "") -> Program:
         if checked:
-            _check_program(host, argv, controller)
-        plan.add(f"check that {options.account} can run {' '.join(argv)}", lambda: None)
+            _check_program(host, argv, controller, arguments, hint)
+        plan.add(f"check that {options.account} can run {' '.join(argv)} as the controller", lambda: None)
         return Program(argv, env)
 
     if options.source is None:
         if options.python is not None:
             raise InstallFailed("python_without_source", str(options.python))
         if options.program is not None:
-            return check(options.program)
+            return check(options.program, hint=PROGRAM_HINT)
+        kept = _service_program(record)
+        if kept is not None:  # a change of the configuration alone keeps the program (module docstring step 5)
+            plan.add(f"keep the recorded program {' '.join(kept)} (neither --program nor --source given)", lambda: None)
+            same = current_env is not None and kept == _env_program(current_env)
+            return check(kept, current if same else None)
         if current_env is None:
             return check((sys.executable, "-m", MODULE))
         return check(_env_program(current_env), current)
+    _check_program_dir(host, options.program_dir, [options.base, *homes])
     requirement, prefix = _source(host, options.source, homes)
     reusable = entry.get("source") == options.source and prefix != "path"
     if reusable and current_env is not None and host.exists(current_env / "bin" / "python"):
         return check(_env_program(current_env), current)
-    if not host.exists(options.program_dir.parent):
-        raise InstallFailed("program_dir_invalid", str(options.program_dir.parent))
     python = _python(host, options, controller, {runner_uid, controller[0]}, homes, checked=checked)
     env = options.program_dir / f"{prefix}-{secrets.token_hex(3)}"
     argv = _env_program(env)
@@ -908,7 +1008,7 @@ def _program_steps(
     plan.add(
         f"build the program environment {env} from {requirement} with {python}, then check that {options.account} "
         "can run it (removed again when either fails)",
-        lambda: _build(plan, python, requirement, env, lambda: _check_program(host, argv, controller)),
+        lambda: _build(plan, python, requirement, env, lambda: _check_program(host, argv, controller, arguments)),
         mark,
     )
     return Program(argv, env.name, current_mark)
@@ -931,14 +1031,23 @@ def _prune_steps(plan: Plan, options: Options, env: str) -> list[Step]:
 
 
 def _load(plan: Plan, env: str | None) -> None:
-    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes)."""
-    _bootstrap(plan.host)
+    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes). A load
+    that fails still writes the record (module docstring step 6): everything before the load is done, and after
+    `service_not_loaded` nothing is loaded, so `loaded` goes; the plist stays, so a re-run or the printed command
+    loads it and `uninstall` removes it."""
     entry = plan.record.get("program")
-    if isinstance(entry, dict):
-        if env is None:
-            entry.pop("loaded", None)
-        else:
-            entry["loaded"] = env
+    program: dict[str, Any] = entry if isinstance(entry, dict) else {}
+    try:
+        _bootstrap(plan.host)
+    except InstallFailed as error:
+        if error.code == "service_not_loaded":
+            program.pop("loaded", None)
+        plan.save()
+        raise
+    if env is None:
+        program.pop("loaded", None)
+    else:
+        program["loaded"] = env
 
 
 def _pruner(plan: Plan, name: str) -> Callable[[], None]:
@@ -951,11 +1060,9 @@ def _pruner(plan: Plan, name: str) -> Callable[[], None]:
     return prune
 
 
-def _marks(*marks: Callable[[], None] | None) -> Callable[[], None] | None:
-    """One mark of all the given ones, None when there is none."""
+def _marks(*marks: Callable[[], None] | None) -> Callable[[], None]:
+    """One mark of all the given ones."""
     given = [mark for mark in marks if mark is not None]
-    if not given:
-        return None
 
     def mark() -> None:
         for each in given:
@@ -1032,8 +1139,13 @@ def plan_install(host: Host, options: Options) -> Plan:
         "spool": str(options.base / "spool"),
     }
     _write(plan, area_path, _text(settings), (0o640, *runner), "runner", mark=area_mark)
-    program = _program_steps(plan, options, controller, runner_uid, homes)
-    plist_mark = _marks(None if host.exists(PLIST) else _setter(plan.record, "plist", True), program.mark)
+    service = service_plist(options, (), textfile_dir)
+    program = _program_steps(plan, options, controller, runner_uid, homes, arguments=service["ProgramArguments"])
+    plist_mark = _marks(
+        None if host.exists(PLIST) else _setter(plan.record, "plist", True),
+        program.mark,
+        _setter(plan.record, "service_program", list(program.argv)),
+    )
     plist = plistlib.dumps(service_plist(options, program.argv, textfile_dir), sort_keys=True)
     _write(plan, PLIST, plist, (0o644, 0, 0), "root", mark=plist_mark)
     if options.start:
@@ -1045,14 +1157,37 @@ def plan_install(host: Host, options: Options) -> Plan:
 
 
 def _bootout(host: Host) -> None:
+    """Unload the service; `bootout` returns before launchd has removed it, so wait until `launchctl print` no longer
+    knows it, at most `UNLOAD_WAIT_S` (the bootstrap after it retries as well)."""
     code, out = host.run([LAUNCHCTL, "bootout", f"system/{LABEL}"])
-    if code != 0 and not any(needle in out.lower() for needle in _UNLOADED):
-        raise InstallFailed("command_failed", f"launchctl bootout: {out.strip()[:200]}")
+    if code != 0:
+        if not any(needle in out.lower() for needle in _UNLOADED):
+            raise InstallFailed("command_failed", f"launchctl bootout: {out.strip()[:200]}")
+        return
+    waited = 0.0
+    while host.run([LAUNCHCTL, "print", f"system/{LABEL}"])[0] == 0 and waited < UNLOAD_WAIT_S:
+        host.sleep(UNLOAD_POLL_S)
+        waited += UNLOAD_POLL_S
 
 
 def _bootstrap(host: Host) -> None:
+    """Unload the service and load it from the plist; while launchd answers `5: Input/output error` (the service is
+    still going) the bootstrap is tried again, `BOOTSTRAP_TRIES` times in all. A load that still fails is
+    `service_not_loaded`: the service is not running, and the message names the command that loads it."""
     _bootout(host)
-    _run_checked(host, [LAUNCHCTL, "bootstrap", "system", str(PLIST)])
+    argv = [LAUNCHCTL, "bootstrap", "system", str(PLIST)]
+    tries = 1
+    while True:
+        code, out = host.run(argv)
+        if code == 0:
+            return
+        if tries >= BOOTSTRAP_TRIES or not any(needle in out.lower() for needle in _BUSY):
+            raise InstallFailed(
+                "service_not_loaded",
+                f"{LABEL} is NOT running ({out.strip()[:200]}, {tries} tries); load it with: sudo {' '.join(argv)}",
+            )
+        host.sleep(BOOTSTRAP_PAUSE_S)
+        tries += 1
 
 
 # -- uninstall ---------------------------------------------------------------------------------------------------------
