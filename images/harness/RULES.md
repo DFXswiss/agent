@@ -383,9 +383,11 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   may run in parallel to the full suite or after it.
 - The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
   them under any file name, and the CI checks of the pull request. A whole test directory is no targeted test.
-- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`), and its
-  own CI checks of a pull request head, until a Review 1 comment of the head the task fetched with `github.bundle` was
-  posted through `github.comment`. The A38 guard refuses a local CI report whose run started before that comment.
+- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
+  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own CI
+  checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
+  pull request's author on exactly that head that the A38 guard counts, whichever device posted it. The A38 guard
+  refuses a local CI report whose run started before that comment.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

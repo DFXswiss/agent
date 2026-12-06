@@ -85,6 +85,8 @@ async def client_of(context: Any, body: Mapping[str, Any], label: str) -> AsyncI
     client = settings_for(context).client(token, quota_owner(body, label))
     source = body.get("source")
     client.source = source if isinstance(source, str) else "device_flow"  # the kind of connection (`reach`, KOR-65)
+    account = body.get("user_id")
+    client.account = account if isinstance(account, int) and not isinstance(account, bool) else None
     del token
     async with client:
         yield client
