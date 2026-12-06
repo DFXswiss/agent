@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner import registry
-from agent_runner.ci.controller import LINK_WAIT_S
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.config import load_config
 from agent_runner.contexts import prlinks, session_request, store, tasks
 from agent_runner.contexts.env import ContextEnv, contexts_for, existing
@@ -451,7 +451,7 @@ def test_an_adoption_waits_so_a_late_creator_keeps_its_link(rig: Rig) -> None:
         assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
         pulls = HubPulls(ck.contexts.hub, ck.contexts.db, ck.contexts.sessions.storage_key, Book(), ck.lines.append)
         assert await pulls.find("Owner/Repo", 7, ORG) == Owner(ORG, WG, TASK, creator)
-        assert store.ADOPTED_WAIT_S == LINK_WAIT_S
+        assert store.ADOPTED_WAIT_S is LINK_WAIT_S  # one bound, defined once (`ci.bounds`)
 
     run(rig, body)
 

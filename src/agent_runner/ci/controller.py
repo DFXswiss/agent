@@ -70,6 +70,7 @@ from typing import Any, Protocol
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
 from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
@@ -82,11 +83,6 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
 EVENT = "pull_request"
-LINK_WAIT_S = 1800.0
-"""How long after a pull request was opened a missing owner is asked again on every poll before the head is refused:
-the creating device registers its hub link within seconds, after a hub outage with a backoff of 5 s doubling
-(`contexts.checkpoint.retry_delay`), which reaches a registration after an outage of up to about 20 minutes within
-this bound (spec 16 section 18.6)."""
 HELD = "waiting for the defect-free Review 1 comment of this head"
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}

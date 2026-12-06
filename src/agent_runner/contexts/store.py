@@ -37,6 +37,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from agent_runner.ci.bounds import LINK_WAIT_S
+
 
 @dataclass(frozen=True)
 class DueSession:
@@ -581,11 +583,11 @@ async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
     return cursor.rowcount
 
 
-ADOPTED_WAIT_S = 1800.0
+ADOPTED_WAIT_S = LINK_WAIT_S
 """How long after its operation an adopted pull request is registered at the earliest: the creating session of the
 same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
 outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
-same bound as the controller's wait for a late link (`ci.controller.LINK_WAIT_S`, spec 16 section 18.6)."""
+bound of a late link (`ci.bounds.LINK_WAIT_S`, spec 16 section 18.6), which the controller waits as well."""
 
 
 async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[PullRequest]:

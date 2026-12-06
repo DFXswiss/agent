@@ -1502,15 +1502,21 @@ billed to that session, D-12). A session that asks again for a pull request it c
 succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
 without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created. `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
-head and base whose author is the identity's own account (numeric `user.id`) and which GitHub opened at most 30 s
-before the session's first `github.create_pull_request` for that repository, head and base is the session's own
-creation - a retry after a lost answer, or the session's next operation after a restart failed the first one as
-`timeout` - and its link is sealed as created. An adoption is registered `contexts.store.ADOPTED_WAIT_S` (30 minutes,
-the bound of "Late links" below) after its operation at the earliest: the hub keeps the first link of a tag, and only
-the registering session may seal its body again, so an adopter of the same task that registered first would keep a late
-creator's registration from counting; waiting lets the creation's link arrive first, and the adopter's registration then
-finds it and is settled. A creator's registration that comes later than that bound comes too late for the controller as
-well (it has refused the pull request by then). Links
+head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
+GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
+have sent the `POST` without getting its answer, each end widened by `github.pulls.OWN_SKEW_S` (30 s): this operation
+from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer, or the `422` of a
+pull request that exists), or an earlier operation that ended without a pull-request number (failed, expired, or failed
+as `timeout` after a restart) from its `created_at` to its `updated_at`. Its link is then sealed as created; a pull
+request of the same account opened outside every such span stays an adoption. An adoption is registered
+`contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
+operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
+again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
+waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled. A creator's
+registration that comes later than that bound comes too late for the controller as well (it has refused the pull
+request by then). The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
+attention record ("waiting for the merge") and its HOT-53 outcomes come up to 30 minutes after the operation instead of
+within seconds; a created pull request is registered at once as before. Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
@@ -1525,7 +1531,7 @@ request), so every lookup reads the links anew. A hub that does not answer is
 
 **Late links:** the creating device registers its link a few seconds after the operation, after a hub outage with a
 backoff of 5 s doubling. A pull request without an owner is therefore asked again on every poll for
-`controller.LINK_WAIT_S` (30 minutes) after GitHub's `created_at`, logged once as `ci.head_unattributed`, and refused
+`ci.bounds.LINK_WAIT_S` (30 minutes) after GitHub's `created_at`, logged once as `ci.head_unattributed`, and refused
 and audited (`pull_request_not_from_agent`) only after that; a pull request without a readable `created_at` is refused
 at once. The bound covers a hub outage of about 20 minutes during the registration; a link that arrives later is taken
 for the pull request's next head.

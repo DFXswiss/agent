@@ -26,7 +26,7 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
 `404 not_found` of the hub is "no link under this tag"; any other refusal or a transport failure ends the lookup with
 `LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
 The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
-"no link" is not final at once: the controller asks again on every poll for `controller.LINK_WAIT_S` after the pull
+"no link" is not final at once: the controller asks again on every poll for `ci.bounds.LINK_WAIT_S` after the pull
 request was opened and refuses only then (spec 16 section 18.6). Nothing is kept between lookups: the session that
 registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
 controller asks once per head. Log lines carry IDs and codes only, never the repository.
