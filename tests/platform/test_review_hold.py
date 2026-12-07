@@ -857,19 +857,42 @@ def test_the_release_job_starts_only_for_what_can_release(
 
 
 # GitHub's rules for one run, for the expressions these workflows use: a job without `if` runs when every job it needs
-# succeeded, else it is skipped; `always()` and `!cancelled()` run it anyway. A step without `if` runs while the job has
-# not failed. Every other expression is refused, so a new one needs this player first.
+# succeeded, else it is skipped; `always()` and `!cancelled()` run it anyway, and an `if` without such a status function
+# also needs every job it needs to have succeeded (GitHub adds `success()`). A step without `if` runs while the job has
+# not failed, a step whose `if` has no status function likewise only then. Every other expression is refused, so a new
+# one needs this player first.
 _EXPR = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result")
+_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+_STATUS = ("always()", "cancelled()", "success()", "failure()")
+# The outputs of the `scope` jobs of test.yml and platform-runner.yml: a change that needs every test (also every push),
+# and one of Markdown files alone in the platform areas (no legacy suite; the docs job instead of the shards and the
+# guest tests).
+FULL = {("scope", "code"): "true", ("scope", "legacy"): "true", ("scope", "readers"): ""}
+NARROW = {("scope", "code"): "false", ("scope", "legacy"): "false", ("scope", "readers"): ""}
+SCOPES = {"full": FULL, "narrow": NARROW}
+DECIDES_NOTHING = frozenset({"scope"})
+"""Jobs that read the pull request's file list and test nothing: they run held or not and carry no test's check."""
+
+
+def _status_free(expression: object) -> bool:
+    return not any(function in str(expression) for function in _STATUS)
 
 
 def evaluate(
-    expression: str, *, event_name: str, needs: Mapping[str, str], inputs: Mapping[str, bool] | None = None
+    expression: str,
+    *,
+    event_name: str,
+    needs: Mapping[str, str],
+    inputs: Mapping[str, bool] | None = None,
+    outputs: Mapping[tuple[str, str], str] | None = None,
 ) -> bool:
     text = expression.strip()
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2].strip()
     text = text.replace("!cancelled()", "True").replace("always()", "True")
     text = text.replace("github.event_name", repr(event_name))
+    found = FULL if outputs is None else outputs
+    text = _OUTPUT.sub(lambda match: repr(found.get((match.group(1), match.group(2)), "")), text)
     text = _EXPR.sub(lambda match: repr(needs[match.group(1)]), text)
     text = re.sub(r"inputs\.([A-Za-z0-9_-]+)", lambda match: repr(bool((inputs or {}).get(match.group(1)))), text)
     text = text.replace("&&", " and ").replace("||", " or ")
@@ -879,10 +902,18 @@ def evaluate(
     return result
 
 
-def play(path: str, *, event_name: str, review_1: str, inputs: Mapping[str, bool] | None = None) -> dict[str, str]:
+def play(
+    path: str,
+    *,
+    event_name: str,
+    review_1: str,
+    inputs: Mapping[str, bool] | None = None,
+    outputs: Mapping[tuple[str, str], str] | None = None,
+) -> dict[str, str]:
     """The conclusion of every job of one run. `review_1` is what the step `review 1` ends with; every other step
-    passes, except a step whose script is `exit 1`. A job that calls a reusable workflow of this repository ends as the
-    jobs of that workflow do, played with the job's `with` as its inputs."""
+    passes, except a step whose script is `exit 1`; `outputs` are those of the `scope` jobs (`FULL` by default). A job
+    that calls a reusable workflow of this repository ends as the jobs of that workflow do, played with the job's
+    `with` as its inputs."""
     jobs_ = workflow(path)["jobs"]
     results: dict[str, str] = {}
     pending = list(jobs_)
@@ -892,26 +923,31 @@ def play(path: str, *, event_name: str, review_1: str, inputs: Mapping[str, bool
         job = jobs_[name]
         needs = {need: results[need] for need in _needs(job)}
         condition = job.get("if")
-        runs = (
-            all(r == "success" for r in needs.values())
-            if condition is None
-            else evaluate(condition, event_name=event_name, needs=needs, inputs=inputs)
-        )
+        succeeded = all(r == "success" for r in needs.values())
+        if condition is None:
+            runs = succeeded
+        else:
+            runs = evaluate(condition, event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
+            runs = runs and (succeeded or not _status_free(condition))
         if not runs:
             results[name] = "skipped"
             continue
         if "uses" in job:
             called = {
-                key: evaluate(str(value), event_name=event_name, needs=needs, inputs=inputs)
+                key: evaluate(str(value), event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
                 for key, value in (job.get("with") or {}).items()
             }
-            inner = play(job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called)
+            inner = play(
+                job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called, outputs=outputs
+            )
             results[name] = "failure" if "failure" in inner.values() else "success"
             continue
         status = "success"
         for step in job.get("steps", []):
             if "if" in step:
-                if not evaluate(step["if"], event_name=event_name, needs=needs, inputs=inputs):
+                if status != "success" and _status_free(step["if"]):
+                    continue
+                if not evaluate(step["if"], event_name=event_name, needs=needs, inputs=inputs, outputs=outputs):
                     continue
             elif status != "success":
                 continue
@@ -932,22 +968,39 @@ def _needs(job: Mapping[str, Any]) -> list[str]:
 DECIDING = {TEST: "pytest", STATIC: "static", WEB: "web", RUNNER: "combine"}
 
 
+@pytest.mark.parametrize("scope", sorted(SCOPES))
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
-def test_a_held_run_never_looks_green(path: str) -> None:
-    held = play(path, event_name="pull_request", review_1="failure")
+def test_a_held_run_never_looks_green(path: str, scope: str) -> None:
+    outputs = SCOPES[scope]
+    held = play(path, event_name="pull_request", review_1="failure", outputs=outputs)
+    released = play(path, event_name="pull_request", review_1="success", outputs=outputs)
     assert held[DECIDING[path]] == "failure"
     for name, job in workflow(path)["jobs"].items():
-        # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of the
-        # matrix while it never starts, is skipped
-        expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
-        assert held[name] == expected, (path, name)
+        if name in DECIDES_NOTHING:
+            expected = "success"
+        elif released[name] == "skipped":
+            # the scope of the change rules the job out: it has nothing to check, held or not
+            expected = "skipped"
+        else:
+            # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of
+            # the matrix while it never starts, is skipped
+            expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
+        assert held[name] == expected, (path, scope, name)
 
 
 def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
     """The step a job of a held run executes first (the held guard steps carry an `if`)."""
     for step in workflow(path)["jobs"][job].get("steps", []):
         condition = step.get("if")
-        needs = {"review-1": review_1_result, "shard": "skipped", "runner": "skipped", "guest-linux": "failure"}
+        needs = {
+            "review-1": review_1_result,
+            "scope": "success",
+            "shard": "skipped",
+            "runner": "skipped",
+            "docs": "skipped",
+            "timing": "failure",
+            "guest-linux": "failure",
+        }
         if condition is None or evaluate(condition, event_name="pull_request", needs=needs, inputs={"held": True}):
             return str(step.get("name") or step.get("uses") or step.get("run"))
     return ""
@@ -959,6 +1012,7 @@ def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
         (TEST, "timing"),
         (TEST, "pytest"),
         (RUNNER, "combine"),
+        (RUNNER, "docs"),
         (".github/workflows/platform-guest-linux.yml", "guest-linux"),
     ],
 )
@@ -969,7 +1023,15 @@ def test_a_held_job_fails_before_it_checks_out_or_installs_anything(path: str, j
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
 def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
     for event_name, review_1 in (("pull_request", "success"), ("push", "skipped")):
-        assert set(play(path, event_name=event_name, review_1=review_1).values()) == {"success"}, (path, event_name)
+        ran = play(path, event_name=event_name, review_1=review_1, outputs=FULL)
+        # every job runs and passes; only the docs job, which runs for documentation alone, is ruled out
+        others = {name: result for name, result in ran.items() if result != "success"}
+        assert others == ({"docs": "skipped"} if path == RUNNER else {}), (path, event_name)
+    # documentation alone in the platform areas: the docs job instead of the shards and the guest tests, no legacy
+    # suite; the deciding job passes
+    narrow = play(path, event_name="pull_request", review_1="success", outputs=NARROW)
+    assert narrow[DECIDING[path]] == "success", path
+    assert "failure" not in narrow.values(), path
 
 
 def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() -> None:

@@ -272,7 +272,8 @@ export function TaskScreen() {
   useEffect(() => {
     void loadChat(app.tasks, task);
   }, [app, task]);
-  if (row !== null) return <TaskView row={row} />;
+  // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
+  if (row !== null) return <TaskView key={row.task_id} row={row} />;
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

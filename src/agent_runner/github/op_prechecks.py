@@ -4,7 +4,7 @@ Every `github.*` type resolves the GitHub identity it acts with first (`identity
 3), except `github.request_connection` (the task owner's own connection) and `github.list_identities` (no
 connection needed; its pre-check only notes the task owner and the identity the resolution picks now; ADR-636). The
 types that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
-ADR-382)."""
+ADR-382). `github.rerun` checks that the run belongs to a pull request of the task (`actions.rerun_check`, ADR-552)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.github import (
+    actions,
     bundle,
     checkout,
     commit,
@@ -48,4 +49,6 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.rebase": identity.resolved(rebase.check),
     "github.bundle": identity.resolved(bundle.check),
     "github.list_commits": identity.resolved(precheck.repo_access),
+    "github.get_job_logs": identity.resolved(precheck.repo_access),
+    "github.rerun": identity.resolved(actions.rerun_check),
 }

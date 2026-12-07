@@ -247,11 +247,13 @@ RESULT_KEYS = {
         frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
         frozenset({"written"}),
     ),
+    "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
 }
-"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` (`contracts/ops/objects.json`
-`result_github_commit`, `result_github_rebase`; both `additionalProperties: false`). No other type's result has this
-shape, so the signed result itself shows its type: a type named for it by someone else (the hub,
-`results.task_commits`) never makes another result - a checkout's `commit_sha` - a commit of the task."""
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` and of `github.create_pull_request`
+(`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`, `result_github_create_pull_request`; all
+`additionalProperties: false`). No other type's result has these shapes, so the signed result itself shows its type: a
+type named for it by someone else (the hub, `results.task_commits`, `results.task_pulls`) never makes another result -
+a checkout's `commit_sha` - a commit or a pull request of the task."""
 
 
 def shaped(op_type: str, result: Mapping[str, Any]) -> bool:

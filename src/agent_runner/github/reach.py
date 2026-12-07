@@ -68,6 +68,7 @@ FINE_GRAINED_PERMISSIONS = (
     ("pull_requests", "write"),
     ("issues", "write"),
     ("workflows", "write"),
+    ("actions", "write"),  # the job logs and re-runs of GitHub Actions (ADR-552)
     ("metadata", "read"),
 )
 CLASSIC_SCOPES = "repo,workflow"

@@ -246,6 +246,9 @@ SCOPES = {
     "github.list_reviews": {**META, "pull_requests": "read"},
     "github.list_commits": {**META, "pull_requests": "read"},
     "github.get_checks": {**META, "checks": "read", "statuses": "read"},
+    # runs, jobs and job logs `actions`; the re-run `actions: write` and the task's pull requests (`GET /pulls/{n}`)
+    "github.get_job_logs": {**META, "actions": "read"},
+    "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
     "github.checkout": {**META, "contents": "read"},
     "github.bundle": {**META, "contents": "read"},
     "github.list_repositories": META,
@@ -267,6 +270,9 @@ VARIANTS: list[tuple[str, dict[str, Any], frozenset[str]]] = [
     ("github.create_pull_request", {"body": "EN:\nA change."}, app.TEXT),
     ("github.update_pull_request", {"body": "EN:\nA change."}, app.TEXT),
     ("github.update_pull_request", {"title": "A change"}, frozenset()),
+    ("github.get_job_logs", {"run_id": 9001}, frozenset()),
+    ("github.get_job_logs", {"number": 1}, frozenset({"pull_requests"})),
+    ("github.get_job_logs", {"ref": "main"}, frozenset({"contents"})),
     ("github.comment", {"body": "Done."}, frozenset()),
     ("github.comment", {"body": "Done.", "a38_review": True}, app.REVIEW),
     ("github.comment", {"body": REVIEW}, app.REVIEW),  # the review marker alone makes it a review

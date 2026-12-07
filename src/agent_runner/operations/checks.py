@@ -15,7 +15,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names at least one of `state`, `title`, `body`, `labels`, and `state_reason` only together with a fitting
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
-   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves);
+   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every type with `repo`, so
    not `github.list_repositories` and `github.request_connection`; without a list every repository passes, KOR-30);
@@ -57,6 +58,11 @@ from agent_runner.sessions.records import LocalSession
 MAX_POINTERS = 32
 NOT_CONNECTED = "The task owner has not connected GitHub, and no company account acts for this workgroup."
 MAX_NUMBER = 2_147_483_647
+MAX_GITHUB_ID = 9_007_199_254_740_991
+"""`contracts/ops/objects.json#/$defs/github_id` (a run or job ID of GitHub Actions, ADR-552)."""
+JOB_FILTER_MAX = 100
+JOB_SOURCES = ("run_id", "ref", "number")
+"""`github.get_job_logs` names exactly one of them (ADR-552)."""
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 """`contracts/common.json#/$defs/uuid` (UUIDv7, lower case)."""
@@ -88,6 +94,10 @@ def _text(low: int, high: int) -> Rule:
 
 def _number(value: object) -> bool:
     return type(value) is int and 1 <= value <= MAX_NUMBER
+
+
+def _github_id(value: object) -> bool:
+    return type(value) is int and 1 <= value <= MAX_GITHUB_ID
 
 
 def _paths(value: object) -> bool:
@@ -239,6 +249,21 @@ TYPES: Mapping[str, TypeRules] = {
     "github.get_checks": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo", "ref")),
     # FIX-03: the commits of a pull request with GitHub's verification
     "github.list_commits": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
+    # ADR-552: the logs of the failed jobs of GitHub Actions runs (exactly one of run_id, ref, number), and a re-run
+    "github.get_job_logs": TypeRules(
+        {
+            "repo": REPO,
+            "run_id": _github_id,
+            "ref": REF,
+            "number": _number,
+            "job": _text(1, JOB_FILTER_MAX),
+            "github_identity": UUID,
+        },
+        ("repo",),
+    ),
+    "github.rerun": TypeRules(
+        {"repo": REPO, "run_id": _github_id, "failed_only": BOOL, "github_identity": UUID}, ("repo", "run_id")
+    ),
     "github.merge": TypeRules(
         {
             "repo": REPO,
@@ -608,6 +633,17 @@ def _pull_update_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _job_logs_check(params: Mapping[str, Any]) -> None:
+    """`github.get_job_logs` names exactly one of `JOB_SOURCES`: a run, or the commit whose newest runs are read
+    (ADR-552)."""
+    if sum(name in params for name in JOB_SOURCES) != 1:
+        raise CheckFailed(
+            "params_invalid",
+            pointers=sorted(_pointer(name) for name in JOB_SOURCES),
+            message="Name exactly one of run_id, ref and number.",
+        )
+
+
 def effective(op_type: str, params: Mapping[str, Any], settings: WorkgroupSettings) -> dict[str, Any]:
     """Branch names without `refs/heads/`; a pull request's missing `draft` from the settings."""
     out = dict(params)
@@ -631,6 +667,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _update_check(params)
     if op_type == "github.update_pull_request":
         _pull_update_check(params)
+    if op_type == "github.get_job_logs":
+        _job_logs_check(params)
     out = effective(op_type, params, settings)
     github = op_type.startswith("github.")
     if "repo" in out and not settings.allows(out["repo"]):

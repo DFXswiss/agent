@@ -58,6 +58,8 @@ OPERATION_TYPES = frozenset(
         "github.rebase",
         "github.bundle",
         "github.list_commits",
+        "github.get_job_logs",
+        "github.rerun",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"
@@ -80,6 +82,7 @@ WINDOWS: Mapping[str, int] = MappingProxyType(
         "subagent.request": 600,
         "review.verdict": 2592000,
         "github.merge": 86400,
+        "github.rerun": 86400,
     }
 )
 IDEMPOTENCY_WINDOW = 86400
