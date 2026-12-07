@@ -30,6 +30,7 @@ import {
   type FieldValue,
   checkMove,
   checkUnique,
+  cutCodePoints,
   duplicateTasks,
   notUniqueTasks,
   editTaskFields,
@@ -346,10 +347,13 @@ function ColumnChooser({
                       className={`${INPUT} max-w-40`}
                       value={config.titles[column] ?? ''}
                       placeholder={names.base(column)}
-                      maxLength={COLUMN_TITLE_MAX}
                       aria-label={t('ticketing.table.rename', { name: names.base(column) })}
+                      // cut by code points as the contract counts them (`maxLength` would count UTF-16 units)
                       onChange={(event) =>
-                        onConfig({ ...config, titles: retitle(config.titles, column, event.target.value) })
+                        onConfig({
+                          ...config,
+                          titles: retitle(config.titles, column, cutCodePoints(event.target.value, COLUMN_TITLE_MAX)),
+                        })
                       }
                       data-testid="table.columns.title"
                     />
@@ -816,7 +820,6 @@ function CellEditor({
         id={id}
         className={INPUT}
         value={raw as string}
-        maxLength={column === 'title' ? 120 : 140}
         disabled={busy}
         onChange={(event) => setRaw(event.target.value)}
         data-testid="table.edit.input"

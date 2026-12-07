@@ -13,7 +13,6 @@ import {
   type SavedView,
   selectViews,
   VIEW_KIND,
-  VIEW_NAME_MAX,
   type ViewBody,
 } from '../../../core/tasks/views';
 import { useStore } from '../../hooks/useStore';
@@ -303,7 +302,6 @@ export function ViewsBar({
               id={`${id}-name`}
               className={INPUT}
               value={naming.name}
-              maxLength={VIEW_NAME_MAX}
               disabled={busy}
               onChange={(event) => setNaming({ ...naming, name: event.target.value })}
               data-testid="views.name"

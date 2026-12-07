@@ -46,7 +46,6 @@ function OptionRow({
         id={id}
         className={`${INPUT} min-w-40 flex-1`}
         value={option.label}
-        maxLength={60}
         disabled={disabled}
         onChange={(event) => onChange({ ...option, label: event.target.value })}
         data-testid="fields.option.label"
@@ -104,7 +103,6 @@ function FieldEditor({
             id={`${id}-name`}
             className={INPUT}
             value={field.name}
-            maxLength={60}
             disabled={disabled}
             onChange={(event) => onChange({ ...field, name: event.target.value })}
             data-testid="fields.field.name"
@@ -218,7 +216,6 @@ function FieldEditor({
               id={`${id}-option`}
               className={`${INPUT} min-w-40 flex-1`}
               value={label}
-              maxLength={60}
               placeholder={t('ticketing.fields.option.new')}
               disabled={disabled}
               onChange={(event) => setLabel(event.target.value)}
@@ -322,7 +319,6 @@ export function FieldsDialog({
             id={`${id}-name`}
             className={INPUT}
             value={name}
-            maxLength={60}
             disabled={busy}
             onChange={(event) => setName(event.target.value)}
             data-testid="fields.new.name"

@@ -13,6 +13,7 @@ import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { LABEL_NAME_MAX } from '../../src/core/tasks/labels';
 import { fieldColumn } from '../../src/core/tasks/table';
 import { DEFAULT_SORT, NO_VIEW_FILTERS } from '../../src/core/tasks/views';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -463,6 +464,25 @@ describe('the dashboard of ADR-455', () => {
     expect(box.contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(box, { key: 'Escape' });
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
+  });
+
+  it('counts a label name by code points: 50 astral characters are a name, 51 are refused', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('tasks.labels.manage'));
+    // no `maxLength` (it counts UTF-16 units: 50 astral characters are 100 of them)
+    expect(screen.getByTestId('labels.new.name')).not.toHaveAttribute('maxlength');
+    fireEvent.change(screen.getByTestId('labels.new.name'), { target: { value: '𝔸'.repeat(LABEL_NAME_MAX + 1) } });
+    fireEvent.click(screen.getByTestId('labels.new.save'));
+    expect(await screen.findByTestId('labels.new.error')).toBeInTheDocument();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    const name = '𝔸'.repeat(LABEL_NAME_MAX);
+    fireEvent.change(screen.getByTestId('labels.new.name'), { target: { value: name } });
+    fireEvent.click(screen.getByTestId('labels.new.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    expect(await opened(t, sealed)).toMatchObject({ name });
   });
 
   it('applies a shared view, saves it as an own one and changes only the own view', async () => {

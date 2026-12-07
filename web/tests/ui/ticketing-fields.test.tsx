@@ -11,7 +11,7 @@ import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import type { FieldDef, FieldValue } from '../../src/core/tasks/fields';
+import { FIELD_NAME_MAX, type FieldDef, type FieldValue } from '../../src/core/tasks/fields';
 import { filterKey } from '../../src/core/tasks/filters';
 import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
@@ -323,8 +323,11 @@ describe('the field kit', () => {
 
     show(<Input def={CODE} initial="" />);
     expect(screen.getByTestId('in')).toHaveAttribute('type', 'text');
-    expect(screen.getByTestId('in')).toHaveAttribute('maxlength', '500');
+    // no `maxLength` (UTF-16 units): 500 astral characters are a text, `valueFits` counts code points
+    expect(screen.getByTestId('in')).not.toHaveAttribute('maxlength');
     expect(screen.getByTestId('in')).not.toHaveAttribute('inputmode');
+    fireEvent.change(screen.getByTestId('in'), { target: { value: '𝔸'.repeat(500) } });
+    expect(screen.getByTestId('in')).toHaveValue('𝔸'.repeat(500));
   });
 
   it('shows an option the definition does not name as "Unknown option", which can be removed', () => {
@@ -535,6 +538,15 @@ describe('fields of this topic', () => {
     expect(screen.getAllByTestId('fields.field')).toHaveLength(5);
     expect(screen.getByTestId('fields.new.name')).toHaveValue('');
     expect(screen.getAllByTestId('fields.field.name').at(-1)).toHaveValue('Area');
+    // a name counts by code points, as the contract: no `maxLength` (60 astral characters are 120 UTF-16 units)
+    for (const input of [screen.getByTestId('fields.new.name'), ...screen.getAllByTestId('fields.field.name')]) {
+      expect(input).not.toHaveAttribute('maxlength');
+    }
+    const astral = '𝔸'.repeat(FIELD_NAME_MAX);
+    fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: astral } });
+    expect(screen.getAllByTestId('fields.field.name').at(-1)).toHaveValue(astral);
+    expect(screen.queryByTestId('fields.error')).toBeNull();
+    fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: 'Area' } });
     const area = () => screen.getAllByTestId('fields.field').at(-1)!;
     fireEvent.change(within(area()).getByTestId('fields.option.new'), { target: { value: 'North' } });
     fireEvent.click(within(area()).getByTestId('fields.option.add'));

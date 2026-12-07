@@ -13,6 +13,7 @@ import { taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   checkDefs,
   checkMove,
+  cutCodePoints,
   checkUnique,
   defsComplete,
   duplicateTasks,
@@ -1612,6 +1613,13 @@ describe('findHolders', () => {
 
 describe('limits beyond U+FFFF', () => {
   const smile = '\u{1F600}';
+
+  it('cuts a typed text by code points, never inside a character', () => {
+    expect(cutCodePoints(smile.repeat(61), 60)).toBe(smile.repeat(60));
+    expect(cutCodePoints(`a${smile}b`, 2)).toBe(`a${smile}`);
+    const kept = 'kept';
+    expect(cutCodePoints(kept, 60)).toBe(kept);
+  });
 
   it('counts code points in a field name and an option label (60)', () => {
     expect(checkDefs([{ ...BOOL, name: smile.repeat(60) }])[0]!.name).toBe(smile.repeat(60));

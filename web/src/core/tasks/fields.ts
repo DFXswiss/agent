@@ -112,6 +112,12 @@ const optionalFlag = (value: unknown): boolean => value === undefined || typeof 
 const optionalInt = (value: unknown): boolean => value === undefined || Number.isSafeInteger(value);
 /** The characters of a text as the contract counts them (code points, as JSON Schema and the agent tool). */
 export const codePoints = (text: string): number => [...text].length;
+/**
+ * `text` cut to at most `max` code points – what an input takes as it is typed or pasted (a browser's `maxLength` counts
+ * UTF-16 units: it would take only half of a name of astral characters the contract allows).
+ */
+export const cutCodePoints = (text: string, max: number): string =>
+  codePoints(text) <= max ? text : [...text].slice(0, max).join('');
 const oneLine = (text: string, max: number): boolean =>
   text.length >= 1 && codePoints(text) <= max && !/[\r\n]/.test(text);
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;

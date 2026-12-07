@@ -65,7 +65,6 @@ function LabelForm({
           id={`${id}-name`}
           className={INPUT}
           value={input.name}
-          maxLength={50}
           disabled={busy}
           onChange={(event) => setInput({ ...input, name: event.target.value })}
           data-testid={`${testId}.name`}

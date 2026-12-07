@@ -18,7 +18,6 @@ import {
   selectFieldsLocked,
   selectTaskFields,
   type TaskFieldSet,
-  TEXT_MAX,
   TOPIC_OPTIONS_MAX,
   valueFits,
 } from '../../../core/tasks/fields';
@@ -456,9 +455,9 @@ export function FieldInput({
       min={def.min}
       max={def.max}
       step={def.type === 'integer' ? 1 : undefined}
-      maxLength={def.type === 'text' ? TEXT_MAX : undefined}
       value={text}
       disabled={disabled}
+      // no `maxLength` (it counts UTF-16 units): a text over TEXT_MAX code points is refused by `valueFits`, named
       onChange={(event) => onChange(event.target.value)}
       data-testid={testId}
     />
