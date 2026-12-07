@@ -39,7 +39,7 @@
   "signing-key.hint": "The execution device creates a key, registers it at GitHub and signs commits with it. Whoever can use this account can use the key.",
   "connected-at": "Connected on {date}",
   "company.title": "Company GitHub accounts",
-  "company.intro": "Company accounts belong to the organization: a GitHub App of its GitHub organization. Tasks can use one in the workgroups an admin enables it for; it commits and opens pull requests as <slug>[bot], GitHub signs its commits, and the person who gave the instruction is named as co-author when they have their own GitHub account. A person's token is no company account. Without a choice a task acts with its owner's own GitHub account where the owner released it to the workgroup. Only the organization's execution devices can read the App's key, no browser – also not yours.",
+  "company.intro": "Company accounts belong to the organization: a GitHub App of its GitHub organization. Tasks can use one in the workgroups an admin enables it for; it commits and opens pull requests as <slug>[bot], GitHub signs its commits, and the person who gave the instruction is named as co-author when they have their own GitHub account (for text typed into a task's window, the task owner). A person's token is no company account. Without a choice a task acts with its owner's own GitHub account where the owner released it to the workgroup. Only the organization's execution devices can read the App's key, no browser – also not yours.",
   "company.private": "This is a private organization: every GitHub action uses the task owner's own GitHub account, where the owner released it to the workgroup. Company accounts cannot be used here.",
   "company.workgroups": "Enabled for",
   "company.workgroups.none": "Not enabled for any workgroup yet.",
@@ -60,7 +60,7 @@
   "task.automatic": "Automatic",
   "task.own": "the task owner's own GitHub account (where released to this workgroup)",
   "task.private": "Private organization: commits, pushes, pull requests and comments always use the task owner's own GitHub account, where the owner released it to the workgroup.",
-  "task.company": "The company account commits and opens the pull requests (GitHub signs a GitHub App's commits); the person who gave the instruction is named as co-author when they have their own GitHub account.",
+  "task.company": "The company account commits and opens the pull requests (GitHub signs a GitHub App's commits); the person who gave the instruction is named as co-author when they have their own GitHub account – for text typed into the task's window, the task owner.",
   "task.current": "GitHub account:",
   "task.change": "Change",
   "task.save": "Save"

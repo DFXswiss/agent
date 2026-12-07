@@ -736,6 +736,10 @@ describe('the identity of a task', () => {
     fireEvent.click(await screen.findByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
     expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
+    // a typed turn's commit names the task owner, never the typing writer (ADR-636)
+    expect(screen.getByTestId('task.identity.company')).toHaveTextContent(
+      "for text typed into the task's window, the task owner",
+    );
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {

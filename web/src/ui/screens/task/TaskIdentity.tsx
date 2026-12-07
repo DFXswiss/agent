@@ -2,9 +2,10 @@
 // "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
 // workgroup, else "the task owner's own account", where released, ADR-636); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
-// person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
-// the task owner's released own account; a company account whose newest version a replaced or disconnected agent wrote with the
-// line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may
+// person who gave the instruction as co-author (when that person has an own GitHub account; for text typed into the
+// window the task owner, ADR-636); a private organization with the line that every GitHub action uses the task owner's
+// released own account; a company account whose newest version a replaced or disconnected agent wrote with the line
+// "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may
 // "Change" it to "Automatic" or an identity the task may use (ADR-636: the owner is offered their own accounts and the
 // enabled company accounts; another writer, whose browser lists only the writer's own records, the enabled company
 // accounts; with a chosen identity always "Automatic"; no "Change" when there is nothing to choose) – saved with `PUT /v1/tasks/{task}/github-identity`

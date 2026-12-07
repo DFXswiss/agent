@@ -39,7 +39,7 @@
   "signing-key.hint": "Das Ausführungsgerät erzeugt einen Schlüssel, registriert ihn bei GitHub und signiert damit Commits. Wer dieses Konto nutzen darf, kann auch den Schlüssel nutzen.",
   "connected-at": "Verbunden am {date}",
   "company.title": "GitHub-Firmenkonten",
-  "company.intro": "Firmenkonten gehören der Organisation: eine GitHub-App ihrer GitHub-Organisation. Aufgaben können eines in den Arbeitsgruppen nutzen, für die ein Admin es freischaltet; es committet und eröffnet Pull Requests als <slug>[bot], GitHub signiert seine Commits, und die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat. Der Token einer Person ist kein Firmenkonto. Ohne Wahl handelt eine Aufgabe mit dem eigenen GitHub-Konto der Person, der sie gehört, wo diese es für die Workgroup freigegeben hat. Den Schlüssel der App lesen nur die Ausführungsgeräte der Organisation, kein Browser – auch deiner nicht.",
+  "company.intro": "Firmenkonten gehören der Organisation: eine GitHub-App ihrer GitHub-Organisation. Aufgaben können eines in den Arbeitsgruppen nutzen, für die ein Admin es freischaltet; es committet und eröffnet Pull Requests als <slug>[bot], GitHub signiert seine Commits, und die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat (bei Text, der ins Fenster einer Aufgabe getippt wurde, die Person, der die Aufgabe gehört). Der Token einer Person ist kein Firmenkonto. Ohne Wahl handelt eine Aufgabe mit dem eigenen GitHub-Konto der Person, der sie gehört, wo diese es für die Workgroup freigegeben hat. Den Schlüssel der App lesen nur die Ausführungsgeräte der Organisation, kein Browser – auch deiner nicht.",
   "company.private": "Dies ist eine private Organisation: Jede GitHub-Aktion nutzt das eigene GitHub-Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat. Firmenkonten sind hier nicht nutzbar.",
   "company.workgroups": "Freigeschaltet für",
   "company.workgroups.none": "Noch für keine Arbeitsgruppe freigeschaltet.",
@@ -60,7 +60,7 @@
   "task.automatic": "Automatisch",
   "task.own": "das eigene GitHub-Konto der Person, der der Task gehört (wo für diese Workgroup freigegeben)",
   "task.private": "Private Organisation: Commits, Pushes, Pull Requests und Kommentare nutzen immer das eigene GitHub-Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat.",
-  "task.company": "Das Firmenkonto committet und eröffnet die Pull Requests (die Commits einer GitHub-App signiert GitHub); die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat.",
+  "task.company": "Das Firmenkonto committet und eröffnet die Pull Requests (die Commits einer GitHub-App signiert GitHub); die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat – bei Text, der ins Fenster der Aufgabe getippt wurde, die Person, der die Aufgabe gehört.",
   "task.current": "GitHub-Konto:",
   "task.change": "Ändern",
   "task.save": "Speichern"
