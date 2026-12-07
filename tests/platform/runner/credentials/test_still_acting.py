@@ -27,7 +27,7 @@ def test_only_a_person_who_still_writes_in_the_workgroup_is_kept(rig: Rig) -> No
 
         assert await still(CAROL) == CAROL  # write on the session's workgroup
         assert await still(BOB) is None  # read only
-        assert await still(ALICE) is None  # an admin reads it, but writes in it only with explicit access
+        assert await still(ALICE) == ALICE  # the admin who created the workgroup writes in it (04-crypto.md, wg_create)
         assert await still(None) is None
         assert await still(CAROL, uuid7()) is None  # no such session
         # a support person writes only while the workgroup is released to support with write (ADR-096)
@@ -41,6 +41,9 @@ def test_only_a_person_who_still_writes_in_the_workgroup_is_kept(rig: Rig) -> No
         assert await still(sam) == sam
         # carol loses the write right: nobody acts for her any more
         await k.extend(lambda log: log.add("ungrant", "alice", subject=CAROL, wg=WG_ONE))
+        assert await still(CAROL) is None
+        # as an admin she reads the workgroup again, but an admin writes in it only with explicit access (ADR-058)
+        await k.extend(lambda log: log.add("role", "alice", subject=CAROL, role="admin"))
         assert await still(CAROL) is None
         # a session of an organization this device does not act in: no verified log, nobody
         async with k.env.pool.connection() as conn:

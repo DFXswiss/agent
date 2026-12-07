@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
@@ -499,7 +499,8 @@ describe('selectViews', () => {
     const before = selectViews(t.org, me)(t.store.getState());
     expect(names()).toEqual([[V1, 'Mine', me]]);
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: me, gen: 1 });
+    const certified = { agent: bot.id, pub, user: me, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: me, pub, gen: 1, cert }]);
     setLog(t.store, t.org, t.world.log!);

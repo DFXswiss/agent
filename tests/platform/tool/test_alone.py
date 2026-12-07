@@ -21,7 +21,7 @@ from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, seal_bundle
-from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import kek_from_recovery_code
 from agent_runner.crypto.recovery import format_recovery_code, generate_recovery_code
@@ -75,6 +75,23 @@ def test_register_refuses_bad_names_and_a_bad_root_key_before_anything_is_create
     assert calls == []
     assert refusal(lambda: register(home, root_key="short")).code == "invalid_argument"
     assert ("POST", "/v1/agent-accounts") not in calls
+
+
+def test_register_looks_the_invitation_up_with_the_proof_of_its_code(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[Any] = []
+
+    def answer(method: str, path: str, body: Any) -> dict[str, Any]:
+        sent.append(body)
+        return {"registered": True}
+
+    script(monkeypatch, answer)
+    code = secrets.token_bytes(16)
+    refusal(lambda: register(home, invite=f"{ORIGIN}/invite#{invite_format.format_code(code)}"))
+    found = invite_format.invite_secrets(code)
+    assert sent == [{"invite_id": found.invite_id, "lookup_sig": invite_format.sign_lookup(found)}]
+    invite_format.verify_lookup(b64u_decode(found.pk_inv), found.invite_id, sent[0]["lookup_sig"])
 
 
 def test_register_checks_the_invitation_and_the_hubs_answers(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:

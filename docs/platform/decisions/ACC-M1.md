@@ -33,7 +33,8 @@
    transient `history.jsonl.lock` (another attack session appending its history while the snapshot is taken) is
    bookkeeping like `history.jsonl` itself.
 7. **Onboarding spacing in the shared E2E fixture.** Every onboarding makes about eight anonymous requests and the hub
-   allows 30 per minute and source address; in T2 all browsers reach the hub from one address, and running E2E-01,
+   allows 30 per minute and source address (since 2026-12-04 per source: an IPv4 address or an IPv6 /64 network,
+   03-api.md §1); in T2 all browsers reach the hub from one address, and running E2E-01,
    -06, -08 and -12 back to back (first time in one run) exceeded the limit (`429` on `login/finish`, E2E-12 timed out
    waiting for the recovery code). The hub limit is the specified product behaviour, so the suite adapts: the 15 s
    spacing that SCN-01 used for PERF now applies to every onboarding (`fixtures/platform.ts`), not a longer timeout.

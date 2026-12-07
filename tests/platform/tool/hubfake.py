@@ -96,6 +96,8 @@ class AgentRow:
     remote: bool = False
     nonce: bytes | None = None
     handover_ct: str | None = None
+    session_id: str | None = None
+    """The platform session of an orchestrator on the platform (ADR-320)."""
 
 
 @dataclass
@@ -805,7 +807,13 @@ class HubFake:
         result = check_batch(found.log, [body["entry"]], [], wrapped_by=cast(str, request.user))
         found.log = result.log
         invite_id = body["entry"]["body"]["invite_id"]
-        self.invites[invite_id] = {"org": org, "package_ct": body["package_ct"], "registered": False, "opened_at": None}
+        self.invites[invite_id] = {
+            "org": org,
+            "package_ct": body["package_ct"],
+            "registered": False,
+            "opened_at": None,
+            "pk_inv": body["entry"]["body"]["pk_inv"],
+        }
         return 200, {"invite_id": invite_id, "seq": result.log.head.seq}
 
     def r_invites(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
@@ -852,9 +860,15 @@ class HubFake:
         return 200, {"invites": rows}
 
     def r_lookup(self, request: Request, body: Json) -> tuple[int, Any]:
+        """As the hub: an org invitation needs the proof of its code `lookup_sig`; a sent proof is always checked."""
         found = self.invites.get(body["invite_id"])
         if found is None:
             return 404, {"error": "invite_unknown"}
+        if found.get("scope") != "platform" or "lookup_sig" in body:
+            try:
+                invite_format.verify_lookup(b64u_decode(found["pk_inv"]), body["invite_id"], body.get("lookup_sig"))
+            except CryptoError:
+                return 404, {"error": "invite_unknown"}
         if found.get("scope") == "platform":
             expires = now_ms_text(timedelta(hours=1))
             return 200, {"kind": "user", "scope": "platform", "expires_at": expires, "registered": found["registered"]}

@@ -4,7 +4,7 @@
 // the chart computed with the page's own totals: one line per category and provider, the switch "Fable", gaps for steps
 // in which no subscription of a line was measured.
 import { describe, expect, it } from 'vitest';
-import { RANGES, seriesWindow, type SeriesWindow } from '../../../src/core/monitoring/series';
+import { RANGES } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   DEFAULT_HISTORY_RANGE,
@@ -14,6 +14,8 @@ import {
   historyChart,
   historyRange,
   historyTarget,
+  historyWindow,
+  type HistoryWindow,
   lineOf,
   lineParts,
   loadHistory,
@@ -33,7 +35,7 @@ const iso = (at: number) => new Date(at).toISOString();
 const ORG = '0190f000-0000-7000-8000-0000000000aa';
 const OTHER = '0190f000-0000-7000-8000-0000000000bb';
 /** Six 5-minute steps from 11:30 to 12:00. */
-const WINDOW: SeriesWindow = { from: T - 30 * MIN, to: T, step: 300 };
+const WINDOW: HistoryWindow = { from: T - 30 * MIN, to: T, step: 300 };
 
 const win = (name: string, used: number, resets: number | null = T + 3 * 3600_000) => ({
   window: name,
@@ -97,18 +99,18 @@ const codeOf = (run: () => unknown) => {
 };
 
 describe('ranges and the read', () => {
-  it('offers 1 and 5 hours in 5-minute steps, then the ranges of the monitoring read from the rollups', () => {
+  it('offers 1 and 5 hours in 5-minute steps, then 24 h, 7, 30 and 90 days in the steps of the rollups', () => {
     expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
-    expect(HISTORY_RANGES.slice(2)).toEqual(RANGES.filter((range) => range.rollup));
-    expect(HISTORY_RANGES.slice(2).every((range) => RANGES.includes(range))).toBe(true);
+    // the switch offers the labels of the monitoring's ranges (`monitoring.range.<id>`) and its own 5 h
+    expect(
+      HISTORY_RANGES.filter((range) => !RANGES.some((other) => other.id === range.id)).map(({ id }) => id),
+    ).toEqual(['5h']);
     // the hub's smallest step and at most `MAX_POINTS` (400) steps: 12 and 60
     expect(HISTORY_RANGES.map((range) => range.seconds / range.step)).toEqual([12, 60, 288, 336, 360, 360]);
     expect(HISTORY_RANGES.every((range) => range.step >= 300 && range.step % 300 === 0)).toBe(true);
-    // the monitoring's own 1 h stays in raw 15-second steps
     expect(historyRange('1h').step).toBe(300);
-    expect(RANGES.find((range) => range.id === '1h')!.step).toBe(15);
     expect(historyRange('5h').seconds).toBe(18_000);
-    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({
+    expect(historyWindow(historyRange('5h'), T + 1000)).toEqual({
       from: T + 300_000 - 18_000_000,
       to: T + 300_000,
       step: 300,
@@ -123,10 +125,17 @@ describe('ranges and the read', () => {
 
   it('reads the pages of up to 200 subscriptions: every page its records, the token files of the first', async () => {
     const ids = ['0190f000-0000-7000-8000-000000000501', '0190f000-0000-7000-8000-000000000502'];
+    // a record of another owner the user's sessions may use, on the page the hub cut it into (ADR-703)
+    const shared = '0190f000-0000-7000-8000-000000000503';
     const asked: string[] = [];
     const answers: Record<string, unknown> = {
       start: { subscriptions: [{ id: ids[0], samples: [] }], operator: [], next_cursor: ids[0] },
-      [ids[0]!]: { subscriptions: [{ id: ids[1], samples: [] }], operator: [], next_cursor: null },
+      [ids[0]!]: {
+        subscriptions: [{ id: ids[1], samples: [] }],
+        shared: [{ id: shared, samples: [] }],
+        operator: [],
+        next_cursor: null,
+      },
     };
     const contextOf = (answer: (cursor: string) => unknown) =>
       ({
@@ -144,7 +153,7 @@ describe('ranges and the read', () => {
       T + 1000,
     );
     expect(asked).toEqual([historyTarget(found.window), historyTarget(found.window, ids[0])]);
-    expect([...found.records.keys()]).toEqual(ids);
+    expect([...found.records.keys()]).toEqual([...ids, shared]);
     // a page without `next_cursor` (as a hub from before answers) is the last one
     asked.length = 0;
     const whole = await loadHistory(
@@ -185,7 +194,7 @@ describe('ranges and the read', () => {
       },
     } as never;
     const found = await loadHistory(context, historyRange('24h'), T + 1000);
-    expect(found.window).toEqual(seriesWindow(historyRange('24h'), T + 1000));
+    expect(found.window).toEqual(historyWindow(historyRange('24h'), T + 1000));
     expect(asked).toEqual([historyTarget(found.window)]);
     expect(found.files.size).toBe(0); // no role `operator`: no token file
   });
@@ -227,6 +236,15 @@ describe('parseHistory', () => {
     expect(found.records.get('a')!.map((item) => item.at)).toEqual([T - 20 * MIN, T - 5 * MIN]);
     expect(found.records.get('a')![0]!.usage).toEqual({ state: 'usable', binding: null, release: null });
     expect(found.records.get('b')).toEqual([]);
+  });
+
+  it('counts the samples of the subscriptions of other owners like the own records (ADR-703)', () => {
+    const shared = { id: 'theirs', samples: [sample(T - 5 * MIN, [win('five_hour', 40)])] };
+    const found = parseHistory({ subscriptions: [], shared: [shared, { id: 'a' }], operator: [] }, WINDOW, []);
+    expect([...found.records.keys()]).toEqual(['theirs', 'a']);
+    expect(found.records.get('theirs')!.map((item) => item.at)).toEqual([T - 5 * MIN]);
+    // an older hub sends none; a malformed one is none
+    expect(parseHistory({ subscriptions: [], shared: 'x', operator: [] }, WINDOW, []).records.size).toBe(0);
   });
 
   it('keeps the token files of granted organizations, the newest per step', () => {
@@ -628,7 +646,7 @@ describe('rowsAt and historyChart', () => {
   it('measures the step that holds now at now: no gap just after a step boundary', () => {
     // the 7-day steps of 30 minutes, one minute after a boundary: the window ends 29 minutes in the future
     const now = T + MIN;
-    const week: SeriesWindow = { from: T - 30 * MIN, to: T + 30 * MIN, step: 1800 };
+    const week: HistoryWindow = { from: T - 30 * MIN, to: T + 30 * MIN, step: 1800 };
     const measured = parseHistory(
       { subscriptions: [{ id: 'own', samples: [sample(T - 9 * MIN, [win('five_hour', 0)])] }], operator: [] },
       week,

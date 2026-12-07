@@ -87,11 +87,15 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
-    """The key of the user, the actor or an entitled device; with `resigner` also of a replaced agent of the user
-    within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    """The key of the user, the actor, any other active agent of the user (ADR-432) or an entitled device; with
+    `resigner` also of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer`
+    otherwise."""
     author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:  # any other active agent of the user (ADR-432)
+        return sibling
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]

@@ -187,6 +187,7 @@ class Account:
     _logs: dict[str, VerifiedLog] = field(default_factory=dict)
     _learned: KeyRing = field(default_factory=dict)
     _former: dict[str, bytes] | None = None
+    _siblings: dict[str, bytes] | None = None
     _reads: dict[str, dict[str, Any]] | None = None
     """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
     before_write: bool = False
@@ -260,10 +261,11 @@ class Account:
 
     def agent_member(self) -> dict[str, object]:
         """The `agent` member of the user's `genesis`/`accept` in mode "own" (the agent signs the entry; ADR-082
-        section 1), else nothing."""
+        section 1; `alongside`: the user's other agents stay, ADR-432), else nothing."""
         if self.identity is not None:
             return {}
-        member = {"id": self.agent_id, "pub": self.agent.public(), "gen": int(self.state["gen"]), "cert": self.cert}
+        gen = int(self.state["gen"])
+        member = {"id": self.agent_id, "pub": self.agent.public(), "gen": gen, "cert": self.cert, "alongside": True}
         return {"agent": member}
 
     def key_of(self, principal: str) -> bytes:
@@ -283,6 +285,23 @@ class Account:
                     found[principal.id] = b64u_decode(principal.sig, 32)
         self._former = found
         return found
+
+    def sibling_key(self, author: object) -> bytes | None:
+        """The signing key of `author` when it is another active agent of the user that no verified log of the user's
+        orgs revokes (ADR-432: a user has any number of agents, each one a writer of the user's records, as the web
+        client's `activeAgentKey`); None for anybody else."""
+        if not isinstance(author, str) or author == self.actor:
+            return None
+        if self._siblings is None:
+            states = [log.state for log in self.user_logs()]
+            revoked = revoked_agents(states)
+            self._siblings = {
+                agent.id: b64u_decode(agent.sig, 32)
+                for state in states
+                for agent in state.agents_of(self.user_id)
+                if agent.id != self.actor and agent.id not in revoked
+            }
+        return self._siblings.get(author)
 
     def user_logs(self) -> list[VerifiedLog]:
         """The verified logs of the orgs `GET /v1/me` lists; an org whose log the hub refuses or that does not verify

@@ -7,10 +7,13 @@ client ID) and `AppGitHub` exchanges it for an installation token of the reposit
 /app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The JWT and the tokens are never
 written anywhere and never leave the controller.
 
+- `app`: `GET /app` with the app JWT -> the app's slug (`app_slug`), which the controller names to the runner for
+  the merge gate;
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
   same_repository)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a release rule
   serves no fork, `repos.Repository.release`);
-- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<sha>` -> the file's bytes, None when it is missing;
+- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
+  (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
@@ -178,6 +181,25 @@ def _time(value: object) -> float | None:
         return None
 
 
+async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | None:
+    """`.agent/ci.json` at `ref` (module docstring, `definition`); also the merge gate's read of the base branch
+    (`agent_runner.github.merge`). None when the file is missing; a failure is the client's `GitHubError`."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{PATH}", params={"ref": ref})
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    data = answer.data
+    content = data.get("content") if isinstance(data, dict) else None
+    if not isinstance(content, str) or data.get("encoding") != "base64":
+        raise GitHubError("invalid_response", status=answer.status)
+    try:
+        return base64.b64decode(content, validate=False)
+    except (binascii.Error, ValueError):
+        raise GitHubError("invalid_response", status=answer.status) from None
+
+
 @dataclass
 class AppGitHub:
     config: CiConfig
@@ -201,15 +223,34 @@ class AppGitHub:
             cache=self.cache,
         )
 
+    def _jwt(self) -> str:
+        try:  # client_id is set: the controller runs only when `ready`
+            return app_jwt(str(self.config.client_id), self.read_key(), self.wall())
+        except (OSError, ValueError, TypeError):
+            raise GitHubUnavailable("key_invalid") from None
+
+    async def app_slug(self) -> str:
+        """The slug of the app (`GET /app` with the app JWT): the merge gate counts the statuses of `<slug>[bot]`
+        (module docstring, `app`)."""
+        from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
+
+        jwt = self._jwt()
+        try:
+            async with self._client(jwt) as client:
+                answer = await client.request("GET", "/app")
+        except GitHubError as error:
+            raise GitHubUnavailable(error.kind) from None
+        slug = answer.data.get("slug") if isinstance(answer.data, dict) else None
+        if not isinstance(slug, str) or SLUG.fullmatch(slug) is None:
+            raise GitHubUnavailable("invalid_response")
+        return slug
+
     async def token(self, installation_id: int) -> str:
         """An installation token (module docstring)."""
         cached = self.tokens.get(installation_id)
         if cached is not None and cached[1] - TOKEN_MARGIN_S > self.wall():
             return cached[0]
-        try:  # client_id is set: the controller runs only when `ready`
-            jwt = app_jwt(str(self.config.client_id), self.read_key(), self.wall())
-        except (OSError, ValueError, TypeError):
-            raise GitHubUnavailable("key_invalid") from None
+        jwt = self._jwt()
         async with self._client(jwt) as client:
             token, until = await mint(client, installation_id)
         self.tokens[installation_id] = (token, until)
@@ -233,24 +274,8 @@ class AppGitHub:
         )
         return [pull for pull in (_pull(item) for item in items) if pull is not None]
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None:
-        async def read(client: GitHubClient) -> bytes | None:
-            try:
-                answer = await client.request("GET", f"/repos/{repository.repo}/contents/{PATH}", params={"ref": sha})
-            except GitHubError as error:
-                if error.kind == "not_found":
-                    return None
-                raise
-            data = answer.data
-            content = data.get("content") if isinstance(data, dict) else None
-            if not isinstance(content, str) or data.get("encoding") != "base64":
-                raise GitHubError("invalid_response", status=answer.status)
-            try:
-                return base64.b64decode(content, validate=False)
-            except (binascii.Error, ValueError):
-                raise GitHubError("invalid_response", status=answer.status) from None
-
-        found: bytes | None = await self._call(repository, read)
+    async def definition(self, repository: Repository, ref: str) -> bytes | None:
+        found: bytes | None = await self._call(repository, lambda client: read_definition(client, repository.repo, ref))
         return found
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:

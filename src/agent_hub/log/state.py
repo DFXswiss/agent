@@ -24,8 +24,10 @@ Agents (ADR-082): an agent is a sub-principal of its user (`kind` and `role` `ag
 generation). `acting(p)` is the parent of an agent, else `p`; every right of an agent (`is_admin`, `explicit_access`,
 `wg_access`, `inherited`, `can_write_wg`, `can_read`) is the right of its parent, so the active agent of a user reads
 exactly what the user reads. An agent never has a role, explicit access or assignments of its own and never counts as
-an admin (`admins`). `remove` of a user removes its active agent at the same `seq` (`removed_with_user`); only such an
-agent may come back with its user.
+an admin (`admins`). A user may have any number of active agents (`agents_of`, ADR-432): an agent added `alongside`
+leaves the user's other agents as they are; an agent added without it replaces every active agent of the user (the
+rule of ADR-082 before ADR-432, kept for the entries written under it). `remove` of a user removes all its active
+agents at the same `seq` (`removed_with_user`); only such an agent may come back with its user.
 
 Support (ADR-096): `support_grant`/`support_revoke` release a workgroup to the support team (`support`: `wg -> (access,
 seq)`). Support persons are no principals of the org log; they come from the verified platform log as a `Roster`
@@ -96,13 +98,17 @@ class Principal:
     by an admin, which only ends its membership in this org)."""
     join_agent: str | None = None
     """Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent)."""
+    alongside: bool = False
+    """Agents: added next to the user's other agents (ADR-432); False: its addition replaced every earlier agent of
+    the user (ADR-082 section 1), in this log and - through a higher generation - in every other log."""
     self_joined: bool = False
     """Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
     platform log gives the org no platform access (`PlatformState.excluded`)."""
-    anchor: str | None = None
-    """Users: the signer of the latest `trust` of the user (the user itself, or its agent): the user confirmed this
-    membership explicitly; it carries the consent while it is the user or an agent that is not revoked, also when the
-    agent of the join is revoked (ADR-082 section 9.1 as amended)."""
+    anchors: tuple[str, ...] = ()
+    """Users: the signers of the user's `trust` entries (the user itself, or its agents), each once in the order of its
+    first `trust`: the user confirmed this membership explicitly; it carries the consent while one of them is the user
+    or an agent that is not revoked, also when the agent of the join is revoked (ADR-082 section 9.1 as amended;
+    ADR-432: with several agents the confirmation of each signer counts on its own)."""
 
     @property
     def active(self) -> bool:
@@ -182,9 +188,9 @@ class OrgState:
         found = self.member(principal)
         return found if found is None or found.parent is None else self.member(found.parent)
 
-    def agent_of(self, user: str) -> Principal | None:
-        """The active agent of `user`, else None."""
-        return next((p for p in self.principals.values() if p.parent == user and p.active), None)
+    def agents_of(self, user: str) -> list[Principal]:
+        """The active agents of `user`, by generation (ADR-432: any number)."""
+        return sorted((p for p in self.principals.values() if p.parent == user and p.active), key=lambda p: p.gen or 0)
 
     def is_admin(self, principal: str) -> bool:
         """Active admin (an agent: its parent)."""
@@ -313,13 +319,14 @@ class OrgState:
                     "platform_seq": p.platform_seq,
                     "consented": p.consented,
                     **({"join_agent": p.join_agent} if p.join_agent is not None else {}),
-                    **({"anchor": p.anchor} if p.anchor is not None else {}),
+                    **({"anchors": list(p.anchors)} if p.anchors else {}),
                     **(
                         {
                             "parent": p.parent,
                             "gen": p.gen,
                             "removed_with_user": p.removed_with_user,
                             "removed_by_owner": p.removed_by_owner,
+                            **({"alongside": True} if p.alongside else {}),
                         }
                         if p.parent is not None
                         else {}

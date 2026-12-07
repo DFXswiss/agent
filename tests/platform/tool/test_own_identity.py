@@ -13,7 +13,17 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import convert, credentials, credkey, delegate, membership, revoke, selfadd, trust, upkeep
+from agent_platform import (
+    convert,
+    credentials,
+    credkey,
+    delegate,
+    membership,
+    revoke,
+    selfadd,
+    trust,
+    upkeep,
+)
 from agent_platform.account import Account, LogUnverifiable
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -219,6 +229,26 @@ def test_a_failing_cleanup_is_reported_and_a_removal_is_shown(monkeypatch: pytes
 # --- a record of another owner, a delegation that fails or races ---
 
 
+def test_any_other_active_agent_of_the_user_is_a_writer(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = v.LogBuilder()
+    log.genesis()
+    for gen, agent in enumerate(("bot", "bot2", "bot3"), start=1):
+        log.agent_add("alice", agent, "alice", gen, alongside=True)
+    log.add("remove", "alice", subject=v.pid("bot3"))
+    account = own_account("bot2")
+    reads: list[int] = []
+
+    def user_logs() -> list[VerifiedLog]:
+        reads.append(1)
+        return [verified(log)]
+
+    monkeypatch.setattr(account, "user_logs", user_logs)
+    assert account.sibling_key(v.pid("bot")) == v.identity("bot").sig_public()
+    # the actor, a revoked agent, the user and no author are no siblings; the logs are read once
+    assert [account.sibling_key(who) for who in (v.pid("bot2"), v.pid("bot3"), ALICE, None)] == [None] * 4
+    assert reads == [1]
+
+
 def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) -> None:
     key = bytes(32)
     fields = new_header(id=uuid7(), owner=v.pid("bob"), kind="github", version=1, epoch=1, author=ALICE, ts=v.ts(0))
@@ -230,12 +260,16 @@ def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) 
         cred_keys=lambda: {1: key},
         user_id=ALICE,
         actor=v.pid("bot6"),
+        sibling_key=lambda author: None,
     )
     assert credentials.read_record(account, "github") == (record, None)  # type: ignore[arg-type]
-    # a record a former agent of the user wrote has no body either, until the rotation re-signs it (ADR-082 9.14)
+    # a record a former (revoked) agent of the user wrote has no body either (ADR-082 9.14)
     mine = {**fields, "owner": ALICE, "author": v.pid("bot")}
     served["record"] = former = seal_credential(key, mine, body_json({"token": "x"}), v.identity("bot").sig)
     assert credentials.read_record(account, "github") == (former, None)  # type: ignore[arg-type]
+    # one another active agent of the user wrote opens: every agent of the user is a writer (ADR-432)
+    account.sibling_key = lambda author: v.identity("bot").sig_public()
+    assert credentials.read_record(account, "github") == (former, {"token": "x"})  # type: ignore[arg-type]
 
 
 def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,6 +368,33 @@ def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert [(item["step"], item["org_id"]) for item in report["errors"]] == [("agent_add", v.ORG)]
+
+
+def test_an_agent_below_a_newer_sibling_leaves_the_log_to_its_user() -> None:
+    """ADR-432: an agent adds itself only above every agent of its user in the log; below, the tool does nothing (no
+    refusal) and the user's client adds it."""
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("bot9", "bot9", "alice", 4, alongside=True)
+
+    def account(agent: str, gen: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            agent_id=v.pid(agent),
+            user_id=ALICE,
+            agent=v.identity(agent),
+            state={"gen": gen},
+            cert=v.certificate(agent, "alice", gen, version=agent_crypto.CERT_VERSION),
+            org_log=lambda org: verified(log),
+            keys=lambda org: {},
+        )
+
+    older = account("bot", 1)
+    assert selfadd.missing(older, verified(log)) is False  # type: ignore[arg-type]
+    assert selfadd.add(older, v.ORG) is None  # type: ignore[arg-type]
+    assert selfadd.missing(account("bot11", 5), verified(log)) is True  # type: ignore[arg-type]
+    assert selfadd.missing(account("bot9", 4), verified(log)) is False  # type: ignore[arg-type]
+    log.agent_add("alice", "bot", "alice", 1, alongside=True)  # the user's client adds the older agent
+    assert verified(log).state.member(v.pid("bot")) is not None
 
 
 def test_closing_a_client_twice_does_nothing() -> None:

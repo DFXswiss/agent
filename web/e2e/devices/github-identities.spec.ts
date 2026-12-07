@@ -44,7 +44,7 @@ async function storeOwn(api: PageUser): Promise<string> {
 test('lists own accounts, makes a further one primary and disconnects it', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await navigateInApp(page, '/settings');
+  await navigateInApp(page, '/settings/connections');
   await page.getByTestId('github.connect').click();
   await expect(page.getByTestId('github.devices.select')).toHaveValue(user.device);
   await page.getByTestId('github.start').click();

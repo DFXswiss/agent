@@ -291,6 +291,42 @@ def test_a_token_file_counts_with_its_entry_after_a_later_reset(tool: Tool, hub:
         assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", broken
 
 
+def test_the_subscriptions_of_other_owners_count_in_the_workspace(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-703: a subscription of another owner the user's sessions may use counts in "DFX Workspace" with its samples
+    of `shared`, as on the page."""
+    primary, _team, _look = seed(hub, account)
+    shared = "01930001-0000-7000-8000-0000000000cc"
+    later = at(300)
+    state_of(hub).shared = [
+        {
+            "id": shared,
+            "via": {"pool": True, "orgs": []},
+            "reading": None,
+            "state": None,
+            "fable_state": None,
+            "mine": {},
+            "tasks": [],
+        }
+    ]
+    own = sample(at(1), win("five_hour", 0, later), win("seven_day", 0, later))
+    theirs = sample(at(1), win("five_hour", 50, later), win("seven_day", 0, later))
+    state_of(hub).history = {
+        **answer([{"id": primary, "samples": [own]}]),
+        "shared": [{"id": shared, "samples": [theirs]}],
+    }
+    found = tool.run("subscriptions", "history")[1]
+    assert (points(found)["12:00"], found["shared_truncated"]) == (pytest.approx(75.0), False)
+    # the hub's bound left shared subscriptions out: the course says so, as `list` does (ADR-086 section 2)
+    state_of(hub).raw_list = {"subscriptions": [], "shared": state_of(hub).shared, "shared_truncated": True}
+    assert tool.run("subscriptions", "history")[1]["shared_truncated"] is True
+    state_of(hub).raw_list = None
+    # only shared samples: the list is read for them as well
+    state_of(hub).history = {**answer([]), "shared": [{"id": shared, "samples": [theirs]}]}
+    assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(50.0)
+    state_of(hub).history = {**answer([]), "shared": {}}
+    assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid"
+
+
 def test_the_history_is_read_in_pages_and_whole_from_a_hub_from_before(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -336,6 +372,34 @@ def test_the_history_is_read_in_pages_and_whole_from_a_hub_from_before(
     state.history_refused = "forbidden"
     refused = tool.run("subscriptions", "history")[1]
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+
+
+def test_the_shared_samples_are_read_in_pages_with_the_own_ones(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-703 with the pages of 2026-12-04: the hub cuts the own records and those of `shared` together by ID, so the
+    samples of `shared` of every page count, as read in one answer; a page whose `shared` is no list is
+    `response_invalid`."""
+    primary, _team, _look = seed(hub, account)
+    shared = "01930001-0000-7000-8000-0000000000cc"
+    later = at(300)
+    state = state_of(hub)
+    state.shared = [
+        {"id": shared, "via": {"pool": True, "orgs": []}, "reading": None, "state": None, "fable_state": None,
+         "mine": {}, "tasks": []}
+    ]  # fmt: skip
+    state.history = {
+        **answer([{"id": primary, "samples": [sample(at(1), win("five_hour", 0, later), win("seven_day", 0, later))]}]),
+        "shared": [{"id": shared, "samples": [sample(at(1), win("five_hour", 50, later), win("seven_day", 0, later))]}],
+    }
+    whole = points(tool.run("subscriptions", "history")[1])
+    state.history_page = 1
+    reads = len(state.history_queries)
+    paged = tool.run("subscriptions", "history")[1]
+    assert [query["cursor"] for query in state.history_queries[reads:]] == ["start", min(primary, shared)]
+    assert points(paged) == whole
+    assert points(paged)["12:00"] == pytest.approx(75.0)
+    # a page whose `shared` is no list
+    state.history = {**answer([]), "shared": {}}
+    assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid"
 
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:

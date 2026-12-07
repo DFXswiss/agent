@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import socket
@@ -50,6 +51,15 @@ def test_subcommands_are_discovered() -> None:
     help_text = parser.format_help()
     assert "serve" in help_text
     assert "migrate" in help_text
+
+
+def test_the_log_configuration_adds_the_placement_log_to_uvicorns() -> None:
+    """ADR-626 §2: uvicorn's own loggers stay as uvicorn sets them; the placement logger writes INFO on its handler."""
+    settings = cli.log_config()
+    assert settings["loggers"][cli.PLACEMENT_LOGGER] == {"handlers": ["default"], "level": "INFO"}
+    assert settings["loggers"]["uvicorn.error"] == uvicorn.config.LOGGING_CONFIG["loggers"]["uvicorn.error"]
+    assert settings["disable_existing_loggers"] is False
+    assert cli.PLACEMENT_LOGGER not in uvicorn.config.LOGGING_CONFIG["loggers"]
 
 
 def test_configuration_error(clean_environ: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -153,6 +163,10 @@ def test_serve_in_process(
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
     assert "server" not in response.headers
     assert servers[0].config.timeout_keep_alive == cli.KEEP_ALIVE_S
+    # ADR-626 §2: the running hub writes the placement log (INFO) to a handler, not only under pytest's caplog
+    placement = logging.getLogger(cli.PLACEMENT_LOGGER)
+    assert placement.isEnabledFor(logging.INFO)
+    assert placement.handlers
     assert_idle_connection_kept(port)
     servers[0].should_exit = True
     thread.join(15)

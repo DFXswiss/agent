@@ -864,14 +864,22 @@ def test_the_release_job_starts_only_for_what_can_release(
 _EXPR = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result")
 _OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 _STATUS = ("always()", "cancelled()", "success()", "failure()")
-# The outputs of the `scope` jobs of test.yml and platform-runner.yml: a change that needs every test (also every push),
-# and one of Markdown files alone in the platform areas (no legacy suite; the docs job instead of the shards and the
-# guest tests).
-FULL = {("scope", "code"): "true", ("scope", "legacy"): "true", ("scope", "readers"): ""}
+# The outputs of the `scope` jobs of test.yml and platform-runner.yml and of the job `plan` of platform-runner.yml: a
+# change that needs every test (also every push), one of Markdown files alone in the platform areas (no legacy suite;
+# the docs job instead of the shards and the guest tests), and a code change whose selection leaves the Linux guest
+# tests out (#621).
+FULL = {
+    ("scope", "code"): "true",
+    ("scope", "legacy"): "true",
+    ("scope", "readers"): "",
+    ("plan", "guest_linux"): "true",
+}
 NARROW = {("scope", "code"): "false", ("scope", "legacy"): "false", ("scope", "readers"): ""}
-SCOPES = {"full": FULL, "narrow": NARROW}
-DECIDES_NOTHING = frozenset({"scope"})
-"""Jobs that read the pull request's file list and test nothing: they run held or not and carry no test's check."""
+SELECTED = {**FULL, ("plan", "guest_linux"): "false"}
+SCOPES = {"full": FULL, "narrow": NARROW, "selected": SELECTED}
+DECIDES_NOTHING = frozenset({"scope", "plan"})
+"""Jobs that read the pull request's file list or change and test nothing: they run held or not and carry no test's
+check."""
 
 
 def _status_free(expression: object) -> bool:
@@ -911,9 +919,9 @@ def play(
     outputs: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, str]:
     """The conclusion of every job of one run. `review_1` is what the step `review 1` ends with; every other step
-    passes, except a step whose script is `exit 1`; `outputs` are those of the `scope` jobs (`FULL` by default). A job
-    that calls a reusable workflow of this repository ends as the jobs of that workflow do, played with the job's
-    `with` as its inputs."""
+    passes, except a step whose script is `exit 1`; `outputs` are those of the `scope` and `plan` jobs (`FULL` by
+    default). A job that calls a reusable workflow of this repository ends as the jobs of that workflow do, played with
+    the job's `with` as its inputs."""
     jobs_ = workflow(path)["jobs"]
     results: dict[str, str] = {}
     pending = list(jobs_)
@@ -977,7 +985,8 @@ def test_a_held_run_never_looks_green(path: str, scope: str) -> None:
     assert held[DECIDING[path]] == "failure"
     for name, job in workflow(path)["jobs"].items():
         if name in DECIDES_NOTHING:
-            expected = "success"
+            # held or not, as the scope of the change has it (`plan` serves only a code change)
+            expected = released[name]
         elif released[name] == "skipped":
             # the scope of the change rules the job out: it has nothing to check, held or not
             expected = "skipped"
@@ -1032,6 +1041,19 @@ def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
     narrow = play(path, event_name="pull_request", review_1="success", outputs=NARROW)
     assert narrow[DECIDING[path]] == "success", path
     assert "failure" not in narrow.values(), path
+
+
+def test_a_code_change_skips_only_what_its_plan_left_out() -> None:
+    """A code change whose selection leaves the Linux guest tests out (scripts/ci_plan.py, #621) skips them, and only
+    them besides the docs job, and the run passes; held, `plan` still answers and the run fails at `combine`, and a
+    `plan` that failed answers nothing, so the guest tests run."""
+    released = play(RUNNER, event_name="pull_request", review_1="success", outputs=SELECTED)
+    others = {name: result for name, result in released.items() if result != "success"}
+    assert others == {"docs": "skipped", "guest-linux": "skipped"}
+    held = play(RUNNER, event_name="pull_request", review_1="failure", outputs=SELECTED)
+    assert (held["plan"], held["guest-linux"], held["combine"]) == ("success", "skipped", "failure")
+    unanswered = {**FULL, ("plan", "guest_linux"): ""}
+    assert play(RUNNER, event_name="pull_request", review_1="success", outputs=unanswered)["guest-linux"] == "success"
 
 
 def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() -> None:

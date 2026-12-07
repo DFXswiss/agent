@@ -256,7 +256,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm00", "UniqueID", "602") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm01", "UniqueID", "603") in fake.calls
     assert fake.files[accounts.WRAPPER_PATH] == (accounts.wrapper_script(["wvm00", "wvm01"]), 0o755)
-    assert fake.files[accounts.SUDOERS_PATH] == (accounts.sudoers("runner", ["wvm00", "wvm01"]), 0o440)
+    # the daemon may mount the volume back by its UUID (bug of 2026-12-04)
+    rule = accounts.sudoers("runner", ["wvm00", "wvm01"], volume_commands=volume.daemon_commands(VOLUME_UUID))
+    assert fake.files[accounts.SUDOERS_PATH] == (rule, 0o440)
     slots = [firewall.Slot(0, "wvm00", 602, 47200), firewall.Slot(1, "wvm01", 603, 47201)]
     assert fake.files[firewall.ANCHOR_PATH] == (firewall.render(slots, None, 500), 0o644)
     assert fake.files[firewall.WATCH_PATH][1] == 0o755
@@ -953,7 +955,11 @@ def test_image_build_then_list(image_cli: Any) -> None:
     assert exported.stat().st_mode & 0o777 == 0o644
     code, out, err = image_cli("list")
     assert (code, err) == (0, "")
-    first, count = out.splitlines()
+    source, first, count = out.splitlines()
+    # HOT-60: a `--name` build carries no source tag, so it is not the image of the runner's sources
+    assert re.fullmatch(
+        r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=wp-c-wimg-v1 state=outdated enabled=(yes|no)", source
+    )
     assert re.fullmatch(
         r"runner\.workvm\.image name=wp-c-wimg-v1 state=ready built_at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", first
     )
@@ -964,8 +970,12 @@ def test_image_build_in_self_mode_exports_nothing(image_cli: Any) -> None:
     code, out, _ = image_cli("build", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")
     assert code == 0
     assert "step=export" not in out
-    assert re.search(r"name=wp-c-wimg-\d{8}-[0-9a-f]{6} state=ready", out)
+    found = re.search(r"name=(wp-c-wimg-\d{8}-[0-9a-f]{12}) state=ready", out)  # HOT-60: the source tag
+    assert found is not None
     assert list(image_cli.exports.iterdir()) == []
+    listed = image_cli("list", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")[1].splitlines()[0]
+    name = found.group(1)
+    assert listed.startswith(f"runner.workvm.image.source tag={name[-12:]} ready={name} state=current")
 
 
 def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> None:
@@ -977,12 +987,17 @@ def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> Non
     assert "apt-get failed" in log.read_text(encoding="utf-8")
     assert log.stat().st_mode & 0o777 == 0o600
     assert image_cli.fake.instances == {}
-    assert image_cli("list")[1] == "runner.workvm.images count=0\n"
+    assert image_cli("list")[1].splitlines()[-1] == "runner.workvm.images count=0"
 
 
 def test_image_list_without_store(image_cli: Any) -> None:
     image_cli.exists["value"] = False
-    assert image_cli("list") == (0, "runner.workvm.images count=0\n", "")
+    code, out, err = image_cli("list")
+    assert (code, err) == (0, "")
+    source, count = out.splitlines()
+    pattern = r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=- state=missing enabled=(yes|no)"
+    assert re.fullmatch(pattern, source)
+    assert count == "runner.workvm.images count=0"
 
 
 def test_image_lima_is_the_runner_lima() -> None:

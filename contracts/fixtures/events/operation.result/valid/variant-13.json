@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-00000000002d",
+  "status": "failed",
+  "dedupe_tag": "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ",
+  "error": {
+    "code": "upstream_error",
+    "retryable": true
+  }
+}
