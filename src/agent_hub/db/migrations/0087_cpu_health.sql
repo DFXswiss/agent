@@ -1,4 +1,4 @@
--- 0085_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM (CPU-HEALTH,
+-- 0087_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM (CPU-HEALTH,
 -- JOB-TIMELINE; agent docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md section 2.8).
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: the busy share of its vCPUs
@@ -77,7 +77,8 @@ CREATE INDEX job_memory_ended ON hub.job_memory (ended_at);
 ALTER TABLE hub.outbox_receipt DROP CONSTRAINT outbox_receipt_item_kind_check;
 ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHECK (item_kind IN (
   'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics', 'audit', 'wrap',
-  'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage', 'session_wait', 'job_memory'));
+  'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage', 'session_wait',
+  'session_release', 'child_prompt', 'job_memory'));
 
 REVOKE ALL ON hub.job_memory FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.job_memory TO {writer};
