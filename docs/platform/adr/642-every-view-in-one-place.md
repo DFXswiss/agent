@@ -216,11 +216,12 @@ also opens that page of the chosen one.
 `web/tests/ui/one-place.test.tsx` checks that every route has exactly one place in the tree (a navigation entry, or one
 of the named pages outside the main navigation), that every category has pages and every settings section a page with
 its route, that every listed view is rendered by its one module, that every view component rendered by several modules
-is named with its reason, and that a link to the one place of a view comes only from the listed places. It reads every
-`.ts` and `.tsx` module of `web/src/ui` except the navigation's own (the `routes.tsx` and `nav.ts` modules and
-`settings/pages.ts` with the redirects of section 5). A link counts also when a module takes it from a helper that
-returns the path (`LINK_HELPERS`: `loginPath`, `notificationTarget`): the check reads the paths the helper's body
-names. A new view, link or link helper is added to the check in the same change.
+is named with its reason, and that a link to the one place of a view comes only from the listed places. Every check
+reads every `.ts` and `.tsx` module of `web/src/ui`; the link check skips the navigation's own (the `routes.tsx` and
+`nav.ts` modules and `settings/pages.ts` with the redirects of section 5), which name every place. A link counts also
+when a module takes it from a helper that returns the path (`LINK_HELPERS`: `loginPath`, `notificationTarget`): the
+check reads the paths the helper's body names. A new view, link or link helper is added to the check in the same
+change.
 
 ## Consequences
 
