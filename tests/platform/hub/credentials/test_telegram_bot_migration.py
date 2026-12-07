@@ -50,7 +50,7 @@ def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: in
 
 def test_the_migration_follows_the_last_one_on_develop() -> None:
     stems = [item.stem for item in load_migrations()]
-    assert stems[stems.index(STEM) - 1] == "0083_prompt_steps_by_time"
+    assert stems[stems.index(STEM) - 1] == "0084_audit_time_window"
 
 
 def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_path: Path) -> None:
