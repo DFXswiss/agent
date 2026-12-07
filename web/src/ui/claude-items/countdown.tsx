@@ -17,9 +17,7 @@ import { CLAUDE } from '../task-tabs/terminal/theme';
 import '../../core/i18n/lazy/claude';
 import '../../core/i18n/lazy/countdown';
 
-/** The access kinds the header names (`claude.header.access.*`). A session's `subscription` is the owner's own one or
- *  one of the organization's (the row does not tell them apart), so the header says "Claude subscription" as Claude
- *  Code does, not the "own subscription" of a model switch (`notifications.access.*`). */
+/** The access kinds the catalog names (`notifications.access.*`). */
 const ACCESS = new Set(['subscription', 'api_key', 'platform']);
 /** The black of the logo's eyes. */
 const EYES = { background: '#000000' };
@@ -56,7 +54,7 @@ function Countdown({ item }: ChatItemProps) {
   const { row } = session;
   const model = [
     row.model_id == null ? null : modelName(row.model_id),
-    row.model_access != null && ACCESS.has(row.model_access) ? t(`claude.header.access.${row.model_access}`) : null,
+    row.model_access != null && ACCESS.has(row.model_access) ? t(`notifications.access.${row.model_access}`) : null,
   ]
     .filter((part): part is string => part !== null)
     .join(' · ');
