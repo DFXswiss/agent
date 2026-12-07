@@ -366,7 +366,7 @@ beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze hab
 | Resource | Budget of a device | Counted per VM |
 |---|---|---|
 | RAM | Physical RAM − the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`; 05 §1.3.1) | Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted; warm pool entries count |
-| CPU | Host load leaves about 1–2 cores free for macOS, the runner and the VMs' I/O (or `CPU_LOAD_MAX_PERCENT`; every kind) | Configured vCPUs |
+| CPU | Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes | Configured vCPUs |
 | Disk | Volume quota per workload kind − reserve for image generations | Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7) |
 | macOS VMs | 2 (§8.4) | 1 per macOS VM of any purpose; Linux VMs of any kind 0 [APPLE-FORUM] |
 | Slot accounts | Accounts installed per workload kind and class | 1 per VM that uses one |
@@ -1256,9 +1256,12 @@ read by the sidecar from the key file of the controller's account and never leav
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
 pull request a person opened on GitHub or merely linked to a task is not taken - except, in the controller of §18,
-the release pull request a release rule names (§18.2, since 2026-12-06). The lookup is the runner's own record
-of the operation and, for a pull request created on another device, the hub's opaque link (04-crypto.md section
-4.11a), as §18.6 decided and built. A job that is not taken is not acquired and stays at GitHub.
+the release pull request a release rule names (§18.2, since 2026-12-06). Neither is one a request only found already
+open (its result `existing`), and such a request never takes it over. The lookup is the runner's own record of the
+operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
+deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
+created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
+before the hub's link. A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
@@ -1367,6 +1370,13 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
+> on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
+> results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
+> state built today.
+
 ### 18.1 Flow (built in R2)
 Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
 of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under
@@ -1377,8 +1387,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
-   request (`github.create_pull_request` succeeded: the runner's own `runner.operation`, else the link the creating
-   device registered at the hub, read and opened with the workgroup key, §18.6). Every other
+   request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
+   `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
+   key, §18.6). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
@@ -1402,7 +1413,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
-   ([E-57](../KONZEPT.md#e-57), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
+   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
@@ -1614,6 +1625,12 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
+> runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
+> `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
+> This section describes the state built today.
+
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
 created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.

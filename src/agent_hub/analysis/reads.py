@@ -36,9 +36,10 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
-from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.audit.period import query_time
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.errors import HubError
@@ -94,19 +95,10 @@ def _invalid(name: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [f"/{name}"]})
 
 
-def _time(params: Mapping[str, str | None], name: str) -> datetime | None:
-    text = params.get(name)
-    if text is None:
-        return None
-    try:
-        return parse_time(text)
-    except CryptoError:
-        raise _invalid(name) from None
-
-
 def period(params: Mapping[str, str | None], now: datetime, *, since_required: bool) -> Period:
-    """The checked period of a request (module docstring)."""
-    since, until = _time(params, "since"), _time(params, "until")
+    """The checked period of a request (module docstring); times read as every audit read does
+    (`agent_hub.audit.period.query_time`)."""
+    since, until = query_time(params, "since"), query_time(params, "until")
     end = now if until is None else until
     if since is None:
         if since_required:
@@ -228,8 +220,9 @@ def audit(
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
     org = _workgroup(connection, view, wg)
-    clauses = ["org_id = %s", "wg_id = %s", "at >= %s", "at < %s"]
-    params = list[Any]([org, wg, when.since, when.until])
+    clauses = ["org_id = %s", "wg_id = %s"]
+    params = list[Any]([org, wg])
+    audit_period.bounds(when.since, when.until, clauses, params)
     for name, value in filters.items():
         if name == "action":
             clauses.append("(action = %s OR left(action, %s) = %s)")

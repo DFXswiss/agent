@@ -1720,9 +1720,12 @@
   },
   "contracts/api/objects.json": {
    "/$defs/github_choice/properties/usable/maxItems": "answer",
+   "/$defs/memory_use/properties/share/maximum": "integer",
+   "/$defs/cpu_use/anyOf/0/properties/share/maximum": "integer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
+   "/$defs/fit_share/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
@@ -1820,6 +1823,7 @@
    "/properties/log/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
+   "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
    "/properties/devices/items/properties/org_ids/maxItems": "page",
    "/properties/devices/maxItems": "page",
    "/properties/orgs/maxItems": "page",

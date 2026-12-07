@@ -30,6 +30,15 @@
           },
           "capacity_reasons": {
             "$ref": "../common.json#/$defs/capacity_reasons"
+          },
+          "memory_use": {
+            "$ref": "objects.json#/$defs/memory_use"
+          },
+          "cpu_use": {
+            "$ref": "objects.json#/$defs/cpu_use"
+          },
+          "session_limit": {
+            "$ref": "objects.json#/$defs/session_limit"
           }
         },
         "required": [
@@ -38,7 +47,11 @@
           "pub",
           "online",
           "capacity",
-          "capacity_low"
+          "capacity_low",
+          "capacity_reasons",
+          "memory_use",
+          "cpu_use",
+          "session_limit"
         ],
         "additionalProperties": false
       },
