@@ -2,8 +2,22 @@
 // organization's labels once a topic is chosen, the uniqueness check before the capture, the values that do not fit,
 // and the task's first `task.fields` after the capture with its failure line.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { SendError } from '../../src/core/tasks/send';
+
+// the write of the set after the capture, replaced for one test: a text value of several lines never gets that far
+// through the form (the browser keeps an input on one line, `inputValue` refuses the rest first), so its cause text is
+// reached by the write's own refusal (`writeTaskFields`: `text_invalid`)
+const writes = vi.hoisted(() => ({ refuse: null as string | null }));
+vi.mock('../../src/core/tasks/fields', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/tasks/fields')>();
+  return {
+    ...actual,
+    writeTaskFields: (...args: Parameters<typeof actual.writeTaskFields>) =>
+      writes.refuse === null ? actual.writeTaskFields(...args) : Promise.reject(new SendError(writes.refuse)),
+  };
+});
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { taskRow } from '../core/tasks/world';
@@ -231,6 +245,30 @@ describe('capture task with custom fields and labels', () => {
     // captured once, nothing written
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('names a text value of several lines as the cause when the set cannot follow the capture', async () => {
+    const t = await world();
+    t.client.on('POST /v1/events', accept(t.wg));
+    writes.refuse = 'text_invalid';
+    try {
+      mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+      fireEvent.click(screen.getByTestId('tickets.capture.open'));
+      fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+      fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Two lines' } });
+      fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-5' } });
+      fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+      const failed = await screen.findByTestId('tickets.capture.fields-error');
+      expect(failed).toHaveAttribute('data-code', 'text_invalid');
+      expect(failed.textContent).toBe(
+        'The task was captured, but its custom fields and labels could not be saved: Nothing was saved: a text value ' +
+          'of this task has several lines or more than 500 characters. Correct it first.',
+      );
+      expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    } finally {
+      writes.refuse = null;
+    }
   });
 
   it('captures without a set when no value or label is given, and offers no archived label alone', async () => {
