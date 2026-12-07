@@ -19,10 +19,11 @@ with a chat that silently lacks the task's history; so does a range the hub stil
 pages (logged `runner.queries refetch_cut`), never a part of it. A prompt this device withdrew is left out after the
 wipe as before it: the wipe keeps a digest of each withdrawn prompt's event ID with the mark (`withdrawn_tags`, table
 `runner.read_refetch_withdrawn`), and `projection.messages` drops a fetched prompt with such a digest. The titles and
-agent names of the task come from `task.meta` (the latest by signed time and event ID, as `sessions.profiles` keeps it)
-and `task.agent_name` (the newest by scope sequence) of the whole scope up to the mark, as those events precede the
-task's chat. A task that was never wiped has no mark and costs no request; events after `upto_seq` reach the device
-through the inbox as usual.
+agent names of the task are the `task.meta` and `task.agent_name` the device kept (as `sessions.profiles` chose them):
+the mark keeps their scope positions (`title_seq`, `agent_name_seq`), and a read asks the hub for exactly that event,
+one request per name (`latest_name`); a name the device never kept costs no request, one kept without its position
+(0) is chosen from the whole scope up to the mark. A task that was never wiped has no mark and costs no request;
+events after `upto_seq` reach the device through the inbox as usual.
 """
 
 from __future__ import annotations
@@ -65,6 +66,10 @@ _TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.
 class Mark:
     from_seq: int
     upto_seq: int
+    title_seq: int | None = None
+    """The position of the task's newest kept `task.meta` (`latest_name`): None none kept, 0 kept without one."""
+    agent_name_seq: int | None = None
+    """The same for its `task.agent_name`."""
 
 
 def tag(task_id: str) -> bytes:
@@ -84,14 +89,16 @@ async def mark(conn: AsyncConnection[Any], task_id: str) -> int:
         str(s): (int(low), int(high)) for s, low, high in await cursor.fetchall()
     }
     cursor = await conn.execute(
-        "SELECT scope_id::text, max(scope_seq) FROM runner.profile_event WHERE object_id = %s AND kind = ANY(%s)"
-        " GROUP BY scope_id",
+        "SELECT scope_id::text, kind, max(coalesce(scope_seq, 0)) FROM runner.profile_event"
+        " WHERE object_id = %s AND kind = ANY(%s) GROUP BY scope_id, kind",
         (task_id, [TITLE, AGENT_NAME]),
     )
-    for scope_id, seq in await cursor.fetchall():
+    names: dict[tuple[str, str], int] = {}
+    for scope_id, kind, seq in await cursor.fetchall():
         # the mark reaches the profile events too: the wipe deletes none beyond it (`taskwipe.wipe.UP_TO_MARK`)
         low, high = found.get(str(scope_id), (None, 0))
-        found[str(scope_id)] = (low, max(high, int(seq or 0)))
+        found[str(scope_id)] = (low, max(high, int(seq)))
+        names[(str(scope_id), str(kind))] = int(seq)
     if not found:
         return 0
     cursor = await conn.execute(
@@ -102,11 +109,13 @@ async def mark(conn: AsyncConnection[Any], task_id: str) -> int:
         upto = max(pulled.get(scope_id, 0), high)
         start = upto if low is None else low - 1  # no chat or whiteboard event: only the title is asked for
         await conn.execute(
-            "INSERT INTO runner.read_refetch (scope_id, task_tag, from_seq, upto_seq) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (scope_id, task_tag) DO UPDATE SET"
+            "INSERT INTO runner.read_refetch (scope_id, task_tag, from_seq, upto_seq, title_seq, agent_name_seq)"
+            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (scope_id, task_tag) DO UPDATE SET"
             " from_seq = LEAST(runner.read_refetch.from_seq, EXCLUDED.from_seq),"
-            " upto_seq = GREATEST(runner.read_refetch.upto_seq, EXCLUDED.upto_seq)",
-            (scope_id, tag(task_id), start, upto),
+            " upto_seq = GREATEST(runner.read_refetch.upto_seq, EXCLUDED.upto_seq),"
+            " title_seq = GREATEST(runner.read_refetch.title_seq, EXCLUDED.title_seq),"
+            " agent_name_seq = GREATEST(runner.read_refetch.agent_name_seq, EXCLUDED.agent_name_seq)",
+            (scope_id, tag(task_id), start, upto, names.get((scope_id, TITLE)), names.get((scope_id, AGENT_NAME))),
         )
     await withdrawn_tags(conn, task_id)
     return len(found)
@@ -132,11 +141,12 @@ async def withdrawn_tags(conn: AsyncConnection[Any], task_id: str) -> int:
 
 async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str) -> Mark | None:
     cursor = await conn.execute(
-        "SELECT from_seq, upto_seq FROM runner.read_refetch WHERE scope_id = %s AND task_tag = %s",
+        "SELECT from_seq, upto_seq, title_seq, agent_name_seq FROM runner.read_refetch"
+        " WHERE scope_id = %s AND task_tag = %s",
         (scope_id, tag(task_id)),
     )
     row = await cursor.fetchone()
-    return None if row is None else Mark(int(row[0]), int(row[1]))
+    return None if row is None else Mark(int(row[0]), int(row[1]), row[2], row[3])
 
 
 def _uuid(header: Mapping[str, object], name: str) -> str | None:
@@ -184,17 +194,10 @@ def verified(
 
 
 async def fetch(
-    context: Any,
-    *,
-    org_id: str,
-    scope_id: str,
-    task_id: str,
-    kinds: Collection[str],
-    after: int = 0,
-    whole: bool = False,
+    context: Any, *, org_id: str, scope_id: str, task_id: str, kinds: Collection[str], after: int = 0
 ) -> list[projection.Stored]:
-    """The task's verified events of `kinds` in its mark of `scope_id`, from the hub, after `after` (`whole`: from the
-    start of the scope, for the title and agent name); [] for a task without a mark (module docstring)."""
+    """The task's verified events of `kinds` in its mark of `scope_id`, from the hub, after `after`; [] for a task
+    without a mark (module docstring)."""
     sync = runtime(context)
     if sync is None:
         return []
@@ -202,13 +205,38 @@ async def fetch(
         found = await marked(conn, scope_id, task_id)
     if found is None:
         return []
-    position = max(0 if whole else found.from_seq, after)
+    return await _pull(
+        context,
+        sync,
+        org_id=org_id,
+        scope_id=scope_id,
+        task_id=task_id,
+        kinds=kinds,
+        position=max(found.from_seq, after),
+        upto=found.upto_seq,
+        limit=PAGE_LIMIT,
+    )
+
+
+async def _pull(
+    context: Any,
+    sync: Any,
+    *,
+    org_id: str,
+    scope_id: str,
+    task_id: str,
+    kinds: Collection[str],
+    position: int,
+    upto: int,
+    limit: int,
+) -> list[projection.Stored]:
+    """The task's verified events of `kinds` of `scope_id` after `position` up to `upto`, `limit` a page."""
     book = book_for(context)
     events: list[projection.Stored] = []
-    query = f"&kinds={','.join(sorted(kinds))}&limit={PAGE_LIMIT}"
+    query = f"&kinds={','.join(sorted(kinds))}&limit={limit}"
     pages = 0
     try:
-        while position < found.upto_seq:
+        while position < upto:
             if pages == PAGES_MAX:
                 context.log.write(f"runner.queries refetch_cut scope={scope_id} pages={PAGES_MAX}\n")
                 context.log.flush()
@@ -219,7 +247,7 @@ async def fetch(
             for item in items:
                 if item.scope_id != scope_id or item.scope_seq <= position:
                     continue
-                if item.scope_seq > found.upto_seq:
+                if item.scope_seq > upto:
                     more = False
                     break
                 position, moved = item.scope_seq, True
@@ -237,16 +265,35 @@ async def fetch(
 
 async def latest_name(context: Any, *, org_id: str, wg_id: str, task_id: str, kind: str) -> str | None:
     """The title (`task.meta`) or agent name (`task.agent_name`) of a wiped task from the hub, chosen and checked as
-    `sessions.profiles` does with a kept event; None for a task without a mark or without such an event."""
-    found = await fetch(context, org_id=org_id, scope_id=wg_id, task_id=task_id, kinds=(kind,), whole=True)
+    `sessions.profiles` does with a kept event; None for a task without a mark or without such an event. The mark names
+    the position of the event the device kept (`title_seq`, `agent_name_seq`): one request for exactly that event; no
+    request when the device kept none; the whole scope up to the mark for one kept without its position (0)."""
+    sync = runtime(context)
+    if sync is None:
+        return None
+    async with store_session(reader(context.pool)) as conn:
+        mark_of = await marked(conn, wg_id, task_id)
+    seq = None if mark_of is None else mark_of.title_seq if kind == TITLE else mark_of.agent_name_seq
+    if mark_of is None or seq is None:
+        return None
+    position, upto, limit = (0, mark_of.upto_seq, PAGE_LIMIT) if seq == 0 else (seq - 1, seq, 1)
+    found = await _pull(
+        context,
+        sync,
+        org_id=org_id,
+        scope_id=wg_id,
+        task_id=task_id,
+        kinds=(kind,),
+        position=position,
+        upto=upto,
+        limit=limit,
+    )
     if not found:
         return None
     if kind == AGENT_NAME:
         newest = max(found, key=lambda row: row.scope_seq)
     else:
         newest = max(found, key=lambda row: (row.ts, row.event_id))
-    sync = runtime(context)
-    assert sync is not None  # `fetch` found events: the device is enrolled
     async with store_session(reader(context.pool)) as conn:
         body = await projection.open_body(conn, sync.storage_key, newest)
     return profiles.agent_name_of(body) if kind == AGENT_NAME else profiles.name_of(kind, body)

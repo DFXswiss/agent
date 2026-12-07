@@ -86,7 +86,7 @@ def test_the_reads_of_a_wiped_task_ask_the_hub_again_and_keep_nothing(rig: Rig) 
         assert await wipe_reads(k, TASK) == 1
         assert await rows_of(k, TASK) == {"read_event": 0, "profile_event": 0}
         async with k.env.pool.connection() as conn:
-            assert await refetch.marked(conn, WG, TASK) == refetch.Mark(2, 7)
+            assert await refetch.marked(conn, WG, TASK) == refetch.Mark(2, 7, title_seq=1, agent_name_seq=2)
             cursor = await conn.execute("SELECT t::text FROM runner.read_refetch t")
             assert not any(TASK in str(row[0]) for row in await cursor.fetchall())  # the mark never names the task
 
@@ -288,7 +288,7 @@ def test_the_marks_of_a_wipe(rig: Rig) -> None:
             assert await refetch.mark(conn, "01930004-0000-7000-8000-000000000099") == 0
             assert await refetch.mark(conn, TASK) == 2
             assert await refetch.marked(conn, WG, TASK) == refetch.Mark(0, 2)
-            assert await refetch.marked(conn, WG_ONE, TASK) == refetch.Mark(1, 1)
+            assert await refetch.marked(conn, WG_ONE, TASK) == refetch.Mark(1, 1, title_seq=1)
             await conn.execute("UPDATE runner.read_refetch SET from_seq = 1, upto_seq = 1 WHERE scope_id = %s", (WG,))
             assert await refetch.mark(conn, TASK) == 2
             assert await refetch.marked(conn, WG, TASK) == refetch.Mark(0, 2)
@@ -301,17 +301,67 @@ def test_the_marks_of_a_wipe(rig: Rig) -> None:
         assert await refetch.latest_name(k.env.context, org_id=ORG, wg_id=WG_ONE, task_id=TASK, kind=refetch.TITLE) == (
             "title only"
         )
+        # a task without a mark: none, no request
+        assert (
+            await refetch.latest_name(k.env.context, org_id=ORG, wg_id=WG, task_id=TASK_B, kind=refetch.TITLE) is None
+        )
+        assert len(refetches(k)) == 1
+
+    run(rig, body)
+
+
+def test_a_name_of_a_wiped_task_costs_one_request(rig: Rig) -> None:
+    """The mark keeps the position of the task's kept title and agent name: a read asks the hub for exactly that event,
+    one request per name, never the scope from its start; a name kept without a position is chosen from the whole
+    scope; a name the device never kept costs no request."""
+
+    async def body(k: RKit) -> None:
+        k.events.prompt(TASK, "chat")  # 1
+        k.events.title(TASK, "Fix the login")  # 2
+        k.events.prompt(TASK_B, "another task")  # 3
+        k.events.add("alice", "task.agent_name", {"name": "Login doctor"}, task=TASK)  # 4
+        k.events.prompt(TASK_B, "later")  # 5
+        await k.pull()
+        await wipe_reads(k, TASK)
+        async with k.env.pool.connection() as conn:
+            assert await refetch.marked(conn, WG, TASK) == refetch.Mark(0, 5, title_seq=2, agent_name_seq=4)
+        context = k.env.context
+
+        async def name(kind: str) -> str | None:
+            return await refetch.latest_name(context, org_id=ORG, wg_id=WG, task_id=TASK, kind=kind)
+
+        assert await name(refetch.TITLE) == "Fix the login"
+        assert len(refetches(k)) == 1
+        assert refetches(k)[-1].endswith(f"cursor={WG}:1&kinds=task.meta&limit=1")
+        assert await name(refetch.AGENT_NAME) == "Login doctor"
+        assert len(refetches(k)) == 2
+        assert refetches(k)[-1].endswith(f"cursor={WG}:3&kinds=task.agent_name&limit=1")
+        # a title kept without its position: the whole scope up to the mark
+        async with k.env.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE runner.read_refetch SET title_seq = 0, agent_name_seq = NULL")
+        assert await name(refetch.TITLE) == "Fix the login"
+        assert refetches(k)[-1].endswith(f"cursor={WG}:0&kinds=task.meta&limit={refetch.PAGE_LIMIT}")
+        # an agent name the device never kept: none, no request
+        before = len(refetches(k))
+        assert await name(refetch.AGENT_NAME) is None
+        assert len(refetches(k)) == before
+        # the hub no longer answers the kept event: none
+        async with k.env.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE runner.read_refetch SET title_seq = 3")
+        assert await name(refetch.TITLE) is None
+        assert len(refetches(k)) == before + 1
 
     run(rig, body)
 
 
 def test_a_device_that_is_not_enrolled_asks_nothing() -> None:
-    async def main() -> list[Any]:
-        return await refetch.fetch(
-            SimpleNamespace(identity=None), org_id=ORG, scope_id=WG, task_id=TASK, kinds=projection.MESSAGE_KINDS
-        )
+    async def main() -> tuple[list[Any], str | None]:
+        context = SimpleNamespace(identity=None)
+        found = await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=projection.MESSAGE_KINDS)
+        name = await refetch.latest_name(context, org_id=ORG, wg_id=WG, task_id=TASK, kind=refetch.TITLE)
+        return found, name
 
-    assert asyncio.run(main()) == []
+    assert asyncio.run(main()) == ([], None)
 
 
 def test_the_unavailable_refusal_is_a_read_refusal() -> None:
