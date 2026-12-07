@@ -153,6 +153,22 @@
     },
     {
       "fields": {
+        "jobs": "all",
+        "repo": "example-org/example-repo",
+        "run_attempt": 2,
+        "run_id": 9001
+      },
+      "params": {
+        "failed_only": false,
+        "repo": "Example-Org/Example-Repo",
+        "run_attempt": 2,
+        "run_id": 9001
+      },
+      "tag": "G5VGypzdkyX4HNv95xAnH23qVx7E_9mk2cQ5HRHfQrY",
+      "type": "github.rerun"
+    },
+    {
+      "fields": {
         "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
         "number": 12,
         "repo": "example-org/example-repo",

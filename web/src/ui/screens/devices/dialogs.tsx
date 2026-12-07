@@ -28,6 +28,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
+import { useCapacityText } from './CapacityBadge';
 import { deviceName } from './parts';
 import { NoName } from '../../names/names';
 import '../../../core/i18n/lazy/names';
@@ -93,6 +94,7 @@ const choiceText = (choice: CandidateChoice) => choice.row.device_id;
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
+  const text = useCapacityText();
   const { row } = item;
   const use = row.capacity === null ? null : capacityUse(row.capacity);
   return (
@@ -112,7 +114,11 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
       <NoName t={t} text={t('names.device.unknown')} id={row.device_id} showId />
       <span>{row.online ? t('devices.online') : t('devices.offline')}</span>
       {use !== null && <span>{t('devices.capacity', { used: use.used, total: use.total })}</span>}
-      {row.capacity_low && <span>{t('devices.capacity-low')}</span>}
+      {row.capacity_low && (
+        <span data-testid="devices.assign.candidate.low">
+          {text(row.capacity, row.capacity_reasons, 'devices.capacity-low')}
+        </span>
+      )}
       {!row.verified && <span className="text-red-800">{t('devices.assign.unverifiable')}</span>}
     </label>
   );

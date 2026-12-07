@@ -19,9 +19,9 @@ their sizes, for the platform overview `agent_hub.platform.fleet`), which would 
 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
-(06-web.md greys such values with their age). Devices carry presence, capacity and `capacity_low` (the host is really
-short, ADR-364) and, once their runner proposed one, `name_hint` (`agent_hub.device.name_hint`), sessions their
-`usage_counter` row (null before the first `usage` item).
+(06-web.md greys such values with their age). Devices carry presence, capacity and `capacity_low` with what is short
+(`capacity_reasons`, `agent_hub.scheduler.core.Capacity.reasons`, ADR-364) and, once their runner proposed one,
+`name_hint` (`agent_hub.device.name_hint`), sessions their `usage_counter` row (null before the first `usage` item).
 
 **Series.** `entity_kind`, `entity_id`, `metric`, `from`, `to`, `step` (seconds). The range `[from, to)` is split into
 `ceil((to - from) / step)` (at most `MAX_POINTS`) buckets starting at `from`; each point is `[bucket start, value]`
@@ -256,6 +256,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "online": item["online"],
                 "capacity": item["capacity"],
                 "capacity_low": item["capacity_low"],
+                "capacity_reasons": item["capacity_reasons"],
                 "latest": latest,
                 "stale": is_stale(latest, now),
                 **({"name_hint": item["name_hint"]} if "name_hint" in item else {}),
