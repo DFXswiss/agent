@@ -393,7 +393,10 @@ agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv
 agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --apply --create-labels
 # --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>; the headers of
 # the list may stay as they are (Name is the title, Zuständig the person), or --map "Kürzel=ID" names a column's target
-# a row without a key value is an error (key_empty); a run that failed half way is completed by running it again
+# (map_invalid: an unknown target, a --map or --ignore-column naming a column the file lacks, a column mapped twice)
+# a row without a key value is an error (key_empty); a run that failed half way is completed by running it again: it
+# names stopped_at_row, rows_done and orphan_task_id (created without its values) or attempted_task_id (its creation
+# was refused, perhaps after an attempt that reached the hub: task show --task <id> tells whether it exists)
 agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --title-max <n>
 # each title longer than n characters is the row's warning title_long (warnings), never an error
 ```
@@ -416,6 +419,7 @@ agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
 # complete false: a list was cut after `read` rows (cut names the filters or the sort applied only to those rows)
 agent-platform task view rename --org <org_id> --view Security --name "Security list"
+# a name another of your own views has (any case) is refused: view_name_taken (save and rename)
 agent-platform task view share --org <org_id> --view Security    # --private makes it private again
 agent-platform task view delete --org <org_id> --view Security
 ```

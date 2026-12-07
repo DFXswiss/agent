@@ -182,6 +182,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
     ),
+    ("invalid_argument", "view_name_taken"): (
+        "Another of your own views already has this name (any case): choose another name, or save into that view with "
+        "`--view <name>`; the list of views shows their names."
+    ),
+    ("invalid_argument", "map_invalid"): (
+        "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "
+        "the file does not have, or one column is mapped twice: correct the column names (as in the file's header row, "
+        "any case) and run the import again."
+    ),
     ("invalid_argument", "org_ambiguous"): (
         "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
         "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "

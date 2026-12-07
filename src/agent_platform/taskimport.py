@@ -14,7 +14,8 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   headers of a list kept elsewhere are read as well (`Name` is the title, `Zuständig` the person, `ALIASES`), and
   `--map COLUMN=TARGET` reads any column as a standard column or a field. An unknown column is refused
   (`column_unknown` with its position), unless `--ignore-column` names it; two columns of one target, also two equal
-  headers of a CSV file, are `column_duplicate`.
+  headers of a CSV file, are `column_duplicate`. A `--map` or `--ignore-column` naming a column the file does not
+  have, a column mapped twice, or a `--map` target that is no standard column or field is `map_invalid`.
 - **Dry run by default**: every row is checked (types, ranges, options, persons, labels, uniqueness within the file and
   in the topic) and reported as `create`, `update`, `unchanged` or `error` with its reasons; `--apply` writes, and only
   when no row has an error: otherwise it fails with `invalid_argument` (`reason` `rows_invalid`, the counts and each
@@ -28,8 +29,9 @@ closes the task as usual) and `task.fields` (custom field values and labels).
 - **Writes** are repeated after a `429` or `5xx` (at most `RETRIES` times, waiting the hub's `Retry-After`, else one
   refill of its bucket after a `429` and the client's capped backoff after a `5xx`: `retry_wait`); a write
   that still fails stops the run with `stopped_at_row`, `rows_done` and, when the task was created before its values,
-  `orphan_task_id`. The next run completes such an orphan: an imported task of the topic in this workgroup without a
-  key value whose title is the row's is found as if by its key.
+  `orphan_task_id`, or `attempted_task_id` when the creation itself was refused (a repetition refused after an attempt
+  that may have reached the hub: the task may exist). The next run completes such an orphan: an imported task of the
+  topic in this workgroup without a key value whose title is the row's is found as if by its key.
 - **More of the file**: the CSV delimiter (`,`, `;` or a tab) is told by the header line; a header-only file still
   checks its columns; a custom field named like a standard column (`status`, `title`) is reached as `field:<name>`
   (header or `--map`); an empty `repo` cell clears repository and organisation; statuses also `In Arbeit`,

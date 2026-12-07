@@ -249,6 +249,7 @@ def test_new_versions_of_a_view_keep_its_body(
         with pytest.raises(PlatformError) as error:
             taken()
         assert error.value.fields["reason"] == "view_name_taken"
+        assert "Another of your own views" in str(error.value.to_json()["next"])
     for other in ({"mine": False, "shared": True}, {"deleted": True}):
         found[L2] = {**STORED, "name": "Triage", **other}
         assert taskviews.view_rename(_account(), ORG, L1, "Triage")["name"] == "Triage"

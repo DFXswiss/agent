@@ -488,6 +488,9 @@ def test_columns_and_key() -> None:
         taskimport.Options(mapping=("Kürzel=id", "kürzel=title")),
     ):
         _refused("map_invalid", taskimport.mapped_columns, ["Kürzel", "Title"], FIELDS, wrong_options)
+    with pytest.raises(PlatformError) as error:
+        taskimport.mapped_columns(["Kürzel"], FIELDS, taskimport.Options(ignore=("Notiz",)))
+    assert "the file does not have" in str(error.value.to_json()["next"])
     # a field's exact name first; `ä`/`ae` alike only when no name is exact, and then two such fields are ambiguous
     sizes = [{"id": C, "name": "Grösse", "type": "text"}, {"id": D, "name": "Groesse", "type": "text"}]
     exact = taskimport.mapped_columns(["Groesse", "GRÖSSE"], sizes, taskimport.Options())
