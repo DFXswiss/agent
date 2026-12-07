@@ -2008,7 +2008,8 @@ Telegram bot of the hosted orchestrator:
   `unreachable`, `mismatch`) with its time and the counters of refused messages and blocked chats, each state in words
   of both languages; the client derives nothing.
 
-The chat marks prompts that came over Telegram (§5.2). Nothing else of the app shows the bot.
+The chat marks prompts that came over Telegram (§5.2). Nothing else of the app shows the bot. The user's agent does
+the same with `agent-platform telegram status|connect|link|unlink|disconnect` (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 

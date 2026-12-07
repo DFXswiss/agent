@@ -130,14 +130,15 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 7. The web
 One settings section "Telegram" (`06-web.md` §8.4): the end-to-end notice with its confirmation, the token entry, the
 link code with its deep link, the linked accounts with removal and the status of §6. The chat marks prompts that came
-over Telegram "via Telegram".
+over Telegram "via Telegram". The user's agent (not the hosted orchestrator) has the same steps as the commands
+`agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4).
 
 ### 8. No added working permission
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
 to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot and linking an account are
-the user's steps in the web; the orchestrator cannot do them.
+the user's steps in the web (or with the user's own agent, §7); the orchestrator cannot do them.
 
 ### 9. Retention
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
