@@ -998,6 +998,11 @@ readers of the org log: support never wraps). W3 the hub stores a
 wrap only if W1/W2 hold for `wrapped_by` according to its own log state; recipients re-check W1/W2 and ignore
 wraps that violate them (`wrap_unauthorized`).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-58](../KONZEPT.md#e-58), step P6): among
+> platform devices only a device named in a valid central certificate is a W2 recipient of a `cred` scope and of any
+> platform-key wrap; wrappers apply it, recipients re-check it and the hub refuses other platform devices under W3.
+> Devices of an organization are not affected. This section describes the state built today.
+
 ### 6.4 Event checks (hub, runner, browser)
 
 E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3);

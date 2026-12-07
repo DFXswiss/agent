@@ -237,6 +237,10 @@ lose model access.
    and removed on the operator's computer, so nothing writes them again.
 3. The device's checkout is at a release that contains P6 (it refuses the credential settings and its first start
    deletes the credential rows of the store).
+4. The hub and the central executors run the release of P6 with the recipient rule of ADR-538 §5 ("Nothing
+   credential-related stays addressed to a runner device's key"): no `cred` wrap, platform-key wrap or sealed `CK` row
+   is addressed to a platform device without a central certificate any more, and the hub refuses that device's
+   credential reads. `agent-hub platform key` lists no wrap for a runner device.
 
 **Steps** (administrator account unless noted; `<runner account>`, `<runner home>` and `<venv>` as in §1–§3):
 
@@ -276,6 +280,9 @@ lose model access.
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
+7. After the last device: follow the open `CK` rotations of the persons whose `CK` a runner device held (ADR-538 §5;
+   each person's browser rotates at the next unlock). The strip is complete when none is open; until then a stripped
+   device that copied a `CK` earlier could still open records sealed under that old `CK`.
 
 **An own Mac installed from the package** ([05 §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal),
 ADR-074) has no settings to remove, but its installer put Claude Code into the package (`<payload>/host/claude-code-*`,

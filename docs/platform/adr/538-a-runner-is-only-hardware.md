@@ -55,7 +55,8 @@ request, `adr/README.md`.)
   §6).
 - **Central executor.** A principal of the platform that runs on a host the platform operates – never on a runner
   device; which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
-  platform key and runs every function of section 2. It is enrolled and certified in the platform log exactly as a
+  central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
+  function of section 2. It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
   key holder treats it as one (ADR-471 self-join, wraps of §6.3). Its **role** is named in addition by a root-signed
   **central certificate** (`{cert: {device, seq, v: 1}, sig}` under `P‖"central-cert\0"`, `device` a device the
@@ -171,11 +172,29 @@ request, `adr/README.md`.)
     and identities of section 2) is sealed for the central family; the operator CLI re-seals the operator secrets
     imported in P3 for it and the hub drops their copies under the platform key. Runner devices stop sealing for the
     platform key when the desired state says so (P1).
-  - The platform key of ADR-470 stays readable for the runner devices until the strip (P6), which deletes its epochs
-    and every `CK` from their stores; the central executor then drops it as well. A rotation of the affected users'
-    `CK` is recommended and stays a later step of ADR-470 (§5 there). Running sessions are not affected: model access
-    runs through the relay since P3, the operations through the central executor since P4, and no device loses its
-    certification.
+  - The platform key of ADR-470 stays readable for the runner devices until the strip (P6); the central executor
+    drops it after the strip. Running sessions are not affected: model access runs through the relay since P3, the
+    operations through the central executor since P4, and no device loses its certification.
+- **Nothing credential-related stays addressed to a runner device's key.** A stripped runner device stays a certified
+  platform device with the same device key, so deleting its own store rows is not enough. With the release of P6
+  (rules in force before the first device is stripped):
+  - **Recipients.** Among platform devices, only a device named in a valid central certificate is a recipient of the
+    `cred` scope under W2 ([04-crypto.md](../spec/04-crypto.md) §6.3) and of any platform-key wrap (ADR-470 §2, the
+    central family of this section). Wrappers apply this (the root signature of the central certificate checked by
+    the wrapper), recipients re-check it, and the hub refuses such a wrap for any other platform device under W3.
+    Devices of an organization keep W2 as today (section 4a, D-538-1).
+  - **Hub.** The hub deletes every `cred` wrap, platform-key wrap (`platform_key_wrap`) and sealed `CK` row
+    (`platform_cred_wrap`) addressed to a platform device without a central certificate, and refuses that device's
+    credential reads (`GET /v1/device/credentials`, ADR-470 §4) and credential change notices.
+  - **`CK` rotation.** Every `CK` a runner device held is rotated as part of the strip, not as a later step of
+    ADR-470 §5: the runner devices stop being eligible for it, so the person's browser rotates `CK` at the next unlock
+    and re-encrypts the person's credential records under the new epoch, as 04-crypto.md §5.10 does when a device stops
+    being eligible. That path today knows only the holders of a W2 wrap; P6 extends it to every runner device that held
+    the `CK` through the platform key, which the hub names from the wraps and sealed rows it deletes (metadata only).
+    The new `CK` reaches only the recipients above. P6 counts as done for a person when that rotation is done; the
+    operator sees the open rotations in the strip check of the runbook.
+  - Residual: until a person's rotation is done, a runner device that copied that person's `CK` before the strip can
+    open the records sealed under the old `CK` with its copy (section 8); it can fetch nothing new.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -219,8 +238,9 @@ path is removed only after every running session moved over by itself.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
-7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
-   left, and every existing runner device is stripped with the runbook
+7. **P6 strip**: the recipient rule and the hub deletions of section 5 are in force first; then the runner code of
+   section 6 is removed, the settings are refused, `hardware_only` fails on anything left, every `CK` a runner device
+   held is rotated, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
 8. **P7 sealed content** (section 4a): the guest's boot key, the organization keys sealed to it by the central
    executor, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
@@ -228,8 +248,10 @@ path is removed only after every running session moved over by itself.
 
 ### 8. Threat model
 
-- *Compromised runner device*: before, it could open every credential of the platform (ADR-470); now it holds none at
-  rest and no key. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
+- *Compromised runner device*: before, it could open every credential of the platform (ADR-470); after the strip it
+  holds none at rest and no key, and nothing credential-related is addressed to its device key any more (section 5).
+  Residual of the transition: a device that copied a person's `CK` before the strip can open that person's records
+  sealed under the old `CK` until the person's rotation is done (section 5). Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
   run, also by giving the central executor a key of its own instead of the guest's when the grant is sealed; Apple
   virtualization offers no attestation that would close this. What it can take is the session grants of its own running
   sessions and the content of those sessions (A7), never a provider credential, a token, a signing key or `CK`.
@@ -243,7 +265,7 @@ path is removed only after every running session moved over by itself.
   executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
   give whoever controls the host the platform key, every `CK` and the keys of every organization with platform access.
   That would deviate from §5 and is why D-538-2 recommends a host of its own; if the owner chooses the hub host, the
-  deviation goes into KONZEPT part D with that decision.
+  deviation goes into [KONZEPT part D](../KONZEPT.md#d-offen) with that decision.
 
 ### 9. Open decisions
 
