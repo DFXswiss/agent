@@ -755,7 +755,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "cloudflare_pages"
       ]
     },
     "request_kind": {

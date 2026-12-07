@@ -38,7 +38,7 @@ Connection = psycopg.Connection[Any]
 OPERATOR_ROLES = ("operator",)
 REASON_MAX = 200
 """Characters of a reason: one line an operator reads in the platform overview beside the device, short enough for
-every row of that list (the database refuses more, migration `0090_device_placement_pause`)."""
+every row of that list (the database refuses more, migration `0091_device_placement_pause`)."""
 PAUSE = "device.pause"
 RESUME = "device.resume"
 

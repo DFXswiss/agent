@@ -143,7 +143,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
-        # migration 0090_device_placement_pause: a platform operator closed the device for new sessions
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
         ("placement_paused_at", TS),
         ("placement_paused_by", U),
         ("placement_pause_reason", T),
@@ -1411,12 +1411,22 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
-        # login (migration 0061) too
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
+        # `0090_cloudflare_pages_credential`) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
+            [
+                "github",
+                "anthropic_api_key",
+                "claude_subscription",
+                "mailbox",
+                "dfx_debug",
+                "personal_rules",
+                "kas",
+                "cloudflare_pages",
+            ],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)

@@ -21,5 +21,5 @@ Additive changes (ADR-027 section 3). ADR-075 addendum 11, 03-api.md sections 4.
 - Fixtures: `fixtures/api/platform-device-pause.{request,response}/{valid,invalid}/…`, `fixtures/audit/device.pause`,
   `fixtures/audit/device.resume`; the valid fleet fixture `basic.json` carries a `pause`.
 
-Rollout: hub migration `0090_device_placement_pause`, then the hub code; the CLI (`agent-platform device pause` and
+Rollout: hub migration `0091_device_placement_pause`, then the hub code; the CLI (`agent-platform device pause` and
 `device resume`) after the hub. An older hub answers the new route `404`. The runner and the guest are not changed.

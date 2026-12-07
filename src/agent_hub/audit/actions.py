@@ -50,6 +50,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.personal_rules",
         "mail.read",
         "dfx.read",
+        "cloudflare.pages",
         "task.github_identity",
         "task.fields",
         "task.link",
