@@ -1,4 +1,4 @@
--- 0087_task_model: the model chosen for a task (KONZEPT E-64, ADR-641 section 1; 02-data-model.md section 2.4).
+-- 0088_task_model: the model chosen for a task (KONZEPT E-64, ADR-641 section 1; 02-data-model.md section 2.4).
 --
 -- `task.model_id` is the model a person chose for the task when creating it (`model_id` of `POST /v1/tasks`) or later
 -- (`PUT /v1/tasks/<task>/model`); its main session and every subagent that names no model of its own run on it as a
