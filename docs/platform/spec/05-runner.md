@@ -783,8 +783,8 @@ bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's que
 so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
 `cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, `vm.capacity.cpu_percents`; since Release 44 the load follows the
-admission's idle-core verdict, §3.8: held at the bound while a session still finds an idle core, at least one percent
-over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+admission's idle-core verdict, §3.8: at most the bound while a session still finds an idle core (a higher load is
+reported at the bound), at least one percent over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
