@@ -66,7 +66,7 @@ RANGES = {
     "30d": (2_592_000, 7_200),
     "90d": (7_776_000, 21_600),
 }
-"""Per range its length and step in seconds: those of the web (`HISTORY_RANGES` of `web/src/core/subscriptions`)."""
+"""Per range its length and step in seconds: `HISTORY_RANGES` of the web (`web/src/core/subscriptions/summary.ts`)."""
 DEFAULT_RANGE = "24h"
 NOTE = (
     'figures of the hub (GET /v1/me/subscriptions/summary), exactly as the page "My subscriptions" shows them:'
