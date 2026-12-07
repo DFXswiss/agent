@@ -9,7 +9,7 @@ export function PlatformFleetLink() {
   if (usePlatformAdmin() !== true) return null;
   return (
     <Link className="flex min-h-11 items-center underline" to="/platform/fleet" data-testid="shell.platform-fleet">
-      {t('platform-fleet.link')}
+      {t('platform-fleetnav.link')}
     </Link>
   );
 }

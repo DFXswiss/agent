@@ -2323,7 +2323,10 @@ and `children`, which only lazily loaded screens use, are lazily added as well, 
 navigation tree of ADR-642 (categories, their sub-navigation and the new pages' entries and routes) took it to 225.6
 KiB (measured with `npm run build:check` on fd57121, develop at 224.0 KiB); the area `tasks`, which only lazily loaded
 screens use (the task overview and list, the task page, the task lines of the start page), is lazily added as well,
-which brings it to 223.9 KiB.
+which brings it to 223.9 KiB. The slot rules of the sign-in methods in the identity bundle and the AAD of the HPKE seal
+(AUTH-02, #615), which every sign-in runs, took it to 225.1 KiB (measured with `npm run build:check` on fe0dbd2c); the
+area `platform-fleet`, which only the lazily loaded platform overview uses, is lazily added as well (its header link is
+the area `platform-fleetnav`), which brings it to 224.1 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
