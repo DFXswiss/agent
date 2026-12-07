@@ -2,7 +2,7 @@
 // notification rows (`GET /v1/notifications` pages and live `notification` frames), the load state of the list, the
 // unread count of the bell and the live toasts.
 //
-// Unread count (rule E-57: the hub counts, the client shows its number): `GET /v1/me` carries `unread_notifications`,
+// Unread count (rule E-58: the hub counts, the client shows its number): `GET /v1/me` carries `unread_notifications`,
 // every `notification` frame and the answer of `POST /v1/notifications/read` the hub's `unread` at that moment. The
 // latest of them is shown; it remembers the profile count it arrived with (`base`): as long as the profile reports that
 // same number the later count wins (a profile copy with unchanged count, e.g. after saving the language), a different
@@ -78,7 +78,7 @@ export interface NotificationRow {
   readonly org_id: string | null;
   readonly wg_id: string | null;
   readonly task_id: string | null;
-  /** Kept by the hub for clients of before E-57; this client reads `detail`. */
+  /** Kept by the hub for clients of before E-58; this client reads `detail`. */
   readonly ref: string | null;
   /** The hub's split of the reference (`core/notifications/text.ts`); null when the hub could not split it. */
   readonly detail: Readonly<Record<string, unknown>> | null;

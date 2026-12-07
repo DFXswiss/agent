@@ -135,7 +135,7 @@ describe('the need of a subscription', () => {
 });
 
 describe('the notification of a subscription that needs its owner', () => {
-  // the hub's detail and target of the row (rule E-57): blocker and subscription, its login on "My subscriptions"
+  // the hub's detail and target of the row (rule E-58): blocker and subscription, its login on "My subscriptions"
   const row = (blocker: string | null, overrides: Record<string, unknown> = {}) => ({
     notification_id: 'n1',
     kind: SUBSCRIPTION_KIND,

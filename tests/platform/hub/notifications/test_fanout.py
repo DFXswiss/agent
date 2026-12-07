@@ -51,7 +51,7 @@ def test_each_frame_carries_the_recipients_unread_count(
     board: Board, bound: None, published: publish.MemoryPublisher
 ) -> None:
     """The count of a frame is the hub's count when its row was read for the frame: it grows with every unread row
-    and starts again after the recipient read them (rule E-57: the bell does not count itself)."""
+    and starts again after the recipient read them (rule E-58: the bell does not count itself)."""
     scene = board.scene
     for expected in (1, 2):
         board.posted(scene.writer, board.entry(scene.writer), notify=[True])

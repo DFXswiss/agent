@@ -1,5 +1,5 @@
 """U-HUB-notifications (view): the hub splits the reference of every kind into `detail` once and names the `target`
-of a row (03-api.md section 4.9, rule E-57); a reference of another form has no detail (null)."""
+of a row (03-api.md section 4.9, rule E-58); a reference of another form has no detail (null)."""
 
 from __future__ import annotations
 

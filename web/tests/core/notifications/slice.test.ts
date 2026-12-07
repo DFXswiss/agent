@@ -38,7 +38,7 @@ describe('rows', () => {
     expect(isNotificationRow('n1')).toBe(false);
   });
 
-  it('checks the hub detail and target (rule E-57), and refuses the old row without them', () => {
+  it('checks the hub detail and target (rule E-58), and refuses the old row without them', () => {
     const { detail: _detail, target: _target, ...old } = notification('n1');
     expect(isNotificationRow(old)).toBe(false);
     expect(isNotificationRow(notification('n1', { detail: null }))).toBe(true);

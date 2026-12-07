@@ -1,5 +1,5 @@
 // Texts and targets of notifications (06-web.md section 6.2). A notification row is content-free (kind, org,
-// workgroup, task and the hub's `detail` and `target`, rule E-57: the hub splits the row's reference once,
+// workgroup, task and the hub's `detail` and `target`, rule E-58: the hub splits the row's reference once,
 // `agent_hub/notifications/view.py`); the client builds the sentence from the kind, the detail and the names it
 // decrypted itself, and maps the target to its route:
 //

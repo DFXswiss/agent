@@ -541,7 +541,7 @@ For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claud
 | `POST /v1/me/push-subscriptions` | user | `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way |
 | `DELETE /v1/me/push-subscriptions/{id}` | user | → `{}`; an unknown or foreign ID is `404 not_found` |
 
-Detail, target and unread count (rule E-57: computed once, by the hub, `agent_hub.notifications.view`): every
+Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,

@@ -66,7 +66,7 @@ test('a notified entry reaches the member live: badge, toast, center, read @R-12
   const stored = (await bob.user.request('GET', '/v1/notifications')) as { notifications: Record<string, unknown>[] };
   expect(stored.notifications).toHaveLength(1);
   expect(stored.notifications[0]).toMatchObject({ kind: 'whiteboard.entry', org_id: org, wg_id: null });
-  // where it leads is the hub's (rule E-57)
+  // where it leads is the hub's (rule E-58)
   expect(stored.notifications[0]!.target).toEqual({ kind: 'board', level: 'org', org });
   expect(stored.notifications[0]!.read_at).not.toBeNull();
   expect(JSON.stringify(stored)).not.toContain('Loud entry');

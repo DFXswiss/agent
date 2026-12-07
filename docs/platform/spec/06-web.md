@@ -1232,7 +1232,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 ### 6.2 Notifications
 
-- Bell with unread badge: the hub's count (rule E-57) – `unread_notifications` of `GET /v1/me`, then the `unread` of
+- Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
   each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
   counts nothing itself.
 - Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the

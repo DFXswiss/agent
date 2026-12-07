@@ -60,7 +60,7 @@ describe('marking read', () => {
       next_before: null,
     }));
     await loadNotifications(w.context);
-    // the hub's number, not the local count minus one (rule E-57)
+    // the hub's number, not the local count minus one (rule E-58)
     await readNotification(w.context, 'n1');
     expect(selectUnread(w.store.getState())).toBe(5);
     expect(w.store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T12:00:00.000Z');

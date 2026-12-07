@@ -106,7 +106,7 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
   the bottom bar render it, so no central list changed. The badge shows `needs_decision_mine` (hidden at 0, `99+`).
 - **Notifications**: `task.attention` texts are built from `ref` (`<category>:<reason>:…`) with the reason's plain
   words (generic text for an unknown reason, a neutral text for a malformed ref); a click leads to `/o/:org`.
-  Replaced on 2026-12-04 (rule E-57): the text comes from the hub's `detail` (`{category, reason, occasion}`); a row
+  Replaced on 2026-12-04 (rule E-58): the text comes from the hub's `detail` (`{category, reason, occasion}`); a row
   without a detail gets the generic text, and the click leads to the hub's `target` (03-api.md §4.9, 06-web.md §6.2).
 - **Operation card**: `human.question` / `human.approval` are known types in the chat ("Ask a person", "Ask for
   approval") with the question as subject.

@@ -47,7 +47,7 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("notifications", "read", "--id", uuid7())[1]["read"] == 1
     too_many = [arg for _ in range(inbox.READ_MAX + 1) for arg in ("--id", uuid7())]
     assert tool.run("notifications", "read", *too_many)[1]["error"] == "invalid_argument"
-    # a read answer without a count (a hub of before E-57) prints none
+    # a read answer without a count (a hub of before E-58) prints none
     hub.hooks[("POST", "/v1/notifications/read")] = lambda body, request: (200, {"unread": True})
     read = tool.run("notifications", "read", "--all")[1]
     assert (read["read"], read["unread"]) == ("all", None)

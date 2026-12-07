@@ -3,7 +3,7 @@
 `store/slices/audit.ts`, `monitoring/audit.ts` and `agents/activity.ts`).
 
 - `notifications list`: `GET /v1/notifications?account=1` newest first (with the account-level rows, as the web),
-  with `--unread` `&unread=1` (the hub filters); each row is printed with the hub's `detail` and `target` (rule E-57:
+  with `--unread` `&unread=1` (the hub filters); each row is printed with the hub's `detail` and `target` (rule E-58:
   the tool splits no reference itself, so the row's `ref` is left out); `unread` is the count of `GET /v1/me`.
 - `notifications read`: `POST /v1/notifications/read` with `{ids}` (at most 200) or `{all: true}`; `unread` is the
   hub's count after it.

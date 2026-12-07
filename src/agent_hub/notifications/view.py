@@ -1,7 +1,7 @@
-"""The structured detail and the target of a notification row (03-api.md section 4.9, rule E-57 of KONZEPT: a business
+"""The structured detail and the target of a notification row (03-api.md section 4.9, rule E-58 of KONZEPT: a business
 figure, state or rule is computed once, by the hub).
 
-A row keeps its content-free reference `ref` (for clients of before E-57); the hub splits it once into `detail`, an
+A row keeps its content-free reference `ref` (for clients of before E-58); the hub splits it once into `detail`, an
 object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients show the hub's
 values and split nothing themselves.
 

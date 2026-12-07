@@ -156,7 +156,7 @@ describe('bell', () => {
     act(() => setProfile(w.store, { unread_notifications: 120 }));
     expect(screen.getByTestId('bell.badge')).toHaveTextContent('99+');
     act(() => setProfile(w.store, { unread_notifications: 2 }));
-    // the frame's count is the hub's (rule E-57)
+    // the frame's count is the hub's (rule E-58)
     act(() => receive(w.store, frame(w.org, 'n1', 3)));
     expect(screen.getByTestId('bell.badge')).toHaveTextContent('3');
     expect(screen.getByTestId('bell.link')).toHaveAttribute('aria-label', 'Notifications, 3 unread');

@@ -167,7 +167,7 @@ describe('revoking', () => {
 });
 
 describe('agentChanges', () => {
-  // the hub's detail of the row (rule E-57); the client reads no reference
+  // the hub's detail of the row (rule E-58); the client reads no reference
   const note = (id: string, kind: string, action: string | null) => ({
     notification_id: id,
     kind,

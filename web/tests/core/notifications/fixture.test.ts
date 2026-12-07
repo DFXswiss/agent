@@ -1,4 +1,4 @@
-// The shared fixture of the notification rows (rule E-57): the hub test produces `every-kind.json` (each kind with the
+// The shared fixture of the notification rows (rule E-58): the hub test produces `every-kind.json` (each kind with the
 // hub's `detail` and `target`), the agent tool prints it (`tests/platform/tool/test_inbox.py`) and this client renders
 // it – the sentence from the detail and the route from the target, without reading `ref`.
 import { readFileSync } from 'node:fs';

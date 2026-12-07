@@ -1304,7 +1304,7 @@
           "type": "null"
         }
       ],
-      "description": "kept for clients of before E-57; clients read detail instead"
+      "description": "kept for clients of before E-58; clients read detail instead"
     },
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
