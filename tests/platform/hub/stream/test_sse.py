@@ -124,6 +124,8 @@ def _task_row(scene: Scene, wg: str) -> Json:
         "closed_at": None,
         "main_session_id": None,
         "title_event_id": None,
+        "pr_links": 0,
+        "pr_open": 0,
     }
 
 

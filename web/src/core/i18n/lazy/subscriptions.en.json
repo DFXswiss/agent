@@ -19,6 +19,12 @@
   "net": "net {p} free",
   "history.title": "Net free over time",
   "history.title.fable": "Net free for Fable over time",
+  "hours.title": "Token use per hour",
+  "hours.note": "Every bar is one hour of your clock in the range above: the tokens of all use of your subscriptions and of your own use of other people's.",
+  "hours.note.own": "Every bar is one hour of your clock in the chosen range: the tokens of your own use of other people's subscriptions.",
+  "hours.series": "Tokens",
+  "hours.axis.x": "Hour (your time)",
+  "hours.axis.y": "Tokens per hour",
   "preview.switch": "Preview as long as the range",
   "preview.note": "Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.",
   "preview.caption": "Preview · without further use",
@@ -145,13 +151,7 @@
   "source.shared": "shared with you",
   "shared.name": "Shared subscription",
   "shared.title": "Used by your tasks, owned by others",
+  "mine.link": "Your use of it and your tasks on it: Who used how much",
   "shared.truncated": "Only the 100 most recently changed are listed and counted; your sessions may use more.",
-  "shared.hint": "Subscriptions of the operator's pool or shared with your organizations: your sessions may use them, and they count in “net free” and “usable now”. Their owner is not shown.",
-  "mine.title": "Your use",
-  "mine.window": "{window}: {tokens} tokens · sessions: {sessions} · {share} of the tokens",
-  "mine.estimated": "≈ {p} of the quota (estimated)",
-  "mine.tasks": "Your tasks on it (running week):",
-  "mine.none": "Not used by any of your tasks you can open in the running week.",
-  "mine.task.sessions": "sessions: {n}",
-  "mine.tasks.truncated": "Only your newest 100 sessions on it are listed."
+  "shared.hint": "Subscriptions of the operator's pool or shared with your organizations: your sessions may use them, and they count in “net free” and “usable now”. Their owner is not shown."
 }
