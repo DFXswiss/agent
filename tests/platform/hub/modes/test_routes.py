@@ -219,9 +219,7 @@ def _meta(ops: Ops, author: Actor, task: str, ts: str, wg: str | None = None) ->
 
 def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) -> None:
     """A task's creator is the author of its first `task.meta` in the scope of the task's workgroup, in the order the
-    hub received it: a later `task.meta` of a session's agent names it creator of nothing, whatever header time it
-    carries, and neither does one in the scope of another workgroup the agent writes, received before any other event
-    of that scope; a task the agent created itself takes the mode its own task has."""
+    hub received it; a task the agent created itself takes the mode its own task has."""
     scene = ops.scene
     writer = scene.writer
     origin, session = ops.session()
