@@ -102,7 +102,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | platform X25519 key **(new, ADR-470)** | private key `HKDF(ikm=PK_e, info=P‖"platform-kem")`; its public key is the certificate's `kem` (§4.15) |
 | Code text | 16 B → base32 (RFC 4648, no padding, uppercase) 26 chars, shown as `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX`; parser strips `-` and spaces, uppercases; wrong length → `invite_code_length`, bad alphabet → `invite_code_invalid`. Same text form for recovery codes. |
 
-Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
+Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `invite-lookup\0`
+(lookup proof `lookup_sig = Ed25519_{sk_inv}(P‖"invite-lookup\0"‖invite_id)`, `03-api.md` §4.1), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
 **(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
@@ -648,8 +649,9 @@ Each flow lists who does what; every step that sends something to the hub names 
 
 ### 5.1 Registration through an invitation
 
-1. Browser opens `/invite#<code>`; derives `invite_id`; `POST /v1/invites/lookup` → kind, scope, org, expiry,
-   sealed package (org invites).
+1. Browser opens `/invite#<code>`; derives `invite_id` and `sk_inv`; `POST /v1/invites/lookup` with the proof
+   `lookup_sig` (§3; the hub answers an org invitation only with it) → kind, scope, org, expiry, sealed package and
+   membership log (org invites).
 2. Org invites: browser opens the package with `package_key` (failure → `invite_code_invalid`), takes the
    log from the lookup response and verifies it against `founder` and `head` (§6.1); the `invite` entry with
    this `invite_id` MUST be present and signed by an admin (`invite_not_in_log`).

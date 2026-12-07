@@ -18,6 +18,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - **Update the hub before the runners.** A release may relax a limit the runners rely on; the hub of a release
   admits the runners of the release before it, not always the other way round. Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
+  Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
+  §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
+  updated before they enroll in or join an org; their platform invitations are answered as before.
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 
