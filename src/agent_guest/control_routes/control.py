@@ -8,7 +8,9 @@ other actions are this module's ``CONTROL_ACTIONS``:
   otherwise ``409 state_conflict``. Claude Code sends no Stop hook for an interrupted turn, so a ``working`` session
   becomes ``idle`` here. A second interrupt within ``INTERRUPT_GAP_SECONDS`` is answered without a key: two quick
   ``Escape`` presses open Claude Code's rewind dialog instead of interrupting.
-* ``suspend`` - only from ``idle`` (``suspended`` again answers ``{}``; every other state ``409 state_conflict``):
+* ``suspend`` - only from ``idle`` or ``prompt_delivering`` (``suspended`` again answers ``{}``; every other state
+  ``409 state_conflict``; ``prompt_delivering`` is a session that waits in its terminal for a first turn, KONZEPT
+  E-56, and the runner asks only when no prompt waits for it):
   stop the unit and close the window, keep directories and transcript (``sessions.stop_session(..., "suspended")``).
   Resume is a new ``POST /v1/sessions`` with ``resume_claude_session_id`` (GST-02, ``--resume``).
 * ``end_turn`` - a ``working`` session whose Stop hook never came: ``idle`` without a key, only when it waits for input
@@ -88,15 +90,19 @@ def interrupt(context: ControlContext, session_id: str) -> None:
     mark_idle(context, session_id, None)
 
 
+SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
+"""States from which `suspend` stops a session (module docstring)."""
+
+
 def suspend(context: ControlContext, session_id: str) -> None:
     state = _live(context, session_id)
     if state == "suspended":
         return
-    if state != "idle":
+    if state not in SUSPENDABLE:
         raise StateError("state_conflict")
     # Under the pane lock: a delivery never types into a session that is being suspended.
     with delivery.manager(context).pane_lock(session_id):
-        if _live(context, session_id) != "idle":
+        if _live(context, session_id) not in SUSPENDABLE:
             raise StateError("state_conflict")
         sessions.stop_session(context, session_id, "suspended")
 

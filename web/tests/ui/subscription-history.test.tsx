@@ -140,9 +140,9 @@ describe('the course of "net free"', () => {
     const categories = await screen.findByTestId('subscriptions.sections');
     expect(section.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(t.client.of(HISTORY)[0]!.target).toBe(
-      // the range and one step more at its start (`leadRange`)
+      // the range and one step more at its start (`leadRange`), its first page
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from - DAY.step * 1000))}` +
-        `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
+        `&until=${encodeURIComponent(iso(DAY.to))}&step=300&cursor=start`,
     );
     // the course alone (the switch "Preview as long as the range" off): 288 steps
     fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));

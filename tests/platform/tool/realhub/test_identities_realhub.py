@@ -1,4 +1,5 @@
-"""GitHub identities of the agent tool against the real hub (ADR-078): a company account connected through a device,
+"""GitHub identities of the agent tool against the real hub (ADR-078): the operator's account (the one company account
+connected through a device; a person's token is none, ADR-681, `test_identities.py`) as a company account,
 sealed on the tool for the organization's devices and stored by the hub's own checks (admin, fresh epoch, W3 for every
 wrap, every reader device covered), then the defaults behind the feature gate, the task's choice and the removal.
 The device's part (fetching the request, answering it) is played through the hub's device routes."""
@@ -23,8 +24,9 @@ COMPANY = {
     "user_id": 8,
     "scopes": ["repo"],
     "created_at": "2026-11-24T08:00:00.000Z",
-    "source": "token",
+    "source": "operator",
 }
+"""The operator's account (ADR-078 section 7): the one body a device connect still stores for an org (ADR-681)."""
 
 
 def answer(real: RealHub, device: Actor, who: Person, request: str, body: dict[str, Any]) -> None:
@@ -53,7 +55,7 @@ def answer(real: RealHub, device: Actor, who: Person, request: str, body: dict[s
 def connect(real: RealHub, ada: Person, device: Actor, org: str, *extra: str) -> dict[str, Any]:
     started = run_ok(ada.tool, "github", "connect", "--org", org, *extra, "--wait", "0")
     assert (started["step"], started["device_id"]) == ("waiting", device.id)
-    done = {"step": "done", "login": "acme-bot", "source": "token", "body": COMPANY}
+    done = {"step": "done", "login": "acme-bot", "source": "operator", "body": COMPANY}
     answer(real, device, ada, started["request_id"], done)
     return run_ok(ada.tool, "github", "connect", "--org", org, *extra, "--request", started["request_id"])
 
