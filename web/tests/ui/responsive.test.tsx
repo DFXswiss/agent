@@ -155,6 +155,16 @@ describe('bottom navigation', () => {
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     fireEvent.click(screen.getByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
+    // a category is the current item on each of its pages, not only on its first one (ADR-642 section 2)
+    expect(screen.getByTestId('shell.bottom.tasks')).not.toHaveAttribute('aria-current');
+    await act(async () => harness.router.navigate(`/o/${ids.org}/devices`));
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByTestId('shell.more.close'));
+    await act(async () => harness.router.navigate(`/o/${ids.org}/pulls`));
+    expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
