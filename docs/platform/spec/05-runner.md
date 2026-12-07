@@ -579,7 +579,9 @@ point 9).
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
   refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
-  in a row, and an old refusal lets no later session through. A start placed on a running VM holds `START_CORES` for
+  in a row, and an old refusal lets no later session through - except when the hub names no `resume_from` because the
+  previous main session had not ended when the new one was created (a failover successor): then an older refusal of
+  the task on this device admits it once (ADR-626 addendum of 2026-12-07). A start placed on a running VM holds `START_CORES` for
   `START_S` like a boot (§3.8), so the next check counts it. Order (deterministic): (1) the VM the hub names
   (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of

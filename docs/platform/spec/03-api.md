@@ -461,7 +461,11 @@ elsewhere as above. When every candidate is over its capacity the hub still plac
 the attempt right after a refusal that it sends back to the refusing device is the last resort and is admitted there
 (`vm.host_last_resort`), also for a chosen device: the runner reads the refusal from its store and ties it to the
 attempt by the session's `resume_from` (no session of the task ran in between), so each device refuses a task at most
-once in a row however long the attempts are held back, and an old refusal lets no later session through. A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused for it.
+once in a row however long the attempts are held back, and an old refusal lets no later session through - except when
+the hub names no `resume_from` because the previous main session had not ended when the new one was created (a
+failover successor): then an older refusal of the task on that device admits it once (ADR-626 addendum of
+2026-12-07). A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused
+for it.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
 (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
