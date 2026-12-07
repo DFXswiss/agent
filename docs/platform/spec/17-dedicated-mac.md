@@ -66,12 +66,27 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   controller account `agentctl` (administrator, SSH key login only, the runner's public key from `agent-runner mac
   key`), Remote Login (SSH) on the private link only, the Xcode command line tools (`/usr/bin/python3`), the helpers
   `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` with the core helper, `/var/db/agent-mac/generation`
-  (a fresh `uuidgen` at the first boot), Screen Sharing off. Xcode itself is installed by the session as it needs it
+  (a fresh `uuidgen` at the first boot), Screen Sharing off (also at every boot, below). Xcode itself is installed by the session as it needs it
   (or from a cached `.xip` of the operator).
 - **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
-  helper}`, `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed, `/workspace` owned by
-  the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin;
-  Screen Sharing for the account), `screen-stop`.
+  helper, screen_local}` (`screen_local` false when `netstat` shows a TCP listener on port 5900 bound to an address
+  other than the box's loopback and the screen anchor is not in force), `account-add NAME` (`sysadminctl -addUser …
+  -admin`, random password never printed, `/workspace` owned by the account, `/etc/sudoers.d/NAME`,
+  `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin; first `VNCOnlyLocalConnections` of
+  `com.apple.RemoteManagement` and the screen anchor, then Screen Sharing for the account, on the box's loopback only:
+  when the start fails, or `netstat` then shows no listener on port 5900 within 10 looks a second apart, a listener on
+  port 5900 on another address while the anchor is not in force, or a check cannot run, Screen Sharing is switched off
+  again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/000.agent-mac.screen`
+  (pf enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it
+  is in force when `pfctl -s info` says enabled, the anchor holds the drop rule for each port, the main ruleset
+  (`pfctl -s rules`) has `anchor "com.apple/*"` as its first anchor and no `pass … quick` before it, and the anchor is
+  the first child of `com.apple` (`pfctl -a com.apple -s Anchors`; `000.` sorts before Apple's own children) - the
+  checks of the work VMs' pf boundary (13-work-vm.md 6.2) -, so the screen stays on the loopback whichever address
+  macOS binds its listener to. The anchor and the enabled pf last only until a restart,
+  while Screen Sharing stays switched on across one: the bootstrap package's LaunchDaemon
+  `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, and launchd starts it
+  again every 10 s until a run succeeds (`KeepAlive` with `SuccessfulExit` false, `ThrottleInterval` 10), so a box
+  never stays up with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at a verification (§6) only when it is the key pinned before or the operator confirmed its
@@ -143,7 +158,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `agent-runner mac restore <box>`.
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
-  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`; a new
+  answers, Screen Sharing is reachable on the loopback only (`screen_local`). Otherwise `failed` with the list of what
+  did not hold (`problem`), and the erase is recorded `failed`; a new
   host key without the operator's confirmation leaves the box in `setup` instead (next point), with its erase still
   open until that check. Every erase is a row of `runner.mac_erase` (method, start, end, outcome, `confirmed_at`); an
   erase or restore of a box whose erase is still open (it waits in `setup`) continues that row under the new method,

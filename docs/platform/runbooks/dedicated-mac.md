@@ -19,15 +19,26 @@ package as the only key of the controller account `agentctl`.
 - the Xcode command line tools;
 - `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` (both 0755, from `images/mac/files/`), the work image's
   `workvm-job` as `/usr/local/libexec/agent-mac/workvm-job-core`;
+- the LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-mac.screen-off.plist` (root:wheel 0644, from
+  `images/mac/files/`), which switches Screen Sharing off at every boot (`agent-mac screen-stop`, started again every
+  10 s until a run succeeds);
 - at the first boot `uuidgen > /var/db/agent-mac/generation`;
 - with MDM: a profile that allows Remote Management (Screen Sharing) to be switched on by `agent-mac`, and the Wi-Fi
   restriction.
+
+A new `agent-mac` that changes its answers (for example the key `screen_local` of `probe`) reaches the boxes only with
+a rebuilt package, and a runner that expects the new answers refuses the old ones (`mac_answer_invalid`, the box goes
+`failed`). Order of an update: rebuild `agent-mac-bootstrap` from `images/mac/files/` and make it available at the
+MDM (and for restores) first, then update the runner, then erase every box that is `free` (`agent-runner mac erase
+<box>`) so it carries the new helper; an assigned box is erased when its allocation ends.
 
 ## 4. Adding a box
 ```
 agent-runner mac add --name mini-01 --host 192.0.2.2 --serial <serial> --model "Mac mini (M6)" --chip "Apple M6" \
   --cpus 10 --memory-gib 32 --disk-gib 1024 --erase mdm --ecid 0x1A2B3C4D5E6F
-agent-runner mac ready mini-01 --host-key SHA256:...   # checks host key, generation, accounts, /workspace, helper
+agent-runner mac ready mini-01 --host-key SHA256:...   # checks host key, generation, accounts, /workspace, helper,
+                                                       # Screen Sharing on the loopback only (or behind the anchor
+                                                       # com.apple/000.agent-mac.screen)
 agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```

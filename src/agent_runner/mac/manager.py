@@ -480,6 +480,8 @@ class Macs:
             problems.append("/workspace left")
         if not probe.helper:
             problems.append("helper missing")
+        if not probe.screen_local:
+            problems.append("screen sharing not on loopback only")
         if problems:
             await self._fail(box, "; ".join(problems))
             return False

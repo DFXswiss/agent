@@ -42,6 +42,7 @@ class BoxState:
     accounts: list[str] = field(default_factory=lambda: [CONTROL_USER])
     workspace: bool = False
     helper: bool = True
+    screen_local: bool = True
     reachable: bool = True
 
     def erased(self) -> None:
@@ -50,6 +51,7 @@ class BoxState:
         self.generation = secrets.token_hex(16)
         self.accounts = [CONTROL_USER]
         self.workspace = False
+        self.screen_local = True
 
 
 class FakeControl:
@@ -68,7 +70,7 @@ class FakeControl:
     async def probe(self, box: Box, host_key: str) -> Probe:
         state = self._box(box)
         self.world.pinned[box.name] = host_key
-        return Probe(state.generation, tuple(sorted(state.accounts)), state.workspace, state.helper)
+        return Probe(state.generation, tuple(sorted(state.accounts)), state.workspace, state.helper, state.screen_local)
 
     async def add_account(self, box: Box, account: str) -> None:
         state = self._box(box)
