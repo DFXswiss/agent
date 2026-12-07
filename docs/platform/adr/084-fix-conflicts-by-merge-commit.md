@@ -273,5 +273,6 @@ for each link (`hub.pr_link_watch`: `clean`, `conflict`, `checking`, `merged` or
 conflict key, since when it is in a conflict and when a session was told) and at most one sealed conflict notice per
 link, and the link row of `GET /v1/workgroups/{wg}/pr-links` carries it as `watch`. Still nothing about the pull
 request itself is in clear: no repository, number, branch, path, title or URL; a stale or `checking` state of a link
-without an outcome is read fresh through a device as before (a link with an outcome shows it and is not read;
+without an outcome is read fresh through a device as before (a link with an outcome shows it, and no client reads it by itself: agent-platform never, the web only on a
+person's "Check again";
 contracts/changes/PR-LINKS.md).
