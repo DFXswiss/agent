@@ -426,7 +426,8 @@ def test_the_forms_of_an_import_file(tmp_path: Path) -> None:
     status_field = {"id": F2, "name": "Status", "type": "text"}
     mapped = taskimport.mapped_columns(["status", "field:Status"], [status_field], taskimport.Options())
     assert mapped == {"status": "status", "field:Status": f"field:{F2}"}
-    assert taskimport.mapped_columns(["Zustand"], [status_field], taskimport.Options(mapping=("Zustand=field:status",)))
+    zustand = taskimport.Options(mapping=("Zustand=field:status",))
+    assert taskimport.mapped_columns(["Zustand"], [status_field], zustand) == {"Zustand": f"field:{F2}"}
     _refused("map_invalid", taskimport.mapped_columns, ["X"], [], taskimport.Options(mapping=("X=field:nope",)))
     # the topic's only unique field is the key: the file must have its column
     _refused("key_column_missing", taskimport.key_field, FIELDS, None, {"Title": "title"})
