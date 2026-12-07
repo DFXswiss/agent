@@ -378,25 +378,6 @@ describe('connectDevices', () => {
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(2);
   });
 
-  it('offers only the devices of the organization of a company account, without an assignment', async () => {
-    const t = await world();
-    setProfile(t.store, meProfile(t));
-    const item = (org: string) => ({
-      device_id: t.device.id,
-      kind: 'org',
-      org_id: org,
-      wg_ids: [t.wg],
-      online: true,
-      last_seen_at: null,
-    });
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item('0190f000-0000-7000-8000-00000000eeee')] }));
-    expect(await connectDevices(t.context, 'request', t.org)).toEqual({ devices: [], preselected: null });
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(1);
-    expect(t.client.of('GET /v1/me/devices')[0]!.target).toBe(`/v1/me/devices?purpose=request&org=${t.org}&wg=${t.wg}`);
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item(t.org)] }));
-    expect((await connectDevices(t.context, 'request', t.org)).preselected).toBe(t.device.id);
-  });
-
   it('does not assign without a profile', async () => {
     const t = await taskWorld();
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
@@ -451,24 +432,19 @@ describe('startConnect and connectProgress', () => {
     });
   });
 
-  it('names the identity, the organization (also in plaintext) and the signing key (KOR-47)', async () => {
+  it('names the own identity and the signing key (KOR-47), never an organization (ADR-681)', async () => {
     const t = await world();
     t.client.on('POST /v1/device-requests', (body) => ({
       request_id: (body as { envelope: { header: { id: string } } }).envelope.header.id,
       state: 'pending',
     }));
     const id = '0190f000-0000-7000-8000-0000000000e1';
-    const prepared = await startConnect(t.context, t.device.id, undefined, {
-      orgId: t.org,
-      identityId: id,
-      signingKey: true,
-    });
+    const prepared = await startConnect(t.context, t.device.id, undefined, { identityId: id, signingKey: true });
     const opened = JSON.parse(
       fromUtf8(await openRequest(t.device.identity.kem, prepared.envelope, t.me.identity.sigPublic())),
     );
-    expect(opened).toEqual({ org_id: t.org, identity_id: id, signing_key: true });
-    expect(prepared.orgId).toBe(t.org);
-    expect(t.client.calls.at(-1)!.body).toEqual({ envelope: prepared.envelope, org_id: t.org });
+    expect(opened).toEqual({ identity_id: id, signing_key: true });
+    expect(t.client.calls.at(-1)!.body).toEqual({ envelope: prepared.envelope });
     const plain = await startConnect(t.context, t.device.id, undefined, { signingKey: false });
     expect(
       JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, plain.envelope, t.me.identity.sigPublic()))),

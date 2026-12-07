@@ -31,7 +31,8 @@ Design: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); rules [
 8. **The operator pool for shared subscriptions.** `use.pool` counts only for an owner with the platform role
    `operator` in the verified platform log and only for organizations the log grants (no fallback to
    `OPERATOR_SUBSCRIPTION_ORGS`): for anybody else the root's list is not the owner's own switch.
-9. **Limits.** At most 40 subscriptions per user (the size of KOR-68's reported list) and 50 organizations per use;
+9. **Limits.** At most 200 subscriptions per user (2026-12-04, at the operator's request; 40 before, the size of
+   KOR-68's reported list) and 50 organizations per use;
    both are listed as `open` in `fixed_limits.json` like the 20 GitHub records (to become settings, A14).
 10. **Rollback by the hub stays possible** for a device that never saw the newer version of a record (it acts on the
     older `use`); a device never goes back to an older version. Bounding this further would be a new protection layer

@@ -62,7 +62,13 @@ def test_members_see_company_records_and_strangers_do_not(studio: Studio) -> Non
     record_id = record["header"]["id"]
     for member in (writer, reader, studio.scene.admin):
         got = member.browser.get(f"/v1/github-identities/{record_id}")
-        assert got.json() == {"owner_id": studio.org, "owner_kind": "org", "primary": False, "record": record}
+        assert got.json() == {
+            "owner_id": studio.org,
+            "owner_kind": "org",
+            "primary": False,
+            "record": record,
+            "app": None,
+        }
         listed = member.browser.get("/v1/me/github-identities").json()["identities"]
         assert [(item["id"], item["owner_kind"]) for item in listed] == [(record_id, "org")]
     assert stranger.browser.get(f"/v1/github-identities/{record_id}").status_code == 404

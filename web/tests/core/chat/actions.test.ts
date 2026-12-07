@@ -193,7 +193,13 @@ describe('loadSession', () => {
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
     const row = await loadSession(t.context, SESSION);
     expect(row!.session_id).toBe(SESSION);
-    expect(t.store.getState().sessions.details[SESSION]).toEqual({ status: 'ready', code: null, children: ['c1'] });
+    // an answer without `subscriptions` (an older hub) keeps none (ADR-103 section 5)
+    expect(t.store.getState().sessions.details[SESSION]).toEqual({
+      status: 'ready',
+      code: null,
+      children: ['c1'],
+      subscriptions: null,
+    });
     expect(t.store.getState().tasks.sessions[SESSION]!.transitions).toEqual([transition]);
     expect(t.store.getState().tasks.tasks[TASK]).toBeDefined();
     // a second answer without lists keeps the session and has no children; an odd one fails
@@ -206,6 +212,7 @@ describe('loadSession', () => {
       status: 'error',
       code: 'unavailable',
       children: [],
+      subscriptions: null,
     });
     expect(await loadSession(t.context, 'unknown')).toBeNull();
     expect(t.store.getState().sessions.details.unknown!.code).toBe('not_found');

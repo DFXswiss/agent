@@ -34,7 +34,7 @@ export function GithubDefault({
   const id = useId();
   const { state } = useIdentities();
   const { state: log } = useOrgView(org);
-  const text = useIdentityText(state.knownLogins, orgName);
+  const text = useIdentityText(orgName);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
   // the company accounts the hub lets the workgroup use (`choices`, E-57) - those a default may name

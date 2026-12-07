@@ -30,6 +30,11 @@ operation names.
   with `409 peer_outdated` (`detail.devices`) while an active device assigned to a workgroup of the organization has
   not announced `github.identities` (`agent_hub.device.features`); a non-empty enablement likewise while one has not
   announced `github.enablement` (ADR-113); clearing is always allowed.
+- **GitHub App** (ADR-681): a record write may name `app {app_id, slug}`, the public part of a GitHub App the sealed
+  record holds - only for a company record (`403 identity_forbidden` for a personal record) of an organization that is
+  not private (`403 identity_forbidden`), and only while every active device assigned to a workgroup of the
+  organization has announced `github.app` (`409 peer_outdated`). A later version without `app` removes it. The
+  metadata and the record answer name it (`app`, null for a record without).
 """
 
 from __future__ import annotations
@@ -44,9 +49,20 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
-from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, USER, Identity, identity_of, load_identity
+from agent_hub.credentials.records import (
+    IDENTITY_COLUMNS,
+    ORG,
+    USER,
+    GithubApp,
+    Identity,
+    Owner,
+    github_app,
+    identity_of,
+    load_identity,
+    metas,
+)
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
+from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 
@@ -79,6 +95,24 @@ def find_visible(connection: Connection, record_id: UUID, user: UUID) -> Identit
     if identity is None or not visible(connection, identity, user):
         raise HubError("not_found")
     return identity
+
+
+def visible_answer(connection: Connection, record_id: UUID, user: UUID) -> dict[str, Any]:
+    """`GET /v1/github-identities/{id}`: the record the user may see with its GitHub App (ADR-681, None without)."""
+    identity = find_visible(connection, record_id, user)
+    app = github_app(connection, identity.id)
+    return {**identity.answer(), "app": None if app is None else app.json()}
+
+
+def require_app(connection: Connection, owner: Owner, app: GithubApp | None, root_key: bytes) -> None:
+    """The App of a record write (module docstring): only a company record of an organization that is not private
+    (`403 identity_forbidden`), only while every device of the organization announced `github.app`
+    (`409 peer_outdated`); a write without App is always allowed."""
+    if app is None:
+        return
+    if owner.kind != ORG or is_private(connection, owner.id):
+        raise HubError("identity_forbidden")
+    require_feature(connection, owner.id, root_key, GITHUB_APP)
 
 
 def is_private(connection: Connection, org_id: UUID | str) -> bool:
@@ -242,7 +276,7 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     ).fetchall()
     listed = [identity_of(row) for row in rows]
     return {
-        "identities": [item.meta() for item in listed],
+        "identities": metas(connection, listed),
         "defaults": [_default_json(row) for row in defaults],
         "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
         "choices": _choices(connection, user, orgs, listed),

@@ -123,6 +123,11 @@ TERMINAL_KIND = "terminal.attach"
 SSH_KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
 TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broken", "unreachable"})
 """Why the person's terminal on a session's pane ended (`terminal.attach` `done.reason`, ADR-544)."""
+TERMINAL_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,1023}")
+"""A path of a file in the session's sandbox (`terminal.attach` `files.paths`): typed into the pane as it is, so no
+space, quote or control character."""
+MAX_TERMINAL_FILES = 10
+"""At most this many files per follow-up (`agent_runner.crypto.attachment.MAX_ATTACHMENTS`)."""
 
 Keys = tuple[bytes, bytes]
 
@@ -216,12 +221,21 @@ def _vnc(body: dict[str, Any]) -> bool:
 
 
 def _terminal(body: dict[str, Any]) -> bool:
-    """A response to `terminal.attach` (ADR-544): the tunnel key and the VM's SSH host key, or why it ended."""
+    """A response to `terminal.attach` (ADR-544): the tunnel key and the VM's SSH host key, the paths of the files of a
+    follow-up in the session's sandbox (section "Files into the window"), or why it ended."""
     if body.get("step") == "terminal":
         return (
             _keys(body, {"step", "key", "host_key"})
             and _match(body.get("key"), VNC_KEY_RE)
             and _match(body.get("host_key"), SSH_KEY_RE)
+        )
+    if body.get("step") == "files":
+        paths = body.get("paths")
+        return (
+            _keys(body, {"step", "paths"})
+            and isinstance(paths, list)
+            and 1 <= len(paths) <= MAX_TERMINAL_FILES
+            and all(_match(path, TERMINAL_PATH_RE, 1024) for path in paths)
         )
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
 

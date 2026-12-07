@@ -12,9 +12,9 @@
 // - `prepareRequest`: a fresh request ID, the header (`follows` = `""` or the original request), the body checked
 //   against the kind (`bodies.ts`), sealed with HPKE to the device and signed with the user identity. The prepared
 //   request is kept by the caller: a retry posts the identical envelope (the hub answers `replayed`).
-// - `submitRequest`: `POST /v1/device-requests {envelope}` (plus `org_id` for a company account's `github.connect`,
-//   KOR-47, which the hub checks against the organization's admins, and `slot` for a root request with a subject –
-//   the subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side).
+// - `submitRequest`: `POST /v1/device-requests {envelope}` (plus `slot` for a root request with a subject – the
+//   subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side). The browser sends no
+//   `org_id`: it connects no company account (ADR-681, the agent tool stores a GitHub App).
 // - `readRequest`: `GET /v1/device-requests/{id}` – state and responses. Every response must be signed by the device
 //   of the request, name this request (`in_reply_to`), this user, device and kind, carry the `seq` it is listed under,
 //   open with the user's X25519 key and hold a body that the contracts allow for the kind. A response that fails any
@@ -175,8 +175,6 @@ export interface PreparedRequest {
   readonly follows: string;
   readonly device: DeviceKeys;
   readonly envelope: Envelope;
-  /** The organization of a company account's `github.connect`, posted in plaintext (KOR-47). */
-  readonly orgId?: string;
   /** The subject of a root request, posted in plaintext (KOR-73, ADR-100 section 2). */
   readonly slot?: string;
 }
@@ -187,8 +185,6 @@ export interface RequestInput {
   readonly body: unknown;
   /** The original request of a follow-up message (same kind). */
   readonly follows?: PreparedRequest;
-  /** `org_id` of `POST /v1/device-requests` (a company account's `github.connect`, KOR-47). */
-  readonly orgId?: string;
   /** `slot` of `POST /v1/device-requests` (a root only; KOR-73). */
   readonly slot?: string;
 }
@@ -223,16 +219,14 @@ export async function prepareRequest(context: RequestsContext, input: RequestInp
     follows: header.follows,
     device,
     envelope,
-    ...(input.orgId !== undefined && { orgId: input.orgId }),
     ...(input.slot !== undefined && { slot: input.slot }),
   };
 }
 
-/** `POST /v1/device-requests` (with `org_id` when the request names one); returns the request state. */
+/** `POST /v1/device-requests` (with `slot` when the request names one); returns the request state. */
 export async function submitRequest(context: RequestsContext, prepared: PreparedRequest): Promise<string> {
   const body = {
     envelope: prepared.envelope,
-    ...(prepared.orgId !== undefined && { org_id: prepared.orgId }),
     ...(prepared.slot !== undefined && { slot: prepared.slot }),
   };
   const answer = await context.client.request('POST', '/v1/device-requests', { body });

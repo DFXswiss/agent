@@ -35,7 +35,7 @@ export function IdentityChoice({
   const id = useId();
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
-  const text = useIdentityText(state.knownLogins, orgName);
+  const text = useIdentityText(orgName);
   // the hub names what the workgroup may use; an organization whose log is not verified yet offers nothing but the
   // own accounts, and says nothing about being private until the log is known
   const isPrivate = log === null || log.private;
