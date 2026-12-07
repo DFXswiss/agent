@@ -53,7 +53,6 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
-from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
@@ -162,17 +161,17 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker)
-    notices = need.store(
-        item.connection,
-        owner=UUID(body.owner_id),
-        subscription=subscription,
-        need=wanted,
-        fetched_at=fetched,
-        device=item.device,
-        now=item.now,
+    item.notices.extend(
+        need.store(
+            item.connection,
+            owner=UUID(body.owner_id),
+            subscription=subscription,
+            need=wanted,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+        )
     )
-    if notices:
-        item.after.append(lambda: publish_rows(notices))
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(

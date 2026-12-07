@@ -35,5 +35,11 @@
   "dfx.title": "Verbrauch über DFX-Zugang",
   "dfx.intro": "Was über DFX-Zugang lief, geht vom Guthaben der Organisation ab (letzte 30 Tage, je Person).",
   "dfx.link": "Guthaben und Verbrauch öffnen",
-  "dfx.none": "Keine Organisation gewählt."
+  "dfx.none": "Keine Organisation gewählt.",
+  "session": "Session {session}, {first} bis {last}:",
+  "session.requests": "Anfragen: {requests}",
+  "session.unreadable": "eine Aufgabe, die du nicht liest",
+  "session.gone": "Aufgabe nicht mehr bekannt",
+  "session.more": "{count} weitere Sessions dieser Person in diesem Zeitraum – `agent-platform subscriptions usage` listet jede.",
+  "session.cut": "Der Hub listet die letzten 500; die Zahlen oben umfassen alle."
 }

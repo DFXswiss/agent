@@ -20,6 +20,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
+import { record as attentionRecord } from '../core/attention/rows';
 import { consumptionBody } from '../core/consumption/world';
 import { T0 } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
@@ -37,20 +38,17 @@ const EN = createI18n('en');
 const SETTLED = { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: T0 } };
 const PR = { repo: 'Org/App', number: 7 };
 
-/** The task's attention record (`attention_row`). */
-const record = (overrides: Partial<AttentionRow> = {}): AttentionRow => ({
-  task_id: TASK,
-  category: 'working',
-  reason: 'working',
-  ref_kind: null,
-  ref_id: null,
-  since: '2026-11-21T12:00:01.000Z',
-  seq: 1,
-  subagents_total: 0,
-  subagents_active: 0,
-  updated_at: '2026-11-21T12:00:01.000Z',
-  ...overrides,
-});
+/** The task's attention record (`attention_row`) with the hub's state word of its category and reason. */
+const record = (overrides: Partial<AttentionRow> = {}): AttentionRow =>
+  attentionRecord(TASK, {
+    category: 'working',
+    reason: 'working',
+    ref_kind: null,
+    ref_id: null,
+    since: '2026-11-21T12:00:01.000Z',
+    updated_at: '2026-11-21T12:00:01.000Z',
+    ...overrides,
+  });
 
 interface Options {
   readonly task?: Partial<TaskRow>;
@@ -372,7 +370,7 @@ describe('the tab Details', () => {
     expect(router.state.location.search).toBe('?tab=terminal');
   });
 
-  it('names the state of the agent from the record, its frames and the task row', async () => {
+  it('names the state of the agent the hub derives on the record and its frames', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
     await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.state.question')));
     // a newer record (a live frame) moves it; an older one is ignored
@@ -387,6 +385,7 @@ describe('the tab Details', () => {
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.failed'));
     act(() => putAttention(t.store, t.org, record({ seq: 2, updated_at: '2026-11-21T12:00:02.000Z' })));
     expect(field('agent')).toHaveAttribute('data-state', 'failed');
+    // the hub's word stands as it is: the client reads nothing of its own into it (a closed task's record says closed)
     act(() =>
       putAttention(
         t.store,
@@ -394,35 +393,28 @@ describe('the tab Details', () => {
         record({ category: 'done', reason: 'closed', seq: 4, updated_at: '2026-11-21T12:00:04.000Z' }),
       ),
     );
-    // the row (still open, e.g. just reopened) overtakes a done/closed record: not "Closed" above an open task
-    expect(field('agent')).toHaveAttribute('data-state', 'working');
-    expect(field('agent')).not.toHaveTextContent(EN.t('attention.state.closed'));
-    // a closed task has no agent, whatever its record says
-    act(() => putAttention(t.store, t.org, record({ seq: 5, updated_at: '2026-11-21T12:00:05.000Z' })));
-    expect(field('agent')).toHaveAttribute('data-state', 'working');
-    act(() =>
-      putTasks(t.store, [
-        { ...t.store.getState().tasks.tasks[TASK]!, state: 'closed', state_at: '2026-11-21T12:00:06.000Z' },
-      ]),
-    );
     expect(field('agent')).toHaveAttribute('data-state', 'closed');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.closed'));
+    act(() =>
+      putAttention(
+        t.store,
+        t.org,
+        record({ category: 'done', reason: 'unstarted', seq: 5, updated_at: '2026-11-21T12:00:05.000Z' }),
+      ),
+    );
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
   });
 
-  it('without a record from an older hub follows the row, and says "No agent started" for a task never started', async () => {
-    const { t } = await detailsPage();
+  it('names no state while the hub has no record of the task, and ignores another task’s or a malformed one', async () => {
+    const { t } = await detailsPage({ attention: null });
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
-    expect(field('agent')).toHaveAttribute('data-state', 'working');
-    expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));
-    cleanup();
-    await detailsPage({ task: { main_session_id: null }, attention: null });
-    expect(field('agent')).toHaveAttribute('data-state', 'none');
-    expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
-    // a record of another task, or a malformed one, is ignored
+    expect(field('agent')).not.toHaveAttribute('data-state');
+    expect(screen.queryByTestId('task.details.agent.state')).toBeNull();
     cleanup();
     const other = await detailsPage({ attention: record({ task_id: '0190f000-0000-7000-8000-000000000099' }) });
     await waitFor(() => expect(other.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
     expect(other.t.store.getState().attention.rows).toEqual({});
-    expect(field('agent')).toHaveAttribute('data-state', 'working');
+    expect(screen.queryByTestId('task.details.agent.state')).toBeNull();
     cleanup();
     const malformed = await detailsPage({ attention: { ...record(), category: 'nope' } });
     await waitFor(() => expect(malformed.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
@@ -585,8 +577,12 @@ describe('the tab Details', () => {
     await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
     cleanup();
-    await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });
-    expect(field('agent')).toHaveTextContent('Abgeschlossen');
+    await detailsPage({
+      locale: 'de',
+      task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' },
+      attention: record({ category: 'done', reason: 'closed' }),
+    });
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Abgeschlossen'));
   });
 
   it('stacks in one column on a phone and wraps long values', async () => {
