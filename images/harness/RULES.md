@@ -195,9 +195,12 @@ Operation types and parameter examples:
   the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Every
   comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
   `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
-  `<details>`; a text that breaks them is refused with `params_invalid` and a message `comment_rules=<codes>: ...`
-  naming each rule and its fix - correct the text and send it again. Put the finished text into `body` directly, not into a file of the work VM. A
-  comment carries content of the pull request or issue only, never a message to a person (`person.request`):
+  `<details>`. A pull request text may also show, after its summary and before `<details>`, the sections
+  `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
+  most six sentences or lines; no other heading. A text that breaks them is refused with `params_invalid` and a
+  message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again. Put the
+  finished text into `body` directly, not into a file of the work VM. A comment carries content of the pull request
+  or issue only, never a message to a person (`person.request`):
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and

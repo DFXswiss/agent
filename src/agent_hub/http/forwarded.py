@@ -1,4 +1,4 @@
-"""The source address of a request behind trusted reverse proxies (03-api.md section 1 "per source address"; A-11).
+"""The source address of a request behind trusted reverse proxies (03-api.md section 1 "per source"; A-11).
 
 Without `AGENT_HUB_TRUSTED_PROXIES` (the default) the source is the peer address of the connection and no forwarding
 header is read. With it, and only when the peer is one of the trusted proxies, the one configured header

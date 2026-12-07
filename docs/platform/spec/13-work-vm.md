@@ -23,7 +23,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 | Type | Params | Result | Dedupe |
 |---|---|---|---|
 | `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
-| `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
+| `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?, in_use?}` | none (idempotent: nothing to release is `released:false`) |
 | `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
@@ -51,7 +51,19 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
   one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
   that still waits names its place among the waiting requests and the same estimate.
-- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
+- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
+  its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
+  session holds it - a job of another live session, a tool call in progress, or, while another live main session of
+  the task exists, any start of the VM in flight, whichever session of the task triggered it - the releasing one too
+  (an implicit start, and a call waiting for it until the call is counted; an explicit `workvm.request` of the VM's
+  scope that obtains a new VM, from before its turn in the capacity queue until it answered, a VM from the warm pool
+  included; or the resume of the stopped VM until its caller has it), a job the runner did not start (one from before
+  its restart) or a job list it cannot read; checked under the VM's lock - and the answer is
+  `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
+  cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
+  running when its VM is deleted or stopped ends `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming
+  the VM, the reason and, for a release, the releasing session (log `runner.workvm job_lost job_id= workvm_id= action=
+  reason= [by=]`).
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
 
@@ -340,11 +352,73 @@ state file while it waits and asks systemd once, for its answer.
   hangs elsewhere, mounts it back (`diskutil mount -mountPoint`); it never adds a second volume. Running `install`
   again is the update step of an existing installation; `uninstall` removes the entry with the volume (HOT-25). The
   daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
-  at most once a minute) does not hang at `/var/agent-workvm` and logs `runner.workvm volume_missing` at the start;
+  once a minute while it is in place, every 10 s while it is away) does not hang at `/var/agent-workvm` and logs
+  `runner.workvm volume_missing` at the start.
+  First in every round of its task, before every other pass and the retried reconciliations, it takes a fresh look
+  at the volume (never the cached answer, which serves the starts and may be up to a minute old) and mounts it back
+  itself when it was unmounted while the device runs: the sudoers rule of `install` lets the runner account run as
+  root exactly `diskutil unmount <UUID>` and `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log
+  `runner.workvm volume_remounted` / `volume_remount_failed`); while it stays away the alarm goes up once
+  (`runner.alert workvm_volume problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind
+  `workvm_volume`) and `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
+  `agent-runner-workvm-volume` fires after 2 minutes. Without the slot homes every VM would look gone, a job list
+  fails and a deletion counts as done, so every pass that stops or deletes VMs is held meanwhile: the slot pass, the
+  start reconciliation of the work VMs and of the test runs (`slot_pass_held` / `reconcile_held
+  cause=volume_not_in_place`, `runner.testrun reconcile_held`; the runs stay `running` and end `error` with their log
+  once the volume is back, before the work VM reconciliation deletes their VMs), the idle pass, the idle pass of the
+  platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
+  image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
+  credit passes of the reconcile step (work VMs stop, browser sessions close). These holds read the answer of the
+  round's look. Every deletion a pass decides because something is absent waits for a fresh look (log
+  `runner.workvm deletion_held step=<pass> ...
+  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`): an instance
+  the slot pass
+  does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
+  `deleting`, the orphans of the sweep and the reconciliation, a VM the idle pass would stop and the VM of a test run
+  the test runs' reconciliation would delete because its job list cannot be read (the run stays `running`). It is
+  held when that look does not find the volume in place (`volume_not_in_place`) and also when any look found the
+  volume away since the pass began to gather that evidence (`volume_was_away`; the look records when it found the
+  volume away, also when it then mounted it back): a look that mounted the volume back answers "in place", while
+  the listing taken before it lacked every instance. Neither catches the volume unmounted and mounted back by
+  something else than the runner's looks between the evidence and the look (macOS mounting volumes back after an
+  update): the look finds it in place and recorded nothing, and the same volume mounted back keeps its device and
+  the inode of its root, so nothing at the mount point tells it apart either. So the absence is confirmed on the
+  volume itself after the look: an instance a listing lacked goes only when its slot, listed again after the look,
+  lacks it too - held `instance_present` when it names the instance, `relist_failed` when that listing fails for any
+  reason, `not_relisted` when its slot was not listed again right after the look (the slot pass and the leftovers of
+  the start reconciliation whose instance is missing). Every slot that lacked an instance is listed again at once
+  (each in a thread, outside the VM locks) right after the pass's look, in the same step that takes it, whichever
+  deletion of the pass asks for the look first - also the deletion of a run, browser, login or CI VM or of a row left
+  `starting` or `deleting`, which is not decided on its instance: no deletion of any kind stands between the look and
+  the second listings, in every pass. A job list that failed is
+  asked again after the look, and a job it names keeps the VM (the idle pass) or the run's log (the test runs'
+  reconciliation). Something else may unmount the volume again after the look: so one more fresh look follows the
+  second listings and a job list that fails again, and it holds them (`volume_not_in_place`, `volume_was_away` when a
+  look found the volume away since the second listing or the second job list began, `look_failed`). A row left
+  `deleting` and an orphan are not decided on an absent instance and need no second listing. What stays open is an
+  unmount and a mount back by something else both between the beginning of the second listings (or of the job list
+  asked again) and the look after them; the next round decides again on a new listing.
+  The looks fail closed: the evidence counts as "not in place" until a look returned, and a look that raised holds
+  every such deletion decided on that evidence (`look_failed`, logged once): the whole pass for the slot pass, the
+  start reconciliation and the sweep, that VM or run for the idle pass and the test runs' reconciliation, which
+  gather evidence per VM or run - the next VM never decides on a look that was not taken. The pass decides again in
+  the next round. A pass whose evidence is complete before its first deletion (the slot pass, the start
+  reconciliation, the sweep) looks once per pass, the sweep outside the VM locks. The one exception is the boundary
+  guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
+  passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
+  session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
+  instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
+  One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
+  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
+  names the volume (log `runner.workvm unavailable cause=volume`).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
-  volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
+  volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
+  mountpoint=<where it hangs|-> ok=yes|no`.
 - A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
-  and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never
+  and counts a deletion as done. While the volume of the slot homes is away nothing is deleted on that ground: the
+  start reconciliation and the slot pass are held (above), and a work VM left from before the restart waits for the
+  volume and is taken up again with its instance once it is back. Only a slot home missing while the volume is in
+  place lets such a VM go (its slot, listed again after a fresh look, lacks the instance), so the daemon task never
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
@@ -354,7 +428,8 @@ state file while it waits and asks systemd once, for its answer.
   only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
   answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
-  read-only `pfctl` commands of the boundary check.
+  read-only `pfctl` commands of the boundary check and the two `diskutil` commands that mount the volume of the slot
+  homes back by its UUID (HOT-25 addendum 2026-12-04).
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the
   instance). A work VM of a slot always lives in that slot's Lima home; a slot holds at most one work VM that is not
   stopped (stopped VMs keep their disks there and start again only in that slot, 05-runner.md §3.7).
@@ -507,7 +582,8 @@ machine-id at first boot (cloud-init new instance-id).
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
   neu"), keeps its disk and starts again in its own slot on the next call or request; the slot pass of the daemon
-  task frees slots whose VM is gone, no longer runs or whose sessions all ended.
+  task frees slots whose VM is gone, no longer runs or whose sessions all ended (held while the volume of the slot
+  homes is away, §6.1).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
   `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
@@ -524,12 +600,13 @@ machine-id at first boot (cloud-init new instance-id).
   job's script and was replaced by a larger one, §2.1). Runs still `running` at teardown are recorded with
   state `lost`. The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
-  it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry.
+  it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry; it is held while the volume of the slot
+  homes is away (§6.1).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
   task VM when no other session of the task is active – unless a job still runs in it. On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
-  `credit_exhausted`). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
+  `credit_exhausted`; not while the volume of the slot homes is away, §6.1). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
   new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
@@ -563,7 +640,10 @@ machine-id at first boot (cloud-init new instance-id).
   flight the same way, also a larger one a resizing call begins meanwhile, before it forgets that scope and its kept
   failure: what the start left goes with reason `released`, `workvm.release` answers `released: true` with the ID of
   the start it cancelled when no row of the scope is left, and a call that was resizing that start answers the
-  cancellation instead of starting the scope again. The teardown of a failed or cancelled start itself
+  cancellation instead of starting the scope again. A subagent's `workvm.release` (it works only in its own session
+  VM, whatever `scope` it names, §2) cancels its own start in flight the same way: what the start left goes with
+  reason `released`, and the answer is `released: true` with the ID of that start when no row of its scope is left.
+  The teardown of a failed or cancelled start itself
   cannot be cancelled: it runs shielded to its end, a cancel that arrives meanwhile takes effect afterwards, and a
   start that is already being cancelled is only waited for, not cancelled again.
   Calls waiting for a cancelled start get `unavailable` ("The start of the work VM was cancelled ..."); the next call
@@ -757,8 +837,12 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result). After a restart every
   run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
-  `executing` (`timeout`): a run is never executed twice. The log stays (ADR-087 §5): the daemon task `workvm` first
-  takes the live VMs, then reconciles the runs, then deletes the VMs it took (a VM obtained meanwhile stays). For a run
+  `executing` (`timeout`): a run is never executed twice. A run of this daemon (`active`) is never taken for such a
+  leftover. While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing
+  (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again
+  every round. The log stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs,
+  and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile
+  stays). For a run
   whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and
   complete output are kept as in a run's `finally` (log of kind `log`, `ref` = the run ID, at most 300 s), the result
   and the final event carry `log`, `tail` and `summary`, and only then the VM is deleted (`restart`). A VM that is
