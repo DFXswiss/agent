@@ -1,8 +1,9 @@
 """MIG-01 for migration 0085_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, or one
 that `hub.hosted_orchestrator` names) keeps its snapshot of the built-in profile `orchestrator`, or gets it when its
-snapshot differs; any other task with that snapshot, and a child session of such a task with it, keeps its operation
-types and read reach under the name `orchestrator_assigned`, which is not locked; other profiles stay."""
+snapshot differs, and its child sessions with another snapshot name get the name `orchestrator`; any other task with
+that snapshot, and a child session of such a task with it, keeps its operation types and read reach under the name
+`orchestrator_assigned`, which is not locked; other profiles stay."""
 
 from __future__ import annotations
 
@@ -89,16 +90,26 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         plain = _task(writer, None, hosted=False)
         assigned_child = _child_session(writer, review, SNAPSHOT)  # a child of an ordinary task with the profile
         hosted_child = _child_session(writer, current, SNAPSHOT)
+        changed_child = _child_session(writer, changed, REVIEW)  # a child of a hosted task with another snapshot
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         profiles = {row[0]: row[1] for row in writer.execute("SELECT id, agent_profile FROM hub.task").fetchall()}
         children = {
             row[0]: row[1]
             for row in writer.execute(
-                "SELECT id, agent_profile FROM hub.session WHERE id IN (%s, %s)", (assigned_child, hosted_child)
+                "SELECT id, agent_profile FROM hub.session WHERE id IN (%s, %s, %s)",
+                (assigned_child, hosted_child, changed_child),
             ).fetchall()
         }
-    assert children == {assigned_child: {"name": RENAMED, "operations": [], "reads": "all"}, hosted_child: SNAPSHOT}
+        mains = writer.execute(
+            "SELECT count(*) FROM hub.session WHERE parent_session_id IS NULL AND agent_profile IS NOT NULL"
+        ).fetchone()
+    assert children == {
+        assigned_child: {"name": RENAMED, "operations": [], "reads": "all"},
+        hosted_child: SNAPSHOT,
+        changed_child: {**REVIEW, "name": ORCHESTRATOR},
+    }
+    assert mains == (0,)  # a session without a snapshot keeps none
     restored = (replaced, current, named, changed, cleared)
     assert [profiles[task] for task in restored] == [SNAPSHOT] * len(restored)
     renamed = {"name": RENAMED, "operations": [], "reads": "all"}

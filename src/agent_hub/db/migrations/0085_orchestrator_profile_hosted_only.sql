@@ -19,7 +19,10 @@
 --    points, while they still may request no operation type.
 -- 2. A task created as a hosted orchestrator whose snapshot differs from the built-in `orchestrator` gets it
 --    (`profiles.model.BUILTIN`: no operation type, read reach `all`), so the lock and every limit above apply to it.
---    A hosted task that has the snapshot `orchestrator` keeps it unchanged.
+--    A hosted task that has the snapshot `orchestrator` keeps it unchanged. A child session of such a task whose
+--    snapshot has another name gets the name `orchestrator` with its own operation types and read reach, as
+--    `profiles.store.for_task` names a new child of that task, so the marker holds along the whole chain of sessions;
+--    a session without a snapshot keeps none.
 --
 -- A task counts as created as a hosted orchestrator when its `task.create` audit row carries `orchestrator: true`
 -- (written in the creating transaction since 0053_hosted_orchestrator; the audit is never shortened, so this source
@@ -54,3 +57,13 @@ UPDATE hub.task t
                  WHERE a.task_id = t.id AND a.action = 'task.create' AND a.result = 'ok'
                    AND a.detail->>'orchestrator' = 'true')
         OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = t.id));
+
+UPDATE hub.session s
+   SET agent_profile = jsonb_build_object('name', 'orchestrator', 'operations', s.agent_profile->'operations',
+                                          'reads', s.agent_profile->'reads')
+ WHERE s.agent_profile IS NOT NULL
+   AND s.agent_profile->>'name' IS DISTINCT FROM 'orchestrator'
+   AND (EXISTS (SELECT 1 FROM hub.audit a
+                 WHERE a.task_id = s.task_id AND a.action = 'task.create' AND a.result = 'ok'
+                   AND a.detail->>'orchestrator' = 'true')
+        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id));
