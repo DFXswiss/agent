@@ -21,7 +21,7 @@ task. Four points are open in the specification:
 
 ## Decision
 - **Store** (migration `0003_prompt_event.sql`): `runner.prompt_event` keeps every prompt event the inbox verified
-  (E1–E5, author `wg:write` at `lh`) exactly as received, with the author's verified signing key; the text is opened
+  (E1–E5, author `wg:write` at `lh` and in the verified head) exactly as received, with the author's verified signing key; the text is opened
   into memory only when it is delivered (signature and decryption again). `prompt_delivery` gains `task_id`,
   `scope_seq` (delivery order), `channel` (`start`: initial prompt on the agent's command line; `prompt`:
   `POST /v1/sessions/{id}/prompts`) and `attempts`.

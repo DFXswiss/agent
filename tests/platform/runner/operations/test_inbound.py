@@ -25,6 +25,9 @@ from ..sync.fakehub import CONTRACTS
 from .kit import REQUESTED_AT, OKit, pull, run, setup
 
 REPO = "example-org/example-repo"
+TAG = "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ"
+"""A dedupe tag (b64u of 32 bytes) of a request."""
+OTHER_TAG = "A" * 43
 
 
 async def count(env: Any) -> int:
@@ -244,11 +247,15 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
-        result_event(kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "result": {"a": 1}}, op)
-        result_event(kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "result": {"a": 2}}, op)
+        result_event(
+            kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 1}}, op
+        )
+        result_event(
+            kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 2}}, op
+        )
         await pull(env)
         async with env.pool.connection() as conn:
-            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, op_type="github.comment")
+            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, tag=TAG)
         assert found == results.Outcome("succeeded", result={"a": 1})
         assert len(await env.rows("SELECT * FROM runner.operation_result")) == 1
 
@@ -264,6 +271,8 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
         ({"status": "failed", "error": {"code": "Bad"}}, True),
         ({"status": "failed", "error": {"code": "timeout"}, "result": {}}, True),
         ({"status": "pending"}, True),
+        ({"status": "succeeded", "result": {}, "dedupe_tag": "not a tag"}, True),
+        ({"status": "failed", "error": {"code": "timeout"}, "dedupe_tag": 7}, True),
     ],
 )
 def test_invalid_result_events_are_refused_and_audited(rig: Rig, result_body: dict[str, Any], ref_same: bool) -> None:
@@ -288,6 +297,14 @@ def test_result_bodies_and_outcomes() -> None:
         results.Outcome("denied", error={"code": "rights_denied"})
     )
     assert results.outcome_of({"operation_id": op, "status": "failed", "error": "timeout"}) is None
+    # the dedupe tag is optional and, when present, exactly the b64u text of 32 bytes
+    tagged = {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"x": 1}}
+    assert results.valid({"ref": op}, tagged)
+    assert results.outcome_of(tagged) == results.Outcome("succeeded", result={"x": 1})
+    failed = {"operation_id": op, "status": "failed", "dedupe_tag": TAG, "error": {"code": "timeout"}}
+    assert results.outcome_of(failed) == results.Outcome("failed", error={"code": "timeout"})
+    for bad in (None, 7, TAG[:-1], TAG + "A", TAG[:-1] + "B", TAG[:-1] + "="):
+        assert results.outcome_of({**tagged, "dedupe_tag": bad}) is None
 
 
 def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
@@ -296,11 +313,10 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
         sid = await kit_.session()
         op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
         key = env.sync.storage_key
-        scope: dict[str, Any] = {"wg_id": WG, "op_type": "task.set_title"}
+        scope: dict[str, Any] = {"wg_id": WG, "tag": TAG}
         async with env.pool.connection() as conn:
+            await records.update(conn, op_id, dedupe_tag=TAG)
             assert await results.original_outcome(conn, key, op_id, **scope) is None  # received, nothing stored
-            # another type or another workgroup named by the hub: never used
-            assert await results.original_outcome(conn, key, op_id, wg_id=WG, op_type="github.comment") is None
             await records.update(conn, op_id, state="failed", error_code="timeout", retryable=True)
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "failed", error={"code": "timeout", "retryable": True}
@@ -309,9 +325,15 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "succeeded", result={"x": 1}
             )
+            # another request's tag, another workgroup, or a request without a tag: the hub's original is never used
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=OTHER_TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=uuid7(), tag=TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=None) is None
             await records.update(conn, op_id, state="executing")
         # an executing local row falls back to a stored result event (another device finished it)
-        result_event(kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "result": {"y": 2}}, op_id)
+        result_event(
+            kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "dedupe_tag": TAG, "result": {"y": 2}}, op_id
+        )
         await pull(env)
         async with env.pool.connection() as conn:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
@@ -319,6 +341,29 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             )
             await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
             assert await results.original_outcome(conn, key, op_id, **scope) is None
+
+    run(rig, body)
+
+
+def test_a_stored_result_counts_only_with_the_requests_tag(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        key = env.sync.storage_key
+        tagged, other, untagged = uuid7(), uuid7(), uuid7()
+        result_event(
+            kit_, 1, "t1", {"operation_id": tagged, "status": "succeeded", "dedupe_tag": TAG, "result": {}}, tagged
+        )
+        result_event(
+            kit_, 2, "t2", {"operation_id": other, "status": "succeeded", "dedupe_tag": OTHER_TAG, "result": {}}, other
+        )
+        result_event(kit_, 3, "t3", {"operation_id": untagged, "status": "succeeded", "result": {}}, untagged)
+        await pull(env)
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 3  # all kept: valid results
+        async with env.pool.connection() as conn:
+            found = [
+                await results.original_outcome(conn, key, op, wg_id=WG, tag=TAG) for op in (tagged, other, untagged)
+            ]
+        assert found == [results.Outcome("succeeded", result={}), None, None]
 
     run(rig, body)
 
@@ -430,20 +475,17 @@ def test_a_result_shows_its_type_by_its_shape() -> None:
 
 
 def test_the_result_shapes_are_the_contract_s() -> None:
-    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has either shape."""
+    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has any of these shapes."""
     objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]
     for op_type, (required, optional) in records.RESULT_KEYS.items():
         found = objects["result_" + op_type.replace(".", "_")]
         assert found["additionalProperties"] is False
         assert set(found["required"]) == set(required)
         assert set(found["properties"]) - set(found["required"]) == set(optional)
-    others = [
-        value
-        for name, value in objects.items()
-        if name.startswith("result_") and name not in {"result_github_commit", "result_github_rebase"}
-    ]
-    for required, _optional in records.RESULT_KEYS.values():
-        assert not any(required <= set(value.get("properties", {})) for value in others)
+    for op_type, (required, _optional) in records.RESULT_KEYS.items():
+        own = "result_" + op_type.replace(".", "_")
+        others = [value for name, value in objects.items() if name.startswith("result_") and name != own]
+        assert not any(required <= set(value.get("properties", {})) for value in others), op_type
 
 
 OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
@@ -564,6 +606,106 @@ def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
         assert asked == [(TASK, records.TASK_COMMIT_TYPES)]
         answer.clear()  # the hub answers nothing (unreachable, refused): this device's own commits only
         assert await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key) == {"f" * 40}
+
+    run(rig, body)
+
+
+def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, Any]:
+    """A `github.create_pull_request` result of the contract's shape (`result_github_create_pull_request`)."""
+    return {
+        "number": number,
+        "url": url or f"https://github.example/{REPO}/pull/{number}",
+        "id": 77,
+        "draft": True,
+        **extra,
+    }
+
+
+def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
+    original with its dedupe tag succeeded - and, with `hub`, those the hub registered for it on another device (the
+    repository from the signed result's URL)."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"repo": "Example-Org/Example-Repo", "head": "feat", "base": "develop", "title": "T"}
+        opened = await kit_.request(sid, "github.create_pull_request", params)
+        found = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/other"})
+        again = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/third"})
+        lost = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fourth"})
+        failed = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fifth"})
+        unknown = uuid7()
+        async with env.pool.connection() as conn:
+            await records.update(conn, opened, state="succeeded", result=pull_result(5))
+            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True), dedupe_tag=TAG)
+            # a duplicate takes its tagged original's pull request; one whose original is not known names none
+            await records.update(conn, again, state="duplicate", duplicate_of=found, dedupe_tag=TAG)
+            await records.update(conn, lost, state="duplicate", duplicate_of=unknown)
+            await records.update(conn, failed, state="failed", error_code="not_found")
+        remote = remote_result(kit_, 1, succeeded(pull_result(8, f"https://github.example/{REPO}/pull/8", fork="u/r")))
+        wrong_number = remote_result(kit_, 2, succeeded(pull_result(9, f"https://github.example/{REPO}/pull/10")))
+        not_a_pull = remote_result(kit_, 3, succeeded(pull_result(11, f"https://github.example/{REPO}/issues/11")))
+        await pull(env)
+        attested = [
+            records.Attested(op, "github.create_pull_request", await event_of(env, op))
+            for op in (remote, wrong_number, not_a_pull)
+        ]
+        asked: list[tuple[str, tuple[str, ...]]] = []
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return attested
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        key = env.sync.storage_key
+        here = {("example-org/example-repo", 5), ("example-org/other", 6), ("example-org/third", 6)}
+        assert await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key) == here
+        assert asked == []
+        every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
+        assert every == here | {(REPO, 8)}
+        assert asked == [(TASK, ("github.create_pull_request",))]
+
+    run(rig, body)
+
+
+def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
+    """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
+    tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"head": "feat", "base": "develop", "title": "T"}
+
+        async def request(repo: str) -> str:
+            return await kit_.request(sid, "github.create_pull_request", {**params, "repo": repo})
+
+        tagged, untagged = await request("example-org/a"), await request("example-org/b")
+        same, other, bare = (
+            await request("example-org/a"),
+            await request("example-org/b"),
+            await request("example-org/a"),
+        )
+        remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
+        stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)
+        stored_other = remote_result(kit_, 2, {**succeeded(pull_result(8)), "dedupe_tag": OTHER_TAG}, task=OTHER_TASK)
+        await pull(env)
+        async with env.pool.connection() as conn:
+            # originals of another task (dedupe spans the workgroup): only the duplicates belong to this task
+            for op, number, tag in ((tagged, 5, TAG), (untagged, 6, OTHER_TAG)):
+                await records.update(conn, op, state="succeeded", result=pull_result(number), dedupe_tag=tag)
+                await conn.execute("UPDATE runner.operation SET task_id = %s WHERE id = %s", (OTHER_TASK, op))
+            # a duplicate whose original carries its tag, one whose original carries another, one without a tag
+            await records.update(conn, same, state="duplicate", duplicate_of=tagged, dedupe_tag=TAG)
+            await records.update(conn, other, state="duplicate", duplicate_of=untagged, dedupe_tag=TAG)
+            await records.update(conn, bare, state="duplicate", duplicate_of=tagged)
+            # the same for an original that ran on another device (its stored `operation.result`)
+            await records.update(conn, remote_same, state="duplicate", duplicate_of=stored_same, dedupe_tag=TAG)
+            await records.update(conn, remote_other, state="duplicate", duplicate_of=stored_other, dedupe_tag=TAG)
+        key = env.sync.storage_key
+        found = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert found == {("example-org/a", 5), ("example-org/c", 7)}
 
     run(rig, body)
 

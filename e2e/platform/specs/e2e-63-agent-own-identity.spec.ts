@@ -345,12 +345,13 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   expect(after.state.activeAgent(adaId)).toBeNull();
   expect(scopes.map(([scope, id]) => after.state.epoch(scope, id))).toEqual(epochsBefore.map((epoch) => epoch + 1));
   // Her browser rotated the credential key the disconnect owed: the API key the agent stored under its epoch was
-  // opened and is re-encrypted by Ada under a new epoch, and it still opens in her settings.
+  // opened and is re-encrypted by Ada under a new epoch, and it still opens in her credentials (the page "Model
+  // access", ADR-642).
   await expect
     .poll(async () => (await credential()).epoch, { timeout: 60_000, intervals: [500] })
     .toBeGreaterThan(storedKey.epoch);
   expect(JSON.parse((await credential()).header_text)).toMatchObject({ author: adaId });
-  await visit(page, '/settings');
+  await visit(page, '/subscriptions/access');
   await expect(page.getByTestId('credentials.item.anthropic_api_key')).toHaveAttribute('data-status', 'verified', {
     timeout: 30_000,
   });

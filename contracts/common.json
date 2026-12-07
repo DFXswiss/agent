@@ -244,7 +244,8 @@
         "identity_forbidden",
         "not_watched",
         "orchestrator_unavailable",
-        "subscription_duplicate_account"
+        "subscription_duplicate_account",
+        "conflict"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -482,6 +483,23 @@
         "urgent"
       ]
     },
+    "task_link_kind": {
+      "type": "string",
+      "description": "the kind of a link between two tasks (ADR-455 section 4): relates (the same from both sides), blocks (the other side: is blocked by), duplicates (the other side: is duplicated by)",
+      "enum": [
+        "relates",
+        "blocks",
+        "duplicates"
+      ]
+    },
+    "task_link_direction": {
+      "type": "string",
+      "description": "a link seen from one of its tasks (ADR-455 section 4): out = the task is from_task_id, in = the task is to_task_id",
+      "enum": [
+        "out",
+        "in"
+      ]
+    },
     "attention_category": {
       "type": "string",
       "description": "category of a task's attention record (ADR-076, contracts/enums/attention.json)",
@@ -543,6 +561,9 @@
         "device.profile",
         "member.name",
         "topic.profile",
+        "topic.fields",
+        "label.profile",
+        "view.profile",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -551,6 +572,7 @@
         "rules.workgroup",
         "support.info",
         "task.meta",
+        "task.fields",
         "task.agent_name",
         "prompt",
         "session.input",
@@ -679,11 +701,31 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib, less the RAM of the work and CI VMs waiting in the device's queue (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: the smaller of the really free RAM and the room the promise leaves (contracts/changes/CAPACITY-STATE.md; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
+        },
+        "memory_measured_free_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the RAM above the reserve the host really has free for a new VM (measured), whatever the promise and the CPU, at most vm_memory_budget_mib (CAPACITY-STATE.md)"
+        },
+        "memory_promised_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the memory promised to the VMs of every kind, their host share included (CAPACITY-STATE.md)"
+        },
+        "memory_promise_max_mib": {
+          "$ref": "#/$defs/count",
+          "description": "how much memory may be promised to VMs at most (the bounded overcommit of ADR-364, CAPACITY-STATE.md)"
+        },
+        "memory_queued_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the RAM of the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
+        },
+        "vms_queued": {
+          "$ref": "#/$defs/count",
+          "description": "the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
-          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), rounded to the side of the admission's verdict"
+          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), on the side of the admission's verdict: at most cpu_load_max_pct while the admission still finds an idle core for a session (a higher load is reported at the bound), at least one percent over it when it refuses a session for the CPU"
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
@@ -698,6 +740,21 @@
         "pool_ready"
       ],
       "additionalProperties": false
+    },
+    "capacity_reasons": {
+      "type": "array",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md): cpu - the CPU load is over the bound; memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "cpu",
+          "memory",
+          "promised",
+          "queued",
+          "slots"
+        ]
+      },
+      "maxItems": 5
     },
     "empty": {
       "type": "object",
@@ -764,13 +821,14 @@
             },
             "quota": {
               "type": "object",
-              "description": "the limit a context checkpoint reached (quota_exceeded, ADR-072 section 6): per checkpoint or per organisation, in sealed bytes",
+              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4)",
               "properties": {
                 "scope": {
                   "type": "string",
                   "enum": [
                     "object",
-                    "org"
+                    "org",
+                    "task"
                   ]
                 },
                 "limit": {
@@ -1017,6 +1075,9 @@
             "device.profile",
             "member.name",
             "topic.profile",
+            "topic.fields",
+            "label.profile",
+            "view.profile",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",
@@ -1025,6 +1086,7 @@
             "rules.workgroup",
             "support.info",
             "task.meta",
+            "task.fields",
             "task.agent_name",
             "prompt",
             "session.input",
