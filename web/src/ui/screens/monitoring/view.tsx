@@ -2,9 +2,10 @@
 // (06-web.md section 9.1): the overview with its live frames and reads, the tree with titles, names and staleness, the
 // notes of a cut or failed overview and the windowed list of rows. Each page shows one part of the tree (`tree.ts`).
 //
-// Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values
-// older than 60 s are greyed with their age (counted every second). The overview is read again every `POLL_MS` and
-// when a live sample names an entity it does not list yet (at most every `RELOAD_MS`).
+// Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values are
+// greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second).
+// The overview is read again every `POLL_MS` and when a live sample names an entity it does not list yet (at most
+// every `RELOAD_MS`).
 //
 // Volume (ADR-086 sections 1 and 2): the tree is flattened into rows (`tree.ts`, memoized on the overview, the open
 // nodes, the names and the titles) and shown through `WindowedList` (`TREE_SIZE` rows at first, `TREE_PAGE` per move,
@@ -17,13 +18,7 @@ import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { buildTree, type MonitoredSession, type Overview, type Tree } from '../../../core/monitoring/overview';
 import { selectDeviceLabels, DEVICE_PROFILE } from '../../../core/org/devices';
-import {
-  linkSessions,
-  loadOverview,
-  type OrgMonitoring,
-  orgMonitoring,
-  RELOAD_MS,
-} from '../../../core/store/slices/monitoring';
+import { loadOverview, type OrgMonitoring, orgMonitoring, RELOAD_MS } from '../../../core/store/slices/monitoring';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
 import { titles as pullTitles } from '../../../core/tasks/list';
@@ -119,7 +114,6 @@ export function useMonitoringView(part: TreePart): MonitoringView {
   const directory = useDirectory(org, ready);
   useLive(org);
   const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
-  const links = useStore((s) => s.monitoring.links, app.store);
   const labels = useStore(selectDeviceLabels(org), app.store);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const overview = entry.overview;
@@ -131,12 +125,7 @@ export function useMonitoringView(part: TreePart): MonitoringView {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
   }, [app, org, ready]);
   useEffect(() => {
-    if (overview === null) return;
-    void linkSessions(
-      app.tasks,
-      overview.sessions.map((item) => item.session_id),
-    );
-    if (!ready) return;
+    if (overview === null || !ready) return;
     // the titles once per list (newest `task.meta` pages per workgroup), never a pull per row
     void pullTitles(
       app.tasks,
@@ -158,7 +147,7 @@ export function useMonitoringView(part: TreePart): MonitoringView {
     [],
   );
   const actions = useMemo(() => ({ org, flip }), [org, flip]);
-  const tree = useMemo(() => (overview === null ? null : buildTree(overview, links)), [overview, links]);
+  const tree = useMemo(() => (overview === null ? null : buildTree(overview)), [overview]);
   const workgroups = directory.workgroups;
   const rows = useMemo(
     () =>

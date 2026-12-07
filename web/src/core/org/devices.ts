@@ -4,8 +4,9 @@
 // The list is the verified log's: every active device member of the org (newest first) with its kind (platform
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
-// hub may know in plaintext: presence, last seen, agent version, capacity (`capacity_low`, 03-api.md section
-// 4.6.2) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
+// hub may know in plaintext: presence, last seen, agent version, capacity with the hub's figures of it (`capacity_low`
+// and its reasons, the memory and CPU use, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
+// judges none of them itself) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
 // the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
 // `device.profile` event of each device (org scope, `ref` = device, written by an admin).
@@ -50,7 +51,17 @@ import {
   type SubmitProgress,
   verifiedPlatform,
 } from './batch';
-import { type Capacity, type CapacityReason, capacityReasons, count, isCapacity, isCapacityReasons } from './capacity';
+import {
+  type Capacity,
+  type CapacityFigures,
+  capacityFigures,
+  type CapacityReason,
+  capacityReasons,
+  count,
+  isCapacity,
+  isCapacityReasons,
+  type MemoryUse,
+} from './capacity';
 import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
@@ -71,7 +82,7 @@ export function deviceLabel(input: string): string | null {
 
 // --- the hub's view ---
 
-export { type Capacity, isCapacity } from './capacity';
+export { type Capacity, type CapacityFigures, type CpuUse, isCapacity, type MemoryUse } from './capacity';
 
 /** The optional details of a capacity report that are present and well-formed, in display order. */
 export const DETAIL_FIELDS = [
@@ -91,10 +102,12 @@ export const DETAIL_FIELDS = [
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
 /** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
- *  (`cpuUse`), which names them (one presentation per piece of information, 06-web.md section 12.3b). */
-export function capacityDetails(capacity: Capacity): [DetailField, number][] {
-  const record = capacity as unknown as Record<string, unknown>;
-  const shown = cpuUse(capacity) === null ? DETAIL_FIELDS : DETAIL_FIELDS.filter((field) => field !== 'cpus');
+ *  (the hub's `cpu_use` in cores), which names them (one presentation per piece of information, 06-web.md section
+ *  12.3b). */
+export function capacityDetails(hub: Pick<HubDevice, 'capacity' | 'cpu_use'>): [DetailField, number][] {
+  const record = hub.capacity as unknown as Record<string, unknown>;
+  const bar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
+  const shown = bar ? DETAIL_FIELDS.filter((field) => field !== 'cpus') : DETAIL_FIELDS;
   return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
 
@@ -113,14 +126,8 @@ const isDeviceVm = (value: unknown): value is DeviceVm =>
   typeof value.state === 'string' &&
   count(value.sessions);
 
-/** The session limit per VM a device reports (null: none reported or no limit). */
-export function sessionsPerVm(capacity: Capacity | null): number | null {
-  const limit = capacity?.sessions_per_vm;
-  return count(limit) && limit > 0 ? limit : null;
-}
-
-/** One row of `GET /v1/orgs/{org}/devices`. */
-export interface HubDevice {
+/** One row of `GET /v1/orgs/{org}/devices`: what the device reports and the hub's figures of it (`CapacityFigures`). */
+export interface HubDevice extends CapacityFigures {
   readonly device_id: string;
   readonly kind: 'org' | 'platform';
   readonly state: string;
@@ -173,6 +180,7 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   typeof value.agent_version === 'string' &&
   isCapacity(value.capacity) &&
   typeof value.capacity_low === 'boolean' &&
+  capacityFigures(value) !== null &&
   isCapacityReasons(value.capacity_reasons) &&
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
@@ -195,65 +203,15 @@ export async function loadOrgDevices(
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
 }
 
-/** Memory the host really uses and the memory above its reserve, in whole GiB, and the used share (0 for a device
- * without memory). No count of VM slots (ADR-364): the real host is the only limit. */
-export function capacityUse(capacity: Capacity): { readonly used: number; readonly total: number; share: number } {
-  const budget = capacity.vm_memory_budget_mib;
-  const used = Math.min(budget, Math.max(0, capacity.vm_memory_used_mib));
-  return { used: Math.round(used / 1024), total: Math.round(budget / 1024), share: budget === 0 ? 0 : used / budget };
-}
-
-/** The CPU load of a device as its runner reports it (contracts/changes/DEVICE-CPU.md). */
-export interface CpuLoad {
-  /** The 1-minute load per core and the admission's bound for it, in whole percent. */
-  readonly loadPct: number;
-  readonly boundPct: number;
-  /** The load is over the bound: the device admits no VM now (the runner's and the hub's rule). */
-  readonly short: boolean;
-}
-
-/** The reported load and bound, over the bound exactly when `cpu_load_pct > cpu_load_max_pct` (the hub's
- *  `Capacity.cpu_short`, which needs no cores); null while the runner does not report both. */
-export function cpuLoad(capacity: Capacity): CpuLoad | null {
-  const { cpu_load_pct: loadPct, cpu_load_max_pct: boundPct } = capacity;
-  if (!count(loadPct) || !count(boundPct)) return null;
-  return { loadPct, boundPct, short: loadPct > boundPct };
-}
-
-/** The CPU load in cores, as the CPU bar shows it. */
-export interface CpuUse extends CpuLoad {
-  /** The 1-minute load and the admission's bound for it, in cores. */
-  readonly load: number;
-  readonly bound: number;
-  readonly cores: number;
-  /** The busy share of the cores (at most 1). */
-  readonly share: number;
-  /** The decimals both figures are shown with (`cpuDigits`). */
-  readonly digits: number;
-}
-
-/** The decimals of the load and the bound in cores: none from a load of 10 cores on, else one, and more (at most two)
- *  while two different figures would print alike – "load 34 of 36 cores · limit 34" in red would not say why. */
+/** The decimals of the load and the bound in cores (the hub's `cpu_use`): none from a load of 10 cores on, else one,
+ *  and more (at most two) while two different figures would print alike – "load 34 of 36 cores · limit 34" in red
+ *  would not say why. Formatting only: the figures are the hub's. */
 export function cpuDigits(load: number, bound: number): number {
   let digits = load >= 10 ? 0 : 1;
   const shown = (value: number) => Math.round(value * 10 ** digits);
   while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
   return digits;
 }
-
-/** The device's CPU load and the admission's bound in cores (`cpuLoad` with the reported cores); null without them. */
-export function cpuUse(capacity: Capacity): CpuUse | null {
-  const found = cpuLoad(capacity);
-  const cores = capacity.cpus;
-  if (found === null || !count(cores) || cores === 0) return null;
-  const load = (found.loadPct * cores) / 100;
-  const bound = (found.boundPct * cores) / 100;
-  return { ...found, load, bound, cores, share: Math.min(found.loadPct / 100, 1), digits: cpuDigits(load, bound) };
-}
-
-/** The share of the RAM above the reserve under which a memory figure is short (the hub's `LOW_DIVISOR`), for the
- *  threshold the (i) of the warning names; whether a figure is short the hub says (`capacity_reasons`). */
-export const LOW_DIVISOR = 10;
 
 /** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner
  *  does not report it: the RAM really free, the one free figure of a runner before CAPACITY-STATE (the room less its
@@ -403,6 +361,8 @@ export interface CandidateRow {
   readonly online: boolean;
   readonly capacity: Capacity | null;
   readonly capacity_low: boolean;
+  /** The hub's memory figures of the candidate (null when missing or malformed). */
+  readonly memory_use: MemoryUse | null;
   /** What the hub found short (`capacityReasons`; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly verified: boolean;
@@ -425,6 +385,7 @@ const UNVERIFIABLE: Omit<CandidateRow, 'device_id'> = {
   online: false,
   capacity: null,
   capacity_low: false,
+  memory_use: null,
   capacity_reasons: null,
   verified: false,
 };
@@ -437,6 +398,7 @@ function candidateRow(item: Offered, platform: PlatformState | null): CandidateR
     online: item.online === true,
     capacity: isCapacity(item.capacity) ? item.capacity : null,
     capacity_low: item.capacity_low === true,
+    memory_use: capacityFigures(item as unknown as Record<string, unknown>)?.memory_use ?? null,
     capacity_reasons: capacityReasons(item.capacity_reasons),
     verified: platform !== null && certified(platform, item),
   };

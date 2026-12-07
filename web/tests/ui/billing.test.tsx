@@ -8,7 +8,7 @@ import { BillingSection, section } from '../../src/ui/settings/sections/billing'
 import { CreditBadge, headerItem, REFRESH_MS } from '../../src/ui/shell/header/billing';
 import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
 import { tab } from '../../src/ui/task-tabs/charges';
-import { BILLING, totals } from '../core/billing/world';
+import { BILLING, SHOWN, totals } from '../core/billing/world';
 import { credWorld } from '../core/credentials/world';
 import { mount } from './chat-world';
 
@@ -67,6 +67,30 @@ describe('credit and usage', () => {
     };
     fireEvent.click(screen.getByTestId('billing.reload'));
     expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
+  });
+});
+
+describe('the figures of the shared fixture', () => {
+  it('shows the customer prices and row totals the hub test produces (the tool prints the same)', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => SHOWN);
+    act(() => setActiveOrg(t.store, t.org));
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    const prices = await screen.findByTestId('billing.prices');
+    expect(prices).toHaveTextContent(
+      'claude-opus-5-5: $4.24 per million input tokens, $21.20 per million output tokens',
+    );
+    expect(prices).toHaveTextContent('deepseek/deepseek-v4.1-flash-1017: $0.32 per million input tokens');
+    expect(prices).toHaveTextContent('VM xlarge: $1.44 per hour');
+    expect(within(prices).getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.getByTestId('billing.days')).toHaveTextContent('2026-11-21: $0.45 (model $0.45, runtime $0.0030)');
+    // the row's total is the hub's, never a sum of the client
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      ...SHOWN,
+      days: [{ ...SHOWN.days[0], total_micro_usd: 9_000_000 }],
+    }));
+    fireEvent.click(screen.getByTestId('billing.reload'));
+    await waitFor(() => expect(screen.getByTestId('billing.days')).toHaveTextContent('2026-11-21: $9.00'));
   });
 });
 
