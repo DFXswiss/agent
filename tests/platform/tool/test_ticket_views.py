@@ -792,13 +792,15 @@ def test_history_from_the_audit_rows() -> None:
         [
             _row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser"}),
             _row("2026-12-01T11:00:00.000Z", "task.fields", {"urgency": "low", "topic_id": B}),
+            _row("2026-12-01T12:00:00.000Z", "task.fields", {"status": "completed"}),
         ]
     )
+    # a task created with an agent: no initial status is asserted, its first one comes from "not recorded"
     assert [(e["field"], e["old"], e["new"]) for e in older.sorted()] == [
         ("task", None, "created"),
-        ("status", None, "inProgress"),
         ("urgency", "not recorded", "low"),
         ("topic", "not recorded", B),
+        ("status", "not recorded", "completed"),
     ]
     captured = _join()
     captured.audit(
@@ -932,6 +934,9 @@ def test_the_history_starts_from_locked_after_an_unverified_event() -> None:
             _event(6, "task.fields", {"values": {F2: 3}, "labels": [L1]}),
             # the lock is over: an equal value is no change again
             _event(7, "task.fields", {"values": {F2: 3}, "labels": [L1]}),
+            # an empty text after a lock names no change ("locked -> none" says nothing), as a value of `task.fields`
+            _event(8, "task.meta", None),
+            _event(9, "task.meta", {"title": "First", "description": ""}),
         ]
     )
     assert [(e["field"], e["old"], e["new"]) for e in join.sorted()] == [
@@ -941,7 +946,13 @@ def test_the_history_starts_from_locked_after_an_unverified_event() -> None:
         ("title", "locked", "First"),
         ("Severity", "locked", 3),
         ("labels", "locked", ["security"]),
+        ("task.meta", None, "locked"),
+        ("title", "locked", "First"),
     ]
+    # an empty text against no earlier one is no change either
+    fresh = _join()
+    fresh.events([_event(1, "task.meta", {"title": "One", "description": ""})])
+    assert [(e["field"], e["old"], e["new"]) for e in fresh.sorted()] == [("title", None, "One")]
 
 
 def test_history_of_a_device_author() -> None:

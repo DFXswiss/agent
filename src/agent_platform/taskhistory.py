@@ -151,7 +151,9 @@ class Join:
             if action == "task.create":
                 made = "imported" if detail.get("imported") else "captured" if detail.get("captured") else "created"
                 self.add(at, actor, "task", (None, made), source="audit", creation=True)
-                current["status"] = "todo" if made != "created" else "inProgress"
+                # a captured or imported task starts as todo; a task created with an agent records no initial status
+                # (its first status follows from the runner's work): not recorded, never an asserted one
+                current["status"] = "todo" if made != "created" else NOT_RECORDED
                 if "urgency" in detail:  # a hub of ADR-455 records the initial values
                     current.update({key: detail.get(key) for key in ("urgency", "assignee_id", "topic_id")})
                 for key, name in PLAIN.items():
@@ -242,10 +244,13 @@ class Join:
             if kind == "task.meta":
                 for name in tickets.META_FIELDS:
                     value = body.get(name)
-                    old = LOCKED if locked[kind] else meta.get(name)
-                    if isinstance(value, str) and (value != old):
-                        self.add(at, actor, name, (old, value), source="event")
-                        meta[name] = value
+                    if not isinstance(value, str):
+                        continue
+                    # an empty text names no change: after a locked or unverified event ("locked -> none" says
+                    # nothing, as `values`), and against no earlier text
+                    if bool(value) if locked[kind] else value != (meta.get(name) or ""):
+                        self.add(at, actor, name, (LOCKED if locked[kind] else meta.get(name), value), source="event")
+                    meta[name] = value
                 locked[kind] = False
                 continue
             found = customfields.stored_values(body)
