@@ -3,7 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { utf8 } from '../../../src/core/encoding/bytes';
-import { CHUNK, ClientTunnel, directionKey, nonceOf, RECORD_MAX, TunnelBroken, uuidBytes } from '../../../src/core/terminal/tunnel';
+import {
+  CHUNK,
+  ClientTunnel,
+  directionKey,
+  nonceOf,
+  RECORD_MAX,
+  TunnelBroken,
+  uuidBytes,
+} from '../../../src/core/terminal/tunnel';
 import vector from './tunnel-vector.json';
 
 const key = b64uDecode(vector.key);
@@ -19,7 +27,8 @@ describe('tunnel records', () => {
   it('opens what the device sealed, in order', async () => {
     const tunnel = await ClientTunnel.create(key, vector.request_id);
     const opened = [];
-    for (const record of vector.records.d2c) opened.push(new TextDecoder().decode(await tunnel.open(b64uDecode(record))));
+    for (const record of vector.records.d2c)
+      opened.push(new TextDecoder().decode(await tunnel.open(b64uDecode(record))));
     expect(opened).toEqual(vector.chunks.d2c);
   });
 

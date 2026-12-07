@@ -1,0 +1,20 @@
+{
+  "open": "Open in browser",
+  "title": "Claude Code of this session",
+  "close": "Close",
+  "reconnect": "Connect again",
+  "encrypted": "End-to-end encrypted: the key is made in this browser and never leaves it, the hub only passes on encrypted bytes, and nothing is stored.",
+  "screen": "Terminal of Claude Code",
+  "unavailable": "The terminal could not be loaded.",
+  "state.requesting": "Asking the session's device…",
+  "state.connecting": "Setting up the encrypted connection…",
+  "state.write": "Connected – you work directly in Claude Code.",
+  "state.read": "Read only: you may read this task, not write to it – you watch, your keys are not taken.",
+  "end.closed": "The connection has ended. Claude Code keeps running in its VM.",
+  "end.no_terminal": "This session has no terminal here (yet): it may still be starting, be paused, or its device does not offer it.",
+  "end.refused": "The hub ended the connection: your right on this task is not enough or has changed.",
+  "end.host_key": "The VM's server did not prove the expected key. Nothing was transmitted.",
+  "end.timeout": "The session's device did not answer in time.",
+  "end.lost": "The connection was lost. Claude Code keeps running in its VM.",
+  "end.other": "The connection could not be set up or was lost ({reason}). Claude Code keeps running in its VM."
+}

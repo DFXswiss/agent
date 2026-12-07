@@ -1667,6 +1667,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   waren (ein SSH-Client im Browser, der die Ende-zu-Ende-Verschlüsselung behält, oder der Hub spricht SSH und sieht
   den Bildschirm, wovon abgeraten wurde):
   > Ja genau, mach daraus einen eigenen Task. Grundsätzlich will ich das haben, aber ist jetzt auch nicht oberste Prio.
+
+  Umsetzung: vorgeschlagen – [ADR-647](adr/647-browser-terminal-ssh-in-the-page.md) (der SSH-Client ist eigener Code
+  des Web-Clients nur auf WebCrypto; ob er so, erst nach einem externen Audit oder gar nicht ausgeliefert wird,
+  entscheidet der Auftraggeber dort).
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll

@@ -5,7 +5,9 @@
 // `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
 // session my main orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
-// session are read newest page first, older pages on "Load more" (`useChatPaging`). Below the facts the header names
+// session are read newest page first, older pages on "Load more" (`useChatPaging`). The header also offers "Open in
+// browser" for a main session that has not ended: its Claude Code as a terminal in the page, end-to-end encrypted
+// (`TerminalAction`, KONZEPT E-56 change of 2026-12-04, ADR-647). Below the facts the header names
 // the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5).
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -27,6 +29,7 @@ import { LoadError } from '../errors/pages';
 import { SessionFacts, SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
 import { OrchestratorAction } from './OrchestratorAction';
+import { TerminalAction } from './TerminalAction';
 import { WorkvmPanel } from './WorkvmPanel';
 import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
@@ -98,6 +101,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         <SessionServed org={org} session={session} />
         <WorkvmRuntime wg={wg} task={task} session={session} />
         <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
+        <TerminalAction entry={entry} depth={node?.depth ?? 0} />
       </header>
       <WorkvmPanel wg={wg} task={task} session={session} />
       <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />

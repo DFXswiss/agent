@@ -30,7 +30,7 @@ plaintext of confidential content to the hub.
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
-| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5 (no read-only rule since KONZEPT E-52) |
+| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5: the screen of "Open in browser" (ADR-647; no read-only rule since KONZEPT E-52) |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
@@ -1414,6 +1414,20 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   tab of a recorded terminal is gone with [E-46](../KONZEPT.md#e-46) (the session view shows the text log); the
   description below is kept as it was built, and its read-only rules (no input, the label) are removed by
   [E-52](../KONZEPT.md#e-52) (changed 2026-12-02): nothing forbids typing into a session's terminal any more.
+- **Open in browser** / "Im Browser öffnen" ([E-56](../KONZEPT.md#e-56) change of 2026-12-04, ADR-647): the header of
+  a main session that has a device and has not ended (`stopped`, `failed`) offers the session's Claude Code as a
+  terminal over the whole page (`ui/screens/session/TerminalAction.tsx`, the view `ui/terminal/BrowserTerminal.tsx`,
+  loaded lazily with xterm.js). It is a live terminal, not the recorded one described below: the page makes the
+  Ed25519 key of the connection as a non-extractable `CryptoKey` (`core/ssh/key.ts`), sends the device request
+  `terminal.attach` (§8, `core/requests/bodies.ts`; slot = the view's UUID), joins the hub's terminal tunnel as a
+  WebSocket whose upgrade the session key signs in the subprotocol offer (`SignedClient.upgradeProtocols`,
+  `03-api.md` §1) and speaks SSH to the VM itself (`core/ssh/client.ts` inside the records of
+  `core/terminal/tunnel.ts`), accepting only the host key of the device's sealed answer. The hub and the runner
+  relay ciphertext; nothing of the stream is stored. The screen's columns and rows are the pty's size and follow the
+  page; input (keys, paste, mouse reports) is open only for a person the hub granted `write`, a reader watches. A
+  status line names the step (asking the device, connecting, connected, read only) and why a connection ended
+  (`closed`, `no_terminal`, `refused`, `host_key`, `timeout`, `lost`, any other by its code) and offers "Connect
+  again"; "Close" ends the connection. Texts: the lazy catalog `terminal`.
 - Terminal: `@xterm/xterm`, cursor hidden; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
   default); `addon-fit` scales the font to the container width; on narrow screens the terminal scrolls horizontally
   instead of reflowing (no resize is ever sent).
@@ -2088,7 +2102,9 @@ routes (§2.4), `/assets/…` statically and `agents.md` as `/agents.md`.
   static CSS files. The terminal uses `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`), not the DOM renderer,
   which injects `<style>` elements. M0 verifies that no runtime `<style>` injection remains; if one does, the only
   permitted relaxation is `style-src-elem 'self' 'unsafe-inline'` through an amendment of ADR-019 (script policy
-  stays strict). A Playwright test fails on any CSP violation report (`securitypolicyviolation` listener).
+  stays strict). A Playwright test fails on any CSP violation report (`securitypolicyviolation` listener). The
+  browser terminal (§5.5, ADR-647) needs no change of the policy: its SSH client is a script of the build on
+  WebCrypto (no WebAssembly), and its WebSocket goes to the hub the page came from (`connect-src 'self'`).
 
 ### 10.3 Reproducible build
 

@@ -2,5 +2,7 @@ node_modules/
 test-results/
 playwright-report/
 e2e/.probe/
+e2e/.terminal/
 src/core/i18n/errors.*.json
 package-lock.json
+tests/core/terminal/tunnel-vector.json

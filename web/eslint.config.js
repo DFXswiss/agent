@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint';
 import i18n from './eslint/i18n.js';
 
 export default tseslint.config(
-  { ignores: ['node_modules/', 'test-results/', 'playwright-report/', 'e2e/.probe/'] },
+  { ignores: ['node_modules/', 'test-results/', 'playwright-report/', 'e2e/.probe/', 'e2e/.terminal/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

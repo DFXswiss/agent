@@ -17,6 +17,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
+from websockets.typing import Subprotocol
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http.subprotocol import AUTH_PREFIX, SUBPROTOCOL
@@ -273,9 +274,8 @@ def _browser(live: LiveHub, key: SigningKey, path: str, *, sign_path: str | None
     headers = signed_headers(key, live.clock, sign_path or path)
     values = "\n".join(headers[name] for name in ("Agent-Key", "Agent-Time", "Agent-Nonce", "Agent-Signature"))
     item = AUTH_PREFIX + base64.urlsafe_b64encode(values.encode("ascii")).decode("ascii").rstrip("=")
-    opener = ws_connect(
-        f"ws://127.0.0.1:{live.port}{path}", subprotocols=[SUBPROTOCOL, item], open_timeout=10, max_size=2**20
-    )
+    offer = [Subprotocol(SUBPROTOCOL), Subprotocol(item)]
+    opener = ws_connect(f"ws://127.0.0.1:{live.port}{path}", subprotocols=offer, open_timeout=10, max_size=2**20)
     socket = opener.__enter__()
     live.opened.append(socket.close)
     return socket

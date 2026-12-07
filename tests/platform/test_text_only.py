@@ -7,7 +7,8 @@ This suite turns red as soon as a recording comes back anywhere:
 - the runner: no journal handler or outbox event of a recording;
 - the hub: the kind matrix refuses every recording kind (`kind_not_allowed`), no watched or batched recording kind;
 - the code base: no recording marker (`pipe-pane`, asciicast, `terminal.cast`, screencast or media recorder APIs, a
-  terminal emulator dependency, a video setting of Playwright) outside the files that only remove old recordings.
+  video setting of Playwright) outside the files that only remove old recordings, and the terminal emulator only in
+  the live screen of "Open in browser" (`XTERM_PLACES`; ADR-647: transmitted live, stored nowhere).
 
 The removal paths themselves (guest start-up, runner outbox purge, hub purge) name the old kind or file on purpose; they
 are listed in `ALLOWED` with the reason, and every entry must still be needed (a stale entry fails as well).
@@ -44,10 +45,13 @@ MARKERS = (
     "captureStream",
     "startScreencast",
     "recordVideo",
-    "@xterm/",
-    '"xterm"',
     "asciinema",
 )
+XTERM = ("@xterm/", '"xterm"')
+"""The terminal emulator of the web client. It was a marker of the recorded terminal view; since the change of E-56 of
+2026-12-04 (ADR-647) it draws the live terminal of "Open in browser", which E-46 as clarified 2026-12-04 allows
+because nothing of it is stored. It may be named only in `XTERM_PLACES`."""
+XTERM_PLACES = frozenset({"web/package.json", "web/src/ui/terminal/xterm.ts"})
 SCANNED = ("src", "web/src", "web/package.json", "contracts", "e2e", "scripts", "deploy", "Dockerfile")
 SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".json", ".sql", ".sh", ".yml", ".yaml", ".toml", ""})
 ALLOWED: dict[str, tuple[str, ...]] = {
@@ -115,6 +119,17 @@ def test_no_recording_marker_outside_the_removal_paths() -> None:
     assert {name: found for name, found in unexpected.items() if found} == {}
     stale = {name: markers for name, markers in ALLOWED.items() if not set(markers) <= hits.get(name, set())}
     assert stale == {}, "an ALLOWED entry no longer needed: remove it"
+
+
+def test_the_terminal_emulator_is_only_the_live_screen() -> None:
+    """xterm.js is imported by the one module of the live screen and named in the web client's dependencies, nowhere
+    else; that screen's parts keep nothing (`web/tests/core/no-recording.test.ts`)."""
+    named = {
+        path.relative_to(ROOT).as_posix()
+        for path in _files()
+        if any(marker in path.read_text(encoding="utf-8", errors="replace") for marker in XTERM)
+    }
+    assert named == XTERM_PLACES
 
 
 def test_the_scan_finds_a_marker() -> None:

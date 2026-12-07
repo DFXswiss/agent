@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import MutableMapping
 from typing import Any
 
 import pytest
@@ -23,7 +24,7 @@ def auth(values: list[str] = VALUES) -> str:
 
 
 def scope(*protocols: str, extra: list[tuple[bytes, bytes]] | None = None) -> dict[str, Any]:
-    headers = [(b"host", b"hub.example")] + list(extra or [])
+    headers = [(b"host", b"hub.example"), *(extra or [])]
     headers += [(b"Sec-WebSocket-Protocol", value.encode("latin-1")) for value in protocols]
     return {"type": "websocket", "headers": headers}
 
@@ -82,9 +83,9 @@ def test_headers_and_an_offer_together_are_refused() -> None:
 
 
 def test_the_answer_names_the_subprotocol() -> None:
-    sent: list[dict[str, Any]] = []
+    sent: list[MutableMapping[str, Any]] = []
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: MutableMapping[str, Any]) -> None:
         sent.append(message)
 
     wrapped = accepting(send)
