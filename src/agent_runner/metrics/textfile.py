@@ -16,7 +16,11 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 it (decisions/RUN-15.md).
 
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
-measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. The memory it costs now
+(`procmem.memory_bytes`, 2026-12-04): `agent_runner_process_memory_bytes`, left out when not measured; the alert
+`agent-runner-memory-high` fires above 2 GiB for 15 minutes. The stalls of its event loop above one second:
+`agent_runner_device_loop_stalls_total` (`metrics.counters`); the alert `agent-runner-loop-stalls` fires at more than
+25 within 5 minutes.
 
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
@@ -58,7 +62,8 @@ Disk inside the workgroup VMs (ADR-539, only those whose guest answered): `agent
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
-`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
+`agent_runner_store_connection_requests_waiting{pool}`, `agent_runner_store_connection_timeouts_total{pool}` and the
+connections retired after a large message, `agent_runner_store_connections_retired_total{pool}` (2026-12-04); the
 queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
 `agent_runner_device_session_starts{state}` (`running`, `waiting`) and
 `agent_runner_device_session_start_wait_seconds_max`.
@@ -219,6 +224,13 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
             "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
             device.threads,
         )
+    if device.memory_bytes is not None:
+        single(
+            "agent_runner_process_memory_bytes",
+            "Memory the runner daemon process costs now: physical footprint on macOS, resident size on Linux (alert"
+            " above 2 GiB; it restarts itself above 4 GiB).",
+            device.memory_bytes,
+        )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])
@@ -270,12 +282,18 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
-    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts."""
+    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts, and those
+    retired after a large message (2026-12-04, `store.pool.LARGE_MESSAGE_BYTES`)."""
     used = _gauge("agent_runner_store_connections", "Store connections of the daemon by pool and state.")
     size = _gauge("agent_runner_store_connections_max", "Largest number of store connections of the pool.")
     waiting = _gauge("agent_runner_store_connection_requests_waiting", "Requests waiting for a store connection.")
     timeouts = Metric(
         "agent_runner_store_connection_timeouts_total", "counter", "Requests that got no store connection in time."
+    )
+    retired = Metric(
+        "agent_runner_store_connections_retired_total",
+        "counter",
+        "Store connections closed and replaced after they carried a message above 512 KiB.",
     )
     for found in snapshot.store:
         pool: Labels = (("pool", found.name),)
@@ -284,7 +302,8 @@ def _store(snapshot: Snapshot) -> list[Metric]:
         size.add(pool, found.size)
         waiting.add(pool, found.waiting)
         timeouts.add(pool, found.timeouts)
-    return [used, size, waiting, timeouts, *_starts(snapshot)]
+        retired.add(pool, found.retired)
+    return [used, size, waiting, timeouts, retired, *_starts(snapshot)]
 
 
 def _starts(snapshot: Snapshot) -> list[Metric]:
