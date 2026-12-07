@@ -783,7 +783,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
   eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
   Rechner des Nutzers läuft dafür nichts. Sichtbar ist das nur für den Inhaber. Die Zeile je Anbieter zeigt den
-  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26).
+  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
+  Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
+  eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03, [ADR-703](adr/703-subscriptions-my-tasks-may-use.md)).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich

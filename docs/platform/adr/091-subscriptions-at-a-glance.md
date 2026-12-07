@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
-(preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle)
+(preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle);
+amended by ADR-703 (2026-12-07): §5 - the page also lists the subscriptions of other owners the user's sessions may use
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -285,7 +286,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
    tool's command.
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
-   admins and other members see nothing of it here.
+   admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
+   caller also sees every subscription of another owner the caller's sessions may use, with its measured use, the
+   caller's own use and tasks, never its owner and nothing of other people's use.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

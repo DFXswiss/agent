@@ -72,8 +72,10 @@ The user decided (2026-12-03):
    own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
    same label and leaves its `owner_id` out, and so do `session show` and `task usage` for the subscriptions that
    served a session (ADR-103 §5); the page's sub-page "Who used how much" names it like the page, "Shared
-   subscription" with its ID as a second line (its rows come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
-   by its owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
+   subscription" with its ID as a second line (its rows come from the same list), and so does the web's list of the
+   subscriptions that served a session (tab "Consumption", session detail: "Shared subscription (ID: …)", reading only
+   the list for it); another person's own subscription there (a task of theirs the user wrote in) stays named by its
+   owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
 
 ## Consequences
 

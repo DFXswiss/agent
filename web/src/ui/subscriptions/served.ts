@@ -1,7 +1,9 @@
 // Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
 // "Consumption" and the session detail. Each subscription is named as the reader may read it - an own record as "My
-// subscriptions" names it (the records are opened once, only when an own record served a session), another person's as
-// "Subscription of <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and
+// subscriptions" names it (the records are opened once, only when an own record served a session), one of `shared` of
+// "My subscriptions" - a subscription of another owner the reader's sessions may use (ADR-703) - as there, "Shared
+// subscription" with its ID (only the list is read for it, no record opened), another person's as "Subscription of
+// <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and
 // its first and last use (a record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in use now is marked; a session on no subscription says so with its
 // access (the names the notifications use); the tokens no subscription holds; an older hub's answer "not reported".
 import { useCallback, useEffect, useState } from 'react';
@@ -9,7 +11,7 @@ import type { ServedBy, SessionSubscriptions } from '../../core/consumption/cons
 import { formatEventTime, formatNumber, localTimeZone } from '../../core/i18n';
 import '../../core/i18n/lazy/consumption';
 import '../../core/i18n/lazy/subusage';
-import { loadSubscriptions, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { loadSubscriptions, sharedRows, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { selectDirectory } from '../../core/tasks/directory';
 import { useStore } from '../hooks/useStore';
 import type { useI18n } from '../i18n';
@@ -76,24 +78,33 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
   const { t, rowName, locale } = useTexts();
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(orgId), app.store);
-  const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
+  const items = blocks.flatMap((block) => block?.served ?? []);
+  const own = items.some((item) => item.ownerId === me);
+  // a further record of another person may be one of `shared` (ADR-703); another person's primary record never is
+  const others = items.some((item) => item.ownerId !== me && !item.primary);
   const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
   useEffect(() => {
-    if (!own || rows !== null) return undefined;
+    if ((!own && !others) || rows !== null) return undefined;
     let live = true;
-    loadSubscriptions(app.tasks).then(
+    // with an own record the whole list (its records opened); else only `shared` of the list, no record opened
+    const load = own
+      ? loadSubscriptions(app.tasks)
+      : app.tasks.client.request('GET', '/v1/me/subscriptions').then(sharedRows);
+    load.then(
       (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
       () => live && setRows(new Map()),
     );
     return () => {
       live = false;
     };
-  }, [app, own, rows]);
+  }, [app, own, others, rows]);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
       const row = rows?.get(served.subscriptionId);
+      // a subscription of `shared` is never named by its owner (ADR-703): the sentence with its ID, as on the page
+      if (served.ownerId !== me && row?.source === 'shared') return rowName(row);
+      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
       return row === undefined ? t('subscriptions.unnamed') : rowName(row);
     },
     // `t` and `rowName` are new functions on every render and change only with the locale

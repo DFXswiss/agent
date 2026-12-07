@@ -46,10 +46,11 @@ function body(main: unknown, child: unknown): Record<string, unknown> {
   return { ...found, sessions: rows };
 }
 
-async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
+async function world(answer: (t: CredWorld) => unknown, shared: unknown[] = []): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
+    shared,
     subscriptions: [
       {
         id: SUB,
@@ -121,7 +122,32 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
     expect(line(MAIN)).not.toHaveTextContent('in use now');
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
-    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
+    // the list is read for `shared` only (ADR-703); no own record is opened
+    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(1));
+    expect(line(MAIN)).toHaveTextContent('Subscription of');
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+  });
+
+  it('names a subscription of other owners the sessions may use by its ID, never by its owner (ADR-703)', async () => {
+    const PRIMARY = '0190f000-0000-7000-8000-000000000603';
+    const pooled = { id: OTHER, via: { pool: true, orgs: [] }, reading: null, mine: {}, tasks: [] };
+    const t = await world(
+      () =>
+        body(
+          {
+            access: 'subscription',
+            current: null,
+            served: [served(OTHER, STRANGER, 10, 0.5), served(PRIMARY, STRANGER, 10, 0.5, true)],
+            unattributed_tokens: 0,
+          },
+          undefined,
+        ),
+      [pooled],
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    // another person's primary record is never shared: named by its owner
+    expect(line(MAIN)).toHaveTextContent('Subscription of');
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
   });
 
   it('names an own record it cannot read "subscription" and a session that never started', async () => {
