@@ -1270,7 +1270,8 @@ async def _settled(
     ):
         waiting = None  # an untold merge on an older tip comes with the notice of this tip's round (`UNTOLD`, HOT-54)
     if waiting is not None:  # a notice that could not be handed over before (a prompt came first, no VM)
-        return True, await _late(deliverer, session, client, item, pull, waiting)
+        # a session a credit or model pause holds takes no notice, so its note is not read for nothing (HOT-52)
+        return True, None if credit.deferred(env, session) else await _late(deliverer, client, item, pull, waiting)
     if pull.merge_base_sha == pull.base_sha or acted is not None:
         # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
         memory[item.key()] = (pull.base_ref, pull.base_sha)
@@ -1281,15 +1282,13 @@ async def _settled(
 
 
 async def _late(
-    deliverer: Any, session: LocalSession, client: GitHubClient, item: Candidate, pull: Pull, waiting: tuple[str, Row]
+    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, waiting: tuple[str, Row]
 ) -> str | None:
     """A notice that could not be handed over before, told now (step 4b: a findings notice whose findings the branch
     fixed meanwhile is dropped instead); the outcome of a conflict, behind or findings notice that reached the session
     now (log `keeper acted`, the counterpart of the `pending` line of its first round), None otherwise. A merge's late
     notice returns None: the merge was acted on, and logged, when it was made."""
     env: SessionEnv = deliverer.env
-    if credit.deferred(env, session):
-        return None  # a credit or model pause holds the session: no notice, its note is not read for nothing (HOT-52)
     base_sha, row = waiting
     older = pull if base_sha == pull.base_sha else Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
     note = await recall(client, item, older, row)
