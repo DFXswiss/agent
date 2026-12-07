@@ -3564,6 +3564,153 @@
             "detail"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "cloudflare.pages"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action cloudflare.pages: a session deployed to Cloudflare Pages (kind deploy, operation cloudflare.pages_deploy) or rolled production back (kind rollback, operation cloudflare.pages_rollback) with the task owner's token (ADR-524 section 6); the token's record is target_id (target_kind credential). The operation, the token's owner (who gave the instruction), the project and commit, the deployment, the production deployment before it, the digest of the files, the smoke test and the outcome - never the token or the account. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "owner_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "deploy",
+                    "rollback"
+                  ]
+                },
+                "project": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,57}$"
+                },
+                "commit_hash": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "deployment_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "previous_deployment_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "digest": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "smoke": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "params_invalid",
+                    "not_found",
+                    "upstream_error",
+                    "timeout",
+                    "workvm_unavailable"
+                  ]
+                }
+              },
+              "required": [
+                "operation_id",
+                "owner_id",
+                "kind",
+                "project",
+                "commit_hash",
+                "deployment_id",
+                "previous_deployment_id",
+                "digest",
+                "smoke",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
         }
       ]
     },
