@@ -147,5 +147,5 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     choices = left.pop("choices")
     assert left == {"ok": True, "identities": [], "defaults": [], "enablement": []}
     assert wg in {choice["wg_id"] for choice in choices}
-    nothing = {"usable": [], "usable_others": [], "automatic": None}
+    nothing: dict[str, Any] = {"usable": [], "usable_others": [], "automatic": None}
     assert all(choice == {"wg_id": choice["wg_id"], **nothing} for choice in choices)
