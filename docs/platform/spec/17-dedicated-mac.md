@@ -162,9 +162,11 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `cfgutil restore` ended with exit 0 (whatever the MDM follow-up answers). An MDM erase that waits on a Setup Assistant
   pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click. Not
   confirmed yet: the box stays `setup` with the problem "the MDM has not confirmed the erase yet: <its answer>"; a
-  status that cannot be read fails the command. Confirmed with the set-up not finished (the agent package): the box
-  goes back to `erasing` (`runner.mac erase_continued`) and the erase pass finishes it; its new host key then waits in
-  `setup` for the operator's confirmation (previous point). `ready` verifies a box in `setup` or `failed` only when
+  status that cannot be read fails the command. Confirmed with any other answer than `done`: the box goes back to
+  `erasing` (`runner.mac erase_continued`) and the erase pass takes that answer as from any erase - the agent package
+  still pending is finished and the new host key then waits in `setup` for the operator's confirmation (previous
+  point); a package that failed falls back to the DFU restore or fails the box, whose confirmed erase still counts for
+  a later `ready` unless a new erase starts on its row. `ready` verifies a box in `setup` or `failed` only when
   every allocation of the box was followed by an erase with `confirmed_at` that started at or after its release (a box
   never assigned needs none); otherwise the box keeps its state with the problem "no erase confirmed by its source
   since the last task: run agent-runner mac erase <box>" and neither the host key nor the box's answers are checked.

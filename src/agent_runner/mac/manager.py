@@ -349,7 +349,8 @@ class Macs:
         can book a free box meanwhile. A box that left `expect` raises `mac_box_busy` before any erase is recorded
         or started, so a held box is never wiped (ADR-325 section 6). An erase still open for the box (a box in
         `setup` waits for its host key's confirmation or a click) continues under the new method, its commands of the
-        old one dropped, as the restore of an `erasing` box does."""
+        old one and its source's confirmation dropped (`records.set_erase_method`), as the restore of an `erasing` box
+        does: only the source of the erase that starts now confirms it."""
         way = method or box.erase_method
         now = self.deps.now()
         marked = await records.set_box(
@@ -523,9 +524,10 @@ class Macs:
         fingerprint of its host key on the box itself (`confirmed`): verify it. A box that a task used is verified
         only after an erase its source confirmed since that use (ADR-325 section 7); the box's own answers never stand
         in for it, so without one it keeps its state with the reason. A box in `setup` on an MDM erase: what the MDM
-        answers now decides - not confirmed yet (its answer becomes the problem), confirmed with the set-up still
-        pending (back to `erasing`: the erase pass finishes it, and the new host key waits in `setup` again for the
-        operator's confirmation), or confirmed and done."""
+        answers now decides - not confirmed yet (its answer becomes the problem), confirmed with any other answer than
+        `done` (back to `erasing`: the erase pass takes that answer as from any erase - a pending agent package is
+        finished and the new host key waits in `setup` again for the operator's confirmation, a failed one falls back
+        to the DFU restore or fails the box), or confirmed and done."""
         box = await records.box_named(self.deps.db, name)
         if box is None:
             raise RunnerError("mac_box_unknown", name)

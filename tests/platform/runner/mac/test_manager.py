@@ -742,6 +742,31 @@ def test_ready_hands_a_confirmed_erase_with_a_pending_package_to_the_erase_pass(
     assert "runner.mac erase_continued box=mini-01" in world.logs
 
 
+def test_ready_hands_a_confirmed_erase_whose_package_failed_to_the_erase_pass(world: MacWorld) -> None:
+    # After the click the MDM saw the box enroll again, but the agent package did not install: back to `erasing`,
+    # where the erase pass fails the box (not cabled for DFU); its confirmed erase still counts at the next `ready`.
+    world.add("mini-01")
+
+    async def failed(box: Any) -> Status:
+        return Status("failed", "the agent package did not install", confirmed=True)
+
+    async def body(macs: Macs) -> tuple[str, tuple[str, str | None], str]:
+        await ask(macs)
+        world.erasers["mdm"].script = {"mini-01": ["setup"]}
+        await macs.release(session(), {})
+        await macs.erase_pass()
+        world.erasers["mdm"].status = failed  # type: ignore[method-assign]
+        state = (await macs.ready("mini-01", on_the_box(world, "mini-01"))).state
+        await macs.erase_pass()
+        row = world.box_rows()["mini-01"]
+        world.boxes["mini-01"].erased()  # the operator installs the package by hand
+        return state, (row["state"], row["problem"]), (await macs.ready("mini-01", on_the_box(world, "mini-01"))).state
+
+    assert world.run(body) == ("erasing", ("failed", "the agent package did not install"), "free")
+    assert confirmed(world) == [("failed", True)]
+    assert "runner.mac erase_continued box=mini-01" in world.logs
+
+
 def test_ready_after_a_restore_does_not_ask_again(world: MacWorld) -> None:
     world.add("mini-01", method="restore")
 
