@@ -7,6 +7,14 @@
       "wg_id": null,
       "task_id": null,
       "ref": "agent_revoked:01930050-0000-7000-8000-000000000050:01930051-0000-7000-8000-000000000051",
+      "detail": {
+        "action": "agent_revoked",
+        "agent": "01930050-0000-7000-8000-000000000050",
+        "target": "01930051-0000-7000-8000-000000000051"
+      },
+      "target": {
+        "kind": "settings"
+      },
       "created_at": "2026-11-21T12:00:00.000Z",
       "read_at": null
     },
@@ -17,6 +25,14 @@
       "wg_id": null,
       "task_id": null,
       "ref": "recovery_finished::sha256:0123456789abcdef0123456789abcdef",
+      "detail": {
+        "action": "recovery_finished",
+        "agent": null,
+        "target": "sha256:0123456789abcdef0123456789abcdef"
+      },
+      "target": {
+        "kind": "settings"
+      },
       "created_at": "2026-11-21T12:00:00.000Z",
       "read_at": null
     }

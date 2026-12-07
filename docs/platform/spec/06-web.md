@@ -935,9 +935,11 @@ The task itself as a ticket: everything the platform knows about the task as an 
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
-the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
-names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
-example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
+the plain link, a link pasted from outside resolves the same, and a commit status that is not one of a check - the
+error of a CI definition that does not fit, or every status while the runner takes no CI reports - gives the link its
+CI configuration names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens
+"Details"; the old example `/tasks/{task_id}` was no route of the client, ADR-105 addendum); the statuses of a head's
+checks link to its CI page instead (§5.6a "One head");
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
@@ -1251,7 +1253,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
 - **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
-  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so. A restarted
+  task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
+  `agent/<name>`). An unknown run says so. A restarted
   controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
   run of another device never replaces one), and an older run reached by its address - its pages are read together
   with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
@@ -1292,19 +1295,24 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 ### 6.2 Notifications
 
-- Bell with unread badge (from `GET /v1/me.unread_notifications`, updated by SSE `notification`).
-- Center (`/notifications`): newest first, content-free texts built client-side from kind + decrypted target names
+- Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
+  each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
+  counts nothing itself.
+- Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
+  hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
   and, for rows of the retired kind `rotation.required` that the hub no longer creates (ADR-058 §3), the neutral
   "Access in X is being updated"; `task.attention`: "Task Y needs your decision" / "Task Y is stuck" with the reason
-  from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
+  from the detail, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
-  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
-  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
-  marks read and navigates
-  (`task.attention`: to the situation view entry); "Mark all read".
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from the
+  detail `{from,to,until}` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; without a detail: "Task Y: model
+  switched"), to the task, ADR-081 §5); click marks read and navigates to the route of the hub's `target`
+  (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
+  (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
+  in the client; "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) only through "Load more", offered when the window reaches the
   loaded end. The names of all rows come from one selector of the list.
