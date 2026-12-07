@@ -5,8 +5,10 @@ does not - stopped from outside, crashed, or ended by a `pg_ctl stop` of another
 daemon's tools (`store.cluster.start_store`: the same cluster, the same port, the durable `wal_sync_method`) and logs
 `runner.store restarted`; a start that fails is logged as `runner.store restart_failed code=...` and tried again at the
 next round. The pool's broken connections are then replaced (`pool.check()`), so the other tasks continue without a
-restart of the daemon. Only the device's own cluster is watched (`ClusterTools.own_server`); tools of a test that hand
-out a shared server watch nothing.
+restart of the daemon. A probe whose start the spawner refuses (`spawner.SpawnRefused`) gave no answer: the round
+restarts nothing and logs `runner.store probe_refused reason=...` once per reason, until the probe answers again. Only
+the device's own cluster is watched (`ClusterTools.own_server`); tools of a test that hand out a shared server watch
+nothing.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ from agent_runner.spawner import SpawnRefused
 from agent_runner.store.cluster import start_store
 
 WATCH_S = 5.0
+REFUSED_KEY = "_store_probe_refused"
+"""The context attribute that holds the reason of the refusal last logged (`check_once`), while it lasts."""
 
 
 def _probe(tools: Any) -> Any:
@@ -38,10 +42,13 @@ async def check_once(context: Any) -> str:
     try:
         alive = await asyncio.to_thread(probe, context.config.pg_dir)
     except SpawnRefused as refused:  # `pg_ctl status` never ran: no answer, so nothing is restarted this round
-        context.log.write(f"runner.store probe_refused reason={refused.name}\n")
+        if vars(context).get(REFUSED_KEY) != refused.name:
+            context.log.write(f"runner.store probe_refused reason={refused.name}\n")
+            vars(context)[REFUSED_KEY] = refused.name
         return "unknown"
     except Exception:  # a probe that fails counts as a cluster that does not run
         alive = False
+    vars(context).pop(REFUSED_KEY, None)
     if alive:
         return "running"
     try:

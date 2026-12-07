@@ -32,7 +32,8 @@ before each start: a helper gets its standard streams and nothing else.
 Starts of the running daemon that stay on `subprocess` (none is hot; each needs what `posix_spawn` cannot give, or is
 started by a library): `vm/tasks.py` `start_build` (`start_new_session`), `login/pty.py` (`cwd`, `start_new_session`,
 the pty as controlling terminal), `contexts/offload.py` (the workers of `multiprocessing`, `pass_fds`), the cluster's
-creation and start (`store/cluster.py` `initdb`, `agent_cli.pg`) and the Playwright driver of the login automation
+creation, start and stop (`store/cluster.py` `initdb`; `agent_cli.pg` `start_cluster` with its status check, and
+`stop_cluster`) and the Playwright driver of the login automation
 (`login/sandbox.py`, started by the library through asyncio with `close_fds=True`).
 """
 
