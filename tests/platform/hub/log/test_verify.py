@@ -75,7 +75,7 @@ def test_final_rights_of_the_main_log(main_log: verify.VerifiedLog) -> None:
     assert main_log.head == Head(26, entry_hash(main_log.entries[26]))
 
 
-def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
+def test_an_invitation_ends_with_the_admin_right_of_its_creator(plat_state: platform.PlatformState) -> None:
     """A `remove` of an admin and its demotion revoke the invitations it created that are still open, at that entry;
     a used invitation, the invitations of other admins and a later promotion change nothing."""
     carol, erin, sam, tom = (secrets(label).invite_id for label in ("carol-open", "erin", "sam", "tom"))
@@ -86,7 +86,7 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     log.invite_user("alice", "tom")  # 21
     log.invite_device("carol", "carol-open")  # 22
     log.add("remove", "alice", subject=pid("carol"))  # 23
-    removed = verify.verify_log(log.entries, ALICE)
+    removed = verify.verify_log(log.entries, ALICE, platform=plat_state)
     state = removed.state
     assert state.invites[erin].created_by == pid("carol")
     assert state.invites[tom].created_by == pid("alice")
@@ -103,17 +103,17 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     log.accept("tom")  # 24
     assert verify.append_entries(removed, log.entries[24:], founder=ALICE, now=now).state.member(pid("tom"))
     # a log written before the rule still verifies: its accept and its invite_revoke of an ended invitation
-    history = verify.verify_log(late.entries, ALICE).state
+    history = verify.verify_log(late.entries, ALICE, platform=plat_state).state
     assert (history.member(pid("erin")) is not None, history.invites[erin].accepted_seq) == (True, 24)
     late.add("invite_revoke", "alice", invite_id=carol)  # 25: keeps the end and makes it final
-    final = verify.verify_log(late.entries, ALICE).state.invites[carol]
+    final = verify.verify_log(late.entries, ALICE, platform=plat_state).state.invites[carol]
     assert (final.revoked_seq, final.creator_ended) == (23, False)
     # after such a revocation every reader refuses the accept, as after any revocation
     revoked_late = LogBuilder(ORG_ID, log.entries[:24])
     revoked_late.add("invite_revoke", "alice", invite_id=erin)  # 24
     revoked_late.accept("erin")  # 25
     with pytest.raises(CryptoError, match="invite_revoked"):
-        verify.verify_log(revoked_late.entries, ALICE)
+        verify.verify_log(revoked_late.entries, ALICE, platform=plat_state)
     # the hub refuses a new invite_revoke of an ended invitation: nothing is appended
     again = LogBuilder(ORG_ID, log.entries[:24])
     again.add("invite_revoke", "alice", invite_id=carol)  # 24
@@ -122,14 +122,14 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     # an explicit revocation is no end of the creator's right
     explicit = LogBuilder(ORG_ID, log.entries[:24])
     explicit.add("invite_revoke", "alice", invite_id=tom)  # 24
-    revoked = verify.verify_log(explicit.entries, ALICE).state.invites[tom]
+    revoked = verify.verify_log(explicit.entries, ALICE, platform=plat_state).state.invites[tom]
     assert (revoked.revoked_seq, revoked.creator_ended) == (24, False)
 
     demoted = LogBuilder(ORG_ID, main_builder().entries[:11])  # bob is an admin (10 to 11)
     demoted.invite_user("bob", "erin", role="admin")  # 11
     demoted.add("role", "carol", subject=pid("bob"), role="member")  # 12
     demoted.add("role", "alice", subject=pid("bob"), role="admin")  # 13: promoted again, the invitation stays ended
-    states = verify.verify_log(demoted.entries, ALICE).states
+    states = verify.verify_log(demoted.entries, ALICE, platform=plat_state).states
     assert [states[seq].invites[erin].revoked_seq for seq in (11, 12, 13)] == [None, 12, 12]
 
 
