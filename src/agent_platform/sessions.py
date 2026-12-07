@@ -22,11 +22,13 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations. ADR-455: `--label` filters here on the opened
-  `task.fields`; every row carries its `number`, and a saved view's dashboard (`Dashboard.details`) also the sealed
-  GitHub fields, custom field values and labels of each row. Each workgroup's list is read for at most
-  `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further page), `read` how many rows
-  the hub listed before the filters applied here.
+  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts`, counted by the
+  hub, HOME-TOTALS; without an organization none; a saved view's counters over its organizations and workgroups,
+  `view_counts`, as the web client asks them). ADR-455: `--label`
+  filters here on the opened `task.fields`; every row carries its `number`, and a saved view's dashboard
+  (`Dashboard.details`) also the sealed GitHub fields, custom field values and labels of each row. Each workgroup's
+  list is read for at most `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further
+  page), `read` how many rows the hub listed before the filters applied here.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from __future__ import annotations
 import math
 import time
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
@@ -350,17 +353,58 @@ def _org_rows(
     return rows
 
 
-def _counts(account: Account, org: str, query: Dashboard) -> dict[str, Any]:
-    """The hub's counters of one organization (`GET /v1/orgs/{org}/tasks/counts`) for the hub filters."""
-    params = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
+EXCLUDED_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, the hub's bound)."""
+WG_MAX = 100
+"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, the hub's bound)."""
+
+
+def _counts(
+    account: Account, places: list[tuple[str, list[str]]], query: Dashboard, chosen: list[str] | None = None
+) -> dict[str, Any] | None:
+    """The hub's counters for the hub filters of the listed `places` (each organization with its workgroups), or of
+    the workgroups a saved view chose (`chosen`), asked as the web client asks (HOME-TOTALS, rule E-58: the tool adds
+    nothing up): one organization with at most one workgroup by its `GET /v1/orgs/{org}/tasks/counts`, more by
+    `GET /v1/me/tasks/counts` naming the chosen workgroups (`wg`) or leaving out the organizations of the user that are
+    not listed (`exclude_org`; more than `EXCLUDED_MAX` of them: the listed workgroups as `wg` instead). None (pending,
+    no request) while no request can name them (more than `WG_MAX` workgroups, or none to name instead of too many
+    organizations), as the web client's counters wait; no listed workgroup counts none."""
+    orgs = [org for org, _wgs in places]
+    listed = [wg for _org, found in places for wg in found]
+    wgs = list(chosen or ([query.wg] if query.wg else []))
+    left: list[str] = []
+    if len(orgs) > 1 and not wgs:
+        left = [str(item["org_id"]) for item in account.me()["orgs"] if str(item["org_id"]) not in orgs]
+        if len(left) > EXCLUDED_MAX:
+            if not listed:
+                return None
+            wgs, left = listed, []
+    if len(wgs) > WG_MAX:
+        return None
+    if not listed:
+        return {
+            "by_status": dict.fromkeys(tickets.STATUSES, 0),
+            "by_urgency": dict.fromkeys(tickets.URGENCIES, 0),
+            "by_overview": dict.fromkeys(OVERVIEW_KEYS, 0),
+            "total": 0,
+        }
+    params = parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&"))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
-    params.update({**({"state": state} if state else {}), **({"wg": query.wg} if query.wg else {})})
+    params += [("state", state)] if state else []
+    params += [("exclude_org", org) for org in left] + [("wg", wg) for wg in wgs]
+    path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 and len(wgs) <= 1 else "/v1/me/tasks/counts"
     # no bare "?" without parameters: the signed target must be the path alone then
-    target = f"/v1/orgs/{segment(org)}/tasks/counts" + (f"?{urlencode(params)}" if params else "")
-    answer = account.call("GET", target)
+    answer = account.call("GET", path + (f"?{urlencode(params)}" if params else ""))
     if not all(isinstance(answer.get(name), dict) for name in ("by_status", "by_urgency")):
         raise unverified("response_invalid")
-    return answer
+    # the open tasks per overview of the start page (an older hub answers none: zero)
+    overview = answer.get("by_overview") or {}
+    return {
+        "by_status": {name: int(answer["by_status"].get(name, 0)) for name in tickets.STATUSES},
+        "by_urgency": {name: int(answer["by_urgency"].get(name, 0)) for name in tickets.URGENCIES},
+        "by_overview": {name: int(overview.get(name, 0)) for name in OVERVIEW_KEYS},
+        "total": int(answer.get("total", 0)),
+    }
 
 
 OVERVIEW_KEYS = ("working", "waiting", "no_agent")
@@ -379,19 +423,16 @@ GROUP_HELP = (
 )
 
 
-def _summed(found: list[dict[str, Any]]) -> dict[str, Any]:
-    by_status = {name: sum(int(item["by_status"].get(name, 0)) for item in found) for name in tickets.STATUSES}
-    by_urgency = {name: sum(int(item["by_urgency"].get(name, 0)) for item in found) for name in tickets.URGENCIES}
-    # the open tasks per overview of the start page (an older hub answers none: zero)
-    by_overview = {
-        name: sum(int((item.get("by_overview") or {}).get(name, 0)) for item in found) for name in OVERVIEW_KEYS
-    }
-    return {
-        "by_status": by_status,
-        "by_urgency": by_urgency,
-        "by_overview": by_overview,
-        "total": sum(int(item.get("total", 0)) for item in found),
-    }
+def view_counts(account: Account, query: Dashboard, orgs: Sequence[str], wgs: Sequence[str]) -> dict[str, Any] | None:
+    """The counters of a saved view's dashboard (`task view apply`, ADR-455 section 6) as the web client counts them:
+    of the view's organizations `orgs` among the listed ones (every listed one when none of them is listed), and of
+    them only the view's workgroups `wgs` they hold, when there are some (`_counts`)."""
+    places = _places(account, query)
+    shown = [place for place in places if place[0] in orgs] or places
+    picked = [(org, chosen) for org, found in shown if (chosen := [wg for wg in found if wg in wgs])]
+    if picked:
+        return _counts(account, picked, query, [wg for _org, found in picked for wg in found])
+    return _counts(account, shown, query)
 
 
 def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
@@ -419,7 +460,7 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
         "workgroups": [wg for _org, wgs in places for wg in wgs],
-        "counts": _summed([_counts(account, org, query) for org, _wgs in places]),
+        "counts": _counts(account, places, query),
         "tasks": rows,
         # with "not unique" also false when a task of a topic could not be checked (`unchecked` counts those tasks)
         "complete": reading.complete and reading.checked and not reading.unchecked,
