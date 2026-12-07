@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
 Threat model: `docs/platform/security/work-vm-threat-model.md`
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the guests of the work VMs get a boot key, and the parameters, results and workspace archives of `workvm.*` are sealed between the session's guest and the work VM's guest; the runner carries ciphertext and no longer reads the VM's output or re-packs its archives, which the guests bound and check (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no
@@ -158,7 +159,11 @@ resources, not by a fixed number (points 7-9):
 9. **Another device of the workgroup.** A work VM still runs on the device of its session (decision 11: the workspace
    mirror is local); a request that does not fit waits. Because work VMs no longer reduce the free workgroup slots and
    the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.
-   Placing a work VM on another device than its session stays outside this ADR.
+   Placing a work VM on another device than its session stays outside this ADR. (Addendum 2026-12-05, ADR-631, behind
+   the hub's `AGENT_HUB_CAPACITY_MOVE`: the work VM still runs on its session's device, but a request that waits on a
+   device short of room no longer only waits while another device has room - the hub moves the task there, a waiting
+   turn without an effect outside the platform is cut and repeated there, and new subagents and test runs start
+   there; 13-work-vm.md §7, §12.2a.)
 
 Completed by ADR-364 (HOT-50, 2026-12-01): until then only the warm pool was reported as yielding, so idle task and
 session VMs held the room of a busy host (18 of 20 work VMs idle for more than ten minutes while sessions of another

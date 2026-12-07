@@ -37,9 +37,10 @@ error names the variable and the rule, never the value.
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
    append-only tables are protected by grants and triggers).
 2. `AGENT_HUB_OWNER_DATABASE=<owner DSN> AGENT_HUB_DATABASE=<writer DSN> agent-hub migrate` – applies new migrations,
-   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release, right
-   after an export of every organization ([export-restore.md](export-restore.md) §2): the way back from a release with
-   a migration is a restore of that export into a database migrated by the older release (ADR-504 §8). Before it,
+   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release
+   ([platform-release.md](platform-release.md)); when it has a pending migration, right after a restore point of the
+   database (ADR-618 §1): the way back from a release with a migration restores that point and starts the older
+   release. Before it,
    `agent-hub migrate --plan --list` (same variables, read-only) prints `plan <applied> <pending>` and the pending
    versions, a late one marked `late`; the release checks that every applied version is in the image and that the
    image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
@@ -53,8 +54,8 @@ Limits per minute ([03 §1](../spec/03-api.md#1-conventions)), token buckets wit
 
 | Class | Limit | Key |
 |---|---|---|
-| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source address** |
-| failed signature checks | 30 | source address |
+| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source** (IPv4 address, IPv6 /64) |
+| failed signature checks | 30 | source (IPv4 address, IPv6 /64) |
 | browser session | 600 | session key |
 | device | 6000 | device key |
 | platform root (operator CLI) | 600 | root key |
@@ -64,7 +65,9 @@ needs HTTPS, so production always has a TLS reverse proxy in front: set `AGENT_H
 address or network and, if the proxy writes `Forwarded` instead of `X-Forwarded-For`, `AGENT_HUB_FORWARDED_HEADER=forwarded`.
 The hub then takes the rightmost untrusted address of that one header (KOR-06; prefix length 0, networks with host
 bits and IPv4-mapped networks are refused at start). **Without these settings behind a proxy, all users share one
-anonymous bucket.**
+anonymous bucket.** The per-source limits (anonymous, failed signature checks and the 5 recovery begins per hour)
+count an IPv4 source by its address and an IPv6 source by its /64 network, like the per-source limit of pairings.
+Each class keeps its own bucket store, so many new sources never displace the bucket of a key.
 
 **Idle connections behind a proxy.** `agent-hub serve` keeps an idle HTTP connection for 120 s (uvicorn's default
 would be 5 s). On every hop the client must close an idle connection before the server does, otherwise a request sent

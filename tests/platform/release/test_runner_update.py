@@ -1,0 +1,1817 @@
+"""`scripts/release/runner_update.py`: the update of one platform runner device (runbooks/platform-release.md).
+
+The device is a fake (`FakeDevice`) that keeps the state the script changes: the release directories and `current` in
+a temporary directory, the LaunchDaemon (loaded, running, which release it started), the runner store, and the
+answers of `agent-runner` per release. Every command the script runs goes through it; nothing runs on the machine.
+
+| Case | Expected |
+|---|---|
+| `all` on a device that runs the previous release | prepare, drain, store clone, switch, hub connection, images; 0 |
+| a release before the drain command | `drain=unsupported`, the switch goes on |
+| busy operations at the end of the wait | named, the switch goes on |
+| the drain ends only once the new release is healthy, or after the way back | `operations resume` then |
+| drain, daemon stop, cluster stop or store clone fails | old release runs on (started again), drain ended, exit 1 |
+| the daemon does not stop, or cannot be started again | exit 3 |
+| new link fails (the new daemon never ran) | way back: cluster stopped, the clone as the store, old `current`; 2 |
+| new start or hub connection fails | way back on the store the new daemon left (clone kept), old `current`; 2 |
+| the same, the release with a runner store migration | no way back: `way_back_migrated`, the new release stays; 3 |
+| way back fails, stays unhealthy or reads no hub connection | exit 3 |
+| image build fails | exit 4, the new runner keeps running |
+| inputs of the images unchanged / built already | no build |
+| configuration, plist, `current`, doctor, disk, hub connection wrong | red before anything changed, exit 1 |
+| another run holds the device's lock | `busy`, nothing changed, exit 1 |
+| switch to the commit already `current` | green only with a running, connected daemon (drain ended), else exit 3 |
+| prepare of the running commit without its marker | `current_not_prepared`, nothing removed |
+| an unexpected fault | exit 3 during a switch, 4 after a green switch of `all`, else 1 |
+| a switch that neither ended green nor went back | recorded; every later switch exit 3 `switch_unfinished` |
+| images before the switch | `not_switched`, nothing built |
+| usage | exit 64 |
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import plistlib
+import runpy
+import shutil
+import signal
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "release" / "runner_update.py"
+OLD = "a" * 40
+NEW = "b" * 40
+OTHER = "c" * 40
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("runner_update", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["runner_update"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ru = load()
+
+
+def document(ok: bool, *items: dict[str, Any]) -> str:
+    return json.dumps({"ok": ok, "facts": list(items)}) + "\n"
+
+
+class FakeDevice:
+    """The device as the script sees it (module docstring)."""
+
+    def __init__(self, base: Path, home: Path) -> None:  # noqa: PLR0915 - one attribute per behaviour of the fake
+        self.base = base
+        self.plist = base / "plist"
+        """The installed LaunchDaemon (`bootstrap` loads it)."""
+        self.home = home
+        (home / ru.BROWSERS).mkdir(parents=True, exist_ok=True)  # the login browser of a device not stripped yet
+        self.calls: list[list[str]] = []
+        self.lines: list[str] = []
+        self.now = 1000.0
+        self.loaded = True
+        self.stuck = False
+        """`bootout` does not stop the daemon."""
+        self.connects = 0
+        self.started: str | None = None
+        """The release the running daemon started from."""
+        self.healthy = {OLD: True, NEW: True, OTHER: True}
+        self.drain_state = "drained"
+        self.resumed: list[str] = []
+        self.resume_rc = 0
+        self.drain_takes = 0.0
+        self.reconnect_on_drain = False
+        self.drain_refused = False
+        self.doctor_refused = False
+        self.bootouts: list[float] = []
+        """The clock time of every `launchctl bootout`."""
+        self.image_rc = {"image": 0, "workvm": 0}
+        self.diff_rc = 1
+        self.fail: dict[str, int] = {}
+        """A command word (`fetch`, `cp`, `mv`, `bootstrap`, …) -> the return code it gives once."""
+        self.status_ok = True
+        self.doctor: list[dict[str, Any]] = [{"fact": "runner.doctor.check", "name": "os", "result": "ok"}]
+        self.free = 50.0
+        self.status_text: str | None = None
+        self.drain_text: str | None = None
+        self.pg_stops = 0
+        self.pg_fail_from = 0
+        """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
+        self.busy = False
+        """Another run holds the device's release lock."""
+        self.changes = {
+            "runner": True,
+            "runner_migrations": False,
+            "golden": True,
+            "workvm": True,
+            "workvm_host": True,
+        }
+        """What `components.py` of the release decides (`plan`)."""
+        self.plan_text: str | None = None
+        self.plan_rc = 1
+        self.plans: list[list[str]] = []
+        """The arguments of every `components.py` run."""
+        self.known = {OLD}
+        """The commits the device's bare clone has (`fetch` adds one)."""
+        self.fetch_delivers = True
+        self.connect_on_bootout: str | None = None
+        """The daemon of this release reaches the hub while it is being stopped."""
+        self.timeouts: list[float] = []
+        """The timeout of every health probe."""
+        self.status_release: str | None = None
+        """`status_text` answers only for this release (None: every release)."""
+        self.break_status_on_bootout: str | None = None
+        """Once the daemon of this release is stopped, no release's `status` reads the store."""
+        self.probe_takes = 0.0
+        """The clock time every health probe takes."""
+        self.source = ""
+        """`agent_runner/__init__.py` of the installation a legacy plist starts (`adopt`)."""
+        self.source_sha = OLD
+        self.source_dirty = ""
+        self.hang: str | None = None
+        """The `status` of this release does not end: a call without a timeout would hang, a probe ends with 124."""
+        self.pin = "2.1.0"
+        """`claude_code` of `images/versions.json` of every commit (`git show`) and release tree the fake makes."""
+        self.pin_text: str | None = None
+        """What `git show <sha>:images/versions.json` prints instead (None: the pin; "": the file is missing)."""
+        self.claude: str | None = "2.1.0"
+        """The version of Claude Code on the host (None: not installed)."""
+        self.npm_rc = 0
+        self.npm_installs = True
+        """A green `npm install -g` installs the version it names."""
+        self.admin: str | None = "admin"
+        self.installs: list[list[str]] = []
+        """Every `workvm install` (as root)."""
+        self.workvm_rc = 0
+
+    @property
+    def pid(self) -> Path:
+        """`postmaster.pid` of the runner's cluster: it outlives the daemon until `pg_ctl stop`."""
+        return self.home / "pg" / "data" / "postmaster.pid"
+
+    @property
+    def last_connect(self) -> Path:
+        """The daemon's last hub connection, kept in its store as the runner keeps `hub_ws_last_connect` (a store clone
+        and its restore take it along)."""
+        return self.home / "pg" / "data" / "LAST_CONNECT"
+
+    def connect(self) -> None:
+        """The running daemon connects to the hub: a new time in its store."""
+        self.connects += 1
+        self.last_connect.write_text(f"t{self.connects}", encoding="utf-8")
+
+    # -- System ---------------------------------------------------------------------------------------------------
+
+    def system(self) -> Any:
+        return ru.System(
+            run=self.run,
+            clock=self.clock,
+            sleep=self.sleep,
+            free_gib=lambda _p: self.free,
+            out=self.out,
+            lock=self.lock,
+            probe=self.probe,
+            admin=lambda: self.admin,
+        )
+
+    def probe(self, argv: Sequence[str], timeout: float) -> Any:
+        self.timeouts.append(timeout)
+        self.now += self.probe_takes
+        if self.hang is not None and "status" in argv and f"/releases/{self.hang}/" in " ".join(argv):
+            return ru.Done(124)  # the probe's timeout ended it
+        return self.run(argv)
+
+    def lock(self) -> None:
+        if self.busy:
+            raise ru.Red("busy")
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def out(self, line: str) -> None:
+        self.lines.append(line)
+
+    def once(self, argv: list[str]) -> int | None:
+        """The return code of a planned failure of this command (its program's name or one of its words), once."""
+        for word in list(self.fail):
+            if word == Path(argv[0]).name or word in argv:
+                return self.fail.pop(word)
+        return None
+
+    def run(self, argv: Sequence[str]) -> Any:
+        argv = list(argv)
+        self.calls.append(argv)
+        if argv[:2] == ["sudo", "-u"] and argv[2] != "runner":  # the administrator: Claude Code on the host
+            assert argv[2:5] == [self.admin, "-H", "--"]
+            assert argv[5:7] == ["/usr/bin/env", "PATH=/usr/bin"]  # into the daemon's PATH
+            assert argv[7:10] == ["npm", "install", "-g"]
+            package, _, version = argv[10].rpartition("@")
+            assert package == ru.CLAUDE_PACKAGE
+            if self.npm_rc == 0 and self.npm_installs:
+                self.claude = version
+            return ru.Done(self.npm_rc)
+        if argv[:2] == ["sudo", "-u"]:
+            assert argv[2:5] == ["runner", "-H", "--"]
+            return self.as_user(argv[5:])
+        if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
+            assert f"AGENT_RUNNER_HOME={self.home}" in argv
+            self.installs.append(argv[argv.index("agent_runner") + 1 :])
+            return ru.Done(self.workvm_rc)
+        assert argv[0] == "launchctl"
+        return self.launchctl(argv[1:])
+
+    def launchctl(self, args: list[str]) -> Any:
+        action = args[0]
+        failed = self.once(args)
+        if failed is not None:
+            return ru.Done(failed)
+        if action == "bootout":
+            self.bootouts.append(self.now)
+            if self.connect_on_bootout is not None and self.started == self.connect_on_bootout:
+                self.connect()  # the daemon reached the hub while it was being stopped
+            if self.break_status_on_bootout is not None and self.started == self.break_status_on_bootout:
+                self.status_text, self.status_release = "{\n", None
+            self.loaded = self.stuck
+            return ru.Done(0)
+        if action == "print":
+            if not self.loaded:
+                return ru.Done(113, "", "not found")
+            return ru.Done(0, "state = running\n" if self.started is not None else "state = waiting\n")
+        assert args == ["bootstrap", "system", str(self.plist)]
+        self.loaded = True
+        target = Path(os.readlink(self.base / "current")).name
+        self.started = target
+        self.pid.write_text("1\n", encoding="utf-8")
+        if self.healthy[target]:
+            self.connect()
+        return ru.Done(0)
+
+    def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912, PLR0915 - one branch per command
+        word = Path(argv[0]).name
+        failed = self.once(argv)
+        if failed is not None:
+            return ru.Done(failed)
+        if word == "git":
+            sub = argv[3] if argv[1] == "-C" else argv[1]
+            if sub == "clone":
+                Path(argv[-1]).mkdir(parents=True)
+            elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
+                (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
+                (Path(argv[-2]) / ru.DRAIN_MODULE).touch()
+                self.versions(Path(argv[-2]))
+            elif sub == "fetch" and self.fetch_delivers:
+                self.known.add(argv[-1])
+            elif sub == "cat-file":
+                return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "show":  # `images/versions.json` of a commit of the clone
+                if self.pin_text == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
+            elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
+                return ru.Done(0, self.source_sha + "\n")
+            elif sub == "status":
+                return ru.Done(0, self.source_dirty)
+            return ru.Done(0)
+        if word == "mkdir":
+            Path(argv[-1]).mkdir(parents=True, exist_ok=True)
+            return ru.Done(0)
+        if word == "rm":
+            path = Path(argv[-1])
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+            return ru.Done(0)
+        if word == "cp":
+            shutil.copytree(argv[-2], argv[-1], symlinks=True)
+            return ru.Done(0)
+        if word == "mv":
+            os.rename(argv[-2], argv[-1])
+            return ru.Done(0)
+        if word == "touch":
+            Path(argv[-1]).touch()
+            return ru.Done(0)
+        if word == "env" and "pg_ctl" in argv:
+            stop = ["pg_ctl", "-D", str(self.pid.parent), "-m", "fast", "-w", "-t", "30", "stop"]
+            assert argv[argv.index("pg_ctl") :] == stop
+            assert "PATH=/usr/bin" in argv  # the daemon's PATH finds PostgreSQL
+            self.pg_stops += 1
+            if self.pg_fail_from and self.pg_stops >= self.pg_fail_from:
+                return ru.Done(1)
+            if not os.path.exists(self.pid):  # (os.stat: a test may replace `Path.stat`)
+                return ru.Done(3, "", "pg_ctl: PID file does not exist")  # a stopped cluster: ignored
+            self.pid.unlink()
+            return ru.Done(0)
+        if word == "env" and argv[1] == "-i":
+            return self.runner(argv)
+        if word == "env":  # Chromium of the login extra
+            assert argv[1] == f"PLAYWRIGHT_BROWSERS_PATH={self.home / 'ms-playwright'}"
+            return ru.Done(0)
+        assert word in ("python", "python3.12"), argv
+        if argv[1:3] == ["-m", "venv"]:
+            (Path(argv[3]) / "bin").mkdir(parents=True)
+        elif argv[1:3] == ["-c", ru.PLAN_BOOT]:
+            return self.components(argv[3:])
+        elif argv[1] == "-c" and "write" in argv[2]:  # `record_built`
+            Path(argv[3]).write_text(argv[4], encoding="utf-8")
+            os.replace(argv[3], argv[5])
+        elif argv[1] == "-c":
+            os.symlink(argv[3], argv[4])
+            os.replace(argv[4], argv[5])
+        return ru.Done(0)
+
+    def components(self, args: list[str]) -> Any:
+        """`components.py` of the release: the decision of `changes` for every component named with `--base`."""
+        repo, sha, script, *rest = args
+        assert (repo, script) == (str(self.base / "repo.git"), ru.COMPONENTS_SCRIPT)
+        assert sha in self.known  # fetched before
+        self.plans.append(rest)
+        if self.plan_text is not None:
+            return ru.Done(self.plan_rc, self.plan_text)
+        bases = dict(rest[i + 1].split("=") for i, arg in enumerate(rest) if arg == "--base")
+        bases["runner_migrations"] = bases["runner"]  # it follows the runner's base (`FOLLOWS`)
+        change = {
+            name: base == "unknown" or (self.changes.get(name, False) and base != sha) for name, base in bases.items()
+        }
+        answer = {
+            name: {
+                "change": change[name],
+                "base": None if base == "unknown" else base,
+                "paths": [f"src/{name}.py"] if change[name] else [],
+            }
+            for name, base in bases.items()
+        }
+        return ru.Done(0, json.dumps(answer) + "\n")
+
+    def versions(self, tree: Path) -> None:
+        """`images/versions.json` of a release tree with the fake's pin."""
+        (tree / "images").mkdir(parents=True, exist_ok=True)
+        (tree / "images/versions.json").write_text(json.dumps({"claude_code": self.pin}), encoding="utf-8")
+
+    def host_claude(self, argv: list[str]) -> Any:
+        """Claude Code on the host: whether the daemon's `PATH` finds one, and its version (an empty one is a broken
+        install: found, no answer)."""
+        if argv[-3:] == ["/bin/sh", "-c", "command -v claude"]:
+            return ru.Done(0, "/opt/bin/claude\n") if self.claude is not None else ru.Done(1)
+        assert argv[-2:] == ["claude", "--version"]
+        return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
+
+    def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
+        assert f"AGENT_RUNNER_HOME={self.home}" in argv
+        if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
+            return ru.Done(0 if self.source else 1, self.source)
+        if "claude" in argv[-1] or argv[-2:] == ["claude", "--version"]:
+            return self.host_claude(argv)
+        python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
+        release = Path(python).parents[2].name
+        args = argv[argv.index("agent_runner") + 1 :]
+        if args[0] == "status":
+            if self.status_text is not None and self.status_release in (None, release):
+                return ru.Done(0, self.status_text)
+            stored = self.last_connect.read_text(encoding="utf-8") if os.path.exists(self.last_connect) else "never"
+            hub = {"fact": "runner.status.hub", "last_connect": stored}
+            return ru.Done(0, document(self.status_ok, hub))
+        if args[0] == "doctor":
+            if self.doctor_refused:
+                return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
+            return ru.Done(0, document(True, *self.doctor))
+        if args[:2] == ["operations", "resume"]:
+            self.resumed.append(release)
+            return ru.Done(self.resume_rc)
+        if args[:2] == ["operations", "drain"]:
+            self.now += self.drain_takes
+            if self.reconnect_on_drain:  # the old daemon reconnects meanwhile (the hub was just switched)
+                self.connect()
+            if self.drain_refused:
+                return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
+            if self.drain_text is not None:
+                return ru.Done(1, self.drain_text)
+            fact: dict[str, Any] = {"fact": "runner.operations.drain", "state": self.drain_state}
+            if self.drain_state == "busy":
+                fact.update(executing=1, types="test.run")
+            return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
+        return ru.Done(self.image_rc[args[0]])
+
+
+@pytest.fixture
+def device(tmp_path: Path) -> FakeDevice:
+    base = tmp_path / "base"
+    home = tmp_path / "home"
+    (home / "pg" / "data").mkdir(parents=True)
+    (home / "pg" / "data" / "PG_VERSION").write_text("17\n", encoding="utf-8")
+    for sha in (OLD,):
+        (base / "releases" / sha / ".venv" / "bin").mkdir(parents=True)
+        (base / "releases" / sha / ru.MARKER).touch()
+        (base / "releases" / sha / ru.DRAIN_MODULE).parent.mkdir(parents=True)
+        (base / "releases" / sha / ru.DRAIN_MODULE).touch()
+    (base / ru.BUILT).write_text(json.dumps({"golden": OLD, "workvm": OLD}), encoding="utf-8")  # its images
+    (base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # its work VM installation
+    (base / "repo.git").mkdir()
+    os.symlink(base / "releases" / OLD, base / "current")
+    (base / "plist").write_bytes(
+        plistlib.dumps(
+            {
+                "UserName": "runner",
+                "EnvironmentVariables": {  # a device with work VMs (their quota)
+                    "AGENT_RUNNER_HOME": str(home),
+                    "PATH": "/usr/bin",
+                    "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB": "400",
+                },
+                "ProgramArguments": [str(base / "current/.venv/bin/python"), "-m", "agent_runner", "run"],
+            }
+        )
+    )
+    (tmp_path / "release.conf").write_text(
+        f'# device\n\nRELEASE_BASE="{base}"\nPYTHON=/opt/python3.12\nHEALTH_TIMEOUT_S=20\n', encoding="utf-8"
+    )
+    fake = FakeDevice(base, home)
+    fake.versions(base / "releases" / OLD)
+    fake.started = OLD
+    fake.connect()  # the running daemon's connection: `t1`
+    fake.pid.write_text("1\n", encoding="utf-8")  # the running daemon's cluster
+    return fake
+
+
+def settings(device: FakeDevice) -> list[str]:
+    """The release command's settings of this test (`release.conf` of the test, one `KEY=VALUE` a line): what it passes
+    to every device with `--set`."""
+    with (device.base.parent / "release.conf").open(encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    return [line for line in text.split("\n") if line.strip(" \t") and not line.lstrip(" \t").startswith("#")]
+
+
+def main(device: FakeDevice, *args: str) -> int:
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    code: int = ru.main([*args, *given, "--plist", str(device.base / "plist")], device.system())
+    return code
+
+
+def current(device: FakeDevice) -> str:
+    return Path(os.readlink(device.base / "current")).name
+
+
+def line(device: FakeDevice, prefix: str) -> str:
+    return next(found for found in device.lines if found.startswith(prefix))
+
+
+# -- the whole update -------------------------------------------------------------------------------------------
+
+
+def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice) -> None:
+    (device.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
+    (device.base / "releases" / ("d" * 40)).mkdir()  # one named with `--previous`: kept
+    assert main(device, "all", "--commit", NEW, "--previous", "d" * 40) == 0
+    assert current(device) == NEW
+    assert Path(os.readlink(device.base / "previous")).name == OLD
+    assert device.started == NEW
+    assert (device.base / "releases" / NEW / ru.MARKER).is_file()
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
+    assert device.plans[0] == [
+        "--repo", str(device.base / "repo.git"), "--to", NEW, "--base", f"runner={OLD}", "--extras", "platform,login",
+        "--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={OLD}", "--json",
+    ]  # fmt: skip
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW, "d" * 40]
+    assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
+    words = [" ".join(call[5:8]) if call[0] == "sudo" else " ".join(call[:2]) for call in device.calls]
+
+    def at(word: str) -> int:
+        return next(i for i, call in enumerate(device.calls) if word in call)
+
+    stopped = words.index("launchctl bootout")
+    # drain, stop the daemon, stop its cluster, clone the store, start the new release, end the drain once healthy
+    assert at("drain") < stopped < at("pg_ctl") < at("-cpR") < words.index("launchctl bootstrap") < at("resume")
+    assert (device.pg_stops, device.resumed) == (1, [NEW])
+    # (`host=do`: the device has work VMs, and their installation follows the switched runner)
+    assert [found.split(" seconds=")[0] for found in device.lines] == [
+        "release.adopt state=adopted",
+        f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
+        f"release.component golden change base={OLD[:12]} paths=1 first=src/golden.py",
+        f"release.component workvm change base={OLD[:12]} paths=1 first=src/workvm.py",
+        f"release.component workvm_host change base={OLD[:12]} paths=1 first=src/workvm_host.py",
+        f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do",
+        f"release.preflight active={OLD[:12]} doctor_warn=0",
+        f"release.prepare commit={NEW[:12]} state=prepared",
+        f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running",
+        "release.images.golden state=ready",
+        "release.images.workvm state=ready",
+        f"release.images commit={NEW[:12]} state=built",
+        "release.host workvm=installed claude=current",
+        "release.cleanup removed=1",
+        "release.green phase=all",
+    ]
+    assert len(device.plans) == 1  # decided once per run
+    golden_build = next(call for call in device.calls if call[-3:] == ["agent_runner", "image", "build"])
+    tree = device.base / "releases" / NEW / "images"
+    assert f"AGENT_RUNNER_GOLDEN_TEMPLATE={tree / 'golden.yaml'}" in golden_build  # the release's own templates
+    assert f"AGENT_RUNNER_WORKVM_TEMPLATE={tree / 'workvm.yaml'}" in golden_build
+    # the same release again: nothing is prepared, switched or built twice
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=keep" in stripped(device)
+    assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
+    assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
+    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
+    assert device.resumed == [NEW, NEW]  # a drain left behind by an earlier run ends
+
+
+@pytest.mark.parametrize(
+    ("change", "switched", "built"),
+    [
+        ({"runner": False, "golden": False, "workvm": False}, False, []),  # documentation only
+        ({"runner": False, "golden": True, "workvm": False}, False, ["golden"]),  # the guest only
+        ({"runner": True, "golden": True, "workvm": False}, True, ["golden"]),  # the runner (the golden carries it)
+        ({"runner": False, "golden": True, "workvm": True}, False, ["golden", "workvm"]),  # images/
+    ],
+)
+def test_a_release_touches_only_what_it_changes(
+    device: FakeDevice, change: dict[str, bool], switched: bool, built: list[str]
+) -> None:
+    device.changes = change
+    if not any(change.values()):  # nothing for this device: not even checked, a doctor `fail` does not stop it
+        device.doctor = [{"fact": "runner.doctor.check", "name": "os", "result": "fail"}]
+    assert main(device, "all", "--commit", NEW) == 0
+    assert ("release.preflight state=not_needed" in stripped(device)) == (not any(change.values()))
+    restarted = any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    drained = any("drain" in call for call in device.calls)
+    assert (restarted, drained, current(device) == NEW) == (switched, switched, switched)
+    commands = {name: ["agent_runner", *words] for name, words in ru.IMAGE_COMMANDS.items()}
+    builds = [name for name, words in commands.items() if any(call[-len(words) :] == words for call in device.calls)]
+    assert builds == built
+    recorded = json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))
+    assert recorded == {name: NEW if name in built else OLD for name in ("golden", "workvm")}
+    prepared = (device.base / "releases" / NEW / ru.MARKER).is_file()
+    assert prepared == any(change.values())  # nothing to deliver: not even a worktree
+    if not switched:
+        expected = f"release.switch commit={NEW[:12]} runner={OLD[:12]} state=unchanged"
+        assert line(device, "release.switch").startswith(expected)
+        for loaded, started in ((False, OLD), (True, None)):  # stopped, or loaded but not running: never green
+            device.loaded, device.started = loaded, started
+            assert main(device, "switch", "--commit", NEW) == 3
+            assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+            # the plan, which every release runs on every device, says so before anything else
+            assert main(device, "plan", "--commit", NEW) == 3
+            assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
+
+
+def with_workvms(device: FakeDevice, quota: str = "400") -> None:
+    """The device has work VMs: its daemon's settings carry the quota of their volume (work-vms.md §3 step 4)."""
+    data = plistlib.loads(device.plist.read_bytes())
+    data["EnvironmentVariables"][ru.WORKVM_QUOTA] = quota
+    device.plist.write_bytes(plistlib.dumps(data))
+
+
+def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.claude = "2.0.9"  # the host still runs the version of the previous golden
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    install = next(call for call in device.calls if call[:2] == ["/usr/bin/env", "-i"])
+    assert str(device.base / "releases" / NEW / ".venv/bin/python") in install  # the switched runner's command
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+    assert device.claude == "2.1.0"
+    assert "release.host workvm=installed claude=installed_2.1.0" in stripped(device)
+    # the next release keeps the runner: the installation and Claude Code are current, nothing runs
+    device.lines.clear()
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert len(device.installs) == 1
+    assert "release.host workvm=current claude=current" in stripped(device)
+    # `all` on a device the release does not change: its host is not even looked at
+    device.lines.clear()
+    device.changes = {}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert "release.host state=not_needed" in stripped(device)
+    # `images` on its own (the release command calls it only on devices that change): each part checks itself
+    device.lines.clear()
+    assert main(device, "images", "--commit", OTHER) == 0
+    assert "release.host workvm=current claude=current" in stripped(device)
+    assert len(device.installs) == 1
+
+
+def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevice) -> None:
+    """The release command runs prepare, switch and images as separate calls: after the switch the plan keeps the
+    runner it switched to, and a release that changes the installation's code but no image still installs for the new
+    `current`; a call again after an exit 4 does what is left."""
+    with_workvms(device)
+    (device.base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # installed with the running release
+    device.changes = {"runner": True, "golden": False, "workvm": False, "workvm_host": True}
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.workvm_rc = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=images reason=workvm_install exit=4"
+    device.workvm_rc = 0
+    assert main(device, "images", "--commit", NEW) == 0
+    assert len(device.installs) == 2
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+
+
+def test_a_runner_switch_that_keeps_the_installation_code_runs_no_workvm_install(device: FakeDevice) -> None:
+    """The installation runs again only when its own code changed (`workvm_host`): a runner change elsewhere leaves
+    the host's pf boundary alone."""
+    device.changes = {"runner": True, "golden": False, "workvm": False, "workvm_host": False}
+    assert main(device, "all", "--commit", NEW) == 0
+    assert current(device) == NEW
+    assert device.installs == []
+    assert "release.host workvm=current claude=current" in stripped(device)
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == OLD  # its base for the next release
+
+
+def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(device: FakeDevice) -> None:
+    """A host part failed (exit 4) after the runner and the images were done: the plan of the same release again says
+    `host=do` for that device alone, and `all` finishes it without building or switching anything."""
+    with_workvms(device)
+    device.npm_rc = 1
+    device.claude = "2.0.9"
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=claude_install exit=4"
+    device.npm_rc = 0
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
+    assert "release.host workvm=current claude=installed_2.1.0" in stripped(device)
+    assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
+    # an unreadable pin also counts as something to do: `host` reports it
+    device.pin_text = "not json"
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
+
+
+def test_a_host_without_claude_code_gets_none(device: FakeDevice) -> None:
+    """Rule E-62: a stripped device has no Claude Code on its host, and a release never puts one there - not even
+    with an unreadable pin."""
+    with_workvms(device, "")  # no work VMs either: nothing else for the host
+    device.claude = None
+    device.pin_text = ""
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.claude is None
+    assert not any("npm" in call for call in device.calls)
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
+    assert "release.host workvm=not_installed claude=absent" in stripped(device)
+
+
+def test_a_broken_claude_code_on_the_host_is_installed_again(device: FakeDevice) -> None:
+    """One that is there and does not answer with a version is not absent: the release installs the pin again."""
+    with_workvms(device, "")
+    device.claude = ""
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.claude == "2.1.0"
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=do" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+
+
+def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) -> None:
+    with_workvms(device, "")  # no work VMs on this device: no work image either (its build needs their installation)
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.installs == []
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
+    assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
+    assert "release.host workvm=not_installed claude=current" in stripped(device)
+    with_workvms(device, "0")  # a quota of 0: no work VM volume either
+    device.lines.clear()
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert device.installs == []
+    assert "release.host workvm=not_installed claude=current" in stripped(device)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [
+        ("workvm", "workvm_install"),
+        ("record", "workvm-installed_record"),
+        ("npm", "claude_install"),
+        ("npm_no_effect", "claude_install"),
+        ("admin_none", "claude_admin_unknown"),
+        ("admin_root", "claude_admin_unknown"),
+        ("pin_missing", "claude_pin_unreadable"),
+        ("pin_bad", "claude_pin_unreadable"),
+    ],
+)
+def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, trouble: str, reason: str) -> None:
+    with_workvms(device)
+    device.claude = "2.0.9"  # an installed older version: the release moves it to the pin
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    if trouble == "workvm":
+        device.workvm_rc = 1
+    elif trouble == "record":
+        device.fail[str(device.base / ru.WORKVM_INSTALLED)] = 1  # writing the record of the installation
+    elif trouble == "npm":
+        device.npm_rc = 1
+    elif trouble == "npm_no_effect":
+        device.npm_installs = False
+    elif trouble == "admin_none":
+        device.admin = None
+    elif trouble == "admin_root":
+        device.admin = "root"
+    elif trouble == "pin_missing":
+        device.pin_text = ""
+    else:
+        device.pin_text = json.dumps({"claude_code": "latest; rm"})
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == f"release.red phase=images reason={reason} exit=4"
+    assert current(device) == NEW  # the new runner runs
+    assert device.started == NEW
+
+
+def test_a_host_step_follows_only_a_switched_runner(device: FakeDevice) -> None:
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    assert main(device, "images", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
+
+
+def test_an_unreadable_installation_record_installs_again(device: FakeDevice) -> None:
+    with_workvms(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).write_text("garbage", encoding="utf-8")
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert len(device.installs) == 2
+
+
+def stripped(device: FakeDevice) -> list[str]:
+    return [found.split(" seconds=")[0] for found in device.lines]
+
+
+def test_a_switch_to_the_current_commit_needs_a_running_connected_daemon(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    resumed = list(device.resumed)
+    device.loaded = False  # an earlier run ended with exit 3 after the link was switched
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+    device.loaded, device.started = True, None  # loaded but not running
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+    assert device.resumed == resumed  # a drain stays until the runner is known to run
+
+
+def test_one_run_at_a_time(device: FakeDevice) -> None:
+    device.busy = True
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines == ["release.red phase=switch reason=busy exit=1"]
+    assert device.calls == []
+    assert current(device) == OLD
+
+
+def test_the_lock_of_a_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ru, "LOCK_PATH", tmp_path / "release.lock")
+    held = len(ru._HELD)
+    try:
+        ru.lock()
+        with pytest.raises(ru.Red) as busy:
+            ru.lock()  # a second open of the file: another run
+        assert (busy.value.reason, len(ru._HELD)) == ("busy", held + 1)
+    finally:
+        while len(ru._HELD) > held:
+            os.close(ru._HELD.pop())
+    monkeypatch.setattr(ru, "LOCK_PATH", tmp_path / "missing" / "release.lock")
+    with pytest.raises(ru.Red) as failed:
+        ru.lock()
+    assert failed.value.reason == "lock_failed"
+
+
+@pytest.mark.parametrize(("phase", "code"), [("switch", 3), ("all", 3), ("preflight", 1), ("images", 1)])
+def test_an_unexpected_fault_is_red_and_unknown_during_a_switch(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, phase: str, code: int
+) -> None:
+    def crash(*_args: object) -> None:
+        raise KeyError("x")
+
+    for name in ("stop", "preflight", "images"):
+        monkeypatch.setattr(ru, name, crash)
+    if phase == "all":
+        monkeypatch.setattr(ru, "preflight", lambda _device: None)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, phase, "--commit", NEW) == code
+    assert device.lines[-1] == f"release.red phase={phase} reason=unexpected_KeyError exit={code}"
+
+
+def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_switch(device: FakeDevice) -> None:
+    (device.base / "releases" / OLD / ru.DRAIN_MODULE).unlink()  # a release from before the drain
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert "drain=unsupported" in line(device, "release.switch")
+    assert device.resumed == []  # no drain, nothing to end
+    os.symlink(device.base / "releases" / OLD, device.base / "current.new")
+    os.replace(device.base / "current.new", device.base / "current")  # the old release runs again (by hand)
+    device.started = OLD
+    device.lines.clear()
+    assert main(device, "switch", "--commit", OLD) == 0  # the commit `current` names: no resume it does not have
+    assert line(device, "release.switch").startswith(f"release.switch commit={OLD[:12]} state=current")
+    assert device.resumed == []
+    assert not any("resume_failed" in text for text in device.lines)
+    os.symlink(device.base / "releases" / NEW, device.base / "current.new")
+    os.replace(device.base / "current.new", device.base / "current")
+    device.started = NEW
+    device.drain_state = "busy"
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    assert main(device, "switch", "--commit", OTHER) == 0
+    assert "release.drain busy executing=1 types=test.run" in device.lines
+    assert "drain=busy" in line(device, f"release.switch commit={OTHER[:12]}")
+    assert device.resumed == [OTHER]
+
+
+def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(device: FakeDevice) -> None:
+    store = device.home / "pg" / "data" / "PG_VERSION"
+    device.healthy[NEW] = False
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert current(device) == OLD
+    assert device.started == OLD
+    assert store.read_text(encoding="utf-8") == "17\n"
+    assert (device.home / ru.STORE_CLONE).exists()  # the new daemon ran: its store stays, the clone is kept by hand
+    assert device.pg_stops == 2  # the cluster stopped before the clone and before the old release starts again
+    assert device.resumed == [OLD]  # the old daemon executes what the new one held, once
+    assert f"release.switch commit={NEW[:12]} state=unhealthy way_back={OLD[:12]}" in device.lines
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+
+
+@pytest.mark.parametrize(("word", "reason"), [("current", "link"), ("bootstrap", "bootstrap")])
+def test_a_failed_link_or_start_of_the_new_release_takes_the_way_back(
+    device: FakeDevice, word: str, reason: str
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail[str(device.base / word) if word == "current" else word] = 1  # the link's target names `current`
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert f"release.switch commit={NEW[:12]} state={reason} way_back={OLD[:12]}" in device.lines
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=2"
+    # never started (the link failed): the clone went back; a refused bootstrap may still have started it: kept
+    assert (device.home / ru.STORE_CLONE).exists() == (word == "bootstrap")
+    assert not (device.home / ru.STORE_ASIDE).exists()
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [
+        ("mv", "store_restore"),
+        ("mv_clone", "store_restore"),
+        ("rm_aside", "store_restore"),
+        ("unhealthy", "way_back_unhealthy"),
+        ("pg", "store_running"),
+    ],
+)
+def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str) -> None:
+    device.healthy[NEW] = False
+    device.pg_fail_from = 2 if trouble == "pg" else 0  # the cluster of the new daemon does not stop
+    assert main(device, "prepare", "--commit", NEW) == 0
+    if trouble in ("mv", "mv_clone", "rm_aside"):
+        device.fail[str(device.base / "current")] = 1  # the link fails: the clone is to go back
+    original = device.as_user
+    aside = str(device.home / ru.STORE_ASIDE)
+
+    def as_user(argv: list[str]) -> Any:
+        word = Path(argv[0]).name
+        if trouble == "rm_aside" and word == "rm" and argv[-1] == aside:
+            return ru.Done(1)
+        if trouble == "mv" and word == "mv":
+            return ru.Done(1)
+        if trouble == "mv_clone" and word == "mv" and argv[-2] == str(device.home / ru.STORE_CLONE):
+            return ru.Done(1)
+        return original(argv)
+
+    device.as_user = as_user  # type: ignore[method-assign]
+    if trouble == "unhealthy":
+        device.healthy[OLD] = False
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=3"
+    if trouble == "mv_clone":  # the clone did not move in: the store came back from aside
+        assert (device.home / "pg" / "data" / "PG_VERSION").is_file()
+    # the unfinished switch stays recorded: a run again is never green on a store with the old daemon's connection
+    assert (device.base / ru.SWITCH_PENDING).exists()
+    device.as_user = original  # type: ignore[method-assign]
+    device.healthy[OLD] = device.healthy[NEW] = True
+    for commit in (NEW, OLD):
+        calls = len(device.calls)
+        assert main(device, "switch", "--commit", commit) == 3
+        assert device.lines[-1] == "release.red phase=switch reason=switch_unfinished exit=3"
+        assert device.calls[calls:] == []  # nothing stopped, started or resumed
+    releases = sorted(path.name for path in (device.base / "releases").iterdir())
+    for phase in ("plan", "images", "cleanup"):  # never `keep`, no build into an unchecked store, the way back stays
+        calls = len(device.calls)
+        assert main(device, phase, "--commit", NEW) == 3
+        assert device.lines[-1] == f"release.red phase={phase} reason=switch_unfinished exit=3"
+        assert not any("build" in call or "rm" in Path(call[5]).name for call in device.calls[calls:])
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == releases
+
+
+def test_a_started_new_runner_keeps_its_store_on_the_way_back(device: FakeDevice) -> None:
+    store = device.home / "pg" / "data" / "LAST_CONNECT"
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.connect_on_bootout = NEW  # unhealthy while checked, but it reached the hub right before the stop
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+    assert store.read_text(encoding="utf-8") == "t3"  # its store stayed (t2); the old release connected past it
+    assert (device.home / ru.STORE_CLONE).exists()  # kept for a restore by hand
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_started_release_that_migrated_the_store_has_no_automatic_way_back(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True  # the new daemon migrates the store; the old one would refuse it
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    bootouts = len(device.bootouts)
+    assert main(device, "switch", "--commit", NEW) == 3
+    expected = f"release.switch commit={NEW[:12]} state=unhealthy way_back=none store=migrated from={OLD[:12]}"
+    assert expected in device.lines
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated exit=3"
+    # the new release stays `current`, stopped while its drain holds: it executes nothing when the marker expires
+    assert (current(device), device.started, device.loaded) == (NEW, NEW, False)
+    assert len(device.bootouts) == bootouts + 2  # the old daemon's stop and the new one's
+    assert device.bootouts[-1] - device.bootouts[0] < ru.MAX_DRAIN_S
+    assert device.resumed == []
+    assert (device.home / ru.STORE_CLONE).exists()  # the store before, for a restore by hand
+    assert (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_migrated_release_that_does_not_stop_is_named(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    original = device.launchctl
+
+    def launchctl(args: list[str]) -> Any:
+        if args[0] == "bootout" and device.started == NEW:
+            device.stuck = True  # the new daemon does not unload
+        return original(args)
+
+    device.launchctl = launchctl  # type: ignore[method-assign]
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated+daemon_did_not_stop exit=3"
+
+
+def test_a_migrating_release_that_never_started_goes_back_with_the_clone(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail[str(device.base / "current")] = 1  # the link fails: the new daemon never ran
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=link exit=2"
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert not (device.home / ru.STORE_CLONE).exists()
+
+
+def test_a_way_back_without_a_readable_connection_is_exit_3(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.break_status_on_bootout = NEW  # neither release reads the store once the new daemon stopped
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_unknown exit=3"
+    assert (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_one(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.connect_on_bootout = OLD  # the old daemon reconnects while it is being stopped
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+    assert device.timeouts
+    assert all(1.0 <= timeout <= ru.PROBE_S for timeout in device.timeouts)  # every probe ends in time
+
+
+def test_a_slow_probe_ends_the_health_check_at_its_deadline(device: FakeDevice) -> None:
+    target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
+    device.probe_takes = 25.0  # past the 20 s window: no status probe and no second round after the deadline
+    began = device.now
+    assert ru.healthy(target, OLD, "never") is False
+    assert device.now - began == 25.0  # one launchctl probe, then the deadline
+
+
+def test_a_switch_that_ended_green_names_a_record_it_could_not_remove(device: FakeDevice) -> None:
+    original = device.as_user
+    pending = str(device.base / ru.SWITCH_PENDING)
+
+    def as_user(argv: list[str]) -> Any:
+        if Path(argv[0]).name == "rm" and argv[-1] == pending:
+            return ru.Done(1)
+        return original(argv)
+
+    device.as_user = as_user  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW) == 0  # the switch is green; images and cleanup still run
+    assert f"release.switch record_left={pending}" in device.lines
+    assert "release.green phase=all" in stripped(device)
+
+
+def test_a_probe_that_does_not_end_in_time_is_exit_124(tmp_path: Path) -> None:
+    system = ru.System()
+    child = tmp_path / "child.pid"
+    script = (
+        "import os, subprocess, sys, time; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"open({str(child)!r}, 'w').write(str(p.pid)); time.sleep(30)"
+    )
+    assert system.probe([sys.executable, "-c", script], 1.0).returncode == 124
+    pid = int(child.read_text(encoding="utf-8"))
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):  # the whole group went: no late probe child is left
+        os.kill(pid, 0)
+    assert system.probe([sys.executable, "-c", "print('ok')"], 5).stdout == "ok\n"
+
+
+def test_unreadable_records_never_count_as_absent(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.stat
+    locked = {str(device.base / "releases" / OLD / ru.DRAIN_MODULE)}
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if str(self) in locked:
+            raise PermissionError(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 1  # the drain of the running release is not known
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    # the same for the release it switches to: read before anything changes, never after the new daemon runs
+    locked.clear()
+    locked.add(str(device.base / "releases" / NEW / ru.DRAIN_MODULE))
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert current(device) == OLD
+    locked.add(str(device.base / ru.SWITCH_PENDING))
+    assert main(device, "plan", "--commit", NEW) == 3  # an unreadable switch record is an unfinished switch
+    assert device.lines[-1] == "release.red phase=plan reason=switch_unfinished exit=3"
+
+
+def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    assert main(device, "switch", "--commit", NEW) == 2  # the way back is complete
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+    device.healthy[NEW] = True
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    device.fail["touch"] = 1  # the record cannot be written: nothing was switched
+    assert main(device, "switch", "--commit", OTHER) == 1
+    assert (current(device), device.lines[-1]) == (NEW, "release.red phase=switch reason=switch_record exit=1")
+
+
+@pytest.mark.parametrize(("trouble", "reason"), [("cp", "store_clone"), ("pg", "store_running")])
+def test_red_before_the_clone_is_done_starts_the_old_release_again(
+    device: FakeDevice, trouble: str, reason: str
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    if trouble == "cp":
+        device.fail["cp"] = 1
+    else:
+        device.pg_fail_from = 1  # the cluster does not stop: its files are not copied
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert (current(device), device.started, device.loaded, device.resumed) == (OLD, OLD, True, [OLD])
+    assert not (device.home / ru.STORE_CLONE / "data" / "PG_VERSION").exists()  # no clone of a running cluster
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=1"
+
+
+def test_a_drain_that_fails_leaves_the_old_daemon_running_and_executing(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.drain_text = "Traceback\n"
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert (device.started, device.resumed) == (OLD, [OLD])
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+
+
+def test_a_daemon_that_does_not_stop_or_cannot_start_again_is_exit_3(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.stuck = True
+    assert main(device, "switch", "--commit", NEW) == 3  # launchd may still unload it: look at the device
+    assert device.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=3"
+    assert device.resumed == [OLD]  # meanwhile the old daemon executes again
+    module = device.base / "releases" / OLD / ru.DRAIN_MODULE
+    module.unlink()
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.resumed == [OLD]  # a release without the drain has nothing to resume
+    module.touch()
+    device.stuck = False
+    device.fail["cp"] = 1
+    device.fail["bootstrap"] = 5
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=store_clone+bootstrap exit=3"
+
+
+def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_marker() -> None:
+    from agent_runner.install import update  # noqa: PLC0415 - the own-device updater whose window this reuses
+    from agent_runner.operations import cli as operations_cli  # noqa: PLC0415 - the runner package, for the check
+    from agent_runner.operations import drain  # noqa: PLC0415
+
+    assert (ru.MAX_DRAIN_S, ru.MAX_DRAIN_WAIT_S) == (drain.MAX_DRAIN_S, operations_cli.MAX_WAIT_S)
+    assert int(ru.DEFAULTS["DRAIN_WAIT_S"]) == operations_cli.WAIT_S
+    assert float(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) == update.HEALTH_TIMEOUT_S
+    windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
+    defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
+    assert defaults < ru.MAX_DRAIN_S
+    # the other copies: the login browser's directory and the work image sources the work VM service reads
+    from agent_runner.login import profile  # noqa: PLC0415
+    from agent_runner.workvm import image  # noqa: PLC0415
+
+    assert ru.BROWSERS == profile.BROWSERS_DIR
+    assert set(ru.WORKVM_SOURCES) == {*image.SOURCE_FILES, image.SOURCE_DIR.rstrip("/"), "images/versions.json"}
+    assert ru.load_conf(["RELEASE_BASE=/x", "PYTHON=p", "DRAIN_WAIT_S=479"]).drain_wait_s == 479  # 1199: the last one
+
+
+def test_the_settings_read_as_a_shell_reads_them() -> None:
+    given = ['  RELEASE_BASE="/srv/run ner"', "PYTHON=/opt/py3.12", 'IMAGES="golden"', "EXTRAS=platform,login"]
+    found = ru.load_conf(given)
+    assert (found.base, found.python, found.images, found.extras) == (
+        Path("/srv/run ner"),
+        "/opt/py3.12",
+        ["golden"],
+        "platform,login",
+    )
+    assert ru.load_conf(['IMAGES="golden workvm"']).images == ["golden", "workvm"]
+    assert ru.load_conf([]).base is None  # no setting at all: every value from its default or the LaunchDaemon
+    with pytest.raises(ru.Red) as invalid:
+        ru.load_conf(["EXTRAS=platform\nIMAGES=golden"])  # one argument, two lines
+    assert invalid.value.reason == "conf_invalid"
+
+
+def test_the_health_check_ends_in_time_for_the_way_back_before_the_drain_expires(device: FakeDevice) -> None:
+    """A drain that took long leaves less than `HEALTH_TIMEOUT_S` of the marker: the check ends early enough that the
+    way back stops the new daemon - and so ends its executors - before the marker could let them run."""
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("HEALTH_TIMEOUT_S=20", "HEALTH_TIMEOUT_S=600"))
+    device.healthy[NEW] = False
+    assert main(device, "prepare", "--commit", NEW) == 0
+    began = device.now
+    device.drain_takes = 520.0  # 520 + 600 would pass the marker's end; the marker's bound ends the check first
+    assert main(device, "switch", "--commit", NEW) == 2
+    first, way_back = device.bootouts
+    assert first >= began + 520
+    assert way_back <= began + ru.MAX_DRAIN_S - ru.STOP_S - ru.PG_STOP_S  # stopped while the marker still holds
+    assert way_back >= began + ru.MAX_DRAIN_S - ru.STOP_S - ru.PG_STOP_S - ru.MARGIN_S  # not earlier than needed
+
+
+def test_a_failed_resume_is_reported_and_the_release_stays_green(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.resume_rc = 1
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert f"release.drain resume_failed release={NEW[:12]} expires_s=1200" in device.lines
+    assert device.lines[-1].startswith("release.green phase=switch")
+
+
+def test_an_unreadable_postmaster_pid_counts_as_a_running_cluster(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if self.name == "postmaster.pid":
+            raise PermissionError(13, "denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=store_running exit=1"
+
+
+@pytest.mark.parametrize(
+    ("name", "phase", "reason"),
+    [
+        (ru.MARKER, "prepare", "marker_unreadable"),
+        ("repo.git", "plan", "clone_unreadable"),
+        ("releases", "cleanup", "releases_unreadable"),
+    ],
+)
+def test_an_unreadable_path_is_red_never_taken_for_absent(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, name: str, phase: str, reason: str
+) -> None:
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    if phase == "plan":
+        device.known.add(NEW)  # the plan reaches the clone first
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if self.name == name:
+            raise PermissionError(13, "denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, phase, "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase={phase} reason={reason} exit=1"
+
+
+def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=not_prepared exit=1"
+
+
+def test_health_waits_through_a_daemon_that_is_not_running_yet_and_an_unreadable_status(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    conf = ru.load_conf(settings(device))
+    target = ru.load_device(device.system(), conf, device.base / "plist")
+    device.started = None  # `state = waiting`
+    assert ru.healthy(target, NEW, "t1") is False
+    device.started = NEW
+    device.status_text = "no json\n"
+    assert ru.healthy(target, NEW, "t1") is False
+    device.status_text = None
+    device.connect()  # `t2`
+    assert ru.healthy(target, NEW, "t1") is True
+
+
+def test_a_reconnect_of_the_old_daemon_during_the_drain_is_no_sign_of_the_new_runner(device: FakeDevice) -> None:
+    """Runners switch right after the hub: the old daemon reconnects while the drain waits. The baseline is taken
+    after the drain, so an unhealthy new release still takes the way back."""
+    device.healthy[NEW] = False
+    device.reconnect_on_drain = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [("refused", "runner_operations_failed"), ("no_state", "runner_operations_failed")],
+)
+def test_a_drain_that_did_not_drain_switches_nothing(device: FakeDevice, trouble: str, reason: str) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    if trouble == "refused":
+        device.drain_refused = True  # `{"ok": false, "error": ...}`: the command was refused
+    else:
+        device.drain_text = '{"ok": true, "facts": []}\n'  # an answer without a drain state
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert (device.started, device.resumed) == (OLD, [OLD])  # its marker, if any, is ended
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=1"
+
+
+def test_a_refused_doctor_is_a_red_preflight(device: FakeDevice) -> None:
+    device.doctor_refused = True
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=preflight reason=runner_doctor_failed exit=1"
+
+
+# -- images -----------------------------------------------------------------------------------------------------
+
+
+def test_images_are_built_only_by_the_runner_that_serves_them(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "images", "--commit", NEW) == 1  # the release changes the runner: not before its switch
+    assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
+    assert not any("build" in call for call in device.calls)
+    device.changes["runner"] = False
+    assert main(device, "images", "--commit", OTHER) == 1  # the runner stays, but the release is not prepared
+    assert device.lines[-1] == "release.red phase=images reason=not_prepared exit=1"
+    assert main(device, "switch", "--commit", NEW) == 0  # runner unchanged now: nothing to switch
+    assert current(device) == OLD
+    device.fail[str(device.base / f".{ru.BUILT}.new")] = 1  # the images are built, their record cannot be written
+    assert main(device, "images", "--commit", NEW) == 4  # built by the running code: the runner did not change
+    assert "release.images.golden state=ready" in stripped(device)
+    assert stripped(device)[-2].startswith("release.host ")  # the host parts still ran
+    assert device.lines[-1] == "release.red phase=images reason=built_record exit=4"
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OLD, "workvm": OLD}
+
+
+def test_an_unknown_record_of_the_images_builds_them(device: FakeDevice) -> None:
+    (device.base / ru.BUILT).write_text("{not json", encoding="utf-8")
+    device.changes = {"runner": False, "golden": False, "workvm": False}
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build host=keep" in stripped(device)
+    assert device.plans[0][-7:-2] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--base"]
+    target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
+    (device.base / ru.BUILT).write_text('["golden"]', encoding="utf-8")
+    assert ru.built_from(target) == {}
+    (device.base / ru.BUILT).write_text(json.dumps({"golden": "HEAD", "workvm": OLD, "x": OLD}), encoding="utf-8")
+    assert ru.built_from(target) == {"workvm": OLD}
+
+
+def test_a_plan_that_gives_no_answer_is_red(device: FakeDevice) -> None:
+    device.plan_text = "Traceback\n"
+    assert main(device, "all", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=all reason=plan_failed exit=1"
+    assert current(device) == OLD
+    assert not any("bootout" in call for call in device.calls)
+    for text in ("not json\n", '{"runner": {"change": true}}\n', '{"runner": 1}\n'):  # an answer that is not one
+        device.plan_text, device.plan_rc = text, 0
+        assert main(device, "plan", "--commit", NEW) == 1
+        assert device.lines[-1] == "release.red phase=plan reason=plan_failed exit=1"
+    device.plan_text = None
+    device.known = {OLD}  # the release commit not yet in the device's clone
+    device.fail["fetch"] = 1
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=plan reason=fetch exit=1"
+
+
+def test_a_step_after_a_green_switch_never_says_nothing_changed(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(*_args: object) -> None:
+        raise KeyError("x")
+
+    def red(*_args: object) -> None:
+        raise ru.Red("current_missing")
+
+    monkeypatch.setattr(ru, "images", crash)
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=unexpected_KeyError exit=4"
+    assert current(device) == NEW
+    monkeypatch.setattr(ru, "images", lambda *_args: None)
+    monkeypatch.setattr(ru, "cleanup", red)
+    assert main(device, "all", "--commit", OTHER) == 4
+    assert device.lines[-1] == "release.red phase=all reason=current_missing exit=4"
+    # a release that keeps the runner switched nothing: a later red is exit 1, nothing changed
+    device.changes["runner"] = False
+    monkeypatch.setattr(ru, "images", crash)
+    assert main(device, "all", "--commit", "d" * 40) == 1
+    assert device.lines[-1] == "release.red phase=all reason=unexpected_KeyError exit=1"
+    assert current(device) == OTHER
+
+
+def test_the_work_image_sources_alone_switch_only_a_device_with_work_vms(device: FakeDevice) -> None:
+    sources = [*ru.WORKVM_SOURCES, "images/workvm/provision.sh"]  # what the work VM service alone reads
+    template = json.dumps({"change": True, "base": OLD, "paths": sources})
+    keep = json.dumps({"change": False, "base": OLD, "paths": []})
+    device.plan_rc = 0
+    device.plan_text = (
+        f'{{"runner": {template}, "runner_migrations": {keep}, "golden": {keep}, "workvm": {template},'
+        f' "workvm_host": {keep}}}\n'
+    )
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=keep workvm=build host=keep" in stripped(device)
+    with_workvms(device, "")  # no work VMs: no work image, and the sources change nothing the daemon reads
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
+    # together with another runner file it is a runner change there as well
+    mixed = json.dumps({"change": True, "base": OLD, "paths": [*sources, "images/workvmx"]})
+    device.plan_text = device.plan_text.replace(template, mixed, 1)
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=keep host=keep" in stripped(device)
+
+
+def test_a_stripped_device_gets_neither_the_login_extra_nor_its_browser(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-62: a device without its login browser was stripped (ADR-538); a release installs the runner without
+    the `login` extra and no Chromium there. A browser directory that cannot be read is red, never absent."""
+    (device.home / ru.BROWSERS).rmdir()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.plans[0][device.plans[0].index("--extras") + 1] == "platform"
+    pip = next(call for call in device.calls if "pip" in call)
+    assert pip[-1] == f"{device.base / 'releases' / NEW}[platform]"
+    assert not any("playwright" in call for call in device.calls)
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == ru.BROWSERS:
+            raise PermissionError(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "plan", "--commit", OTHER) == 1
+    assert device.lines[-1] == "release.red phase=plan reason=browsers_unreadable exit=1"
+
+
+def test_images_or_cleanup_on_their_own_after_a_switch_never_say_nothing_changed(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.known.discard(NEW)
+    device.fail["fetch"] = 1  # the plan of `images` cannot fetch: exit 1 alone would say nothing changed
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=images reason=fetch exit=4"
+    device.known.add(NEW)
+
+    def crash(_device: Any, _keep: Any) -> None:
+        raise KeyError("x")
+
+    monkeypatch.setattr(ru, "cleanup", crash)
+    assert main(device, "cleanup", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=cleanup reason=unexpected_KeyError exit=4"
+    monkeypatch.undo()
+    (device.base / "current").unlink()  # `current` unreadable: not known to be switched, exit 1 as before
+    device.fail["fetch"] = 1
+    device.known.discard(NEW)
+    assert main(device, "images", "--commit", NEW) == 1
+    # not switched (current is another release): a red stays exit 1
+    os.symlink(device.base / "releases" / OLD, device.base / "current")
+    assert main(device, "images", "--commit", NEW) == 1
+
+
+def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert "release.images.golden state=failed" in stripped(device)
+    # no further image after the failed build, but the host parts still follow the switched runner
+    assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert "release.host workvm=installed claude=current" in stripped(device)
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded
+    device.image_rc["image"] = 0
+    # the next release is compared with the commit the golden was really built from (OLD), so the change of NEW still
+    # counts although OTHER itself does not touch the guest; the work image keeps its base too
+    device.changes = {"runner": True, "golden": True, "workvm": False}
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    assert main(device, "switch", "--commit", OTHER) == 0
+    assert main(device, "images", "--commit", OTHER) == 0
+    # (the installation ran with NEW despite the failed build: its base is NEW now)
+    expected = ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={NEW}", "--json"]
+    assert device.plans[-1][-7:] == expected
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
+    assert "release.images.workvm state=unchanged" in stripped(device)
+
+
+# -- prepare ----------------------------------------------------------------------------------------------------
+
+
+def test_prepare_clones_once_redoes_an_unfinished_release_and_installs_without_extras(device: FakeDevice) -> None:
+    shutil.rmtree(device.base / "repo.git")
+    (device.base / "releases" / NEW).mkdir()  # an earlier prepare that ended halfway
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8") + "EXTRAS=\n", encoding="utf-8")
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert (device.base / "repo.git").is_dir()
+    pip = next(call for call in device.calls if "pip" in call)
+    assert pip[-1] == str(device.base / "releases" / NEW)
+    assert not any("playwright" in call for call in device.calls)
+    assert any(call[5:8] == ["git", "-C", str(device.base / "repo.git")] and "remove" in call for call in device.calls)
+
+
+def test_a_changed_repo_url_applies_to_a_device_cloned_before(device: FakeDevice) -> None:
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8") + "REPO_URL=https://git.invalid/agent.git\n", encoding="utf-8")
+    assert main(device, "prepare", "--commit", NEW) == 0
+    fetches = [call for call in device.calls if "fetch" in call and "git" in call]
+    assert fetches
+    assert all(call[-2:] == ["https://git.invalid/agent.git", NEW] for call in fetches)  # not the clone's `origin`
+
+
+@pytest.mark.parametrize("word", ["fetch", "cat-file", "pip", "rm"])
+def test_a_failing_prepare_step_is_red_and_leaves_no_marker(device: FakeDevice, word: str) -> None:
+    if word == "rm":
+        (device.base / "releases" / NEW).mkdir()
+    if word == "cat-file":
+        device.fetch_delivers = False  # the fetch ends without error but the commit is not there
+    else:
+        device.fail[word] = 1
+    assert main(device, "prepare", "--commit", NEW) == 1
+    assert not (device.base / "releases" / NEW / ru.MARKER).exists()
+    reason = {"fetch": "fetch", "cat-file": "commit_unknown", "pip": "pip", "rm": "stale_release"}[word]
+    assert device.lines[-1] == f"release.red phase=prepare reason={reason} exit=1"
+
+
+# -- preflight --------------------------------------------------------------------------------------------------
+
+
+def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevice) -> None:
+    device.doctor.append({"fact": "runner.doctor.check", "name": "golden_disk", "result": "warn"})
+    assert main(device, "preflight", "--commit", NEW) == 0
+    assert line(device, "release.preflight").startswith(f"release.preflight active={OLD[:12]} doctor_warn=1")
+    device.doctor.append({"fact": "runner.doctor.check", "name": "hub", "result": "fail"})
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert "release.preflight doctor_fail=hub" in device.lines
+    assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("disk", "disk_low"),
+        ("never", "hub_never_connected"),
+        ("status_not_ok", "runner_status_failed"),
+        ("status_empty", "runner_status_unreadable"),
+        ("status_garbage", "runner_status_unreadable"),
+        ("status_no_facts", "runner_status_unreadable"),
+        ("no_current", "current_missing"),
+        ("bad_current", "current_invalid"),
+    ],
+)
+def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: str, reason: str) -> None:
+    if change == "disk":
+        device.free = 1.0
+    elif change == "never":
+        device.last_connect.unlink()
+    elif change == "status_not_ok":
+        device.status_ok = False
+    elif change.startswith("status_"):
+        device.status_text = {"status_empty": "", "status_garbage": "{\n", "status_no_facts": '{"ok": true}\n'}[change]
+    elif change == "no_current":
+        (device.base / "current").unlink()
+    else:
+        (device.base / "current").unlink()
+        os.symlink(device.base / "releases" / "elsewhere", device.base / "current")
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+# -- configuration and plist ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("RELEASE_BASE=/x\nnot a line\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\n", "conf_invalid"),  # another layout than the daemon starts from
+        ("release_base=/x\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\n", "conf_invalid"),
+        ('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden other"\n', "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=soon\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=901\nHEALTH_TIMEOUT_S=10\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=900\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=480\n", "conf_invalid"),  # 480 + 30 + 30 + 600 + 60 = 1200
+        # lines a shell would read differently (`CONF_LINE`)
+        ("RELEASE_BASE=/x\nPYTHON=p\nEXTRAS = platform\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden workvm\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES='golden workvm'\n", "conf_invalid"),
+        ("RELEASE_BASE=$HOME/x\nPYTHON=p\n", "conf_invalid"),
+        ('RELEASE_BASE="/x\nPYTHON=p\n', "conf_invalid"),
+        ('RELEASE_BASE="/x"y\nPYTHON=p\n', "conf_invalid"),
+        ("RELEASE_BASE=/x # base\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x;y\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=\n", "conf_invalid"),
+        ("RELEASE_BASE=~/x\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\r\nPYTHON=p\r\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\x0cPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nHEALTH_TIMEOUT_S=²\n", "conf_invalid"),
+    ],
+)
+def test_a_wrong_configuration_is_red(device: FakeDevice, text: str, reason: str) -> None:
+    (device.base.parent / "release.conf").write_text(text, encoding="utf-8")
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (None, "plist_missing"),
+        (b"not a plist", "plist_missing"),
+        ({"UserName": 5}, "plist_invalid"),
+        ({"UserName": "runner", "EnvironmentVariables": {}, "ProgramArguments": ["x"]}, "plist_invalid"),
+        (
+            {"UserName": "runner", "EnvironmentVariables": {"AGENT_RUNNER_HOME": "/h"}, "ProgramArguments": []},
+            "plist_invalid",
+        ),
+        (
+            {"UserName": "runner", "EnvironmentVariables": {"AGENT_RUNNER_HOME": "/h"}, "ProgramArguments": ["/v/py"]},
+            "not_switched_over",
+        ),
+    ],
+)
+def test_a_daemon_not_installed_from_current_is_red(device: FakeDevice, data: Any, reason: str) -> None:
+    plist = device.base / "plist"
+    if data is None:
+        plist.unlink()
+    elif isinstance(data, bytes):
+        plist.write_bytes(data)
+    else:
+        plist.write_bytes(plistlib.dumps(data))
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+# -- adopt: a device switches over by itself ------------------------------------------------------------------------
+
+
+def legacy(device: FakeDevice, tmp_path: Path) -> list[str]:
+    """The device as `service install` left it: the plist starts the venv of its installation (an editable install of a
+    checkout of `OLD`), no release layout, and the release command passes no setting. Returns the arguments that name
+    the plist."""
+    install = tmp_path / "install"
+    (install / ".venv/bin").mkdir(parents=True)
+    (install / ".venv/pyvenv.cfg").write_text(
+        "home = /opt\nexecutable = /opt/Cellar/3.12.1/python3.12\nversion = 3.12.1\n", encoding="utf-8"
+    )
+    plist = device.base / "plist"
+    data = plistlib.loads(plist.read_bytes())
+    data["ProgramArguments"][0] = str(install / ".venv/bin/python")
+    plist.write_bytes(plistlib.dumps(data))
+    device.source = str(install / "src/agent_runner/__init__.py")
+    device.base = tmp_path / ru.DEFAULT_BASE  # beside the runner home
+    return ["--plist", str(plist)]
+
+
+def test_the_first_release_switches_a_device_over_without_a_step_by_hand(device: FakeDevice, tmp_path: Path) -> None:
+    args = legacy(device, tmp_path)
+    plist = Path(args[-1])
+    assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 0
+    assert line(device, "release.adopt").startswith(f"release.adopt commit={OLD[:12]} state=switched_over")
+    assert current(device) == OLD
+    assert (device.base / "releases" / OLD / ru.MARKER).is_file()
+    program = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+    assert program == [str(device.base / "current/.venv/bin/python"), "-m", "agent_runner", "run"]
+    assert not any(call[0] == "launchctl" and call[1] in ("bootout", "bootstrap") for call in device.calls)
+    assert device.started == OLD  # nothing restarted: the daemon runs on, the same commit
+    # the next release runs on it with the base from the plist and the Python of the running venv; adopt: nothing
+    (device.base / "releases" / OLD / ".venv/pyvenv.cfg").write_text("executable = /opt/python3.12\n", encoding="utf-8")
+    device.lines.clear()
+    assert ru.main(["all", "--commit", NEW, *args], device.system()) == 0
+    assert line(device, "release.adopt").startswith("release.adopt state=adopted")
+    assert (current(device), device.started) == (NEW, NEW)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [("wheel", "adopt_source"), ("sha", "adopt_source"), ("dirty", "adopt_dirty"), ("plist", "adopt_plist")],
+)
+def test_a_device_that_cannot_be_adopted_stays_as_it_is(
+    device: FakeDevice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trouble: str, reason: str
+) -> None:
+    args = legacy(device, tmp_path)
+    plist = Path(args[-1])
+    before = plist.read_bytes()
+    if trouble == "wheel":
+        device.source = ""  # not an editable install of a checkout
+    elif trouble == "sha":
+        device.source_sha = "not-a-commit"
+    elif trouble == "dirty":
+        device.source_dirty = " M src/agent_runner/cli.py\n"  # the daemon does not run that commit
+    else:
+        original = os.replace
+
+        def replace(source: Any, target: Any) -> None:
+            if str(target) == str(plist):
+                raise PermissionError(str(target))
+            original(source, target)
+
+        monkeypatch.setattr(ru.os, "replace", replace)
+    assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 1
+    assert device.lines[-1] == f"release.red phase=adopt reason={reason} exit=1"
+    assert plist.read_bytes() == before  # the daemon keeps starting its installation
+    assert not any(call[0] == "launchctl" and call[1] == "bootout" for call in device.calls)
+    if trouble == "plist":  # the next run takes the release prepared before as it is
+        monkeypatch.undo()
+        pips = sum("pip" in call for call in device.calls)
+        assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 0
+        assert sum("pip" in call for call in device.calls) == pips
+        program = plistlib.loads(plist.read_bytes())["ProgramArguments"][0]
+        assert program == str(device.base / "current/.venv/bin/python")
+
+
+def test_the_python_of_new_releases_is_the_one_of_the_running_venv(tmp_path: Path) -> None:
+    interpreter = tmp_path / ".venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    config = tmp_path / ".venv/pyvenv.cfg"
+    with pytest.raises(ru.Red, match="python_unknown"):
+        ru.venv_python(interpreter)  # no pyvenv.cfg
+    # Homebrew: `home` is the stable `opt` link, `executable` the versioned folder an upgrade removes - `home` wins
+    config.write_text(
+        "home = /opt/homebrew/opt/python@3.12/bin\n"
+        "executable = /opt/homebrew/Cellar/python@3.12/3.12.8/bin/python3.12\nversion = 3.12.8\n",
+        encoding="utf-8",
+    )
+    assert ru.venv_python(interpreter) == "/opt/homebrew/opt/python@3.12/bin/python3.12"
+    config.write_text("home = /opt/py/bin\n", encoding="utf-8")  # no `version`: the unversioned name
+    assert ru.venv_python(interpreter) == "/opt/py/bin/python3"
+    config.write_text("executable = /opt/py/bin/python3.12\n", encoding="utf-8")  # no `home`
+    assert ru.venv_python(interpreter) == "/opt/py/bin/python3.12"
+    for text in ("version = 3.12\n", "home = relative\n"):
+        config.write_text(text, encoding="utf-8")
+        with pytest.raises(ru.Red, match="python_unknown"):
+            ru.venv_python(interpreter)
+    config.write_bytes(b"home = /opt\xff\n")
+    with pytest.raises(ru.Red, match="python_unknown"):
+        ru.venv_python(interpreter)
+
+
+# -- cleanup, usage and the entry point -------------------------------------------------------------------------
+
+
+def test_cleanup_keeps_current_and_previous_and_needs_no_release_directory(device: FakeDevice) -> None:
+    (device.base / "releases" / NEW).mkdir()
+    (device.base / "releases" / OTHER).mkdir()
+    os.symlink(device.base / "releases" / NEW, device.base / "previous")
+    assert main(device, "cleanup", "--commit", OLD) == 0
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+    assert line(device, "release.cleanup").startswith("release.cleanup removed=1")
+    (device.base / "previous").unlink()
+    os.symlink(device.base / "elsewhere", device.base / "previous")  # not a release: keeps nothing
+    shutil.rmtree(device.base / "releases")
+    device.lines.clear()
+    assert main(device, "cleanup", "--commit", OLD) == 0
+    assert line(device, "release.cleanup").startswith("release.cleanup removed=0")
+
+
+def test_an_unreadable_previous_link_is_never_taken_for_absent(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (device.base / "releases" / NEW).mkdir()
+    os.symlink(device.base / "releases" / NEW, device.base / "previous")
+    original = os.readlink
+
+    def readlink(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(path) == str(device.base / "previous"):
+            raise PermissionError(str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(ru.os, "readlink", readlink)
+    # (`current` names the commit: its runner runs, so the red is exit 4, never "nothing changed")
+    assert main(device, "cleanup", "--commit", OLD) == 4
+    assert device.lines[-1] == "release.red phase=cleanup reason=previous_unreadable exit=4"
+    assert (device.base / "releases" / NEW).is_dir()  # the way back stays
+
+
+def test_a_status_that_hangs_after_the_stop_starts_the_old_release_again(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.hang = OLD  # the old release's `status` does not end: only a probe with a timeout comes back
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=runner_status_unreadable exit=1"
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+
+
+def test_cleanup_keeps_the_release_it_is_given(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0  # prepared, not yet switched
+    assert main(device, "cleanup", "--commit", NEW) == 0
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+
+
+def test_prepare_never_removes_the_running_release(device: FakeDevice) -> None:
+    (device.base / "releases" / OLD / ru.MARKER).unlink()  # the switch-over by hand forgot the marker
+    assert main(device, "prepare", "--commit", OLD) == 0  # the running commit: nothing to deliver, nothing touched
+    assert f"release.prepare commit={OLD[:12]} state=not_needed" in stripped(device)
+    (device.base / ru.BUILT).unlink()  # its images unknown: they are to be built with the running release
+    assert main(device, "prepare", "--commit", OLD) == 1
+    assert device.lines[-1] == "release.red phase=prepare reason=current_not_prepared exit=1"
+    assert (device.base / "releases" / OLD / ".venv").is_dir()
+    assert not any("rm" in Path(call[5]).name for call in device.calls if call[0] == "sudo")
+    (device.base / "current").unlink()  # no `current` at all: no plan, nothing prepared
+    assert main(device, "prepare", "--commit", OLD) == 1
+    assert device.lines[-1] == "release.red phase=prepare reason=current_missing exit=1"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["deploy", "--commit", NEW],
+        ["all"],
+        ["all", "--commit", "HEAD"],
+        ["images", "--commit", NEW, "--previous", "x"],
+    ],
+)
+def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
+    assert ru.main(argv, device.system()) == 64
+
+
+def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--set", "IMAGES=other"])
+    previous = signal.getsignal(signal.SIGHUP)
+    try:
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN  # a dropped SSH session does not end a switch
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+    assert ended.value.code == 1
+    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_invalid exit=1\n"
+
+
+class GoneCaller:
+    """stdout of a release command whose SSH connection dropped."""
+
+    def write(self, _text: str) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+
+def test_lines_go_to_the_device_log_and_a_caller_that_went_away_costs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "release.log"
+    monkeypatch.setattr(ru, "LOG_PATH", log)
+    ru._out("release.switch state=running")
+    assert capsys.readouterr().out == "release.switch state=running\n"
+    monkeypatch.setattr(sys, "stdout", GoneCaller())
+    ru._out("release.green phase=switch")  # no error: the step goes on
+    assert log.read_text(encoding="utf-8") == "release.switch state=running\nrelease.green phase=switch\n"
+    monkeypatch.undo()  # the caller is back
+    monkeypatch.setattr(ru, "LOG_PATH", tmp_path)  # a directory: the log cannot be written, the caller still gets it
+    ru._out("release.red phase=switch")
+    assert capsys.readouterr().out == "release.red phase=switch\n"
+
+
+def test_the_real_system_runs_commands_and_reads_the_disk(tmp_path: Path) -> None:
+    system = ru.System()
+    done = system.run([sys.executable, "-c", "import sys; print(sys.stdin.read() or 'ok')"])
+    assert (done.returncode, done.stdout) == (0, "ok\n")
+    assert system.free_gib(tmp_path) > 0

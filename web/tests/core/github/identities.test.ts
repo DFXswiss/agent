@@ -61,7 +61,7 @@ describe('listIdentities and fetchIdentity', () => {
       defaults: [{ scope: 'org', scopeId: t.org, identityId: COMPANY, setBy: t.me.id, setAt: TS }],
       enablement: null,
       // what the hub computes for the workgroup (E-58)
-      choices: [{ wgId: t.wg, usable: [COMPANY], automatic: COMPANY }],
+      choices: [{ wgId: t.wg, usable: [COMPANY], usableOthers: [COMPANY], automatic: COMPANY }],
     });
     // a company record that holds a GitHub App (ADR-681); a hub before it sends no `app`
     company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
@@ -77,6 +77,14 @@ describe('listIdentities and fetchIdentity', () => {
       enablement: [{ identity_id: COMPANY, wg_id: t.wg }],
     }));
     expect((await listIdentities(t.context)).enablement).toEqual([{ identityId: COMPANY, wgId: t.wg }]);
+    // a hub before ADR-628 sends no `usable_others`: a task of another owner is offered nothing
+    t.client.on('GET /v1/me/github-identities', () => ({
+      ...hub.list(),
+      choices: [{ wg_id: t.wg, usable: [COMPANY], automatic: null }],
+    }));
+    expect((await listIdentities(t.context)).choices).toEqual([
+      { wgId: t.wg, usable: [COMPANY], usableOthers: [], automatic: null },
+    ]);
   });
 
   it('refuses a malformed list', async () => {
@@ -102,6 +110,8 @@ describe('listIdentities and fetchIdentity', () => {
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: 'x', automatic: null }] },
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [1], automatic: null }] },
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [] }] },
+      { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [], usable_others: 'x', automatic: null }] },
+      { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [], usable_others: [1], automatic: null }] },
       // `app` (ADR-681): an object of App ID and slug only
       { identities: [{ ...meta, updated_at: TS, app: 'acme-agent' }], defaults: [], choices: [] },
       { identities: [{ ...meta, updated_at: TS, app: { app_id: 0, slug: 'acme' } }], defaults: [], choices: [] },
@@ -220,11 +230,13 @@ describe('loadIdentities', () => {
     const add = async (agent: Actor, gen: number): Promise<LogFields> => {
       const pub = agent.identity.public();
       const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
     };
     t.world.add(bot, newer);
     await t.world.batch(t.me, [await add(bot, 1)]);
-    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    await t.world.batch(t.me, [await add(newer, 2)]);
+    // the user revokes bot explicitly; a new pairing supersedes nobody (ADR-432 section 4)
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
     setLog(t.store, t.org, t.world.log!);
     const third = '0190f000-0000-7000-8000-0000000000c9';
     company(hub, COMPANY, { record: { header: { author: bot.id } } });
@@ -249,9 +261,33 @@ describe('loadIdentities', () => {
     ]);
     expect(loaded[0]).toMatchObject({ revokedAuthor: true });
     // offered to no task (`usableIdentities`), whatever the hub lists
-    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND, third, gone], automatic: null }];
+    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND, third, gone], usableOthers: [], automatic: null }];
     const scope = { wg: t.wg, private: false };
     expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);
+  });
+
+  it('keeps a record of any active agent added alongside usable (ADR-432 section 5)', async () => {
+    const { t, hub } = await world();
+    const [bot, second] = [await actor('company bot'), await actor('company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
+    };
+    t.world.add(bot, second);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(second, 2)]); // a further orchestrator supersedes nobody
+    setLog(t.store, t.org, t.world.log!);
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    company(hub, SECOND, { record: { header: { author: second.id } } });
+    const loaded = await loadIdentities(t.context);
+    expect(loaded.map((item) => [item.id, item.status, 'revokedAuthor' in item])).toEqual([
+      [COMPANY, 'company', false],
+      [SECOND, 'company', false],
+    ]);
+    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND], usableOthers: [COMPANY, SECOND], automatic: null }];
+    const scope = { wg: t.wg, private: false };
+    expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([COMPANY, SECOND]);
   });
 
   it('reads no keys without own records and skips records that vanished', async () => {
@@ -447,8 +483,8 @@ describe('views', () => {
     revokedAuthor: true,
   };
   const choices = [
-    { wgId: 'wg-1', usable: ['u1', 'u2', 'c2', 'c1', 'c3', 'gone'], automatic: 'c2' },
-    { wgId: 'wg-2', usable: ['u1'], automatic: null },
+    { wgId: 'wg-1', usable: ['u1', 'u2', 'c2', 'c1', 'c3', 'gone'], usableOthers: ['c2', 'c1', 'c3'], automatic: 'c2' },
+    { wgId: 'wg-2', usable: ['u1'], usableOthers: [], automatic: null },
   ];
 
   it('offers what the hub lists for the workgroup, in its order, as far as the browser verified it (E-58)', () => {
@@ -461,6 +497,10 @@ describe('views', () => {
     expect(usableIdentities(all, choices, { wg: 'wg-9', private: false })).toEqual([]);
     expect(usableIn(choices, 'wg-1')).toEqual(choices[0]!.usable);
     expect(usableIn(choices, 'wg-9')).toEqual([]);
+    // a task of another owner: the hub's list for such tasks, never an own account of the viewer (ADR-628)
+    expect(usableIn(choices, 'wg-1', true)).toEqual(choices[0]!.usableOthers);
+    expect(usableIdentities(all, choices, { ...team, others: true }).map((item) => item.id)).toEqual(['c2', 'c1']);
+    expect(usableIdentities(all, choices, { wg: 'wg-2', private: false, others: true })).toEqual([]);
     const enabled = [{ identityId: 'c1', wgId: 'wg-1' }];
     expect(enabledWorkgroups(null, 'c1')).toBeNull();
     expect(

@@ -90,6 +90,25 @@ def _app(double: CiGitHub, clock: list[float] | None = None, **changes: Any) -> 
     )
 
 
+def test_the_slug_of_the_app_is_read_with_the_app_jwt() -> None:
+    """`GET /app` names the slug whose `<slug>[bot]` the merge gate counts; an answer without a slug, a refusal and an
+    unreadable key are `GitHubUnavailable`."""
+    double = _github()
+    app = _app(double)
+    assert asyncio.run(app.app_slug()) == "agent-ci"
+    assert ("GET", "/app") in double.journal
+    double.faults["/app"] = [(200, {"slug": "Not A Slug"}), (200, "[1]"), (404, {"message": "Not Found"})]
+    for kind in ("invalid_response", "invalid_response", "not_found"):
+        with pytest.raises(GitHubUnavailable, match=kind):
+            asyncio.run(app.app_slug())
+
+    def unreadable() -> bytes:
+        raise OSError("gone")
+
+    with pytest.raises(GitHubUnavailable, match="key_invalid"):
+        asyncio.run(AppGitHub(config(), unreadable).app_slug())
+
+
 def test_the_open_pull_requests_are_listed() -> None:
     double = _github()
     app = _app(double)
@@ -135,10 +154,12 @@ def test_a_pull_request_from_the_repository_itself_is_told_from_a_fork_by_reposi
     ]
 
 
-def test_the_definition_is_read_at_the_head() -> None:
+def test_the_definition_is_read_at_the_ref_asked_for() -> None:
     double = _github()
+    double.files[(REPO, "develop", ".agent/ci.json")] = b'{"checks": []}'
     app = _app(double)
     repository = config().repositories[0]
+    assert asyncio.run(app.definition(repository, "develop")) == b'{"checks": []}'
     assert asyncio.run(app.definition(repository, SHA)) == DEFINITION
     assert asyncio.run(app.definition(repository, "c" * 40)) is None
 
@@ -324,6 +345,16 @@ def test_a_status_is_written_on_the_head() -> None:
     ]
     with pytest.raises(ValueError, match="neutral"):
         asyncio.run(app.status(repository, SHA, state="neutral", context="agent/unit", description="x"))
+
+
+def test_a_status_text_with_a_vendor_name_is_refused_with_its_own_reason() -> None:
+    """ADR-657: the client refuses the status before it is sent; the controller's log names `vendor_names`."""
+    double = _github()
+    app = _app(double)
+    repository = config().repositories[0]
+    with pytest.raises(GitHubUnavailable, match="vendor_names"):
+        asyncio.run(app.status(repository, SHA, state="failure", context="agent/unit", description="Cla" + "ude"))
+    assert double.statuses == []
 
 
 def test_the_installation_token_is_kept_until_shortly_before_it_expires() -> None:

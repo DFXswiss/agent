@@ -35,7 +35,7 @@ import {
   type UsagePeriod,
 } from '../../core/subscriptions/usage';
 import { useStore } from '../hooks/useStore';
-import { personName } from '../names/names';
+import { NoName, personName } from '../names/names';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { percent, useTexts } from './texts';
@@ -279,12 +279,15 @@ function UsageTable({
 function SubscriptionBlock({
   usage,
   title,
+  shared,
   name,
   now,
   titles,
 }: {
   readonly usage: SubscriptionUsage;
   readonly title: string;
+  /** Another owner's subscription the user's sessions may use (ADR-703): its ID beside the sentence (ADR-073). */
+  readonly shared: boolean;
   readonly name: (id: string) => string;
   readonly now: number;
   readonly titles: Titles;
@@ -298,7 +301,9 @@ function SubscriptionBlock({
       data-key={usage.subscriptionId}
       data-own={usage.own ? 'yes' : 'no'}
     >
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="font-semibold">
+        {shared ? <NoName t={t} text={t('subscriptions.shared.name')} id={usage.subscriptionId} showId /> : title}
+      </h2>
       <p className="text-sm text-gray-700">
         {t('subusage.span', { since: when(usage.since), until: when(usage.until) })}
       </p>
@@ -363,7 +368,7 @@ export function UsageHeader() {
 
 export function UsageOverview({ rows, now }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
   const { app } = useAppEnv();
-  const { t, rowName } = useTexts();
+  const { t, rowName, sharedName } = useTexts();
   const reason = useReason();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
@@ -382,7 +387,11 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
   }, [app, targets]);
   const name = (id: string) => (id === me ? t('subusage.you') : personName(t, directory, id));
   const byKey = new Map(rows.map((row) => [row.key, row]));
+  // a further subscription of another owner is never named by its owner (ADR-703), also one the list does not hold
+  // (cut by its bound, or no longer shared); another person's own one is (ADR-103 section 3)
+  const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
   const title = (usage: SubscriptionUsage) => {
+    if (shared(usage)) return sharedName(usage.subscriptionId);
     const row = byKey.get(usage.subscriptionId);
     if (row !== undefined) return rowName(row);
     return usage.own
@@ -461,6 +470,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
             key={usage.subscriptionId}
             usage={usage}
             title={title(usage)}
+            shared={shared(usage)}
             name={name}
             now={now}
             titles={titles}

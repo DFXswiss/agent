@@ -12,7 +12,9 @@
 //    "net x% free" (0 % while it cannot be used). One only to look at ("measure only", `viewOnly`) shows what is left
 //    and when it resets in place of "usable"; it is never red. One that does not verify (`unverifiable`, ADR-082 section
 //    9.14) is named "not verifiable" with its code and why – never a nameless usable subscription – and is in no total
-//    of the first level (counted apart as "n not verifiable").
+//    of the first level (counted apart as "n not verifiable"). The subscriptions of other owners the user's sessions may
+//    use (ADR-703, `source` `shared`) follow the own ones apart, under "Used by your tasks, owned by others"; their
+//    third level links to "Who used how much", the one place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (5 hours, week; a token file its
 //    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
 //    its measurement; also what the table showed before it was removed (2026-12-02: every piece of information once):
@@ -39,6 +41,7 @@ import {
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
 import { useI18n } from '../i18n';
+import { NoName } from '../names/names';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
@@ -319,7 +322,15 @@ function Account({
               <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
                 <Triangle open={open} />
                 <span className="min-w-0">
-                  <span className="font-medium">{name}</span>
+                  <span className="font-medium">
+                    {/* another owner's subscription: a sentence, its ID as a small second line to tell them apart
+                        (ADR-073 `NoName`, ADR-703) */}
+                    {row.source === 'shared' ? (
+                      <NoName t={t} text={t('subscriptions.shared.name')} id={row.key} showId />
+                    ) : (
+                      name
+                    )}
+                  </span>
                   {/* the address once: an unnamed subscription is named by it already */}
                   {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
                 </span>
@@ -413,6 +424,16 @@ function Account({
               <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
+            {row.source === 'shared' && (
+              <Link
+                // the user's own use of it and tasks on it: their one place (rule E-61, ADR-642)
+                to="/subscriptions/usage"
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.mine"
+              >
+                {t('subscriptions.mine.link')}
+              </Link>
+            )}
             {row.source === 'record' && (
               <Link
                 // the own subscription where its login lives (`loginPath`), a further one on the page "Manage
@@ -431,7 +452,8 @@ function Account({
   );
 }
 
-/** The subscriptions of a total (level 2). */
+/** The subscriptions of a total (level 2): the user's own first, then apart those of other owners the user's sessions
+ *  may use (ADR-703, "Used by your tasks, owned by others") – they count in the same total. */
 function Accounts({
   rows,
   now,
@@ -447,12 +469,37 @@ function Accounts({
   readonly id: string;
   readonly testId: string;
 }) {
+  const { t } = useTexts();
+  const label = useId();
+  const items = (found: readonly SubscriptionRow[]) =>
+    found.map((row) => <Account key={row.key} row={row} now={now} fable={fable} onLogin={onLogin} />);
+  const own = rows.filter((row) => row.source !== 'shared');
+  const shared = rows.filter((row) => row.source === 'shared');
+  if (shared.length === 0)
+    return (
+      <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
+        {items(own)}
+      </ul>
+    );
   return (
-    <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
-      {rows.map((row) => (
-        <Account key={row.key} row={row} now={now} fable={fable} onLogin={onLogin} />
-      ))}
-    </ul>
+    <div id={id} className="flex flex-col pb-2" data-testid={testId}>
+      {own.length > 0 && <ul className="flex flex-col divide-y divide-gray-100">{items(own)}</ul>}
+      <div className="border-t border-gray-200 pt-1" data-testid="subscriptions.shared">
+        <span id={label} className="block text-sm font-semibold" data-testid="subscriptions.shared.title">
+          {t('subscriptions.shared.title')}
+        </span>
+        <span className="block text-xs text-gray-600">{t('subscriptions.shared.hint')}</span>
+        {/* every shared row carries `shared` (`sharedRows`) */}
+        {shared.some((row) => row.shared!.truncated) && (
+          <span className="block text-xs font-semibold text-amber-900" data-testid="subscriptions.shared.truncated">
+            {t('subscriptions.shared.truncated')}
+          </span>
+        )}
+        <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
+          {items(shared)}
+        </ul>
+      </div>
+    </div>
   );
 }
 

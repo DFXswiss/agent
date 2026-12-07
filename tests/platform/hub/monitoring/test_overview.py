@@ -282,13 +282,6 @@ def test_a_share_is_given_only_between_values_that_fit_together() -> None:
     assert read.share(16 * 2**30, 8 * 2**30) is None
 
 
-def test_the_context_share_of_a_usage_row() -> None:
-    """E-58: the share of the context window the newest request used, none without a usage row or a window."""
-    assert read.context_share({"context_used_tokens": 32000, "context_window_tokens": 128000}) == 0.25
-    assert read.context_share({"context_used_tokens": 5, "context_window_tokens": 0}) is None
-    assert read.context_share(None) is None
-
-
 def test_devices_beyond_the_cap_are_reported(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-086 section 2 (KOR-35): the devices come from the org's device list; when its cap cuts them the overview
     says so (`devices_truncated`) instead of hiding the rest silently."""

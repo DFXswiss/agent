@@ -13,6 +13,10 @@
       "serverName": "orchestrator"
     }
   ],
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
   "disableAutoMode": "disable",
   "disableSkillShellExecution": true,
   "env": {
@@ -338,6 +342,7 @@
   "httpHookAllowedEnvVars": [
     "PLATFORM_SESSION_TOKEN"
   ],
+  "includeCoAuthoredBy": false,
   "permissions": {
     "allow": [
       "Read",

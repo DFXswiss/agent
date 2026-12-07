@@ -1,6 +1,7 @@
 # ADR-082: The main orchestrator's own identity, real revocation and the orchestrator on platform hardware
 
-Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
+Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). §3 and the replacement
+of a previous agent in §1, §2 and §4 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
 the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and ADR-071 where named. Implements concept
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")
@@ -70,7 +71,9 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
   verified log (credential records: from the agent row's certificate, checked under the user's registered key).
 - **Community** (E-20): an agent with its own identity is a community author of its own ("Agent of <user>"): it asks
   for the community key with its own key like any member and signs its messages with its own key; the hub serves its
-  public keys from the agent row (with the certificate) where it serves a user's identity today.
+  public keys from the agent row (with the certificate) where it serves a user's identity today. A mute of its user
+  binds it, a mute named through it binds its user and the user's other agents, and it shares its user's community
+  rate limits: an agent is never more than its user.
 - **What needs the user's identity itself** stays with the user's clients: a new recovery code (it seals the
   identity) – the agent tool opens the settings page in the user's browser, as it does for adding a passkey
   (ADR-056 §4); the parity table says so.
@@ -101,6 +104,10 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
 - `credential.json`-style formats, events and wraps are unchanged: only the author and recipient IDs are new values.
 
 ### 3. Exactly one, also in the logs
+> **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** a user has any number of agents, at
+> the hub and in every log; a new one is added `alongside` and replaces none. The text below describes entries
+> written without `alongside`, which keep their meaning.
+
 - At the hub: unchanged (`agent_one_per_user`, confirmations of one user serialised); a pairing of a platform session
   (§6) is a pairing like any other, so "exactly one" holds over local and platform form.
 - In every log: at most one active agent per user (L5 of `agent_add`). A replacement is `remove` of the old one
@@ -227,8 +234,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
    other organization of the user (E-50). The user gets such an organization back **only through an explicit,
    user-signed confirmation of that organization**: the log entry `trust {subject}` (§4.7 of `04-crypto.md`), signed by
    the user or by the user's current agent under the certificate the user signed (`acting(by) == subject`, `subject`
-   an active user member), sets `anchor` to its signer; the consent of a membership whose join agent is revoked is then
-   judged by that anchor - the user, or an agent that is not revoked (`wraps.anchored`). A client writes it only after
+   an active user member), adds its signer to the user's `anchors` (each signer once; after the user's own
+   confirmation nothing changes any more); the consent of a membership whose join agent is revoked is then judged by
+   those anchors - any of them that is the user, or an agent that is not revoked (`wraps.anchored`; with several
+   agents of ADR-432 the confirmation of each signer counts on its own). A client writes it only after
    the person confirmed that organization by name: in the web app under Settings → Connected agents → "Organizations
    to confirm" (`core/org/trust.ts`; the list and the dialog name the organization by its verified name, and "Confirm"
    stays disabled while that name is not known), in the agent tool with
@@ -272,7 +281,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
    wrap all epochs they hold for the agent; `explicit_access`/`inherited` resolve through `acting`.
 5. **`CK` in every revocation.** Every revocation and replacement ends with the rotation of the user's `CK` and the
    re-encryption of the user's credential records by the user's client – browser **or** the active agent tool (E-04) –
-   after the removal from the logs; records an old agent authored are thereby re-signed. Readers accept a credential
+   after the removal from the logs; records an old agent authored are thereby re-signed (under an epoch within the
+   bound of §9.15; one above it is deleted). Readers accept a credential
    record authored by an agent that is the owner's active, not revoked agent in the verified logs.
 6. **Orchestrator session only in the user's private organization and only on platform devices.** Its workgroup's
    readers are then only the user, the user's agent and the executing devices, so the session's events (prompts,
@@ -360,6 +370,7 @@ ADR-071 §3; the recovering agent then holds the identity again.
       agent of the user (also a revoked one) and drops those of a device that lost eligibility (`credkey._author_key`,
       unchanged): the hub's rotation must carry every primary record, and §9.5 decided to re-sign them rather than to
       delete the credentials a disconnected agent stored. This addition does not extend that to further records.
+      Section 9.15 later bounds the epochs such a record opens under; a record above that bound is deleted.
     - **The re-sign covers every further record.** After each rotation of `CK` the tool re-seals, as the actor and
       under the new epoch (same ID, `version + 1`), every further subscription and mailbox and every further GitHub
       account of the user whose newest version a replaced agent wrote (`credkey.FURTHER`). Another client may have
@@ -432,5 +443,57 @@ ADR-071 §3; the recovering agent then holds the identity again.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.
+
+      > **Under [ADR-432](432-any-number-of-orchestrators.md):** a confirmed pairing revokes no agent at the hub, so a
+      > replacement above is one of this computer's state only: the agent stored here loses its state and keys here
+      > and stays connected until it is revoked (settings, `agents revoke`). `agents confirm` adds a further agent,
+      > keeps its own state and journals nothing. `key_revoked` follows a Disconnect, `agents revoke` or a recovery.
     - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further
       GitHub accounts it can open with the reader's rule; the agent tool's step above follows it.
+15. **A former agent never introduces a `CK` epoch (2026-12-04).** A wrap of the user's `CK` that only a former agent
+    of the user made (removed or superseded since) carries no signed time, so nothing tells an epoch that agent created
+    while it was active from one made later with its key; the rotation of §9.5 would then open a record under such an
+    epoch and re-sign it as the user or the active agent. Decided, for the agent tool and the web client (the runner
+    is not changed here):
+    - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, which `credentialKey`
+      reuses) take a former agent's wrap only for an epoch not above the newest epoch that, among the wraps each of
+      them reads, the user, the actor or an active agent of the user (the tool: wraps to the actor) or the user or its
+      active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`CredEpochs.beyond`,
+      `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
+      is a former agent; it judges the bound only while it holds the verified log of every org of the user, else every
+      epoch above the bound is `unjudged` (a missing log may name an active agent whose newer epoch raises the bound):
+      it opens nothing, and the tool's rotation waits while there is one (`cred_epoch_unjudged`; nothing is deleted,
+      re-signed or sealed under a new epoch that would raise the bound above it). The web client deletes a record
+      under a `beyond` epoch, and builds on a current epoch only an agent of the user wrapped above the user's own
+      newest one (`userEpoch`), only while the log of every org of the user is verified and not blocked
+      (`logsIncomplete`); else its rotation waits for a later run, and no record is sealed under that epoch
+      (`sealingKey`: `epoch_stale`). The key of an epoch
+      within the bound comes from its most trusted wrap: the user's or the actor's (the web: the user's or its active
+      agent's), else an active agent's, else a former agent's. An epoch only a former agent wrapped is never the
+      current one and makes no rotation owed by itself (the tool's trigger "the newest epoch only another agent
+      wrapped" now covers only an active agent's epoch within the bound; the web takes its current epoch only from
+      `keys`). A later own epoch - of either client's rotation - raises the bound above such an epoch, and it opens
+      again for what is still sealed under it. The tool re-signs a record of a replaced agent (the rotation's further
+      steps and `follow_replacements`, §9.14) only under an epoch the user, the actor or an active agent of the user
+      wrapped to the actor (`Account.vouched_epochs`, judged over the log of every org of the user), so never under
+      one only a former agent wrapped, whichever client rotated first; nothing about such an epoch is kept on one
+      computer.
+    - **The rotation.** It re-signs, as §9.5 decided, the records of a former agent under an epoch within the bound. A
+      record under an epoch above the bound opens for no reader: the rotation deletes it, like the record of a device
+      that lost eligibility (the hub takes a rotation only with every primary record), and names it under `dropped`
+      (the tool) or counts it in `dropped` (the web). It is never re-signed. The new epoch follows the newest one
+      listed, so the hub's next epoch still matches.
+    - **The cost, accepted.** An agent that rotated `CK` while it was active (after a loss) and was then replaced or
+      disconnected before the user's client rotated again leaves its epoch above the user's newest one: every primary
+      record under it - also one the user wrote - is deleted by the next rotation, and a further record under it stays
+      "nicht prüfbar" (§9.14). Before that rotation the readers already show such a record as unreadable
+      (`epoch_stale`). The person enters that credential again. This includes the common path in which the person
+      pairs a new agent before the browser rotated after its old agent's rotation: the browser's rotation the
+      replacement owes deletes the primary records under the old agent's epoch. The two clients read different wraps
+      (the browser only the user's self-wraps, the tool its own wraps, among them the user's wrap of every epoch the
+      browser took at the pairing), so the new agent's tool still opens that epoch and, when it rotates first,
+      re-signs those records; whichever client rotates first decides. Neither re-signs a record under an epoch it
+      does not open.
+    - **The residual of §9.14 stays.** A holder of a former agent's key together with a hub that stores what it writes
+      can still write a record as that agent under an epoch within the bound with a signed `ts` of its choice; the
+      bound and the re-signer's epoch rule only close the path through a new epoch.

@@ -3,12 +3,14 @@
 // named region that keyboard users reach. With a preview (`ChartPreview`) the time of a foreseen point carries the
 // preview's mark and the time of now its label (`pointTime`), so the table says which values are foreseen.
 //
-// Bounded (ADR-086 section 1): every range of a chart has at most `TABLE_ROWS` buckets (its length divided by its
-// step: the hub's ranges of the monitoring, `agent_hub.monitoring.read.RANGES`, and `HISTORY_RANGES` of "My
-// subscriptions"), so the table stays a real table; points beyond that (a hub answering with more, up to its 20 000)
-// are not rendered and the table says how many it shows. The points of a preview come on top of that bound (ADR-091
-// section 3d: now and at most one per reset or release within the preview's length, the chart's range), and on a
-// centred axis (`ChartPreview.span`) the one step before it that holds its left end.
+// Bounded (ADR-086 section 1): the table renders at most `TABLE_ROWS` buckets, which is every bucket of a range of the
+// line charts (its length divided by its step: the hub's ranges of the monitoring, `agent_hub.monitoring.read.RANGES`,
+// and `HISTORY_RANGES` of "My subscriptions"), so the table stays a real table; points beyond that (a hub answering
+// with more, up to its 20 000, or the hourly bars of 30 and 90 days on "My subscriptions": 721 and 2161 hours,
+// SUB-HOURS) are not rendered and the table says how many it shows – the newest first, the older hours' values under
+// the mouse and the keyboard of the chart. The points of a preview come on top of that bound (ADR-091 section 3d: now
+// and at most one per reset or release within the preview's length, the chart's range), and on a centred axis
+// (`ChartPreview.span`) the one step before it that holds its left end.
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';

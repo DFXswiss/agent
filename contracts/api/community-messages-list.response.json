@@ -72,12 +72,29 @@
           "type": "null"
         }
       ]
+    },
+    "unread": {
+      "description": "the reader's unread messages of others after its read position (removed ones never count)",
+      "$ref": "../common.json#/$defs/count"
+    },
+    "head_seq": {
+      "$ref": "../common.json#/$defs/seq"
+    },
+    "last_read_seq": {
+      "$ref": "../common.json#/$defs/seq"
+    },
+    "posted": {
+      "type": "boolean"
     }
   },
   "required": [
     "messages",
     "authors",
-    "next_before"
+    "next_before",
+    "unread",
+    "head_seq",
+    "last_read_seq",
+    "posted"
   ],
   "additionalProperties": false
 }

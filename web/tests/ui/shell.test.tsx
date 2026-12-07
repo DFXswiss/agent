@@ -111,7 +111,27 @@ describe('boot', () => {
     languages: ['en'],
     credentials: new FakeAuthenticator(),
     storage: null,
+    // The page's own early warning (the default) runs on timers of the window that nothing stops. A test that starts
+    // it leaves them behind, and a tick after the environment of this file is gone reads a window without `location`:
+    // an unhandled error that fails the whole run. Only the test of that default starts it, on timers it ends.
+    longTasks: () => undefined,
   };
+
+  it('starts the long-task early warning of the page by default', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { longTasks: _none, ...page } = base;
+      const container = document.createElement('div');
+      await boot({ ...page, container, indexedDB: new IDBFactory(), missing: async () => ['webauthn'] });
+      // the monitor is a lazy chunk; jsdom has no `longtask` entries, so it counts with its 1 s tick, next to the
+      // check for a due report
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+      expect(container.textContent).toContain('This browser is not supported');
+    } finally {
+      // the monitor of a page never stops: its timers end here, with the fake clock that holds them
+      vi.useRealTimers();
+    }
+  });
 
   it('shows the unsupported-browser page without the platform features or without IndexedDB', async () => {
     const container = document.createElement('div');

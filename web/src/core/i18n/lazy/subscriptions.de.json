@@ -19,6 +19,12 @@
   "net": "netto {p} frei",
   "history.title": "Netto frei im Verlauf",
   "history.title.fable": "Netto frei für Fable im Verlauf",
+  "hours.title": "Tokenverbrauch pro Stunde",
+  "hours.note": "Jeder Balken ist eine Stunde deiner Uhr im Zeitraum oben: die Tokens allen Verbrauchs deiner Abos und deines eigenen Verbrauchs fremder Abos.",
+  "hours.note.own": "Jeder Balken ist eine Stunde deiner Uhr im gewählten Zeitraum: die Tokens deines eigenen Verbrauchs fremder Abos.",
+  "hours.series": "Tokens",
+  "hours.axis.x": "Stunde (deine Zeit)",
+  "hours.axis.y": "Tokens pro Stunde",
   "preview.switch": "Vorschau gleich lang wie der Zeitraum",
   "preview.note": "Rechts von „jetzt“: wie sich netto frei erholt, wenn ab jetzt nichts mehr verbraucht wird – jede Stufe ist der Reset eines Fensters oder eine Freigabe.",
   "preview.caption": "Vorschau · ohne weiteren Verbrauch",
@@ -141,5 +147,11 @@
   "by.device": "Plattformgerät",
   "old": "alt ({age})",
   "old.mark": "alt",
-  "unnamed": "Abo"
+  "unnamed": "Abo",
+  "source.shared": "mit dir geteilt",
+  "shared.name": "Geteiltes Abo",
+  "shared.title": "Von deinen Aufgaben genutzt, im Besitz anderer",
+  "mine.link": "Deine Nutzung davon und deine Aufgaben darauf: Wer hat wie viel verbraucht",
+  "shared.truncated": "Nur die 100 zuletzt geänderten sind aufgeführt und gezählt; deine Sessions dürfen mehr nutzen.",
+  "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ihr Besitzer wird nicht gezeigt."
 }

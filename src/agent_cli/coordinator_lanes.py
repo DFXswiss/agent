@@ -3983,7 +3983,7 @@ def phase_pr_gates(
                     committed_task,
                     gate_id=str(gate["id"]),
                     body=(
-                        f"**{vendor} {gate.get('dimension')} — rejected** "
+                        f"**{stage} {gate.get('dimension')} — rejected** "
                         f"at `{head[:7]}`\n\n{evidence}"
                     ),
                 )
@@ -4394,8 +4394,9 @@ def phase_pr_gates(
         f"result={model_result or 'empty'}"
         for prep, _outcome, status, model_result, _evidence in incomplete_outcomes
     )
+    # Posted to GitHub: names the stage, never the driver (ADR-657).
     incomplete_blocker = (
-        f"{vendor} {incomplete_affected} review unavailable/incomplete "
+        f"{stage} {incomplete_affected} review unavailable/incomplete "
         f"({incomplete_details}). Not a code rejection."
     )
     incomplete_excerpts: list[str] = []
@@ -4482,7 +4483,7 @@ def phase_pr_gates(
                     committed_task,
                     gate_id=gate_id,
                     body=(
-                        f"**{vendor} {dimension} — rejected** at `{head[:7]}`\n\n"
+                        f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n"
                         f"{evidence}"
                     ),
                 )

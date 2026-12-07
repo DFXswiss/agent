@@ -12,7 +12,8 @@ The only exceptions are the WebAuthn ceremonies themselves, which cannot be perf
 entry of `EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
 too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
 idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
-alone, rule E-27, KOR-62) replaces its main orchestrator itself. The client end of a VNC tunnel
+alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next to the user's other agents, none is
+replaced). The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) closes it for an agent with
 its own identity: only the user's own identity takes over a screen (ADR-106 section 1, E-39). Where the web client
 needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent

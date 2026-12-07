@@ -1,5 +1,5 @@
 // The user's connected agents (11-agent-access.md sections 4 and 5.3): list with opened labels (unknown agent when a
-// label does not open), the agent each one replaced, the main orchestrator, malformed rows left out, failures with
+// label does not open), the agent an old row replaced, every orchestrator, malformed rows left out, failures with
 // their code, revoking one and all with the log clean-up right after it; the fields of an agent with its own identity
 // (ADR-082).
 import { describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { revokeAgent, revokeAllAgents } from '../../../src/core/agents/revoke';
 import { sealLabel } from '../../../src/core/crypto/agent';
 import { Identity } from '../../../src/core/crypto/keys';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { agentName, mainOrchestrator, remoteOrchestrator } from '../../../src/core/store/slices/agents';
+import { activeOrchestrators, agentName, remoteOrchestrator } from '../../../src/core/store/slices/agents';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { ensureOrg } from '../../../src/core/store/slices/orgs';
 import { AGENT, agentWorld, OTHER, USER } from './world';
@@ -45,9 +45,8 @@ describe('loadAgents', () => {
       [AGENT, 'Claude Code', OTHER],
       [OTHER, null, null],
     ]);
-    expect(mainOrchestrator(entries)?.agentId).toBe(AGENT);
-    expect(mainOrchestrator(entries, AGENT)).toBeNull();
-    expect(mainOrchestrator(null)).toBeNull();
+    expect(activeOrchestrators(entries).map((entry) => entry.agentId)).toEqual([AGENT]);
+    expect(activeOrchestrators(null)).toEqual([]);
     expect(w.store.getState().agents.status).toBe('ready');
     expect(agentName(w.store.getState(), AGENT)).toBe('Claude Code');
     expect(agentName(w.store.getState(), OTHER)).toBeNull();
@@ -74,6 +73,9 @@ describe('loadAgents', () => {
     expect(remoteOrchestrator(entries)?.agentId).toBe(AGENT);
     expect(remoteOrchestrator(entries.slice(1))).toBeNull();
     expect(remoteOrchestrator(null)).toBeNull();
+    // several orchestrators (ADR-432): the remote one is named even when a newer local one exists
+    expect(remoteOrchestrator([entries[1]!, entries[0]!])?.agentId).toBe(AGENT);
+    expect(activeOrchestrators(entries).map((entry) => entry.agentId)).toEqual([AGENT, OTHER]);
   });
 
   it('reads the fields of an agent with its own identity; a hub without them gives false and null (ADR-082)', async () => {

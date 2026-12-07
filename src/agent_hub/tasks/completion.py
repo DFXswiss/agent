@@ -11,8 +11,9 @@ outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An it
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
 another session's, answers `found: false` and changes nothing. The same outcome again changes nothing; a change is
 audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame when it carries a "no PR" mark (`contexts.store.mark_frame`,
-contracts/changes/DRAFT-PR.md): a pull request closed without a merge can bring the mark back.
+request does not complete gets its `task` frame (`contexts.store.mark_frame`): the row carries the number of the
+task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
+merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
 **The rule** (`complete_if_done`, for every task of the request after its items, under the task lock): the system books
 a task as completed when
@@ -358,7 +359,7 @@ def report(
             if scope is not None and scope[2] == task_id and _record(connection, device, item, scope, now):
                 moved.add(task_id)
     verdicts = {task_id: complete_if_done(connection, task_id, now, effects) for task_id in tasks}
-    for task_id in sorted(moved):  # a closed link may bring the "no PR" mark back (DRAFT-PR); a completed task framed
+    for task_id in sorted(moved):  # new link counts and maybe the "no PR" mark (PR-LINKS); a completed task framed
         if verdicts[task_id].state != COMPLETED:
             mark_frame(connection, effects, task_id)
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):

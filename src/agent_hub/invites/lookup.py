@@ -9,8 +9,8 @@ invitation stands in the membership log, so the org answer requires the proof: i
 `pk_inv` (the one of its membership-log `invite` entry, as at registration, ADR-043). A platform invitation is
 answered without a proof; a proof that is sent is checked for it too. An unknown, used, revoked or expired invitation,
 an org invitation whose package is gone, and a missing or wrong proof all answer `404 invite_unknown` (one code, no
-oracle). The route is anonymous and rate-limited by the request pipeline (30 per minute and source address). Every
-answered lookup is audited as `invite.lookup` (metadata only).
+oracle). The route is anonymous and rate-limited by the request pipeline (30 per minute and source, an IPv4 address
+or an IPv6 /64 network). Every answered lookup is audited as `invite.lookup` (metadata only).
 """
 
 from __future__ import annotations
