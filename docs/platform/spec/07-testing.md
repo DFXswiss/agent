@@ -465,8 +465,9 @@ always, in as few shards as they need; the 100 % gate covers the platform module
 tests import, and each of them must be in the coverage data of the run (`scripts/ci_plan.py measured`), so a changed
 module is never left out of the gate (coverage a test change lowers elsewhere shows on the push to `develop`, owner's
 decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and are
-skipped otherwise, held or not. Anything the selection does not know (build files, configuration, workflows) runs all
-twelve shards, the guest tests and the whole gate. `plan` reads only the change and tests nothing, so like `scope` it
+skipped otherwise, held or not. Anything the selection does not know (build files, configuration, workflows), and a
+change of the scripts that decide the run (the shard plugin and the selection itself), runs all twelve shards, the
+guest tests and the whole gate. `plan` reads only the change and tests nothing, so like `scope` it
 passes in a held run. A push to `develop` runs every suite in full.
 
 | Workflow | Trigger | Jobs |

@@ -12,9 +12,11 @@ the full suite (about 20 minutes), and the base moved again meanwhile.
   -> itself (a deleted one -> nothing); any other file at the top of `tests/platform` (`conftest.py`, `pytest.ini`,
   `threadcheck.py`, data) -> the whole of `tests/platform`, since every test uses it;
 - any file of `src/<package>/` -> the tests of the package (`PACKAGES`): its registries load its areas at run time, so
-  an area reaches the others without an import; a migration -> also the migration-order tests (`MIGRATION_TESTS`);
-  a legacy module (`agent_cli`, `agent_core`) -> nothing of its own;
-- `contracts/` -> the contract tests (`CONTRACT_TESTS`); `scripts/<name>.py` -> the tests that name the script;
+  an area reaches the others without an import; and the tests that read every source file of the package
+  (`PACKAGE_READERS`: the migration tests for the hub and the runner, the image tests); a legacy module (`agent_cli`,
+  `agent_core`) -> those readers only;
+- `contracts/` -> the contract tests (`CONTRACT_TESTS`); the scripts that decide the run (`RUN_SCRIPTS`: the shard
+  plugin and this selection) -> the whole of `tests/platform`; any other `scripts/<name>.py` -> the tests that name it;
 - documentation, ADRs, the web client and the E2E suite need no platform test of their own here (the top-level
   tests below cover the documents; `make platform-web` covers the web client, and `make platform-test-affected` runs
   the release checks of its build, `make platform-web-check`, whenever `web/` changed);
@@ -118,9 +120,10 @@ GUEST_LINUX = (
 """What the Linux guest tests (`platform-guest-linux.yml`) exercise."""
 
 
-RUN_SCRIPTS = ("scripts/pytest_shard.py",)
-"""Scripts every shard of the run loads (the shard plugin decides which tests each shard runs): a change of one runs
-everything, since the tests that name it cannot show what it does to the other shards."""
+RUN_SCRIPTS = ("scripts/pytest_shard.py", "scripts/affected_tests.py", "scripts/ci_plan.py")
+"""Scripts that decide what the run tests (the shard plugin every shard loads, and this selection with the outputs of
+the job `plan`, which a pull request runs from its own change): a change of one runs everything, since the tests that
+name it cannot show what it does to the run's real selection."""
 
 
 def _has_tests(root: Path, directory: str) -> bool:

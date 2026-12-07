@@ -247,6 +247,8 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
         ".coveragerc-platform",
         "new/thing.bin",
         "scripts/pytest_shard.py",  # the shard plugin every shard loads
+        "scripts/affected_tests.py",  # the selection itself
+        "scripts/ci_plan.py",
     ):
         for paths in ([unknown], ["src/agent_guest/attach.py", unknown]):
             assert SCRIPT.plan(paths, root) == {
