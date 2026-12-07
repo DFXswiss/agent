@@ -26,6 +26,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.github.app import app_of, is_app
 
 KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
 RULES_MAX_CHARS = 20000
@@ -104,12 +105,31 @@ MINTED = ("ghu_", "gho_")
 def revocable(body: dict[str, Any]) -> bool:
     """Whether the devices revoke the token of a `github` body at GitHub when it is removed: a token the device flow
     minted (`source` device flow and a prefix of `MINTED`). The one rule of `github status`, `github accounts` and
-    the web (`isRevocable`); KOR-67."""
+    the web (`isRevocable`); KOR-67. A body of a GitHub App (ADR-681) holds no token: never."""
     return body.get("source", SOURCES[0]) == SOURCES[0] and str(body["token"]).startswith(MINTED)
 
 
+APP_FIELDS = frozenset({"source", "login", "user_id", "scopes", "created_at", "app"})
+"""The required fields of the App form of a `github` body (ADR-681); `name` is optional."""
+
+
+def valid_github_app(body: dict[str, Any]) -> bool:
+    """A `github` body in the App form (`contracts/credentials/github.json#/$defs/app_form`, ADR-681): the App itself
+    as the runner reads it (`agent_runner.github.app.app_of`), no scopes, the creation time and the optional name."""
+    return (
+        set(body) - {"name"} == APP_FIELDS
+        and body["scopes"] == []
+        and ("name" not in body or _text(body["name"], NAME_RE))
+        and _time(body["created_at"])
+        and app_of(body) is not None
+    )
+
+
 def valid_github(body: dict[str, Any]) -> bool:
-    """A `github` body (one GitHub identity, ADR-078): `source`, `name` and `signing_key` are optional."""
+    """A `github` body (one GitHub identity, ADR-078): the token form, where `source`, `name` and `signing_key` are
+    optional, or the App form of a company account (`valid_github_app`, ADR-681)."""
+    if is_app(body):
+        return valid_github_app(body)
     return (
         set(body) - GITHUB_OPTIONAL == {"token", "login", "user_id", "scopes", "created_at"}
         and _text(body["token"], PRINTABLE_RE)

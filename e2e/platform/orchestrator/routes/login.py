@@ -3,9 +3,9 @@
 - `POST /login/doubles` (`{"seed": "<seed>", "junk": bool, "fault": "<auth-page fault>" | null, "account": {"user",
   "password"}?}`): on first use starts the mail double (SMTP, IMAP, IMAPS with a runtime CA in the runner device's
   scratch) and the auth-page double (HTTPS pages with the same CA, sending its magic links through the mail double from
-  an `anthropic.com` address, the sender the runner's IMAP search filters on) on the runner device, registered as
-  doubles `mail` and `authpage` (the run's final check asserts their state), and points every runner at them:
-  `AGENT_RUNNER_LOGIN_ARGV` = the login-CLI double (`setup-token` against the auth page, trusting the CA),
+  an address at `mail.anthropic.com`, the sender domain the runner takes a sign-in mail from) on the runner device,
+  registered as doubles `mail` and `authpage` (the run's final check asserts their state), and points every runner at
+  them: `AGENT_RUNNER_LOGIN_ARGV` = the login-CLI double (`setup-token` against the auth page, trusting the CA),
   `AGENT_RUNNER_LOGIN_AUTOMATION=on`, `AGENT_RUNNER_LOGIN_SANDBOX=process` and `SSL_CERT_FILE` = the CA (IMAPS and
   the page pin of the automation); running runners are restarted with the same home. Then it adds the mailbox account
   (if given) and loads the auth page's scenario (`seed`: the tokens it issues; `junk`: the magic-link mail lands in

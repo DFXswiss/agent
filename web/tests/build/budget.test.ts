@@ -1,7 +1,7 @@
 // The performance budget of 06-web.md section 12.2 in the build check: entry scripts and module preloads of
 // index.html, static imports followed transitively, dynamic imports left out, gzip sizes against the guard of 225 KiB.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -70,5 +70,13 @@ describe('initial JS budget', () => {
       rootKey: '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE',
     });
     expect(check(dir, '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE').join('\n')).toMatch(/exceeds 225 KiB/);
+  });
+
+  it('keeps the consumption module out of the first load: the session slice imports it on demand', () => {
+    // a static import of the consumption module from the slice put its whole reader into the start chunk (+1.4 KiB)
+    const slice = readFileSync(join(WEB_DIR, 'src', 'core', 'store', 'slices', 'sessions.ts'), 'utf8');
+    const consumption = /^import\s+(?!type\b)[^;]*['"]\.\.\/\.\.\/consumption\/consumption['"]/m;
+    expect(slice).not.toMatch(consumption);
+    expect(slice).toContain("import('../../consumption/consumption')");
   });
 });

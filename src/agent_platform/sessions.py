@@ -170,12 +170,18 @@ null)."""
 
 
 def session_show(account: Account, session: str) -> dict[str, Any]:
+    """`session show`: the fields of `SHOWN`, the runtime, whether the device is reachable and `subscriptions`, the
+    Claude subscriptions that served the session, named as the user may read them (`subscriptions.session_served`,
+    ADR-103 section 5; null from an older hub)."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
+
     answer = session_row(account, session)
     row = answer["session"]
     started = row.get("first_working_at") if row.get("first_working_at") is not None else row.get("created_at")
     running = row.get("state") not in ENDED_STATES
     return {
         **{key: answer.get(key) for key in SHOWN},
+        "subscriptions": subscriptions.session_served(answer.get("subscriptions"), subscriptions.OwnNames(account)),
         "runtime_s": runtime_seconds(started, row.get("ended_at"), running, time.time()),
         "device_reachable": device_reachable(account, row.get("org_id"), row.get("device_id")),
     }

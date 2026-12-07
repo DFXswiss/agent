@@ -19,6 +19,9 @@
 - `POST /agent-tool/state` (`{"home"}`): what an attacker holding that computer's agent state has: `state.json` as
   stored and the private keys of `agent.key` (null without the file). E2E-63 opens the wraps of a revoked agent's copy
   with them and signs log entries as the agent.
+- `POST /agent-tool/file` (`{"home", "name", "text"}`): a file of that computer's user (mode `0600`, below `files/`),
+  e.g. the private key file of a GitHub App the admin registers (E2E-60, ADR-681); answers `{"path"}`.
+The tool reaches GitHub at the run's GitHub double (`AGENT_PLATFORM_GITHUB_API_URL`, `github connect --app-id`).
 No real keychain, profile or browser of the machine is touched.
 """
 
@@ -27,6 +30,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -93,6 +97,9 @@ def _env(ctx: Context, root: Path) -> dict[str, str]:
         "CLAUDE_CONFIG_DIR": str(root / "claude"),
         "PYTHONPATH": str(Path(ctx.agent_src) / "src"),
     }
+    github = ctx.doubles.get("github")
+    if github is not None:  # `github connect --app-id` asks GitHub itself (ADR-681): the run's GitHub double
+        env["AGENT_PLATFORM_GITHUB_API_URL"] = github.url
     # E2E-56 (own_device.py): the stand-in of the administrator step of `device add|remove` on this computer.
     own = root / "own-device.json"
     if own.exists():
@@ -214,8 +221,25 @@ def post_state(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, A
     }
 
 
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def post_file(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, Any]:
+    name, text = (body.get("name"), body.get("text")) if isinstance(body, dict) else (None, None)
+    if not isinstance(name, str) or _FILE_NAME.fullmatch(name) is None or not isinstance(text, str):
+        raise RouteError(400, "invalid", 'body must be {"home", "name": "<file name>", "text": "<content>"}')
+    root = _home(ctx, body.get("home"))
+    folder = root / "files"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / name
+    path.write_text(text)
+    path.chmod(0o600)
+    return 200, {"path": str(path)}
+
+
 ROUTES = [
     Route("POST", "/agent-tool", post_start),
+    Route("POST", "/agent-tool/file", post_file),
     Route("POST", "/agent-tool/claude-login", post_claude_login),
     Route("POST", "/agent-tool/copy-home", post_copy_home),
     Route("POST", "/agent-tool/state", post_state),

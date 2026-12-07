@@ -23,11 +23,14 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import ops
+from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..operations.kit import TASK, WG
+from ..reconcile.rig import pid
+from ..sessions.kit import ORG, verify_world
 from ..sync.fakehub import SCHEMAS
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -282,6 +285,58 @@ def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_repository_the_app_is_not_installed_on_is_unread_as_not_found(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A company account's App that is not installed on the pull request's repository (ADR-681): the pull request is
+    unread like one GitHub does not know (`github_not_found`) and the round goes on."""
+    github = start_github(world=world())
+    hub = Hub()
+
+    class NotInstalledClient:
+        async def __aenter__(self) -> Any:
+            raise NotInstalled("octo-org/hello", "octo-agent")
+
+        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+            return None
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        env = contexts(r, hub, tmp_path)
+        made = await opened(r, sid, 1, link=(1, TAG))
+        monkeypatch.setattr(ops, "identity_client", lambda *_args: NotInstalledClient())
+        assert await outcomes.round(env) == 0
+        assert any(f"pr_outcome_unread operation_id={made} reason=github_not_found" in line for line in r.ok.lines)
+        assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_pull_request_of_a_person_who_left_is_read_for_nobody(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The person who opened the pull request was removed from the organization: their connection is not used, the
+    read is `actor_gone` and GitHub is not asked."""
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        log = r.ok.env.world.orgs[ORG].log
+        log.add("role", "alice", subject=pid("bob"), role="admin")
+        log.add("remove", "bob", subject=pid("alice"))
+        await verify_world(r.ok.env)
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        assert any("pr_outcome_unread" in line and "reason=actor_gone" in line for line in r.ok.lines)
+        assert reads(github) == 0
+        assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 
@@ -290,40 +345,38 @@ def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: 
         await session_state(r, sid, "idle")
         await opened(r, sid)
         assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
-        assert any("pr_outcome_unread" in line and "reason=identity" in line for line in r.ok.lines)
+        unread = [line for line in r.ok.lines if "pr_outcome_unread" in line]
+        assert [line.rsplit(" ", 1)[-1] for line in unread] == ["reason=identity_github_not_connected"]
 
     run10(store_dsn, github, tmp_path, body, token="not a token")
 
 
-class Unopened:
-    """A stand-in of `ops.identity_client` whose opening fails with `NotConnected`: the record the resolution named
-    can no longer be opened (the primary record changed since, or the token it holds is no longer usable)."""
-
-    def __call__(self, *_args: Any) -> Unopened:
-        return self
-
-    async def __aenter__(self) -> None:
-        raise ops.NotConnected
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None
-
-
-def test_an_identity_that_cannot_be_opened_is_logged(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failure", [HubTransportError("hub_unreachable"), ops.NotConnected("github")])
+def test_an_identity_the_hub_or_the_device_cannot_open_is_unread(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
+    """The identity's client cannot be opened - the hub does not answer, or the record does not open on this device:
+    the read is `identity` (no code) and GitHub is not asked."""
     github = start_github(world=world())
-    merge(github)
+
+    class Unopened:
+        async def __aenter__(self) -> Any:
+            raise failure
+
+        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+            return None
 
     async def body(r: R10) -> None:
         sid = await r.session()
         await session_state(r, sid, "idle")
-        op_id = await opened(r, sid)
-        monkeypatch.setattr(ops, "identity_client", Unopened())
-        hub = Hub()
-        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
-        assert any(line.endswith(f"operation_id={op_id} reason=identity") for line in r.ok.lines)
-        assert (await rows(r), hub.sent) == ([(None, None, None, None, None, True)], [])
+        made = await opened(r, sid)
+        monkeypatch.setattr(ops, "identity_client", lambda *_args: Unopened())
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        unread = [line for line in r.ok.lines if "pr_outcome_unread" in line]
+        assert [line.split("runner.contexts ", 1)[-1] for line in unread] == [
+            f"pr_outcome_unread operation_id={made} reason=identity"
+        ]
+        assert reads(github) == 0
 
     run10(store_dsn, github, tmp_path, body)
 

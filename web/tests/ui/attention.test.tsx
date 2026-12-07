@@ -232,12 +232,10 @@ describe('situation view', () => {
     fireEvent.click(screen.getByTestId('overview.count.working'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('w')).getByTestId('attention.item.subagents')).toHaveTextContent('2 of 3 helpers active');
-    // under "Running" a card whose agent ended its turn says so twice alike: never "Running for …" beside "Result ready"
-    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(
-      /^Result ready – waiting for you$/,
-    );
-    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
-    expect(within(entry('w3')).queryByTestId('attention.item.subagents')).toBeNull();
+    // the card says the hub's word and its "since" line, whatever the main session's row says meanwhile (the hub
+    // sends the record again with the session's change)
+    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
+    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Running for /);
     // helpers work while the main agent waits for them: a session works, and the card says so once
     expect(within(entry('w')).getByTestId('attention.item.state')).toHaveTextContent(
       /^Agent is working · Helpers are working$/,
@@ -526,7 +524,8 @@ describe('situation view', () => {
     const placement = { device_id: DEVICE, vm_id: null };
     const failed = { category: 'blocked', reason: 'device_failed', ref_id: null, ref_kind: null };
     const t = await world((w) => ({
-      'situation:stuck': [item(w, E, failed, { placement }), item(w, F, failed)],
+      // the hub offers "Choose automatically" only on the pinned task's record (`next_action`)
+      'situation:stuck': [item(w, E, { ...failed, next_action: 'automatic' }, { placement }), item(w, F, failed)],
     }));
     t.client.on(`PUT /v1/tasks/${E}/placement`, () => ({ task: taskRow(t, { task_id: E, main_session_id: null }) }));
     mount(t, `/o/${t.org}?show=stuck`);
@@ -795,15 +794,25 @@ describe('agent tree', () => {
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.toggle')).toHaveLength(2));
-    // never started: the hub's done/idle reads "No agent started" and when it was captured, never "Finished"
-    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
+    // a closed task reads the hub's "Closed" and when it was finished
+    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^Closed$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
       expect(within(entry('d')).getByTestId('attention.tree')).toHaveTextContent('No agent has started yet.'),
     );
     fireEvent.click(within(entry('x')).getByTestId('attention.item.toggle'));
     expect(await within(entry('x')).findByTestId('attention.tree.error')).toBeInTheDocument();
+  });
+
+  it('names a task nobody started "No agent started" with the time it was captured', async () => {
+    const t = await world((w) => ({
+      'situation:todo': [item(w, 'u', { category: 'done', reason: 'unstarted', ref_kind: null, ref_id: null })],
+    }));
+    mount(t, `/o/${t.org}?show=todo`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(entry('u')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('u')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
   });
 });
 

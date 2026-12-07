@@ -104,12 +104,15 @@ source = ["agent_cli"]
 branch = true
 parallel = true
 patch = ["subprocess"]
+# Stand-ins named agent_cli that tests write below pytest's tmp directory (tests/test_a38_action.py) and run in a
+# subprocess are not this package; the combine job of test.yml runs without them, so their data has no source.
+omit = ["*/pytest-of-*/*"]
 
 [tool.coverage.report]
 # Floor of the measured total line and branch coverage: the total minus 0.1,
 # rounded down to one decimal. It only moves up; see CONTRIBUTING.md,
 # "Complete test coverage is mandatory".
-fail_under = 87.3
+fail_under = 87.7
 precision = 2
 show_missing = true
 skip_covered = true

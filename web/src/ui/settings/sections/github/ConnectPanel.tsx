@@ -1,10 +1,8 @@
-// A connect panel for GitHub identities (KOR-47, ADR-078): the two ways of `ConnectFlow` (device flow, existing token)
-// with the option "also create a signing key", for adding a further own account, reconnecting a listed one and
-// connecting a company account of an organization. The connection itself is `ConnectFlow` with `options`;
-// `complete` (company accounts) runs on `done`. Buttons of 44 px; the panel stacks on a phone.
+// A connect panel for own GitHub identities (KOR-47, ADR-078): the two ways of `ConnectFlow` (device flow, existing
+// token) with the option "also create a signing key", for adding a further own account and reconnecting a listed one.
+// The connection itself is `ConnectFlow` with `options`. Buttons of 44 px; the panel stacks on a phone.
 import { useId, useState } from 'react';
 import type { ConnectOptions } from '../../../../core/github/connection';
-import type { RequestView } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { type ConnectMethod, ConnectFlow } from './ConnectFlow';
 import '../../../../core/i18n/lazy/identities';
@@ -14,14 +12,12 @@ const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
 export function ConnectPanel({
   title,
   options,
-  complete,
   onConnected,
   onClose,
   testId,
 }: {
   readonly title: string;
   readonly options: Omit<ConnectOptions, 'signingKey'>;
-  readonly complete?: (view: RequestView) => Promise<void>;
   readonly onConnected: () => void;
   readonly onClose: () => void;
   readonly testId: string;
@@ -37,7 +33,6 @@ export function ConnectPanel({
         options={{ ...options, signingKey: signing }}
         onConnected={onConnected}
         onClose={onClose}
-        {...(complete !== undefined && { complete })}
       />
     );
   return (
