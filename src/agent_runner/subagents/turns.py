@@ -52,7 +52,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, RETRY, Resumer, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
@@ -73,6 +73,8 @@ ENDING = FINAL | {"stopping"}
 NOT_CHILD = "The session is no running subagent of this session."
 ENDED = "The subagent ended before it received the instruction."
 UNREACHABLE = "The computer of the subagent cannot be reached now."
+NO_ROOM = "The computer of the subagent has no free memory right now; try again later."
+"""A suspended child whose VM has no room for its resume (`vm_full`, ADR-364 addendum 1): it waits there."""
 REFUSED = "The computer of the subagent refused the instruction."
 WAIT_S = 1.0
 TASK_LOCK = "task:"
@@ -216,10 +218,11 @@ class Turns:
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
-                # never refused for room: the child belongs to running work of its task (HOT-32)
+                # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             if outcome == RETRY:
-                raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
+                message = NO_ROOM if child.id in self.resumer.waiting else UNREACHABLE
+                raise OperationFailed("upstream_error", retryable=True, message=message)
             if outcome != RESUMED:
                 raise OperationFailed("not_found", message=ENDED)
             async with store_session(self.env.db) as conn:
@@ -508,33 +511,16 @@ class Turns:
         without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
-        session, `Deliverer.wake_session`). A wake that must be tried again (`RETRY`) before its request went to the
-        guest (`Resumer.unsent`: the guest or the store not reachable now) puts the child back to `suspended` when this
-        wake moved it out of `suspended`: nothing but a window drives a wake, and a child left `resuming` after the
-        window closed would wait for the hub's watchdog to end it; the next window or instruction resumes it as any
-        suspended child. A `RETRY` after the request went out keeps `resuming`: the guest may have taken it with only
-        its answer lost, and its agent's ready report then makes the child `idle` (`sessions.journal`). So does a wake
-        of a child that was `resuming` already - an earlier wake or hand-over whose request may have reached the guest
-        -, even when this attempt's request never went out."""
+        session, `Deliverer.wake_session`). A wake that must be tried again puts the child back to `suspended` only when
+        its request never went to the guest and this wake moved it out of `suspended` (`Resumer.wake`, the same for a
+        main session)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
             if child is None or child.depth == 0 or child.state not in SUSPENDED or pause.deferred(self.env, child):
                 return None
             async with self.lock(TASK_LOCK + child.task_id):
-                outcome = await self.resumer.resume(child, self.c.resume_request, TERMINAL_WAKE)
-            if outcome == RETRY and child.state == "suspended" and child_id in self.resumer.unsent:
-                async with self.env.transaction() as conn:
-                    current = await records.get(conn, child_id)
-                    if current is not None and current.state == "resuming":
-                        await records.advance(
-                            conn,
-                            self.env.outbox,
-                            child_id,
-                            "suspended",
-                            at=self.env.at(),
-                            fields={"resume_reason": None},
-                        )
+                outcome = await self.resumer.wake(child, self.c.resume_request)
         self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
         self.c.wake()
         return outcome

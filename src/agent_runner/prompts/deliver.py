@@ -108,7 +108,7 @@ from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import attachments, hub_queue, queue, speaker
 from agent_runner.prompts.attachments import AttachmentFetcher
-from agent_runner.prompts.resume import RESUMED, TERMINAL_WAKE, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, Resumer, vm_running
 from agent_runner.prompts.verify import STALE, Opened, PromptRefused, check_route, open_prompt
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
@@ -856,7 +856,9 @@ class Deliverer:
     async def wake_session(self, session_id: str) -> str | None:
         """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
         terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
-        (not a main session, not suspended, or the organization's credit is used up: it stays paused)."""
+        (not a main session, not suspended, or the organization's credit is used up: it stays paused). A wake that must
+        be tried again puts the session back to `suspended` only when its request never went to the guest and this
+        wake moved it out of `suspended` (`Resumer.wake`, the same for a subagent)."""
         async with self.lock(session_id):
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
@@ -865,7 +867,7 @@ class Deliverer:
             if pause.deferred(self.env, session):
                 return None
             # its resumed agent is reported `idle` once ready (`sessions.journal`: a person's terminal is connecting)
-            outcome = await self.resumer.resume(session, reason=TERMINAL_WAKE)
+            outcome = await self.resumer.wake(session)
             self.line(f"woken session_id={session_id} outcome={outcome}")
             return outcome
 

@@ -49,10 +49,12 @@ sections 4.11 and 5; ADR-018, ADR-019).
 9. **Units.** Bytes in binary units (KiB … PiB, one decimal below ten), rates per second, CPU in cores
    (`cpu_ratio` 1.0 = one core, 02-data-model.md section 2.8), shares and context in percent, cost in USD (four decimals
    below one dollar), durations in the two largest units (`3 d 4 h`).
-10. **Audit time filter.** The hub has no time parameter (decision HUB-16 15). The filter is applied to the loaded
-    rows; a load fetches up to five pages on its own while none of them holds a row of the range, and paging stops once
-    the oldest row is older than "from". "Until" names a whole second and includes its milliseconds. Filters live in the URL query (`?action=…&actor=…&from=…`), times as UTC header
+10. **Audit time filter.** The hub applies the time window `from`/`to` (decision HUB-16 15 and its change note of
+    2026-12-04, rule E-58); the client sends it with the other filters, one page per load, and shows the rows the hub
+    answers. "Until" names a whole second and includes its milliseconds. Filters live in the URL query (`?action=…&actor=…&from=…`), times as UTC header
     times; the form keeps typed values on its own "Apply" and takes a URL from elsewhere (back button, link).
+    *Change note (2026-12-04, `docs/platform/KONZEPT.md#e-58`):* until then the client filtered the loaded rows itself
+    and fetched up to five pages per load while none held a row of the range.
 11. **Audit names.** The actor is shown by the display name of its verified `member.profile` (users) or its
     `device.profile` label (devices), else a neutral "User …"/"Device …" with the end of the ID; hub, operator and
     anonymous actors by kind. Targets of kind `user` and `device` are named the same way, others as `kind id`.

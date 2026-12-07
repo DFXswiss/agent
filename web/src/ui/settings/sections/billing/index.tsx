@@ -275,6 +275,7 @@ export function BillingSection() {
 
 export const section: SettingsSection = {
   id: 'billing',
+  page: 'billing',
   order: 66,
   titleKey: 'billing.title',
   Component: BillingSection,

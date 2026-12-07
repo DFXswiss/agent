@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.billing import pause
-from agent_runner.prompts.resume import RESUMED, TERMINAL_WAKE
+from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.sessions import journal
 from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
@@ -225,5 +226,37 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         assert await pk.deliverer.wake_session(suspended) is None  # the credit is used up: it stays paused
         assert woken == [suspended]
+
+    run(rig, body)
+
+
+def test_a_main_session_wake_that_must_be_tried_again(rig: Rig) -> None:
+    """As for a subagent (`Resumer.wake`): a wake whose request never went to the guest puts the main session back to
+    `suspended`, since only a window drives it and a session left `resuming` would wait for the hub's watchdog. A wake
+    whose create went out keeps `resuming` for the guest's ready report, and so does a later wake that reaches no guest
+    while the session is `resuming` already."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        pk.guest.fail["health"] = GuestUnreachable("health")
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("suspended", None)
+        assert [state for state, _reason in await pk.kit.transitions(sid)][-2:] == ["resuming", "suspended"]
+        del pk.guest.fail["health"]
+        pk.guest.fail["create_session"] = GuestUnreachable("sessions")
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("resuming", TERMINAL_WAKE)
+        pk.guest.fail["health"] = GuestUnreachable("health")
+        before = await pk.kit.transitions(sid)
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        assert pk.deliverer.resumer.unsent == {sid}
+        assert (await pk.session(sid)).state == "resuming"
+        assert await pk.kit.transitions(sid) == before
+        pk.guest.fail.clear()
+        await pk.journal(sid, state="prompt_delivering", at=AT)
+        assert (await pk.session(sid)).state == "idle"
 
     run(rig, body)

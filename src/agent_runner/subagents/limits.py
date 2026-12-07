@@ -13,9 +13,10 @@ no copy: it reads the section of the desired state of the last reconcile (`Sessi
   the setting; None within the limit, without limits or for a limit of 0.
 - No refusal for room (HOT-32): a child is never refused because its parent's VM is full - that would refuse running
   work. A new child takes another VM of the workgroup instead (`vm.lifecycle`, ADR-075 addendum 9); a resumed child
-  stays on its own VM, which holds its conversation. The room for subagents is also kept when a **new** task is
-  placed: it goes to a VM only while one more task as large as the largest one there, subagents included, still fits
-  (`vm.room`, 05-runner.md section 3.3.1).
+  stays on its own VM, which holds its conversation, and waits there for room - no child starts on a VM without its
+  reserve (ADR-364 addendum 1). The room for subagents is also kept when a **new** task is placed: it goes to a VM
+  only while one more task as large as the largest one there, subagents included, still fits (`vm.room`,
+  05-runner.md section 3.3.1).
 - `denied_message(found)`: the sentence of a hub `denied` `limit_exceeded` of `subagent.request` with the current
   limits (the hub's answer does not name the limit).
 - `values(found)`: `(depth, running, total, runtime)` for the harness line, None each when unknown; `running` is 0

@@ -110,7 +110,7 @@
     },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc)",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory values (08-monitoring.md section 1.1, ADR-364 addendum 1) are left out when their source is missing",
       "properties": {
         "cpu_usage_usec": {
           "$ref": "../common.json#/$defs/count"
@@ -163,6 +163,10 @@
         "oom_kills": {
           "$ref": "../common.json#/$defs/count",
           "description": "oom_kill of /proc/vmstat: processes ended for lack of memory since boot (optional)"
+        },
+        "swap_used_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "SwapTotal - SwapFree of /proc/meminfo (optional; the swap limit of the room check, ADR-364 addendum 1)"
         }
       },
       "required": [
