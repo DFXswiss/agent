@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { loginProgress, sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
 import {
   addSubscriptions,
@@ -13,8 +14,14 @@ import {
   isMailbox,
   isSubscriptionRecord,
   loadSubscriptions,
+  MAX_BATCH,
   newRecordBody,
   setSubscriptionMailbox,
+  RATE_RETRY_FALLBACK_S,
+  START_ATTEMPTS,
+  START_REQUESTS,
+  START_REQUESTS_PER_MINUTE,
+  START_SPACING_MS,
   startSubscriptionLogin,
   parallelAvailable,
   subscriptionDevices,
@@ -259,14 +266,45 @@ describe('the parallel login', () => {
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
   });
 
-  it('starts several logins at once, each with its own outcome', async () => {
+  it('starts several logins one after another, paced, each with its own outcome', async () => {
     const { t, hub } = await world();
     accept(t);
-    const started = await addSubscriptions(t.context, t.device.id, [
-      { record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
-      { record: { name: 'Two' } },
-      { record: { name: '' } },
-    ]);
+    const waits: number[] = [];
+    const reported: string[] = [];
+    // every request of the batch, the record ones the test hub answers included
+    const asked: string[] = [];
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      asked.push(`${method} ${target}`);
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    const started = await addSubscriptions(
+      t.context,
+      t.device.id,
+      [
+        { record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
+        { record: { name: 'Two' } },
+        { record: { name: '' } },
+      ],
+      {
+        wait: async (ms) => void waits.push(ms),
+        onStarted: (item) => void reported.push(item.subscriptionId),
+      },
+    );
+    // each start reported as it is known, in order
+    expect(reported).toEqual(started.map((item) => item.subscriptionId));
+    // a pause between two starts (2026-12-04, batches of up to 200): a start is at most START_REQUESTS requests, and
+    // the starts stay at 150 requests a minute, a quarter of the hub's 600 per browser session
+    expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
+    expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE);
+    expect([START_REQUESTS, START_REQUESTS_PER_MINUTE, START_SPACING_MS]).toEqual([5, 150, 2000]);
+    // a start: four requests here (record read, own keys, record written, login posted) and the first read of its row
+    // (`watchRequest`) - START_REQUESTS; the third entry is refused after the read of its record
+    const methods = asked.map((item) => item.split(' ')[0]);
+    const start = ['GET', 'GET', 'PUT', 'POST'];
+    expect(start).toHaveLength(START_REQUESTS - 1);
+    expect(methods).toEqual([...start, ...start, 'GET']);
+    expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
       'started',
@@ -276,6 +314,44 @@ describe('the parallel login', () => {
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(bodies.find((item) => item.mode === 'automatic')).toMatchObject({ account: { name: 'Ada' } });
     expect(hub.rows.size).toBe(2);
+    // once the dialog is closed (`active` false) no further login starts
+    let open = true;
+    const entries = [{ record: { name: 'A' } }, { record: { name: 'B' } }];
+    const stopped = await addSubscriptions(t.context, t.device.id, entries, {
+      wait: async () => undefined,
+      onStarted: () => void (open = false),
+      active: () => open,
+    });
+    expect(stopped).toHaveLength(1);
+    expect(hub.rows.size).toBe(3);
+  });
+
+  it('starts a login the hub refuses for the rate again after its Retry-After, three attempts in all', async () => {
+    const { t, hub } = await world();
+    accept(t);
+    const request = t.client.request.bind(t.client);
+    let refusals: HubError[] = [];
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'POST' && target === '/v1/device-requests' && refusals.length > 0) throw refusals.shift();
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    const waits: number[] = [];
+    const wait = async (ms: number) => void waits.push(ms);
+    // refused twice (once with Retry-After 3 s, once without): started at the third attempt, its record written once
+    refusals = [new HubError('rate_limited', 429, null, 3), new HubError('rate_limited', 429)];
+    const [first] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'One' } }], { wait });
+    expect('prepared' in first!).toBe(true);
+    expect(waits).toEqual([3000, RATE_RETRY_FALLBACK_S * 1000]);
+    expect(hub.rows.size).toBe(1);
+    // refused START_ATTEMPTS times: the row fails with the code; another refusal fails it at once
+    refusals = Array.from({ length: START_ATTEMPTS }, () => new HubError('rate_limited', 429, null, 1));
+    const [limited] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Two' } }], { wait });
+    expect(limited).toMatchObject({ error: 'rate_limited' });
+    refusals = [new HubError('forbidden', 403)];
+    waits.length = 0;
+    const [refused] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Three' } }], { wait });
+    expect(refused).toMatchObject({ error: 'forbidden' });
+    expect(waits).toEqual([]);
   });
 });
 

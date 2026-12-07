@@ -11,7 +11,7 @@ it ([ADR-477](../../docs/platform/adr/477-what-every-task-has-consumed.md) and
   showed is the `vcpu` and `memory` quantity of `total.equivalent.resources` (unchanged).
 - `api/objects.json` `task_usage` (new): the task totals of the usage strip - `input_tokens`, `output_tokens`,
   `cache_tokens`, `value_micro_usd`, `value_bases`, `context_share` and `updated_at` (the task's newest counter, null
-  before the first one) - computed once by the hub (`agent_hub.consumption.read.usage_totals`, which also fills the
+  before the first one) - computed once by the hub (`agent_hub.consumption.totals.usage_totals`, which also fills the
   consumption summary above). `api/task-get.response.json` carries it as `usage` (required), and `ws/sse/objects.json`
   `data_session` as `task_usage` after a `usage` outbox item and when a new main session is created (absent in frames
   of other state changes), so the strip shows

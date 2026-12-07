@@ -230,7 +230,7 @@ clients (the web and the agent tool) into the hub:
   which a client shows a test run's cores and memory. The waiting and run times of test runs and jobs stay with the
   clients: they come from sealed events the hub never reads.
 - **The chat's usage strip** shows the hub's task totals instead of summing the per-session counters: one hub
-  function (`agent_hub.consumption.read.usage_totals`) computes the input and output tokens, `cache_tokens`, the
+  function (`agent_hub.consumption.totals.usage_totals`) computes the input and output tokens, `cache_tokens`, the
   comparison value with its bases and `context_share` (the current main session's share of its context window) for
   the summary of `GET /v1/tasks/{task}/consumption`, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of
   the `session` frame after each `usage` item and when a new main session is created (its context share is unknown

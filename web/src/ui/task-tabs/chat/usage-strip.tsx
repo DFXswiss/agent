@@ -1,7 +1,7 @@
 // The usage strip of a task (06-web.md section 5.2, ADR-010): tokens (input, output, cache) and cost over all sessions
 // of the task (main session and subagents), the cost with its basis ("provider" for the cost OpenRouter reports, "list
 // price" for API keys, "subscription equivalent" for subscriptions), and the main session's context-window share. Every
-// figure is the hub's, computed once per change (`agent_hub.consumption.read.usage_totals`): `usage` of the task answer
+// figure is the hub's, computed once per change (`agent_hub.consumption.totals.usage_totals`): `usage` of the task answer
 // the chat reads (`loadChat`) and `task_usage` of each live `session` frame after a usage item, both kept in the slice
 // `usage` (`byTask`). The strip itself reads nothing. Numbers and money through Intl with the active locale. Before the
 // figures are known it says that they are being read, or that they could not be read when the chat's read failed or

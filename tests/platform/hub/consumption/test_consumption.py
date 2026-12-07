@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.consumption import read
+from agent_hub.consumption import read, totals
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.monitoring.rollup import (
     FIGURE_NAMES,
@@ -469,7 +469,11 @@ def test_the_strip_and_the_reserved_capacity_of_the_shared_fixture(watch: Watch)
 
 
 def test_the_context_share_needs_a_counter_and_a_window() -> None:
-    assert (read.context_share(None, None), read.context_share(5, 0), read.context_share(1, 4)) == (None, None, 0.25)
+    assert (totals.context_share(None, None), totals.context_share(5, 0), totals.context_share(1, 4)) == (
+        None,
+        None,
+        0.25,
+    )
 
 
 def test_rights_and_the_read_log(scene: Scene) -> None:

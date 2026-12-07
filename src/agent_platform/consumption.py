@@ -12,7 +12,10 @@ and the task tab "Consumption").
   events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
   them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
-  hub function as the strip's own figures, so the tool prints what the strip shows.
+  hub function as the strip's own figures, so the tool prints what the strip shows. Every session of the breakdown
+  carries `subscriptions` beside its per-model figures: the Claude subscriptions that served it, each named
+  as the user may read it, the one in use now (or `none` with the session's access) and the tokens no subscription
+  holds (`subscriptions.session_served`, ADR-103 section 5; null from an older hub).
 
 The hub's answer carries `equivalent` (ADR-477 section 7), per session and for the task: the USD equivalent at market
 prices - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time and the network egress, each
@@ -20,7 +23,8 @@ at the market price of its time; a quantity without a price is named (`unpriced`
 comparison value, never money spent. `market-prices --org`: the market price list with the source of every price
 (`GET /v1/orgs/{org}/market-prices`, admins).
 
-An answer of another task or without the summary's counts, its equivalent or `sizes` is `response_invalid`.
+An answer of another task, without the summary's counts, its equivalent or `sizes`, or without a list of session rows
+is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import mac, machines, testruns, workvm
+from agent_platform import mac, machines, subscriptions, testruns, workvm
 from agent_platform.account import Account, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
@@ -77,9 +81,11 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     """`task usage` (module docstring)."""
     task = uuid_argument(task)
     answer = account.call("GET", f"/v1/tasks/{segment(task)}/consumption")
-    total = answer.get("total")
+    total, rows = answer.get("total"), answer.get("sessions")
     if (
         answer.get("task_id") != task
+        or not isinstance(rows, list)
+        or not all(isinstance(row, dict) for row in rows)
         or not isinstance(total, dict)
         or any(number(total.get(n)) is None for n in COUNTS)
         or not isinstance(total.get("equivalent"), dict)
@@ -95,8 +101,11 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     vm_runtime = workvm.workvm_runtime(vms, now)
     measured = machines.measured_workvms(answer.get("workvms"))
     sizes = answer["sizes"]
+    names = subscriptions.OwnNames(account)
+    shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
     return {
         **answer,
+        "sessions": shown,
         "runtime": {
             "sessions_ms": total["runtime_ms"],
             "workvms_ms": vm_runtime["ms"],

@@ -9,10 +9,10 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   `usage_model_counter`, and what no model was reported for as one row with `model_id` null. The summary also names
   `cache_tokens` (cache read + cache write) and `context_share`: the share of its context window the current main
   session's last request filled (the newest session of depth 0, as the task row's `main_session_id`), null without
-  its counter or a known window - the figures of the chat's usage strip (06-web.md section 5.2). `usage_totals`
-  computes them, with the input and output tokens, the comparison value and its bases, for this summary, for `usage`
-  of `GET /v1/tasks/{task}` and for `task_usage` of the `session` frame after each `usage` item, so the strip never
-  reads this whole answer and every client shows the same numbers.
+  its counter or a known window - the figures of the chat's usage strip (06-web.md section 5.2).
+  `agent_hub.consumption.totals.usage_totals` computes them, with the input and output tokens, the comparison value
+  and its bases, for this summary, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of the `session` frame
+  after each `usage` item, so the strip never reads this whole answer and every client shows the same numbers.
 - **Cost**, two figures kept apart: `charged_micro_usd`, the real charges of `hub.charge` (0 for work on a
   subscription or an own key), and `value_micro_usd`, the counters' `cost_micro_usd` with its `cost_basis`
   (`provider`, `list_price`, `subscription_equivalent`): a comparison value, never money spent.
@@ -34,6 +34,9 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   value at market prices - never money spent, never the charges. Its `vcpu` and `memory` quantities (vCPU-hours and
   GiB-hours) are the task's one reserved-capacity figure; `sizes` names the cores, MiB and disk GiB of each work VM
   size (the table of `agent_hub.consumption.outbox`), so a client shows a test run's size without a table of its own.
+- **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the Claude subscriptions that
+  served it with their figures, the one in use now and the tokens no subscription holds
+  (`agent_hub.subscriptions.sessions`).
 
 The breakdown is newest first (sessions by creation, work VMs by their last bucket), at most `ROWS_MAX` rows of each
 list (`truncated: true` when one was cut); the summary always covers everything.
@@ -50,6 +53,7 @@ import psycopg
 
 from agent_hub.consumption import prices
 from agent_hub.consumption.outbox import SIZE_CAPACITY
+from agent_hub.consumption.totals import STRIP, usage_totals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
@@ -60,6 +64,7 @@ from agent_hub.monitoring.rollup import (
     egress_price,
     ran,
 )
+from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
 ROWS_MAX = 1000
@@ -74,22 +79,12 @@ _SUMMED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
 _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 
 _SESSIONS = (
-    "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
+    "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.model_access,"
     f" {', '.join(f'coalesce(u.{name}, 0)' for name in AI)}, coalesce(u.cost_micro_usd, 0), u.cost_basis,"
     " (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id)"
     " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = %s"
     " ORDER BY s.created_at DESC, s.id DESC"
 )
-STRIP_TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
-STRIP = ("input_tokens", "output_tokens", "cache_tokens", "value_micro_usd", "value_bases", "context_share")
-"""The figures of `usage_totals` the summary of `task_consumption` carries (all but `updated_at`)."""
-_USAGE = (
-    f"SELECT s.depth, {', '.join(f'u.{name}' for name in STRIP_TOKENS)}, u.cost_micro_usd, u.cost_basis,"
-    " u.context_used_tokens, u.context_window_tokens, u.updated_at"
-    " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = %s"
-    " ORDER BY s.created_at DESC, s.id DESC"
-)
-"""Every session of a task with its counter (none before its first `usage` item), the newest first."""
 _MODELS = (
     f"SELECT m.model_id, {', '.join(f'sum(m.{name})' for name in AI)}, sum(m.cost_micro_usd)"
     " FROM hub.usage_model_counter m JOIN hub.session s ON s.id = m.session_id WHERE s.task_id = %s GROUP BY m.model_id"
@@ -276,49 +271,6 @@ def _measured_at(connection: Connection, task: UUID, entities: Iterable[Mapping[
     return format_time(max(ends)) if ends else None
 
 
-def context_share(used: int | None, window: int | None) -> float | None:
-    """The share of its context window the last request of a session filled (its input and cache tokens over the
-    window), null without a usage counter or without a known window."""
-    if used is None or not window:
-        return None
-    return int(used) / int(window)
-
-
-def usage_totals(connection: Connection, task: UUID | str) -> dict[str, Any]:
-    """The figures of the chat's usage strip (module docstring), the one computation of them: the summary of
-    `task_consumption`, `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frame after a `usage` item
-    and of the frame of a newly created main session (`agent_hub.sessions.lifecycle`).
-    `updated_at` is the newest counter of the task (null before its first one), so a client keeps the newer figures
-    when an answer and a frame cross."""
-    tokens = dict.fromkeys(STRIP_TOKENS, 0)
-    value = 0
-    bases: set[str] = set()
-    context: float | None = None
-    main_seen = False
-    newest: datetime | None = None
-    for depth, *counts, cost, basis, used, window, updated in connection.execute(_USAGE, (task,)).fetchall():
-        if depth == 0 and not main_seen:
-            # the newest session of depth 0 is the current main session (`main_session_id` of the task row)
-            main_seen = True
-            context = context_share(used, window)
-        if updated is None:
-            continue
-        for name, count in zip(STRIP_TOKENS, counts, strict=True):
-            tokens[name] += int(count)
-        value += int(cost)
-        bases.add(basis)
-        newest = updated if newest is None else max(newest, updated)
-    return {
-        "input_tokens": tokens["input_tokens"],
-        "output_tokens": tokens["output_tokens"],
-        "cache_tokens": tokens["cache_read_tokens"] + tokens["cache_write_tokens"],
-        "value_micro_usd": value,
-        "value_bases": sorted(bases),
-        "context_share": context,
-        "updated_at": None if newest is None else format_time(newest),
-    }
-
-
 def _ai(values: Iterable[Any]) -> dict[str, int]:
     found = {name: int(value) for name, value in zip(AI, values, strict=True)}
     return {**found, "tokens": sum(found[name] for name in TOKENS)}
@@ -419,9 +371,11 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
     reserved_total, reserved_of = reserved(connection, task)
     total_ai = dict.fromkeys(AI, 0)
     charged = runtime = 0
+    accesses: dict[UUID, served.Of] = {}
     for row in connection.execute(_SESSIONS, (task,)).fetchall():
-        session_id, parent, depth, state, model, created, ended = row[:7]
-        ai = _ai(row[7 : 7 + len(AI)])
+        session_id, parent, depth, state, model, created, ended, access = row[:8]
+        ai = _ai(row[8 : 8 + len(AI)])
+        accesses[session_id] = (access, ai["tokens"], ended is not None)
         cost, basis, paid = int(row[-3]), row[-2], int(row[-1])
         ms = int(((ended or now) - created) / timedelta(milliseconds=1))
         figures = own.get(session_id)
@@ -448,6 +402,10 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
                 "equivalent": reserved_of.get(session_id, Reserved()).json(cost),
             }
         )
+    shown = sessions[:ROWS_MAX]
+    found = served.served(connection, {UUID(row["session_id"]): accesses[UUID(row["session_id"])] for row in shown})
+    for row in shown:
+        row["subscriptions"] = found[UUID(row["session_id"])]
     every: dict[str, Any] | None = None
     for _session, figures in entities.values():
         every = combine(every, figures)
@@ -473,7 +431,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
             "equivalent": reserved_total.json(value),
         },
         "models": _models(connection, task, ai_total, value),
-        "sessions": sessions[:ROWS_MAX],
+        "sessions": shown,
         "workvms": [_workvm_json(*item) for item in workvms[:ROWS_MAX]],
         "sizes": SIZES,
     }

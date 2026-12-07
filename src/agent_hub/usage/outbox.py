@@ -12,7 +12,7 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
   platform's OpenRouter access reports, ADR-010), so a missing report cannot hide platform spend;
 - the `session` frame (row, newest transition, the counters as `usage` and the task's totals of the chat's usage strip
-  as `task_usage`, `agent_hub.consumption.read.usage_totals`, computed once per item) is recorded for the org's
+  as `task_usage`, `agent_hub.consumption.totals.usage_totals`, computed once per item) is recorded for the org's
   browsers that may read the workgroup, so task readers see the counters and the strip's figures live without a
   read of their own.
 
@@ -54,7 +54,7 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
-from agent_hub.consumption.read import usage_totals
+from agent_hub.consumption.totals import usage_totals
 from agent_hub.errors import HubError
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device

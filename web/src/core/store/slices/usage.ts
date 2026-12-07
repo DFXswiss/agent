@@ -2,7 +2,7 @@
 // `usage` per session – `loadTask` of `core/tasks/send.ts` hands them to `putTaskUsage`, so the task is read once; a
 // `session` frame carries the counter after each `usage` outbox item, HUB-14), shown per session (the tab "Sessions",
 // the quotas), and the task totals of the chat's usage strip (`byTask`) as the hub computes them: `usage` of the same
-// task answer and `task_usage` of the same frame (`agent_hub.consumption.read.usage_totals`). The web sums nothing and
+// task answer and `task_usage` of the same frame (`agent_hub.consumption.totals.usage_totals`). The web sums nothing and
 // reads nothing more for the strip. A counter or totals older than the stored ones (`updated_at`) are ignored (frames
 // and answers may cross).
 //

@@ -8,7 +8,7 @@ the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog
 `session.start {session_id}` for
 that device; without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
 reason. Both end with the `session` frame and the task derivation. The frame of a newly created main session also
-carries the task's `task_usage` (`agent_hub.consumption.read.usage_totals`): the context share is the newest main
+carries the task's `task_usage` (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main
 session's, unknown until its first usage item, so the chat's usage strip drops the former main session's share at
 once. Callers hold the task row (`lock_task`) or have just created it.
 """
@@ -21,7 +21,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.consumption.read import usage_totals
+from agent_hub.consumption.totals import usage_totals
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
