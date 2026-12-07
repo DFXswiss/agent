@@ -65,8 +65,8 @@ def test_locked_values_are_never_overwritten() -> None:
 
 
 def test_too_many_values_are_refused_before_anything_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`task edit` checks the bounds of the new set (100 values, 20 labels) in `custom_changes`, before the task's
-    sealed and plaintext fields are written."""
+    """`task edit` checks the bounds of the new set (`VALUES_MAX` values, `LABELS_MAX` labels) in `custom_changes`,
+    before the task's sealed and plaintext fields are written."""
     field = {"id": F1, "name": "Points", "type": "integer"}
     monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
     full = customfields.Stored({uuid7(): 1 for _ in range(customfields.VALUES_MAX)}, [])
