@@ -140,7 +140,7 @@ describe('the history tab', () => {
       'Points: 3 → –',
       'Unknown field: x → –',
       'Labels: Bug, Label → –',
-      expect.stringContaining('locked'),
+      'Changed sealed fields (locked: no key to read them)',
     ]);
     expect(who()[0]).toBe('Ada');
     expect(who()[1]).toBe('Ada');
@@ -278,11 +278,7 @@ describe('the history tab', () => {
     expect(partial.textContent).toBe(
       'Gelesen wurden nur die neuesten 0 versiegelten Feld-Ereignisse dieser Aufgabe; ältere werden nicht gezeigt.',
     );
-    expect(what()).toEqual([
-      'Hat die Aufgabe angelegt',
-      expect.stringContaining('In Arbeit'),
-      expect.stringContaining('Hoch'),
-    ]);
+    expect(what()).toEqual(['Hat die Aufgabe angelegt', 'Ticket-Status: – → In Arbeit', 'Dringlichkeit: – → Hoch']);
   });
 
   it('says how many events failed verification, and the next change of that kind starts from locked', async () => {
@@ -307,7 +303,7 @@ describe('the history tab', () => {
     expect(await screen.findByTestId('task.history.unverified')).toHaveTextContent(
       '1 sealed field events of this task failed verification and are not shown',
     );
-    expect(what()).toEqual([expect.stringContaining('Alpha'), expect.stringMatching(/locked.*Alpha/)]);
+    expect(what()).toEqual(['Title: – → Alpha', 'Title: locked → Alpha']);
   });
 
   it('says that the audit cannot be read when the hub refuses it (403), and offers to try again', async () => {
