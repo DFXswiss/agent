@@ -22,7 +22,7 @@ import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { formatTime } from '../../../src/core/encoding/time';
 import { openEvent } from '../../../src/core/crypto/event';
-import { formatCode, inviteSecrets, openPackage, sealPackage } from '../../../src/core/crypto/invite';
+import { formatCode, inviteSecrets, openPackage, sealPackage, signLookup } from '../../../src/core/crypto/invite';
 import { ed25519VerifyB64u } from '../../../src/core/crypto/keys';
 import { unwrapKey } from '../../../src/core/crypto/wrap';
 import { buildEntries, type Entry, entryHash, logText } from '../../../src/core/log/entries';
@@ -714,7 +714,8 @@ describe('prepareAccept and joinOrg', () => {
       { anon, request, isMember: async () => false },
       { invitation, joiner: joiner(erin), displayName: 'Erin', platform: null, code: CODE, now },
     );
-    expect(anonCalls).toEqual([{ invite_id: invitation.inviteId }]);
+    const secrets = await inviteSecrets(CODE_BYTES);
+    expect(anonCalls).toEqual([{ invite_id: invitation.inviteId, lookup_sig: await signLookup(secrets) }]);
     expect(joined.invitation.log!.head.seq).toBe(invitation.log!.head.seq + 1);
     expect(w.world.log!.head).toEqual(joined.prepared.log.head);
   });
@@ -794,6 +795,14 @@ describe('refreshInvitation', () => {
       code: 'header_invalid',
     });
     const deferred = { ...invitation, log: null };
-    expect((await refreshInvitation(async () => lookup().raw, deferred, CODE, null)).log).not.toBeNull();
+    const sent: unknown[] = [];
+    const anon = async (_method: string, _target: string, body?: unknown) => {
+      sent.push(body);
+      return lookup().raw;
+    };
+    expect((await refreshInvitation(anon, deferred, CODE, null)).log).not.toBeNull();
+    // the new lookup carries the proof of the code
+    const secrets = await inviteSecrets(CODE_BYTES);
+    expect(sent).toEqual([{ invite_id: secrets.inviteId, lookup_sig: await signLookup(secrets) }]);
   });
 });

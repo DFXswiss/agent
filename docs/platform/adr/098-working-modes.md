@@ -4,6 +4,7 @@ Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named i
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in); §5 `notifications` and the alternative "Replies by mail or Telegram as instructions" amended by ADR-706
 for the hosted orchestrator's linked Telegram accounts
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the mode `subscription_login` logs in and renews subscriptions in the central executor, never on a runner device of the platform (§2, P2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

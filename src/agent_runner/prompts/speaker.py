@@ -7,14 +7,14 @@ of the `additionalContext` of the accepted UserPromptSubmit; no text a person ty
 produce it.
 
 - **Person** (`for_prompt`): the verified author of the prompt event (`runner.prompt_event.author_id`, the inbox
-  checked signature and `wg:write` at `lh`) - never the text. The name is that person's own `member.profile`
-  (`display_name`, `profiles.name`: the latest verified event with `ref` = the author), normalised (`clean_name`). The
-  form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the hub reports the prompt came
-  through the person's agent (`prompt_delivery.via_agent`), or instead `VIA_TELEGRAM` when the verified prompt body
-  says it came over Telegram (`channel: "telegram"`, `verify.Opened.channel`: the hosted orchestrator's agent signed a
-  text the person sent from their linked Telegram account; such a prompt always comes through the agent, so the one
-  wording replaces `VIA_AGENT`; it names the signed body, as the hub reports no channel). Optional parts, in this
-  order:
+  checked signature and `wg:write` at `lh` and in its verified head at receipt) - never the text. The name is that
+  person's own `member.profile` (`display_name`, `profiles.name`: the latest verified event with `ref` = the author),
+  normalised (`clean_name`). The form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the
+  hub reports the prompt came through the person's agent (`prompt_delivery.via_agent`), or instead `VIA_TELEGRAM` when
+  the verified prompt body says it came over Telegram (`channel: "telegram"`, `verify.Opened.channel`: the hosted
+  orchestrator's agent signed a text the person sent from their linked Telegram account; such a prompt always comes
+  through the agent, so the one wording replaces `VIA_AGENT`; it names the signed body, as the hub reports no
+  channel). Optional parts, in this order:
 
   * `SAME_NAME` after the name when another member of the organisation has a stored profile whose name is equal after
     NFKC and case folding (`name_key`);

@@ -1,6 +1,6 @@
 // The audit screen (06-web.md section 9.2, 03-api.md section 4.11) against the real hub: the admin of a private org
 // sees the org's rows newest first with times as HH:MM:SS.mmm and the actor's display name, filters by action group,
-// actor and time (the time filter is the client's: the hub has no time parameter) and verifies the audit chain.
+// actor and time (the hub applies the time window `from`/`to`, rule E-58) and verifies the audit chain.
 // Paging is covered by the task tab (e2e/devices/audit.spec.ts), where the device double writes many rows.
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -40,7 +40,7 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await expect(page.getByTestId('audit.filter.invalid')).toBeVisible();
   await expect(page.getByTestId('audit.filter.apply')).toBeDisabled();
 
-  // the actor filter and a time window in the future (nothing can match; paging stops)
+  // the actor filter and a time window in the future (the hub finds nothing)
   await page.getByTestId('audit.filter.reset').click();
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/audit$`));
   await expect(page.getByTestId('audit.filter.action')).toHaveValue('');
