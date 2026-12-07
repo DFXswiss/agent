@@ -85,42 +85,65 @@ describe('writeOrgEvent', () => {
     expect(await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'Later' }, REF)).toBe(REF);
     expect(sentEvent(t, 1).header.ref).toBe(REF);
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toBe(
-      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['label.profile'], ref: REF }, { before: NEWEST }, PAGE_MAX),
     );
   });
 
-  it('reads the newest pages of the kind until every ref was met or the start is reached (readRefs)', async () => {
+  it('reads each ref with the ref filter until its newest event was met or the start is reached (readRefs)', async () => {
     const t = await taskWorld({ member: true });
-    const stored = (seq: number, header: unknown) => ({ scope_seq: seq, received_at: null, event: { header } });
+    const stored = (seq: number, ref: string) => ({ scope_seq: seq, received_at: null, event: { header: { ref } } });
     const targets: string[] = [];
     t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
       targets.push(target);
-      if (targets.length === 1) return { events: [stored(9, { ref: OTHER }), stored(8, 'x')], next_before: 8 };
-      if (targets.length === 2) return { events: [stored(7, { ref: 5 }), stored(6, { ref: REF })], next_before: 6 };
-      return { events: [], next_before: null };
+      const params = new URL(target, 'http://hub').searchParams;
+      if (params.get('ref') === OTHER) return { events: [stored(9, OTHER)], next_before: 9 };
+      if (params.get('ref') !== REF) return { events: [], next_before: null };
+      // an empty first page that leads further back: the newest event is on the next page
+      return params.get('before') === '8'
+        ? { events: [stored(5, REF), stored(6, REF)], next_before: 5 }
+        : { events: [], next_before: 8 };
     });
-    // the newest events of both refs verified (the reader of the test context records what it reads; the store holds
-    // what the real reader would make of it)
     putEvents(t.store, t.org, [
       entry(t, 9, { kind: 'view.profile', ref: OTHER }, {}),
       entry(t, 6, { kind: 'view.profile', ref: REF }, {}),
+      entry(t, 5, { kind: 'view.profile', ref: REF }, null, 'unverifiable'),
     ]);
-    await readRefs(t.context, t.org, 'view.profile', [REF, OTHER]);
+    await readRefs(t.context, t.org, 'view.profile', [REF, OTHER, REF]);
     expect(targets).toEqual([
-      eventsTarget(t.org, { kinds: ['view.profile'] }, { before: NEWEST }, PAGE_MAX),
-      eventsTarget(t.org, { kinds: ['view.profile'] }, { before: 8 }, PAGE_MAX),
-    ]);
-    expect(t.ingested.map((item) => item.items.map((stored) => stored.scope_seq))).toEqual([
-      [8, 9],
-      [6, 7],
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: REF }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: REF }, { before: 8 }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: OTHER }, { before: NEWEST }, PAGE_MAX),
     ]);
     // a ref without any event: read to the start; no refs: nothing read
     targets.length = 0;
     await readRefs(t.context, t.org, 'view.profile', ['0190f000-0000-7000-8000-0000000000c9']);
-    expect(targets).toHaveLength(3);
+    expect(targets).toHaveLength(1);
     targets.length = 0;
     await readRefs(t.context, t.org, 'view.profile', []);
     expect(targets).toEqual([]);
+  });
+
+  it('checks the newest event of the first non-empty page when reading a ref to the start', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = (seq: number) => ({ scope_seq: seq, received_at: null, event: { header: { ref: REF } } });
+    const pages = [
+      { events: [], next_before: 8 },
+      { events: [stored(7)], next_before: 7 },
+      { events: [stored(3)], next_before: null },
+    ];
+    let call = 0;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => pages[call++ % 3]);
+    // the newest (7) did not verify; an older verified one (3) does not make the ref known
+    putEvents(t.store, t.org, [
+      entry(t, 3, { kind: 'view.profile', ref: REF }, {}),
+      entry(t, 7, { kind: 'view.profile', ref: REF }, null, 'unverifiable'),
+    ]);
+    expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('view_locked');
+    // verified: read on to the start
+    call = 0;
+    putEvents(t.store, t.org, [entry(t, 7, { kind: 'view.profile', ref: REF }, {})]);
+    await readRefToStart(t.context, t.org, 'view.profile', REF);
+    expect(call).toBe(3);
   });
 
   it('refuses to build on a ref whose newest event did not verify', async () => {
@@ -159,8 +182,8 @@ describe('writeOrgEvent', () => {
         .slice(-2)
         .map((call) => call.target);
     expect(lastTwo()).toEqual([
-      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
-      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: 50 }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['label.profile'], ref: REF }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['label.profile'], ref: REF }, { before: 50 }, PAGE_MAX),
     ]);
     expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('unavailable');
     expect(lastTwo()).toEqual([
@@ -257,6 +280,16 @@ describe('writeOrgEvent', () => {
     // an unverifiable event (no header) does not count
     putEvents(t.store, t.org, [entry(t, 50, { kind: 'view.profile', ref: OTHER }, null, 'unverifiable')]);
     expect(await writeOrgEvent(t.context, t.org, 'view.profile', { name: 'V' }, OTHER)).toBe(OTHER);
+    // an unverifiable newest event of the ref (by its unchecked header) leaves the ref unknown, as a locked one
+    putEvents(t.store, t.org, [
+      { ...entry(t, 60, {}, null, 'unverifiable'), event: { header: { kind: 'view.profile', ref: OTHER } } },
+    ]);
+    expect(await rejects(writeOrgEvent(t.context, t.org, 'view.profile', { name: 'V' }, OTHER))).toBe('view_locked');
+    // a pending entry is not counted
+    putEvents(t.store, t.org, [
+      { ...entry(t, 70, {}, null, 'pending'), event: { header: { kind: 'view.profile', ref: OTHER } } },
+    ]);
+    expect(refLocked(t.store.getState().events[t.org], 'view.profile', OTHER)).toBe(true);
   });
 
   it('knows no locked ref in an unknown scope', () => {

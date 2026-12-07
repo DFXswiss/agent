@@ -18,9 +18,8 @@ import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, ORG } from '../log/state';
 import { eventsBefore, type EventsBefore, type EventsQuery, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
-import type { StoredEvent } from '../net/sse';
 import { isRecord } from '../registry';
-import type { EventEntry, ScopeEvents } from '../store/slices/events';
+import { type EventEntry, kindOf, type ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import { memoize } from '../store/selectors';
 import type { StoreState } from '../store/store';
@@ -91,18 +90,31 @@ export function settled(state: StoreState, scope: string, seq: number): boolean 
   return status === 'verified' || status === 'locked';
 }
 
-/** The `ref` of a stored event's header (null without one). */
-function refOf(item: StoredEvent): string | null {
-  const event = item.event as unknown;
-  const header = isRecord(event) && isRecord(event.header) ? event.header : null;
-  return header !== null && typeof header.ref === 'string' ? header.ref : null;
+/**
+ * Reads the events of `kind` with `ref` from the hub into the store, newest first
+ * (`GET /v1/scopes/{org}/events?kinds=<kind>&ref=<ref>`), page by page: with `toStart` to the start, else until the
+ * `ref`'s newest event was met (the last event of the first non-empty page; a page may be empty and still lead further
+ * back) or the start is reached (a `ref` without any event is new). The newest event must have verified or be locked:
+ * one that did not leaves the `ref` unknown (`definitions_locked`, `label_locked`, `view_locked`; else `locked`).
+ * Failures are passed on; a page that leads no further back is `unavailable` (`eventsBefore`).
+ */
+async function readRef(context: TasksContext, org: string, kind: string, ref: string, toStart: boolean) {
+  let found = false;
+  for (let before: number | null = NEWEST; before !== null && (toStart || !found);) {
+    const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
+    await context.ingest(org, org, read.events);
+    const newest = found ? undefined : read.events.at(-1);
+    if (newest !== undefined) {
+      found = true;
+      if (!settled(context.store.getState(), org, newest.scope_seq)) fail(LOCKED_CODE[kind] ?? 'locked');
+    }
+    before = read.nextBefore;
+  }
 }
 
 /**
- * Reads the newest event of `kind` of every one of `refs` from the hub into the store: the kind's events of the org
- * newest first (`GET /v1/scopes/{org}/events?kinds=<kind>`), page by page until each `ref` was met or the start is
- * reached (a `ref` without any event is new). Any failure to read is passed on: nothing may build on an unknown event;
- * a page that does not lead further back (`next_before` not below its own `before`) is `unavailable` (`eventsBefore`).
+ * Reads the newest event of `kind` of every one of `refs` from the hub into the store (`readRef`, one `ref` filter
+ * each). Any failure to read is passed on: nothing may build on an unknown event.
  */
 export async function readRefs(
   context: TasksContext,
@@ -110,37 +122,15 @@ export async function readRefs(
   kind: string,
   refs: readonly string[],
 ): Promise<void> {
-  const wanted = new Set(refs);
-  for (let before: number | null = NEWEST; before !== null && wanted.size > 0;) {
-    const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
-    await context.ingest(org, org, read.events);
-    // newest first: the first event met of a ref is its newest; one that did not verify leaves the ref unknown
-    for (const item of [...read.events].reverse()) {
-      const ref = refOf(item);
-      if (ref === null || !wanted.delete(ref)) continue;
-      if (!settled(context.store.getState(), org, item.scope_seq)) fail(LOCKED_CODE[kind] ?? 'locked');
-    }
-    before = read.nextBefore;
-  }
+  for (const ref of new Set(refs)) await readRef(context, org, kind, ref, false);
 }
 
 /**
- * Reads every event of `kind` with `ref` from the hub into the store, newest first to the start
- * (`GET /v1/scopes/{org}/events?kinds=<kind>&ref=<ref>`): what is decided by the first event of a `ref` (the owner of a
- * view) is never decided on the bounded pull. Failures are passed on; a page that leads no further back is
- * `unavailable` (`eventsBefore`).
+ * Reads every event of `kind` with `ref` from the hub into the store, newest first to the start (`readRef`): what is
+ * decided by the first event of a `ref` (the owner of a view) is never decided on the bounded pull.
  */
 export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
-  for (let before: number | null = NEWEST; before !== null;) {
-    const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
-    await context.ingest(org, org, read.events);
-    // the ref's newest event (the first page's last) must have verified or be locked (`readRefs`)
-    const newest = before === NEWEST ? read.events.at(-1) : undefined;
-    if (newest !== undefined && !settled(context.store.getState(), org, newest.scope_seq)) {
-      fail(LOCKED_CODE[kind] ?? 'locked');
-    }
-    before = read.nextBefore;
-  }
+  await readRef(context, org, kind, ref, true);
 }
 
 /**
@@ -163,16 +153,20 @@ const LOCKED_CODE: Readonly<Record<string, string>> = {
   'view.profile': 'view_locked',
 };
 
-/** Whether the newest event of `kind` with `ref` in `scope` is locked (this browser holds no key for it). */
+/**
+ * Whether the newest event of `kind` with `ref` in `scope` leaves its content unknown: locked (this browser holds no
+ * key for it) or unverifiable (by its unchecked header).
+ */
 export function refLocked(scope: ScopeEvents | undefined, kind: string, ref: string): boolean {
   if (scope === undefined) return false;
   let newest: EventEntry | null = null;
   for (const entry of scope.entries.values()) {
-    if (entry.status !== 'verified' && entry.status !== 'locked') continue;
-    if (entry.header!.kind !== kind || entry.header!.ref !== ref) continue;
+    if (entry.status === 'pending') continue;
+    const raw = isRecord(entry.event) && isRecord(entry.event.header) ? entry.event.header : {};
+    if (kindOf(entry) !== kind || (entry.header?.ref ?? raw.ref) !== ref) continue;
     if (newest === null || entry.scopeSeq > newest.scopeSeq) newest = entry;
   }
-  return newest?.status === 'locked';
+  return newest !== null && newest.status !== 'verified';
 }
 
 /**
