@@ -19,7 +19,8 @@
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
     of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
-    operator file the device reports `blocked`, `deferred` or `ignored` offers nothing;
+    operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts only while
+    its week of the model's family is used up (a task on the model waits on it, as the runner's `operator.used_up`);
   * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   The caller's access preference (`user_settings.model_access`, the person's default) decides which accesses a task
@@ -86,6 +87,7 @@ NO_ACCESS = "no_access"
 QUOTA = "quota_used_up"
 USABLE = "usable"
 EXHAUSTED = "exhausted"
+DEFERRED = "deferred"
 
 
 def set_task_model(
@@ -174,11 +176,18 @@ def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> 
     family = quotas.model_family(model)
     usable, releases = False, []
     for entry in files:
-        if entry["state"] not in (USABLE, EXHAUSTED):
-            continue  # blocked, deferred or ignored: offers nothing
+        if entry["state"] not in (USABLE, EXHAUSTED, DEFERRED):
+            continue  # blocked or ignored: offers nothing
+        windows = entry["windows"]
+        if entry["state"] == DEFERRED:
+            # deferred for a moment: no choice for a new session, but a task on the model waits on it while the
+            # model's week is used up, as on a usable one (`agent_runner.model.operator.STARTABLE`, `used_up`)
+            windows = [window for window in windows if quotas.week_family(window["window"]) is not None]
         until = None if entry["until"] is None else parse_time(entry["until"])
         limited = entry["state"] == EXHAUSTED
-        found = quotas.subscription_state(entry["windows"], now, limited=limited, until=until, family=family)
+        found = quotas.subscription_state(windows, now, limited=limited, until=until, family=family)
+        if found is None and entry["state"] == DEFERRED:
+            continue  # its week of the model is free: it offers nothing until the deferral ends
         if found is None:
             usable = True
         else:

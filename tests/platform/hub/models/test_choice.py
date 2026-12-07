@@ -296,6 +296,39 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "no_access", None)
 
 
+def test_a_deferred_file_counts_only_while_its_week_of_the_model_is_used_up() -> None:
+    """`_operator`: a task on a model waits on a deferred file whose week of that model's family is used up, as the
+    runner does (`agent_runner.model.operator.used_up`, `STARTABLE`); a deferred file offers nothing else."""
+    now = parse_time("2026-12-07T12:00:00.000Z")
+    soon, later = format_time(now + timedelta(hours=1)), format_time(now + timedelta(days=2))
+
+    def file(state: str, *windows: Json) -> Json:
+        return {"state": state, "windows": list(windows), "until": None}
+
+    def operator(files: list[Json], model: str) -> tuple[bool, str | None, str | None]:
+        found = choice._operator(files, model, now)
+        assert found["kind"] == "operator"
+        return found["available"], found["reason"], found["until"]
+
+    # the whole windows of a deferred file do not count: only the week of the model's family is a release
+    opus_full = file("deferred", window("five_hour", 100, soon), window("weekly:Opus", 100, later))
+    assert operator([opus_full], "claude-opus-4-8") == (False, "quota_used_up", later)
+    assert operator([opus_full], "claude-sonnet-5") == (False, "no_access", None)
+    assert operator([file("deferred", window("weekly:Opus", 100, None))], "claude-opus-4-8") == (
+        False,
+        "quota_used_up",
+        None,
+    )
+    assert operator([file("deferred", window("weekly:Opus", 40, later))], "claude-opus-4-8") == (
+        False,
+        "no_access",
+        None,
+    )
+    # a usable file besides it offers the model; a blocked or ignored one offers nothing
+    assert operator([opus_full, file("usable")], "claude-opus-4-8") == (True, None, None)
+    assert operator([file("blocked"), file("ignored")], "claude-opus-4-8") == (False, "no_access", None)
+
+
 def test_the_result_for_a_picker() -> None:
     """`_summary`: available before used up, the earliest known release, no access before not offered (KONZEPT E-58:
     the hub names it, the clients compute none of it)."""
