@@ -87,11 +87,12 @@ exactly like `topic.profile`. The body is the full set:
 
 - `type` is one of `integer` (optional `min`, `max`), `single` and `multi` (with `options`, each `{id, label,
   archived?}`), `text` (optional `unique`), `date` (`YYYY-MM-DD`) and `bool` (yes/no). Names are 1–60 characters on one
-  line and unique in the topic (case-insensitive); option labels 1–60 characters; at most 50 fields per topic and 100
-  options per field.
+  line and unique in the topic (case-insensitive); option labels 1–60 characters; at most 50 fields per topic, 50
+  options per field and 400 options in all fields of a topic (the last a client rule), so the largest body stays below
+  the ciphertext limit; lengths count characters (code points), not UTF-16 units.
 - **One rule of case.** Names, option and label names and unique texts are compared trimmed and in lower case by the
-  locale-independent rule of each language – `trim()` and `toLowerCase()` in the web, `strip()` and `lower()` in the
-  agent tool – never with a locale or a case folding (`casefold()`), so both clients decide alike: `STRASSE` and
+  locale-independent rule of each language – the core's `stripped()` and `toLowerCase()` in the web (never JavaScript's
+  `trim()`, which removes other characters), `strip()` and `lower()` in the agent tool – never with a locale or a case folding (`casefold()`), so both clients decide alike: `STRASSE` and
   `straße` are different. Trimmed are exactly the characters Python's `str.strip()` removes (also U+0085 and
   U+001C–U+001F, never U+FEFF), in both clients.
 - **One rule each where the clients could differ** (the agent tool's, in both): a search (the title search and the
