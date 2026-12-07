@@ -18,6 +18,7 @@ import { EMPTY_VALUES, TicketForm } from '../../src/ui/screens/tasks/TicketForm'
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
@@ -199,10 +200,11 @@ describe('capture task', () => {
 describe('ticket filters and rows', () => {
   it('sends status, urgency, person and topic to the hub and filters GitHub fields in the browser', async () => {
     const { t, listed } = await world();
+    // each row brings the hub's attention record (its state word, contracts/changes/ATTENTION-STATE.md)
     const rows = [
       taskRow(t, { task_id: 'a', status: 'todo', urgency: 'high', assignee_id: t.me.id, topic_id: TOPIC }),
       taskRow(t, { task_id: 'b', topic_id: 'unknown-topic', assignee_id: '0190f000-0000-7000-8000-0000000000ee' }),
-    ];
+    ].map((row) => ({ ...row, attention: record(row.task_id, { category: 'working', reason: 'working' }) }));
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       listed.push(target);
       // the hub filters: no row matches all four filters below
@@ -224,6 +226,10 @@ describe('ticket filters and rows', () => {
     // state of the agent stands apart in the words of the start page
     expect(within(beta!).getByTestId('tasks.row.status')).toHaveTextContent(/^Ticket: Begun$/);
     expect(within(beta!).getByTestId('tasks.row.state')).not.toHaveTextContent(/In progress|Idle|Ready/);
+    expect(within(beta!).getByTestId('tasks.row.state')).toHaveAttribute('data-agent', 'working');
+    // the task row is kept without the record; the record lives in the attention store
+    expect(t.store.getState().tasks.tasks.b).not.toHaveProperty('attention');
+    expect(t.store.getState().attention.rows.b!.agent_state).toBe('working');
     expect(within(beta!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Topic');
     expect(screen.getByTestId('tickets.capture.open')).toBeInTheDocument();
     for (const [name, value] of [
