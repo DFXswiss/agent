@@ -339,13 +339,17 @@ def for_purpose(
     account: Account, purpose: str, *, org: str | None = None, wg: str | None = None, task: str | None = None
 ) -> tuple[list[dict[str, Any]], str | None]:
     """`GET /v1/me/devices?purpose=...`: the rows in the hub's order for the purpose and the device the hub prefers
-    (03-api.md section 4.1, E-58: the hub chooses, the tool shows); `response_invalid` for a malformed `preferred`."""
+    (03-api.md section 4.1, E-58: the hub chooses, the tool shows); `response_invalid` for a malformed `preferred` or
+    a row whose `can` is not a list of texts (the web's `isTexts(value.can)`)."""
     query = {"purpose": purpose, **{name: value for name, value in (("org", org), ("wg", wg), ("task", task)) if value}}
     answer = account.call("GET", f"/v1/me/devices?{urlencode(query)}")
     preferred = answer.get("preferred")
     if preferred is not None and not isinstance(preferred, str):
         raise unverified("response_invalid")
-    return rows_of(answer, "devices"), preferred
+    rows = rows_of(answer, "devices")
+    if not all(isinstance(row.get("can"), list) and all(isinstance(name, str) for name in row["can"]) for row in rows):
+        raise unverified("response_invalid")
+    return rows, preferred
 
 
 def preferred_device(

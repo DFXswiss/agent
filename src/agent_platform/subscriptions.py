@@ -419,7 +419,7 @@ def _device(account: Account, device: str | None, *, parallel: bool = False, scr
     (no device can serve it, or the named one cannot)."""
     purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
     rows, preferred = devicereq.for_purpose(account, purpose, wg=devicereq.home_wg(account))
-    able = {str(row.get("device_id")): row.get("can") or [] for row in rows}
+    able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`devicereq.for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])
     found = devicereq.confirmed(account, chosen) if serves else None

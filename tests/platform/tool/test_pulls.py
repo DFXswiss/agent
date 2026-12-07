@@ -450,7 +450,8 @@ def test_the_hub_chooses_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
     wg, task, keys = uuid7(), uuid7(), (b"k" * 32, b"s" * 32)
     a, b = sorted(uuid7() for _ in range(2))
     asked: list[str] = []
-    answer: dict[str, Any] = {"devices": [{"device_id": a}, {"device_id": b}], "preferred": b}
+    can = ["pull_status"]
+    answer: dict[str, Any] = {"devices": [{"device_id": a, "can": can}, {"device_id": b, "can": can}], "preferred": b}
 
     class Stub:
         def call(self, method: str, path: str) -> dict[str, Any]:

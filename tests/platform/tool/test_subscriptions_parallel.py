@@ -206,6 +206,12 @@ def test_the_login_goes_to_the_device_the_hub_prefers(monkeypatch: pytest.Monkey
     with pytest.raises(PlatformError) as missing:
         subscriptions._device(stub, None)
     assert (missing.value.code, missing.value.fields["reason"]) == ("no_device", "device_not_assigned")
+    # a malformed `can` of the hub (the web refuses it as well): no TypeError, no match by substring or key
+    for can in (5, "x", "subscription_login_x", [1], {"subscription_login": True}, None):
+        answer.update(devices=[{"device_id": DEVICE, "online": True, "can": can}], preferred=DEVICE)
+        with pytest.raises(PlatformError) as malformed:
+            subscriptions._device(stub, None)
+        assert malformed.value.fields["reason"] == "response_invalid"
 
 
 def _forbidden(_method: str, _path: str, _body: object = None) -> Json:
