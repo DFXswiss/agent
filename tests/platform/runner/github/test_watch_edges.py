@@ -32,7 +32,7 @@ from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_keeper import SIGNED, guest, state
 from .test_merge_base import APP, advance, world
-from .test_watch import Hub, assign, checked_out, rows, with_hub
+from .test_watch import Hub, assign, checked_out, rows, taken, wg_key, with_hub
 
 KEY = "B" * 42 + "Q"
 TAG = "T" * 42 + "E"
@@ -122,7 +122,8 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
         ):
             assert watch._sealed_actor(link, notice) is None
         assert await watch.relayed(deliverer, link, sealed_notice(link), current) is True
-        assert (current.told, [p[2] for p in files.prompts]) == (True, ["Fix it."])
+        assert (current.handed, current.told, [p[2] for p in files.prompts]) == (True, False, ["Fix it."])
+        assert await watch.relayed(deliverer, link, sealed_notice(link), current) is False  # handed: never again
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -216,6 +217,8 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
         monkeypatch.setattr(watch, "_reader", reads)
         await watch.run_once(deliverer)
         assert (len(files.prompts), acted) == (1, [None])
+        await taken(r)
+        await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
         await keeper.run_once(deliverer)
         assert len(files.prompts) == 1  # told once: the keeper finds the row told
@@ -229,6 +232,64 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
         await watch.run_once(deliverer)
         assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old."] == []
         assert (len(files.prompts), acted) == (2, [None, person])
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_notice_its_agent_never_took_goes_to_the_hub_when_the_session_ends(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 5: a notice handed to a working session waits in the guest for the turn's end; it is
+    not told before the agent took it, and when the session fails first (the hold goes with it) the conflict is untold
+    again and goes sealed to the hub, which starts the next session for it."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        tag = await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        assert (hub.reports[-1]["told_session_id"], hub.reports[-1]["notice"]) == (None, None)
+        await state(r, sid, "failed")  # before the turn ended: the agent never took the notice
+        await watch.run_once(deliverer)
+        report = hub.reports[-1]
+        assert report["told_session_id"] is None
+        _actor, conflict, text = prnotice.open_notice(
+            prnotice.notice_key(await wg_key(r)), wg_id=WG, epoch=1, tag=tag, task_id=TASK, sealed=report["notice"]
+        )
+        assert (conflict, text) == (report["conflict_key"], files.prompts[0][2])
+        assert [row[2] for row in await rows(r)] == [False]  # untold again
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_idle_session_on_a_protected_head_branch_is_told_by_the_watch(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2 of review 1 round 5: the keeper leaves a pull request whose head branch is protected in the workgroup
+    alone (it never hands over its rows), so the watch tells the idle session itself."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await r.ok.settings([REPO], protected=["feature"])
+        await assign(r, hub, sid, state_name="idle")
+        await watch.run_once(deliverer)
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "Conflicting files (1): src/app.py" in text
+        await keeper.run_once(deliverer)
+        assert len(files.prompts) == 1
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -694,10 +755,15 @@ def test_notices_that_are_not_of_the_sealed_form_are_refused() -> None:
     for body in (
         canonical({"actor": 5, "key": KEY, "text": "x"}),
         canonical({"actor": None, "key": KEY, "text": 5}),
-        json.dumps({"actor": None, "key": KEY, "text": "x"}).encode(),  # not the canonical form
+        json.dumps({"actor": None, "key": KEY, "text": "x"}).encode(),  # not the body JSON form
     ):
         with pytest.raises(CryptoError):
             prnotice.open_notice(key, wg_id=WG, epoch=1, tag=TAG, task_id=TASK, sealed=sealed(body))
+    # a path or branch of any character and the text's line breaks are sealed as they are (round 5: canonical JSON,
+    # printable ASCII only, refused them, so such a conflict was never sealed)
+    text = "Conflicting files (1): docs/Übersicht.md.\n\nThe migrations paragraph ✓"
+    found = prnotice.seal_notice(key, wg_id=WG, epoch=1, tag=TAG, task_id=TASK, actor=None, conflict=KEY, text=text)
+    assert prnotice.open_notice(key, wg_id=WG, epoch=1, tag=TAG, task_id=TASK, sealed=found) == (None, KEY, text)
     with pytest.raises(CryptoError):  # escaped, the text no longer fits the padded body
         prnotice.seal_notice(key, wg_id=WG, epoch=1, tag=TAG, task_id=TASK, actor=None, conflict=KEY, text='"' * 9000)
 

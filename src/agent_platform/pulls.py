@@ -350,8 +350,8 @@ def _with_states(
     fresh: bool = False,
 ) -> None:
     """Add `pull`, `merge_state`, `state_source` and `status_error` to the items that name a pull request: the state
-    the platform keeps (`watch`, ADR-608) for a link of an open task while it is a settled state at most `STORED_MAX_S`
-    old, else - and always with `fresh` - the fresh read
+    the platform keeps (`watch`, ADR-608) while it is a settled state read at most `STORED_MAX_S` ago (also the last
+    state of a closed task's link, which then ages out), else - and always with `fresh` - the fresh read
     through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
     named = [item for item in items if item["repo"] is not None]
     for item in items:

@@ -2358,7 +2358,9 @@ the watch in every live state - never by the keeper, which must not merge into a
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
 merge too large for the keeper (`too_many_blobs`) is told without its file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). An idle or suspended session the keeper skips (no person of its last turn who still writes
-in the workgroup) is told by the watch; a notice acts for the person of the last turn, else for the person sealed into
+in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the
+session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
+is sealed for the hub; a notice acts for the person of the last turn, else for the person sealed into
 a notice the hub relays for the link. A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
 

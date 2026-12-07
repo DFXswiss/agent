@@ -68,8 +68,8 @@ head are the same conflict and are not told again). It is told:
 
 - **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
   before, resuming a suspended session for it; by the watch itself where the keeper does not tell - a session whose
-  last turn has no person who still writes in the workgroup (the keeper skips it) and a pull request the task only
-  continues;
+  last turn has no person who still writes in the workgroup (the keeper skips it), a pull request whose head branch is
+  protected in the workgroup (the keeper leaves it alone) and a pull request the task only continues;
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
   never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first;
@@ -77,7 +77,11 @@ head are the same conflict and are not told again). It is told:
   in the workgroup, else with none (cause 2, section 3).
 
 Every hand-over re-checks the person it acts for (`acting.still_acting`, as the keeper's notice); a person who no
-longer writes in the workgroup is acted for by nobody, and the notice still arrives. A row of another outcome whose
+longer writes in the workgroup is acted for by nobody, and the notice still arrives. A notice counts as told - in the
+report and so in the hub's `told_key` and `told_at` - only once the session's agent took it (its platform prompt is
+accepted); until then it is handed over and never handed again. A session that ends before its agent took it (the
+guest's hold of a working session goes with it) leaves the conflict untold: it is sealed for the hub like any conflict
+of an ended session. A row of another outcome whose
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
 `github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
@@ -101,7 +105,9 @@ conflict ends) and, when the task is open and its newest main session ended `fai
 stop, for a failure only where HOT-51 itself would start an attempt (`recovery._applies`: a reason of
 `recovery.CAUSES`, a model access failure only while the owner holds a model credential; credit, budget or a refused
 prompt wait for a person) and only while HOT-51 has not given up on the task (`recovery.MAX_ATTEMPTS`: an exhausted task
-stays `failed` for a person's "Retry"), and not when that session was itself started for a notice (no restart loop),
+stays `failed` for a person's "Retry"), not when the closing of the task ended that session (also when the task was
+reopened since without a session, by a change of its status, ADR-108), and not when that session was itself started
+for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn, else for the person sealed into it

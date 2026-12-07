@@ -43,8 +43,9 @@ differently on the same tip was never told.
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
-     only continues (step 1a), and a session whose last turn has no person who still writes in the workgroup (the
-     keeper skips it, `no_actor`/`actor_gone`; `_watch_tells`);
+     only continues (step 1a), a session whose last turn has no person who still writes in the workgroup (the keeper
+     skips it, `no_actor`/`actor_gone`; `_watch_tells`), and a pull request whose head branch is protected in the
+     workgroup (the keeper leaves it alone, `keeper._keep`);
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
@@ -58,18 +59,22 @@ differently on the same tip was never told.
    started - for the person sealed into a notice the hub relays for the link, also when its conflict changed since
    (`_acting`). Every hand-over re-checks the person it acts for (`acting.still_acting` in `_hand`, as the keeper's
    `notify`): a person who no longer writes in the workgroup is acted for by nobody, the notice still arrives.
-5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the row's notice reached the
-   session and its head is the current one - the session told (`told_session_id`). A link the round could not read or
-   this device could not open is reported `checking`: the hub keeps its stored state and its time and renews only
-   `polled_at`, so the link goes behind the ones not reported for longer and never holds the head of every
-   assignment. A conflict the
-   hub reports as told already (`told_key`) is not told again here: the session that took it handed its context on.
+   A notice counts as told only once the session's agent took it (`_accepted`: its platform prompt is accepted); until
+   then it is handed over and never handed again. A session that ends before its agent took it loses the guest's hold
+   with it: the conflict is untold again and goes sealed to the hub like any other of an ended session.
+5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
+   row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
+   read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
+   only `polled_at`, so the link goes behind the ones not reported for longer and never holds the head of every
+   assignment. A conflict the hub reports as told already (`told_key`) is not told again here: the session that took
+   it handed its context on.
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
-   round, and only when the round read the same conflict (same key, not told yet) for the link's session - then
+   round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
+   session - then
    instead of the round's own notice, so a conflict is told once; a resolved or newer conflict leaves it alone (the
    hub drops it on the round's report). It is opened with the workgroup key, acts like every notice of the round
    (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is reported as
-   told in the link's own item.
+   told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -97,7 +102,7 @@ from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed
-from agent_runner.operations.rules import branch_valid
+from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
@@ -152,6 +157,9 @@ class Found:
     state: str
     conflict_key: str | None = None
     told: bool = False
+    """The session's agent took the notice of the current conflict (`_accepted`)."""
+    handed: bool = False
+    """The notice was handed to the session and waits for its agent: never handed again (step 4)."""
     notice: str | None = None
     fork: str = ""
     base_sha: str = ""
@@ -533,6 +541,31 @@ async def _acting(env: SessionEnv, session_id: str, relay_actor: str | None) -> 
         return None, await acting.still_acting(env.context, conn, session_id, relay_actor)
 
 
+ACCEPTED = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = ANY(%s)"
+    " AND accepted_at IS NOT NULL)"
+)
+
+
+async def _accepted(
+    env: SessionEnv,
+    session_id: str,
+    item: keeper.Candidate,
+    *,
+    base_sha: str,
+    created: datetime,
+    tag: str,
+    found: Found,
+) -> bool:
+    """The session's agent took the notice of this row (`acting.prompt_accepted` marks the platform prompt): the
+    round's own (`keeper.prompt_id`, also the keeper's) or the one the hub relayed (`relayed_id`)."""
+    ids = [keeper.prompt_id(item, base_sha, created), relayed_id(session_id, tag, found.conflict_key or "")]
+    async with env.transaction() as conn:
+        cur = await conn.execute(ACCEPTED, (session_id, ids))
+        row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def _deliver(
     deliverer: Any,
     *,
@@ -544,11 +577,13 @@ async def _deliver(
     found: Found,
     relay: str | None,
     relay_actor: str | None = None,
+    keeper_skips: bool = False,
 ) -> None:
     """Steps 3 and 4 for a link GitHub reports as conflicting; `relay` is the key of a notice the hub relays for the
     link (step 6), which is handed over instead of this round's own for the same conflict; `relay_actor` the person
     sealed into it, whom this round's own notice acts for when the conflict changed since and the session has no
-    person of its own (`_acting`)."""
+    person of its own (`_acting`); `keeper_skips`: the keeper leaves this pull request alone (its head branch is
+    protected in the workgroup), so the watch tells an idle or suspended session itself."""
     env: SessionEnv = deliverer.env
     head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
     if not branch_valid(base_ref):
@@ -558,7 +593,7 @@ async def _deliver(
     found.base_sha = base_sha
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
     actor, acts = await _acting(env, session.id, relay_actor)
-    tells = _watch_tells(link, session, actor)
+    tells = _watch_tells(link, session, actor) or (keeper_skips and session.state in keeper.ACTIVE)
     row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells)
     if row is None:
         found.state = CHECKING  # the merge finds no conflict yet: GitHub's state is told once both agree
@@ -575,8 +610,20 @@ async def _deliver(
             )
         return
     if notified:
-        found.told = row_head == head["sha"]
-        return
+        taken = await _accepted(env, session.id, item, base_sha=base_sha, created=created, tag=link.tag, found=found)
+        told = row_head == head["sha"] and taken
+        if told or session.state not in ENDED or link.told_key == found.conflict_key:
+            # told once the session's agent took the notice; until then it was only handed over (the guest holds it
+            # for the next step of a turn, #498) and is not handed again
+            found.told, found.handed = told, not told
+            return
+        # the session ended before its agent took the notice: the guest's hold went with it, so the conflict is untold
+        # again and goes sealed to the hub below, which starts the next session for it
+        async with env.transaction() as conn:
+            await conn.execute(
+                f"UPDATE runner.branch_keeper SET notified_at = NULL WHERE {keeper.ROW_WHERE}",
+                (*item.key(), base_sha),
+            )
     if relay == found.conflict_key or not tells:
         # the notice the hub relays for this conflict is handed over (step 6), never a second one; an idle or suspended
         # session of an assigned link with an acting person is told by the keeper's round that follows (step 4)
@@ -602,14 +649,14 @@ async def _deliver(
                 f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
                 (*item.key(), base_sha),
             )
-        found.told = True
+        found.handed = True  # told once its agent takes it (a later round, `_accepted`)
         _line(env, f"told session_id={session.id} state={session.state}")
 
 
-async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any] | None:
-    """The link's session, the operation scoped to its repository and the identity's data (step 2); None for a
-    session this device does not hold or a repository outside the workgroup's list; `Skip("actor_gone")` when nobody
-    may act in the session's workgroup (no connection is used)."""
+async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, Any] | None:
+    """The link's session, the operation scoped to its repository, the identity's data and the workgroup's settings
+    (step 2); None for a session this device does not hold or a repository outside the workgroup's list;
+    `Skip("actor_gone")` when nobody may act in the session's workgroup (no connection is used)."""
     async with env.transaction() as conn:
         session = await records.get(conn, link.session_id)
     if session is None:
@@ -621,7 +668,7 @@ async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any] |
     if not settings.allows(link.repo):
         return None
     # the watch only reads: a company App's token for exactly this repository with `contents: read` (ADR-681)
-    return session, ops.on_repo(operation, link.repo, ops.READ_CONTENTS), data
+    return session, ops.on_repo(operation, link.repo, ops.READ_CONTENTS), data, settings
 
 
 def _ended(pull: dict[str, Any]) -> Found | None:
@@ -638,7 +685,7 @@ async def _link_round(
     scope = await _scope(env, link)
     if scope is None:
         return None
-    session, scoped, data = scope
+    session, scoped, data, settings = scope
     caller = quota.CALLER.set(("keeper", link.session_id))
     try:
         async with ops.identity_client(env.context, scoped, data) as client:
@@ -667,6 +714,8 @@ async def _link_round(
                     found=found,
                     relay=relay,
                     relay_actor=relay_actor,
+                    # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
+                    keeper_skips=protected(pulls.ref_of(pull.get("head"))["ref"], settings.protected_branches),
                 )
             return found
     except ops.NotConnected:
@@ -732,12 +781,12 @@ def _opened(env: SessionEnv, link: Link, notice: dict[str, Any], found: Found) -
 
 async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Found) -> bool:
     """Step 6: hand over the notice the hub relays for `link`, only while this round read the same conflict on it
-    (`found`, not told yet) and for the link's session; True when it reached the session (the round's report then says
-    so, and the keeper's row of the conflict counts as told)."""
+    (`found`, neither told nor handed over yet) and for the link's session; True when it was handed over (the keeper's
+    row of the conflict counts as handed; the round that finds its agent took it reports it as told)."""
     env: SessionEnv = deliverer.env
-    stale = found.state != CONFLICT or found.told or found.conflict_key != notice.get("conflict_key")
+    stale = found.state != CONFLICT or found.told or found.handed or found.conflict_key != notice.get("conflict_key")
     if stale or notice.get("session_id") != link.session_id or notice.get("task_id") != link.task_id:
-        return False  # resolved, a newer conflict, told meanwhile, or not this link's session: never handed over
+        return False  # resolved, a newer conflict, told or handed meanwhile, or not this link's session
     opened = _opened(env, link, notice, found)
     if opened is None:
         return False
@@ -752,7 +801,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
             f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
             (link.session_id, link.repo.lower(), link.number, found.base_sha),
         )
-    found.told = True
+    found.handed = True  # told once its agent takes it (a later round, `_accepted`); the hub keeps it until then
     _line(env, f"told session_id={link.session_id} relayed=yes")
     return True
 

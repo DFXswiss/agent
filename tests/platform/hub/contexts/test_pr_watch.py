@@ -106,7 +106,8 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     # a failed newest main session is still watched by its device
     state(checkpoints, session, "failed")
     assert {entry["session_state"] for entry in watched(checkpoints)["items"]} == {"failed"}
-    # the least recently checked come first, so a device with more links than one read assigns reads them all in turn
+    # the least recently reported come first (`polled_at`), so a device with more links than one read assigns reads them
+    # all in turn
     assert report(checkpoints, item("clean", tag=person), item("clean")) == (
         200,
         {"items": [answer(tag=person), answer()]},
@@ -282,6 +283,22 @@ def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints:
     state(checkpoints, session, "stopped")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_a_session_the_closing_of_its_task_ended_is_not_started_again(checkpoints: Checkpoints) -> None:
+    """Defect 3 of review 1 round 5: a person closed the task (its session ended `stopped`) and reopened it later
+    without a session (a change of its status, ADR-108); a conflict waits for the person instead of starting one."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    task, session = scene(checkpoints)
+    closed = scene_.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    state(checkpoints, session, "stopped")
+    reopened = scene_.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "todo"})  # without a session
+    assert reopened.status_code == 200, reopened.text
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) != [("closed",)]
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(KEY,)]
 
 
 def test_a_session_a_person_stopped_is_not_started_again(checkpoints: Checkpoints) -> None:

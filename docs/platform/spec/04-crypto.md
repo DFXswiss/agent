@@ -450,14 +450,15 @@ and relays a conflict notice to the device of a task's next session (`agent_runn
   `k_conflict = HKDF(WK_e, info=P‖"pr-notice-key")` and `k_notice = HKDF(WK_e, info=P‖"pr-notice-body")`;
 - `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))` (43
   characters; SHAs of 40 or 64 lower-case hex digits): equal keys are the same conflict state of the same link;
-- `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext
-  `canonical({"actor": actor, "key": conflict_key, "text": text})` (`actor` the UUID of the person the notice's turn
-  acts for, or null; `text` 1 to 12000 characters) padded with zero bytes to 16384 bytes, and
+- `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext, the body JSON of section 1
+  `{"actor": actor, "key": conflict_key, "text": text}` (UTF-8: the text names paths and branches of any character and
+  has line breaks; `actor` the UUID of the person the notice's turn acts for, or null; `text` 1 to 12000 characters, at
+  most 16384 bytes) padded with zero bytes to 16384 bytes, and
   `AAD = P‖"pr-notice\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id` (epoch in decimal).
 
 A reader opens it with the row's workgroup, epoch, tag and task and compares the key with the row's `conflict_key`.
 Refused: another length or malformed b64u (`header_invalid`), a body that does not open (`decrypt_failed`), a padding
-or plaintext that is not exactly the canonical form (`header_invalid`). The hub can move a notice to no other link or
+or plaintext that is not exactly that body JSON (`header_invalid`). The hub can move a notice to no other link or
 task and cannot choose the person a session acts for.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**

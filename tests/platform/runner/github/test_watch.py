@@ -100,6 +100,12 @@ def with_hub(monkeypatch: pytest.MonkeyPatch, hub: Hub | None) -> None:
     monkeypatch.setattr(watch, "runtime", lambda _context: None if hub is None else SimpleNamespace(client=hub))
 
 
+async def taken(r: R10) -> None:
+    """The sessions' agents took every platform prompt handed to them (what `acting.prompt_accepted` marks)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.platform_prompt SET accepted_at = now() WHERE accepted_at IS NULL")
+
+
 async def rows(r: R10) -> list[tuple[Any, ...]]:
     async with r.ok.env.pool.connection() as conn:
         cur = await conn.execute(
@@ -144,9 +150,11 @@ def test_a_pull_request_the_task_did_not_open_is_watched_and_told(
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert "Conflicting files (1): src/app.py" in text
-        # the next round reports the session told; the conflict is never told again
+        # handed over, the session counts as told once its agent took the notice; the conflict is never told again
         assert await watch.run_once(deliverer) == 1
-        assert hub.reports[-1]["told_session_id"] == sid
+        await taken(r)
+        assert await watch.run_once(deliverer) == 1
+        assert [report["told_session_id"] for report in hub.reports[-2:]] == [None, sid]
         assert hub.reports[-1]["conflict_key"] == report["conflict_key"]
         await keeper.run_once(deliverer)
         assert len(files.prompts) == 1
@@ -180,7 +188,12 @@ def test_a_working_session_gets_the_notice_held_for_its_next_step(
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert "Conflicting files (1): src/app.py" in text
-        assert [report["told_session_id"] for report in hub.reports] == [None, sid]
+        assert [report["told_session_id"] for report in hub.reports] == [None, None]  # handed, not taken yet
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1  # never handed twice
+        await taken(r)
+        await watch.run_once(deliverer)
+        assert [report["told_session_id"] for report in hub.reports] == [None, None, None, sid]
         # the keeper's round of the same pull request (once the turn ended) tells nothing again
         await state(r, sid, "idle")
         await keeper.run_once(deliverer)
@@ -239,6 +252,11 @@ def test_a_conflict_no_live_session_can_take_goes_sealed_to_the_hub(
         assert await watch.run_once(deliverer) == 1
         [(to, prompt, told, line)] = files.prompts
         assert (to, prompt, told, line) == (started, watch.relayed_id(started, tag, conflict), text, keeper.LINE)
+        assert (hub.reports[-1]["told_session_id"], hub.reports[-1]["notice"]) == (None, None)  # handed, not taken
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1  # the hub still relays it until it is told: never handed twice
+        await taken(r)
+        await watch.run_once(deliverer)
         assert hub.reports[-1] == {
             "wg_id": WG,
             "epoch": 1,
@@ -269,6 +287,7 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
         await assign(r, hub, sid, state_name="working")
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
+        await taken(r)
         first = hub.reports[-1]["conflict_key"]
         advance(github, "feature", {"docs/b.md": "b\n"})  # a new head, the same conflicting file
         await watch.run_once(deliverer)
@@ -412,8 +431,11 @@ def test_a_suspended_session_is_resumed_for_a_relayed_notice(
         await watch.run_once(deliverer)
         assert deliverer.resumed == [sid, sid]
         assert [prompt[2] for prompt in files.prompts] == ["Fix it."]
+        await taken(r)
+        await watch.run_once(deliverer)
         assert [(report["conflict_key"], report["told_session_id"]) for report in hub.reports] == [
             (conflict, None),
+            (conflict, None),  # handed, not taken yet
             (conflict, sid),
         ]
         # the keeper's round tells nothing more: the relayed notice was this conflict's one
@@ -447,11 +469,16 @@ def test_a_relayed_notice_is_handed_over_once_and_never_stale(
         await watch.run_once(deliverer)  # the new conflict is told by the round itself
         assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old conflict."] == []
         assert len(files.prompts) == 1
+        await taken(r)
         advance(github, "main", {"docs/later.md": "later\n"})  # a new tip, the same conflict files
         current = await relay_for(r, hub, github, sid, tag, text="Relayed.")
         await watch.run_once(deliverer)
         assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]  # once: the relayed one, no own notice
         assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("conflict", current)
+        await watch.run_once(deliverer)
+        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]  # handed: never again
+        await taken(r)
+        await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

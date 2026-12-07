@@ -9,8 +9,9 @@ purpose, as the tag and the body of a link in section 4.11a):
 - `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))`: equal
   keys are the same conflict state of the same link (a new base tip or a new head is a new key), and the hub cannot
   tell which commits a key names;
-- `sealed = b64u(nonce(12) || AES-256-GCM(k_notice, pad(canonical({"actor": actor, "key": conflict_key, "text":
-  text})), AAD))`, padded with zero bytes to `NOTICE_BYTES` (the length tells nothing about the conflict), with
+- `sealed = b64u(nonce(12) || AES-256-GCM(k_notice, pad(body_json({"actor": actor, "key": conflict_key, "text":
+  text})), AAD))` (body JSON of section 1: UTF-8, any character of a path or branch and the text's line breaks kept),
+  padded with zero bytes to `NOTICE_BYTES` (the length tells nothing about the conflict), with
   `AAD = P || "pr-notice\\0" || wg_id || "\\0" || epoch || "\\0" || tag || "\\0" || task_id`: the hub can move a
   notice to no other link, workgroup or task. `actor` is the person the turn of the notice acts for (the person of the
   last turn of the session that could not take it, or null), so the hub never chooses who a session acts for.
@@ -26,7 +27,16 @@ from typing import Any
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.crypto import aead, fields
-from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, canonical, parse_json, require_bytes, require_keys
+from agent_runner.crypto.encoding import (
+    P,
+    b64u_decode,
+    b64u_encode,
+    body_json,
+    canonical,
+    parse_json,
+    require_bytes,
+    require_keys,
+)
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.kdf import KEY_BYTES, hkdf
 
@@ -76,7 +86,9 @@ def _body(actor: str | None, key: str, text: str) -> bytes:
         fields.uuid(actor)
     if not isinstance(text, str) or not 1 <= len(text) <= TEXT_MAX or not isinstance(key, str):
         fail("header_invalid")
-    body = canonical({"actor": actor, "key": key, "text": text})
+    # body JSON (UTF-8, the plaintext of ciphertexts, 04-crypto.md section 1): a notice names paths and branches that
+    # may hold any character, and its text has line breaks - canonical JSON would refuse both
+    body = body_json({"actor": actor, "key": key, "text": text})
     if len(body) > NOTICE_BYTES:
         fail("header_invalid")
     return body

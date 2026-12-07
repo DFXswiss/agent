@@ -78,8 +78,9 @@ AUDIT = "pr.conflict"
 WAKE_REASON = "platform_branch"
 """The reason of the first transition of a main session the hub starts for a conflict notice (module docstring)."""
 ASSIGNED_MAX = 500
-"""The links one read assigns at most, the least recently checked first (never checked before all): a device with more
-watches the rest in its next reads, as its reports move the checked ones to the end."""
+"""The links one read assigns at most, the least recently reported first (`polled_at`, never reported before all): a
+device with more watches the rest in its next reads, as its reports - also `checking` ones - move the reported ones to
+the end."""
 NOTICES_MAX = 50
 """The waiting notices one read hands out at most (oldest first)."""
 ITEMS_MAX = 100
@@ -268,17 +269,21 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     (`recovery._applies`: a reason of `recovery.CAUSES`, `model_access_unavailable` only while the owner holds a model
     credential) and only while HOT-51 has not given up on the task (`recovery.attempt_number` within
     `recovery.MAX_ATTEMPTS`: an exhausted task stays `failed` for a person's "Retry") - never for a credit, budget,
-    runtime, quota or refusal stop a person must change; and a session this watch started itself is never followed by
-    another start (at most one start per stop of a person-caused session; the notice then waits for the next session a
-    person or HOT-51 starts)."""
+    runtime, quota or refusal stop a person must change; a session the closing of its task ended (audit `task.close`
+    after the session started) is never started again, also when the task was reopened since without a session (by a
+    change of its status, ADR-108); and a session this watch started itself is never followed by another start (at
+    most one start per stop of a person-caused session; the notice then waits for the next session a person or HOT-51
+    starts)."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
     row = connection.execute(
         "SELECT s.state, s.state_reason, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
-        " AND t.seq = 1) FROM hub.session s WHERE s.id = %s",
+        " AND t.seq = 1), EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = s.task_id AND a.action = 'task.close'"
+        " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s",
         (session,),
     ).fetchone()
-    if row is None or row[2] == WAKE_REASON:
+    if row is None or row[2] == WAKE_REASON or row[3]:
+        # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
     if row[0] != "failed":
         return True
