@@ -32,9 +32,9 @@ decided here) and [CUTOVER.md](../CUTOVER.md) §7 (preconditions for retiring th
 ## Amendment 2026-12-04 (rule E-58)
 
 Which modes a mode needs, transitively, is computed once, by the hub
-([KONZEPT E-58](../KONZEPT.md#e-58): a business figure, state or rule is computed by the hub and served on a route). `GET /v1/modes`
-lists each entry with `needs_all` (every mode it needs, directly or through another, in dependency order: each mode
-after the modes it needs); the web shows the modes of `needs_all` that are not chosen and offers them in one step
+(rule E-58 of the concept, `KONZEPT.md#e-58`: a business figure, state or rule is computed by the hub and served on a
+route). `GET /v1/modes` lists each entry with `needs_all` (every mode it needs, directly or through another, in
+dependency order: each mode after the modes it needs); the web shows the modes of `needs_all` that are not chosen and offers them in one step
 (§2), switching them on in that order and then the entry, and `agent-platform modes list`
 prints the same list. Neither computes it any more. The rule of §2 (a mode whose direct needs are off is refused with
 `mode_needs`) is unchanged.
