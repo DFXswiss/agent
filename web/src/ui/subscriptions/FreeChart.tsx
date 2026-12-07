@@ -16,7 +16,7 @@ import {
   lineParts,
   loadHistory,
 } from '../../core/subscriptions/history';
-import { preview, PREVIEW_MS, withPreview } from '../../core/subscriptions/preview';
+import { leadRange, preview, PREVIEW_MS, withoutLead, withPreview } from '../../core/subscriptions/preview';
 import { forFable, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { useAppEnv } from '../shell/context';
@@ -40,7 +40,8 @@ function useHistory(rangeId: string) {
     let live = true;
     const read = () => {
       const at = app.tasks.now();
-      return loadHistory(app.tasks, historyRange(rangeId), at).then(
+      // one step more at the start (`leadRange`): the step that holds the left end of the centred axis
+      return loadHistory(app.tasks, leadRange(historyRange(rangeId)), at).then(
         (history) => {
           if (!live) return;
           setFound({ range: rangeId, history, at });
@@ -102,9 +103,13 @@ export function FreeChart({
       marks: preview(shown, lines, now, PREVIEW_MS),
     };
   }, [chart, rows, fable, now, range.seconds]);
-  // the data the chart draws: the course continued by the preview, or the course alone
+  // the data the chart draws: the course continued by the preview, or the course alone without its lead step (exactly
+  // the steps of the range, "now" at the right end)
   const shown = useMemo(
-    () => (found === null ? null : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : found.chart }),
+    () =>
+      found === null
+        ? null
+        : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : withoutLead(found.chart) },
     [found, foresee],
   );
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');

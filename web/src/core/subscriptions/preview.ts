@@ -23,7 +23,7 @@
 // Jetzt soll immer gleich sein. Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24 Stunden rechts."): the
 // chart's preview is as long as its range, so "now" is the middle of its time axis (`withPreview`); the milestones
 // below the chart keep the 7 days (`PREVIEW_MS`), whatever the range.
-import type { ChartData } from '../monitoring/series';
+import type { ChartData, Range } from '../monitoring/series';
 import { lineTotals } from './history';
 import { countedWindows, type SubscriptionRow } from './subscriptions';
 
@@ -107,13 +107,28 @@ export const centred = (found: Preview): readonly [number, number] => [
   found.to / 1000,
 ];
 
+/** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
+ *  step that holds now (`seriesWindow`), so its first step of the range starts up to one step after now minus the
+ *  range; the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left
+ *  end (`withPreview`). */
+export const leadRange = (range: Range): Range => ({ ...range, seconds: range.seconds + range.step });
+
+/** The course without its lead step (`leadRange`): the chart without a preview, exactly the steps of its range. */
+export const withoutLead = (chart: ChartData): ChartData => ({
+  x: chart.x.slice(1),
+  series: chart.series.map((series) => ({ metric: series.metric, values: series.values.slice(1) })),
+});
+
 /** The chart of the course (`historyChart`) continued by the preview on the same time axis: its steps in the left half
- *  of the axis (`centred`: from now minus the length of the preview up to now), then the points of the preview (x in
- *  Unix seconds), each series with the values of its line. */
+ *  of the axis (`centred`: from now minus the length of the preview up to now) and the step before them that holds the
+ *  left end (the chart draws it from there, cut at the end), then the points of the preview (x in Unix seconds), each
+ *  series with the values of its line. */
 export function withPreview(chart: ChartData, found: Preview): ChartData {
   const from = found.from / 1000;
   const [start] = centred(found);
-  const past = chart.x.flatMap((x, index) => (x >= start && x < from ? [index] : []));
+  const inside = chart.x.flatMap((x, index) => (x >= start && x < from ? [index] : []));
+  const edge = chart.x.findLastIndex((x) => x < start);
+  const past = edge < 0 ? inside : [edge, ...inside];
   return {
     x: [...past.map((index) => chart.x[index]!), ...found.x.map((at) => at / 1000)],
     series: chart.series.map((series) => ({

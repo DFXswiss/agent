@@ -7,11 +7,13 @@ import { lineTotals } from '../../../src/core/subscriptions/history';
 import {
   centred,
   changes,
+  leadRange,
   MARKS,
   milestones,
   preview,
   PREVIEW_MS,
   releasedAt,
+  withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/preview';
 import {
@@ -251,21 +253,39 @@ describe('the preview as long as the range of the chart', () => {
     expect(preview([A, B, later], [WORK], T).to).toBe(T + PREVIEW_MS);
   });
 
-  it('keeps only the course in the left half: from now minus the range up to now', () => {
+  it('keeps the course in the left half and the step that holds its left end', () => {
     const found = preview([A, B], [WORK], T, 5 * H);
     const step = 300;
+    // from 6 hours before now, the left end in the middle of a step (2.5 minutes after its start)
+    const first = (T - 6 * H) / 1000 + 150;
     const chart = {
-      // from 6 hours before now: the first 12 steps lie before the left end of the axis
-      x: Array.from({ length: 72 }, (_, index) => (T - 6 * H) / 1000 + index * step),
-      series: [{ metric: WORK, values: Array.from({ length: 72 }, () => 30) }],
+      x: Array.from({ length: 72 }, (_, index) => first + index * step),
+      series: [{ metric: WORK, values: Array.from({ length: 72 }, (_, index) => index) }],
     };
     const both = withPreview(chart, found);
     const [start, end] = centred(found);
     expect(start).toBe((T - 5 * H) / 1000);
-    expect(both.x[0]).toBe(start);
+    // the step that holds the left end comes first (drawn from there, cut at the end), the older ones are left out
+    expect(both.x[0]).toBe(start - 150);
+    expect(both.series[0]!.values[0]).toBe(11);
+    expect(both.x[1]).toBe(start + 150);
     expect(both.x.at(-1)).toBe(end);
-    expect(both.x.filter((x) => x < T / 1000)).toHaveLength(60);
+    expect(both.x.filter((x) => x < T / 1000)).toHaveLength(61);
     expect(both.series[0]!.values).toHaveLength(both.x.length);
+    // a course that starts inside the left half has no such step
+    const late = { x: chart.x.slice(20), series: [{ metric: WORK, values: chart.series[0]!.values.slice(20) }] };
+    expect(withPreview(late, found).x[0]).toBe(late.x[0]);
+  });
+
+  it('reads one step more than the range and drops it again without a preview', () => {
+    expect(leadRange({ id: '5h', seconds: 18_000, step: 300, rollup: true })).toEqual({
+      id: '5h',
+      seconds: 18_300,
+      step: 300,
+      rollup: true,
+    });
+    const chart = { x: [1, 2, 3], series: [{ metric: WORK, values: [null, 20, 30] }] };
+    expect(withoutLead(chart)).toEqual({ x: [2, 3], series: [{ metric: WORK, values: [20, 30] }] });
   });
 });
 

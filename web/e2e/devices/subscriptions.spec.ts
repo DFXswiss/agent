@@ -193,12 +193,13 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await expect(tooltip).toContainText('DFX Workspace · Claude: 50%');
   }
   // the exact values in the data table, newest first: the end of the preview 24 hours after now, the 3 hours, now –
-  // the figure the list shows –, then the steps measured in the 24 hours before now (the step that began before them
-  // is left out once the clock passed the start of the read range); the steps before the measurement are gaps
+  // the figure the list shows –, then the steps measured in the 24 hours before now and the step that holds the left
+  // end of the axis (one step fewer once the clock passed the end of the read range); the steps before the
+  // measurement are gaps
   await history.getByTestId('monitoring.chart.table-toggle').click();
   const rows = history.getByTestId('monitoring.chart.table.row');
   await expect(rows.nth(2)).toHaveAttribute('data-kind', 'now');
-  expect([287 + 3, 288 + 3]).toContain(await rows.count());
+  expect([288 + 3, 289 + 3]).toContain(await rows.count());
   await expect(rows.first()).toHaveAttribute('data-kind', 'preview');
   await expect(rows.first()).toContainText('· preview');
   await expect(rows.first()).toContainText('50%');

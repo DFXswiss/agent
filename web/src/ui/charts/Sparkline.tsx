@@ -38,7 +38,8 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
  * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis – the preview's `span`,
  * else from the first to the last point: per series the measured part up to now (a null value starts a new segment)
  * and the foreseen part from now on as steps (a value holds until the next point), the x of now, and a dot where a
- * series first reaches the top (`topPoints`).
+ * series first reaches the top (`topPoints`). A point before the span's start (the step that holds its left end) lies
+ * left of the box: the SVG cuts its segment at the left edge.
  */
 export function sparkAhead(
   data: ChartData,

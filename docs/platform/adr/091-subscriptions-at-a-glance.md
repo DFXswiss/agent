@@ -262,7 +262,10 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      past of 1 and 5 hours a thin strip). With the preview on, the axis is exactly `[now − R, now + R]` for the chosen
      range R (1 h, 5 h, 24 h, 7, 30, 90 days): left of "now" the course of the last R, right of it the preview over the
      next R, computed by the same rule up to `now + R` – not cut at 7 days and not beyond `now + R`
-     (`preview(…, R)`, `centred`, `withPreview` keeps only the steps of the left half). The axis moves with the page's
+     (`preview(…, R)`, `centred`, `withPreview` keeps only the steps of the left half). The course reaches the left
+     end: the read window ends with the step that holds now, so the chart reads one step more at its start
+     (`leadRange`), the step that holds `now − R`, and draws it cut at the left end; without the preview that step is
+     left out (`withoutLead`), so the chart is the range as before. The axis moves with the page's
      clock, so "now" stays in the middle; the chart takes the new axis without being built again. The switch is called
      "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"). The axis ticks are uPlot's for the
      whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;

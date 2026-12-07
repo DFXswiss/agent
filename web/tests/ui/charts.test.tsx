@@ -222,6 +222,22 @@ describe('data table', () => {
     expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
   });
 
+  it('shows the step that holds the left end of a centred axis on top of the longest range', () => {
+    // 361 measured steps (90 days and the step before them), then now and two foreseen points
+    const x = Array.from({ length: TABLE_ROWS + 4 }, (_, index) => index);
+    const data = { x, series: [{ metric: 'free', values: x.map(() => 50) }] };
+    const from = TABLE_ROWS + 1;
+    const centred = { ...preview, from, span: [from - TABLE_ROWS, from + TABLE_ROWS] as const };
+    const view = render(wrap(<DataTable {...props} data={data} preview={centred} timeLabel="Time" />));
+    expect(screen.getAllByTestId('monitoring.chart.table.row')).toHaveLength(TABLE_ROWS + 4);
+    expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
+    view.unmount();
+    // without a centred axis the bound stays the longest range: the oldest step is cut
+    render(wrap(<DataTable {...props} data={data} preview={{ ...preview, from }} timeLabel="Time" />));
+    expect(screen.getAllByTestId('monitoring.chart.table.row')).toHaveLength(TABLE_ROWS + 3);
+    expect(screen.getByTestId('monitoring.chart.table.cut')).toBeVisible();
+  });
+
   it('renders at most the buckets of the longest range', () => {
     expect(TABLE_ROWS).toBe(360);
     const x = Array.from({ length: 20_000 }, (_, index) => index);

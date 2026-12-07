@@ -11,7 +11,7 @@ import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
-import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
+import { leadRange, PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -57,8 +57,10 @@ const DAY_MS = 24 * 3600_000;
 const iso = (at: number) => new Date(at).toISOString();
 const HISTORY = 'GET /v1/me/subscriptions/history';
 const SUB = '0190f000-0000-7000-8000-000000000501';
-/** The range read at the time of the app's clock (`T0` in the test world). */
+/** The range at the time of the app's clock (`T0` in the test world). */
 const DAY = seriesWindow(historyRange('24h'), T0);
+/** The window the chart reads: the range and the lead step before it (`leadRange`). */
+const READ = seriesWindow(leadRange(historyRange('24h')), T0);
 /** In the step before the newest: it counts there and, half an hour at most, in the newest one too. */
 const MEASURED = DAY.to - 2 * DAY.step * 1000 + 60_000;
 
@@ -138,7 +140,8 @@ describe('the course of "net free"', () => {
     const categories = await screen.findByTestId('subscriptions.sections');
     expect(section.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(t.client.of(HISTORY)[0]!.target).toBe(
-      `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
+      // the range and one step more at its start (`leadRange`)
+      `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from - DAY.step * 1000))}` +
         `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
     );
     // the course alone (the switch "Preview as long as the range" off): 288 steps
@@ -181,10 +184,14 @@ describe('the course of "net free"', () => {
     expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
     // the steps of the last 24 hours before now, then now, the resets of the windows (all three in 3 h) and the end of
     // the preview 24 hours after now: "now" in the middle of the axis
-    const steps = Array.from({ length: 288 }, (_, index) => DAY.from + index * DAY.step * 1000);
+    const steps = Array.from({ length: 289 }, (_, index) => READ.from + index * READ.step * 1000);
     const kept = steps.filter((at) => at >= NOW - DAY_MS && at < NOW);
     expect(kept.length).toBeLessThan(288);
-    expect(chart).toHaveAttribute('data-points', String(kept.length + 3));
+    // and the step before them that holds the left end of the axis
+    expect(chart).toHaveAttribute('data-points', String(1 + kept.length + 3));
+    const first = Number(chart.getAttribute('data-first')) * 1000;
+    expect(first).toBeLessThan(NOW - DAY_MS);
+    expect(first + READ.step * 1000).toBeGreaterThanOrEqual(NOW - DAY_MS);
     expect(chart).toHaveAttribute('data-span', `${(NOW - DAY_MS) / 1000} ${(NOW + DAY_MS) / 1000}`);
     expect(chart).toHaveAttribute('data-last', String((NOW + DAY_MS) / 1000));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
@@ -234,13 +241,13 @@ describe('the course of "net free"', () => {
   });
 
   it.each([
-    { id: '1h', seconds: 3600 },
-    { id: '5h', seconds: 18_000 },
-    { id: '24h', seconds: 86_400 },
-    { id: '7d', seconds: 7 * 86_400 },
-    { id: '30d', seconds: 30 * 86_400 },
-    { id: '90d', seconds: 90 * 86_400 },
-  ])('puts "now" in the middle for $id: as much before it as after it', async ({ id, seconds }) => {
+    { id: '1h', seconds: 3600, step: 300 },
+    { id: '5h', seconds: 18_000, step: 300 },
+    { id: '24h', seconds: 86_400, step: 300 },
+    { id: '7d', seconds: 7 * 86_400, step: 1800 },
+    { id: '30d', seconds: 30 * 86_400, step: 7200 },
+    { id: '90d', seconds: 90 * 86_400, step: 21_600 },
+  ])('puts "now" in the middle for $id: as much before it as after it', async ({ id, seconds, step }) => {
     const t = await world();
     t.client.on(HISTORY, () => course());
     page(t);
@@ -252,10 +259,19 @@ describe('the course of "net free"', () => {
       expect(within(section).getByTestId('uplot')).toHaveAttribute('data-span', `${now - seconds} ${now + seconds}`),
     );
     const chart = within(section).getByTestId('uplot');
-    // the preview runs to the right end of the axis, never beyond it; the course starts in the left half
+    // the preview runs to the right end of the axis, never beyond it; the course reaches the left end: its first step
+    // is the one that holds it
     expect(chart).toHaveAttribute('data-from', String(now));
     expect(chart).toHaveAttribute('data-last', String(now + seconds));
-    expect(Number(chart.getAttribute('data-first'))).toBeGreaterThanOrEqual(now - seconds);
+    const first = Number(chart.getAttribute('data-first'));
+    expect(first).toBeLessThan(now - seconds);
+    expect(first + step).toBeGreaterThanOrEqual(now - seconds);
+    // the read asks for the range and the step that holds the left end
+    const target = new URL(t.client.of(HISTORY).at(-1)!.target, 'https://hub.invalid');
+    const since = Date.parse(target.searchParams.get('since')!) / 1000;
+    const until = Date.parse(target.searchParams.get('until')!) / 1000;
+    expect(until - since).toBe(seconds + step);
+    expect(target.searchParams.get('step')).toBe(String(step));
     // the milestones keep the next 7 days, whatever the range: both marks in 3 hours
     const marks = within(section).getAllByTestId('subscriptions.preview.mark');
     expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
@@ -372,10 +388,14 @@ describe('the course of "net free"', () => {
     ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
     // the default stays 24 h
     expect(section).toHaveAttribute('data-range', '24h');
-    const hour = seriesWindow(historyRange('1h'), T0);
-    expect(historyTarget(hour)).toContain('&step=300');
+    expect(historyTarget(seriesWindow(historyRange('1h'), T0))).toContain('&step=300');
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(hour)));
+    // read with the lead step; without the preview the chart shows exactly the steps of the range
+    await waitFor(() =>
+      expect(t.client.of(HISTORY).at(-1)!.target).toBe(
+        historyTarget(seriesWindow(leadRange(historyRange('1h')), T0)),
+      ),
+    );
     await within(section).findByTestId('uplot');
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
@@ -386,7 +406,7 @@ describe('the course of "net free"', () => {
     fireEvent.keyDown(switcher, { key: 'ArrowRight' });
     expect(section).toHaveAttribute('data-range', '5h');
     expect(within(section).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
-    const five = seriesWindow(historyRange('5h'), T0);
+    const five = seriesWindow(leadRange(historyRange('5h')), T0);
     await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(five)));
     fireEvent.click(await within(section).findByTestId('monitoring.chart.table-toggle'));
     expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(60);

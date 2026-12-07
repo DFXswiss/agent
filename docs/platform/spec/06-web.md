@@ -506,8 +506,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
   top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
   gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
-  R – the course of the last R left of a line "now" in the middle, the preview over the next R right of it (also
-  beyond 7 days for 30 and 90 days), moving with the page's clock and with ticks that never overlap –, on a light
+  R – the course of the last R left of a line "now" in the middle, reaching the left end (the chart reads one step
+  more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
+  days), moving with the page's clock and with ticks that never overlap –, on a light
   background with the caption "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
