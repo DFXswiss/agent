@@ -185,6 +185,33 @@ def test_the_smoke_test_follows_no_redirect_off_the_address(monkeypatch: pytest.
     assert len(requested) == (2 if followed else 1)
 
 
+@pytest.mark.parametrize("status", [300, 304, 305, 306, 399])
+def test_a_location_that_is_no_url_is_a_failed_try(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    """httpx raises `InvalidURL` (no `HTTPError`) for a `Location` it cannot join on a status it does not follow
+    itself; the deployed site decides it, so it is a failed try, never an error of the operation."""
+    monkeypatch.setattr(client, "SMOKE_ATTEMPTS", 1)
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, headers={"location": "https://app.example.test:abc/"})
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(handle))
+    found = asyncio.run(client.smoke("https://app.example.test", ("a.js", "0" * 64), "op"))
+    assert (found.ok, found.status, found.matched) == (False, None, None)  # `/` answered nothing: no probe read
+
+
+def test_an_address_that_is_no_url_is_a_failed_smoke_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def pause(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(client, "sleep", pause)
+    monkeypatch.setattr(client, "SMOKE_ATTEMPTS", 2)
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(lambda _request: httpx.Response(200)))
+    plain = asyncio.run(client.smoke("https://a:b", None, "op"))
+    assert (plain.ok, plain.status, plain.attempts, plain.matched) == (False, None, 2, None)
+    probed = asyncio.run(client.smoke("https://a:b", ("a.js", "0" * 64), "op"))
+    assert (probed.ok, probed.matched) == (False, False)
+
+
 def test_the_smoke_test_bounds_redirects_bodies_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
     async def pause(_seconds: float) -> None:
         return None

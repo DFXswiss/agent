@@ -26,7 +26,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, image, records, sync
+from agent_runner.workvm import firewall, image, jobs, records, sync
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -843,7 +843,8 @@ def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World,
         await vms.pack_into(session(), "deploy/build", out)
         assert list(sync.read_pack(out).files) == ["index.html"]
         assert world.imports == []
-        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True), ShellResult(1, b"", True)):
+        refused = ShellResult(jobs.PACK_TOO_LARGE, b"", False)  # the helper's own refusal of its entries or bytes
+        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True), ShellResult(1, b"", True), refused):
             world.helper_fail["pack"] = failed
             try:
                 await vms.pack_into(session(), "deploy/build", out)
@@ -855,6 +856,7 @@ def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World,
     assert world.run(body) == [
         ("workvm_not_running", None),
         ("workvm_sync_failed", None),
+        ("workvm_sync_too_large", "size_exceeded"),
         ("workvm_sync_too_large", "size_exceeded"),
         ("workvm_sync_too_large", "size_exceeded"),
     ]

@@ -32,9 +32,10 @@ names the way back. A message passes only as printable ASCII, bounded, without t
 client removes the upload JWT from its own refusals; `credentials.released.scrubbed`).
 
 **Audit**: every attempt that passed the access check writes `cloudflare.pages` through the outbox (target the token's
-record): the operation, the owner, `kind` (`deploy`, `rollback`), project, commit hash, deployment ID, the previous
-production deployment, the digest of the files, the smoke test and the outcome - never the token or account (and not
-the branch: the audit chain takes no free text, the commit names the build).
+record), also one that ends on an error of no handled kind (`unexpected`): the operation, the owner, `kind`
+(`deploy`, `rollback`), project, commit hash, deployment ID, the previous production deployment, the digest of the
+files, the smoke test and the outcome - never the token or account (and not the branch: the audit chain takes no free
+text, the commit names the build).
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ MAX_MESSAGE = 600
 BUSY = "Cloudflare is not available right now; try again later."
 SLOW = "Cloudflare did not answer in time; try again later."
 BROKEN = "Cloudflare answered with something that is no Pages answer."
+UNEXPECTED = "The device stopped the operation on an unexpected error ({kind})."
+ROLLED_BACK = "Cloudflare carried out the rollback: production serves {deployment}; check the project's address."
 TOKEN = (
     "Cloudflare refused the task owner's token; it needs the permission Cloudflare Pages: Edit of the account. The"
     " owner stores a new one with agent-platform credentials set-cloudflare-pages."
@@ -68,10 +71,13 @@ NO_VM = (
     " deployment again."
 )
 UPLOAD_TOKEN = "Cloudflare refused the upload token of the assets also after asking for a new one; try again later."
-NO_DIR = "The work VM could not pack {path}: name a directory below /workspace that exists."
+NO_DIR = (
+    "The work VM could not pack {path}: name a directory below /workspace that exists and holds at most {mib} MiB"
+    " in at most {entries} entries."
+)
 TOO_LARGE = (
-    "The directory {path} in the work VM packs to more than {mib} MiB, the most a deployment takes from the VM; deploy"
-    " a smaller build output (without source maps or build caches)."
+    "The directory {path} in the work VM holds more than {mib} MiB or {entries} entries, the most a deployment takes"
+    " from the VM; deploy a smaller build output (without source maps or build caches)."
 )
 AFTER = " The deployment {deployment} was created; check it before deploying again."
 UNANSWERED = (
@@ -162,6 +168,23 @@ def lost(error: httpx.HTTPError, *, created: str | None = None, sent: str | None
     return OperationFailed(code, retryable=True, message=SLOW if code == "timeout" else BUSY)
 
 
+def unexpected(
+    error: Exception, *, created: str | None = None, sent: str | None = None, served: str | None = None
+) -> OperationFailed:
+    """The failure of any other error after the access check, so the audit row is still written (ADR-524 section 6):
+    never retried; it names the error's kind, never its text (which may hold a secret), and, like `lost`, the
+    deployment that exists (`created`), the one production serves after a rollback Cloudflare answered (`served`) or
+    the advice to check the deployments once the request left the device (`sent`)."""
+    said = UNEXPECTED.format(kind=type(error).__name__)
+    if served:
+        return OperationFailed("upstream_error", message=f"{said} {ROLLED_BACK.format(deployment=served)}")
+    if created:
+        return OperationFailed("upstream_error", message=said + AFTER.format(deployment=created))
+    if sent:
+        return OperationFailed("upstream_error", message=f"{said} {UNANSWERED.format(action=sent)}")
+    return OperationFailed("upstream_error", message=said)
+
+
 def _named_probe(plan: files.Plan, smoke_path: str | None) -> files.Asset | None:
     """The deployed file the session names as the probe, checked before anything is uploaded."""
     if smoke_path is None:
@@ -226,10 +249,11 @@ async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: st
     except WorkVmError as error:
         if error.code == "workvm_not_running":
             raise OperationFailed("workvm_unavailable", message=NO_VM) from None
+        bounds = {"path": path, "mib": SYNC_LIMIT // (1024 * 1024), "entries": sync.MAX_ENTRIES}
         if error.code == sync.TOO_LARGE:
-            mib = SYNC_LIMIT // (1024 * 1024)
-            raise OperationFailed("params_invalid", message=TOO_LARGE.format(path=path, mib=mib)) from None
-        raise OperationFailed("not_found", message=NO_DIR.format(path=path)) from None
+            raise OperationFailed("params_invalid", message=TOO_LARGE.format(**bounds)) from None
+        # a helper of an older work image (`jobs.HELPER_VERSION` 2) answers a directory too large like a missing one
+        raise OperationFailed("not_found", message=NO_DIR.format(**bounds)) from None
     return out
 
 
@@ -352,6 +376,8 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
         failed = lost(error, created=created, sent=sent)
     except OperationFailed as broken:
         failed = broken
+    except Exception as error:  # any other error still writes the audit row (ADR-524 section 6)
+        failed = unexpected(error, created=created, sent=sent)
     else:
         detail["smoke"] = "ok" if smoke.ok else "failed"
         await _audit(ctx, token, detail, "ok")
@@ -387,18 +413,22 @@ async def rollback(ctx: OperationContext) -> dict[str, Any]:
         "smoke": None,
     }
     sent: str | None = None
+    done: str | None = None  # the deployment production serves once Cloudflare answered the rollback
     try:
         async with client.Api(token) as api:
             project = await api.project(project_name)
             detail["previous_deployment_id"] = project.canonical_id
             sent = "roll back"
             deployment = await api.rollback(project_name, target)
+            done = deployment.id
         address = _address(project, deployment, True)
         smoke = await client.smoke(address, None, ctx.operation.id) if address else NO_ADDRESS
     except client.Refused as refused:
         failed = failure(refused, (*token.secrets(),), sent=sent)
     except httpx.HTTPError as error:
         failed = lost(error, sent=sent)
+    except Exception as error:  # any other error still writes the audit row (ADR-524 section 6)
+        failed = unexpected(error, sent=sent, served=done)
     else:
         detail["smoke"] = "ok" if smoke.ok else "failed"
         await _audit(ctx, token, detail, "ok")

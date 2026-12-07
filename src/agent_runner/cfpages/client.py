@@ -352,7 +352,8 @@ async def _read(client: httpx.AsyncClient, url: str, host: str, limit: int) -> t
     to `https` on `host` (the deployed site decides where it points; the device never follows it elsewhere, so a
     session cannot make it reach the device's own network); another one is answered with its `3xx` and no body. At
     most `limit` bytes of the body are read - a longer one is no body (None); `limit` 0 reads none. Any HTTP error is
-    `(None, None)`."""
+    `(None, None)`, also a `Location` that is no URL (`httpx.InvalidURL`, which httpx raises outside `HTTPError` for a
+    status it does not follow itself, such as `300` or `304`)."""
     status: int | None = None
     try:
         for _hop in range(MAX_REDIRECTS + 1):
@@ -370,7 +371,7 @@ async def _read(client: httpx.AsyncClient, url: str, host: str, limit: int) -> t
             if target.scheme != "https" or target.host != host:
                 return status, None
             url = str(target)
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL):
         return None, None
     return status, None
 
@@ -379,8 +380,11 @@ async def _attempt(
     client: httpx.AsyncClient, url: str, probe: tuple[str, str] | None, marker: str
 ) -> tuple[int | None, bool | None]:
     """One try of the smoke test: the status of `/` and, when it is 2xx and a probe is named, whether the probe has
-    the deployed content."""
-    host = httpx.URL(url).host
+    the deployed content; an address that is no URL answers nothing."""
+    try:
+        host = httpx.URL(url).host
+    except httpx.InvalidURL:
+        return None, None if probe is None else False
     status, _body = await _read(client, f"{url}/", host, 0)
     if status is None or not 200 <= status < 300 or probe is None:
         return status, None

@@ -2954,7 +2954,8 @@ class WorkVms:
         """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format
         of `workvm_sync from_vm`) for an operation that takes files from the VM (`cloudflare.pages_deploy`,
         ADR-524); nothing reaches the workspace. `WorkVmError` `workvm_not_running` without a running VM,
-        `workvm_sync_too_large` (`sync.TOO_LARGE`, name `size_exceeded`) when the pack is larger than `SYNC_LIMIT`,
+        `workvm_sync_too_large` (`sync.TOO_LARGE`, name `size_exceeded`) when the helper refuses the directory for its
+        entries or bytes (exit code `jobs.PACK_TOO_LARGE`) or the pack is larger than `SYNC_LIMIT`,
         `workvm_sync_failed` when the helper fails otherwise."""
         vm = await self._scoped_vm(session, self._own_scope(session))
         if vm is None or vm.state != "running":
@@ -2963,7 +2964,7 @@ class WorkVms:
         result = await shell(
             ["sudo", "-n", jobs.HELPER, "pack", root], stdin=None, timeout=SYNC_TIMEOUT, limit=SYNC_LIMIT, out=out
         )
-        if result.truncated:
+        if result.truncated or result.returncode == jobs.PACK_TOO_LARGE:
             raise WorkVmError(sync.TOO_LARGE, "size_exceeded")
         if result.returncode != 0:
             raise WorkVmError("workvm_sync_failed")

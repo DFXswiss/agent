@@ -583,13 +583,16 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
     async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
         store(env, token_body(wgs=[WG]))
         nothing = await _fails(env, op_env, {**PARAMS, "dir": "deploy/missing"})
-        assert (nothing.code, nothing.message) == ("not_found", executors.NO_DIR.format(path="deploy/missing"))
+        assert (nothing.code, nothing.message) == (
+            "not_found",
+            executors.NO_DIR.format(path="deploy/missing", mib=512, entries=100_000),
+        )
         # a pack cut off at the work VM's sync limit: the directory exists, its build output is too large
         workvms.error, workvms.error_name = "workvm_sync_too_large", "size_exceeded"
         large = await _fails(env, op_env)
         assert (large.code, large.message) == (
             "params_invalid",
-            executors.TOO_LARGE.format(path="deploy/build", mib=512),
+            executors.TOO_LARGE.format(path="deploy/build", mib=512, entries=100_000),
         )
         workvms.error, workvms.error_name = None, None
         workvms.dirs["deploy/build"]["wrangler.toml"] = b"name = 'app'"
@@ -746,6 +749,45 @@ def test_a_failure_after_the_deployment_exists_is_never_retried(
             failed = await _fails(env, op_env)
             assert (failed.code, failed.retryable, failed.message) == ("upstream_error", retryable, message), status
             api.answers.clear()
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
+def test_an_unexpected_error_still_writes_the_audit_row(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-524 section 6: every attempt that passed the access check is audited, also one that ends on an error of
+    no handled kind - before the create request, after it left the device, after the deployment exists and after a
+    rollback Cloudflare answered; the message names the error's kind, never its text, and nothing is retried."""
+
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        said = executors.UNEXPECTED.format(kind="RuntimeError")
+        api.raises["project"] = RuntimeError(f"secret {TOKEN}")
+        early = await _fails(env, op_env)
+        assert (early.code, early.retryable, early.message) == ("upstream_error", False, said)
+        api.raises.clear()
+        api.raises["deploy"] = RuntimeError(TOKEN)
+        sent = await _fails(env, op_env)
+        assert sent.message == f"{said} {executors.UNANSWERED.format(action='deploy')}"
+        api.raises.clear()
+
+        async def broken_smoke(*_args: Any) -> Any:
+            raise RuntimeError(ACCOUNT)
+
+        monkeypatch.setattr(client, "smoke", broken_smoke)
+        late = await _fails(env, op_env)
+        assert (late.retryable, late.message) == (False, said + executors.AFTER.format(deployment=DEPLOYMENT))
+        rolled = await _fails(env, op_env, ROLLBACK)
+        assert rolled.message == f"{said} {executors.ROLLED_BACK.format(deployment=PREVIOUS)}"
+        audits = op_env.audits()
+        assert [(a["detail"]["kind"], a["detail"]["result"], a["detail"]["deployment_id"]) for a in audits] == [
+            ("deploy", "upstream_error", None),
+            ("deploy", "upstream_error", None),
+            ("deploy", "upstream_error", DEPLOYMENT),
+            ("rollback", "upstream_error", PREVIOUS),
+        ]
+        _hidden(json.dumps([early.message, sent.message, late.message, rolled.message, op_env.outbox.items]))
 
     run(store_dsn, monkeypatch, tmp_path, body)
 

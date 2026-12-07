@@ -65,8 +65,10 @@ Nothing is released or listed by default.
   wrangler configuration (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `.wrangler`) is refused, because it would
   set bindings, variables or the compatibility date, which the platform does not deploy; so is a `_worker.js` in `dir`
   and anything in `functions` beside the three outputs of the build. Cloudflare's limits (20 000 files, 25 MiB each)
-  hold, and a pack of one directory is at most 512 MiB, the limit of `workvm_sync from_vm` (a larger build output is
-  refused with that limit, a directory that cannot be packed is `not_found`). `digest`, the SHA-256 over every file's path and SHA-256, is answered and audited and, when the session names
+  hold, and a pack of one directory is at most 512 MiB in at most 100 000 entries, the limits of `workvm_sync
+  from_vm`: the helper refuses a larger directory with its own exit code (`workvm-job` version 3), which the device
+  answers `params_invalid` naming the limits; a directory that cannot be packed is `not_found` (on an older work image
+  also a too large one, and the message names the limits as well). `digest`, the SHA-256 over every file's path and SHA-256, is answered and audited and, when the session names
   it, must match.
 - Upload (wrangler's Direct Upload): the project (production branch, current production deployment), an upload token,
   `check-missing`, the missing assets in buckets, `upsert-hashes`, then the deployment as `multipart/form-data` (also

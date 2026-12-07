@@ -2740,8 +2740,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (`rights_denied` naming the remedy); `hub_unreachable` when the record cannot be read.
 - **Files** (deploy only, `cfpages.files`): `WorkVms.pack_into` packs `dir` and `functions` of the session's running
   VM with `workvm-job pack` into the device's scratch directory (`workvm_unavailable` without a running VM, `not_found`
-  for a directory the helper cannot pack, `params_invalid` for one whose pack is larger than the 512 MiB of
-  `manager.SYNC_LIMIT`); `workvm.sync.read_pack` checks the archive as for `workvm_sync from_vm`.
+  for a directory the helper cannot pack, `params_invalid` for one beyond the 512 MiB of `manager.SYNC_LIMIT` or the
+  100 000 entries of `sync.MAX_ENTRIES` - the helper's exit code `jobs.PACK_TOO_LARGE` or a pack cut at the limit,
+  `workvm_sync_too_large`; a helper of version 2 answers that with exit code 2, `not_found`, whose message names the
+  limits); `workvm.sync.read_pack` checks the archive as for `workvm_sync from_vm`.
   Refused with `params_invalid` and the remedy: an entry the pack left out (link, `.git`, git-ignored, protected), an
   empty `dir`, `wrangler.toml|json|jsonc` or `.wrangler` anywhere, a `_worker.js` in `dir`, more than 20 000 assets or
   one above 25 MiB, a `_headers`/`_redirects`/`_routes.json` above 1 MiB, a `_routes.json` that is no JSON object,
