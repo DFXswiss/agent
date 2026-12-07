@@ -930,10 +930,11 @@ otherwise `forbidden` "The person whose instruction this session works on is no 
 this workgroup can be read." - a support person of a released workgroup, ADR-096; while the own workgroup is released
 to support, an unknown instructing human gets the `forbidden` of an unknown human below; `get_context` then shows the
 org, the workgroup and the task owner by their IDs instead of their names; the context block of the session's start
-keeps them, as the release gives them to support in `support.info`, ADR-096 §4) and own workgroup (tasks,
-messages, whiteboards, operations; the owner's explicit access). Another workgroup W is readable when the instructing
-human is known, the owner and that human both have effective access to W (explicit, or an admin's inherited read;
-archived W included) and this device is assigned to W (directly or through the organization); otherwise `forbidden`
+keeps them as of that start, `support.info` names them as of the release or its last update, ADR-089 §1, ADR-096 §4)
+and own workgroup (tasks, messages, whiteboards, operations; the owner's explicit access). Another workgroup W is
+readable when the instructing human is known, the owner and that human both have effective access to W (explicit,
+or an admin's inherited read; archived W included) and this device is assigned to W (directly or through the
+organization); otherwise `forbidden`
 "This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to give
 the instruction." (human unknown, every other W alike), `not_found` "There is no such workgroup you can read." (the
 people may not read W, or W does not exist) or `unavailable` naming W and that an admin can assign the device to it or
