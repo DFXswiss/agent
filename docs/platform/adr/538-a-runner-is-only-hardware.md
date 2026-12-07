@@ -7,7 +7,7 @@ receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
-- Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices last; running tasks keep their model access at every step.
+- Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices of the platform last; running tasks keep their model access at every step. Devices of an organization follow with open decision D-538-1.
 
 The owner, 2026-12-03: "DFX-Abos haben nichts auf dem runner verloren. ein runner ist nur eine hardware welche lima vm
 laufen lässt die von agent bestellt werden. […] alles andere muss zentral von agent gemanaged werden, niemals auf dem
@@ -44,6 +44,12 @@ request, `adr/README.md`.)
   take these functions over in its own process.
 
 ## Decision
+
+**Scope of the words.** In this decision and in every note that points to it, "runner device" means a runner device
+of the platform (a platform device that runs VMs). A device of an organization - a customer's own hardware, also the
+own Mac of ADR-074 - falls under rule E-58 as well, but every step below applies to it only with open decision
+D-538-1 (section 9); until then it is the recorded exception of section 6 and keeps what it runs today. Where a
+sentence names devices of an organization itself, that sentence holds.
 
 ### 1. Two roles
 
@@ -269,7 +275,9 @@ path is removed only after every running session moved over by itself.
 
 ### 8. Threat model
 
-- *Compromised runner device*: before, it could open every credential of the platform (ADR-470); after the strip it
+- *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
+  credentials and keys give it today, never the platform key (ADR-470).
+- *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
   holds none at rest and no key, and nothing credential-related is addressed to its device key any more (section 5).
   Residual of the transition: a device that copied a person's `CK` before the strip can open that person's records
   sealed under the old `CK` until the person's rotation is done (section 5). Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
@@ -346,5 +354,6 @@ path is removed only after every running session moved over by itself.
   [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
   limit of the platform (more than one central executor, section 1).
-- New devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps stay for
-  the devices that still run the old path.
+- New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
+  stay for the devices that still run the old path. Devices of an organization keep their install steps until
+  D-538-1.

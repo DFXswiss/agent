@@ -222,8 +222,10 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 
 ## 7. Strip an existing runner device
 
-Rule E-58 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). Strip one
-device, watch it for a day, then the next. Never strip a device before every precondition holds: its sessions would
+Rule E-58 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). This
+section strips **platform devices only** (installed with the platform profile, §3a). Every device of an organization -
+installed with the org profile or from the own-device package - is the recorded exception of ADR-538 §6 until open
+decision D-538-1: do not strip it. Strip one device, watch it for a day, then the next. Never strip a device before every precondition holds: its sessions would
 lose model access.
 
 **Preconditions** (all of them, checked by the operator):
