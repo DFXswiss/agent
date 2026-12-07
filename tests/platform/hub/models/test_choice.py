@@ -12,7 +12,7 @@ from typing import Any
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import quotas
+from agent_hub.models import choice, quotas
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -37,6 +37,11 @@ def _access(found: Json, model: str) -> dict[str, tuple[bool, str | None, str | 
     [entry] = [item for item in found["models"] if item["model_id"] == model]
     assert [item["kind"] for item in entry["access"]] == KINDS
     return {item["kind"]: (item["available"], item["reason"], item["until"]) for item in entry["access"]}
+
+
+def _summary(found: Json, model: str) -> tuple[str, str | None, bool]:
+    [entry] = [item for item in found["models"] if item["model_id"] == model]
+    return entry["state"], entry["until"], entry["selectable"]
 
 
 def _record(keys: Keys, owner: str, kind: str) -> None:
@@ -117,6 +122,8 @@ def test_the_list_without_any_access(keys: Keys) -> None:
         "api_key": (False, "no_access", None),
         "platform": (False, "not_offered", None),
     }
+    # the hub's result for a picker: an access would offer it, the person has none
+    assert _summary(found, "claude-opus-4-8") == ("no_access", None, False)
     assert _access(found, PLATFORM[0]) == {
         "subscription": (False, "not_offered", None),
         "operator": (False, "not_offered", None),
@@ -271,6 +278,8 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     found = _models(keys)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
     assert _access(found, "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(soon))
+    assert _summary(found, "claude-fable-5-2") == ("quota_used_up", format_time(soon), True)
+    assert _summary(found, "claude-opus-4-8") == ("available", None, True)
     assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
     unavailable = [item["model_id"] for item in found["models"] if not item["available"]]
     # the week of Fable used up on max-01, max-02 used up, max-03 blocked: no Fable model is offered
@@ -279,8 +288,25 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     unknown = [_subscription("max-04", "usable", windows=[window("seven_day", 100, None)]), snapshot[2]]
     assert keys.status("operator_quota", {"at": keys.bill.meter.time(), "subscriptions": unknown}) == ("ok", None)
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "quota_used_up", None)
+    assert _summary(_models(keys), "claude-sonnet-5") == ("quota_used_up", None, True)
     assert keys.status("operator_quota", {"at": keys.bill.meter.time(1), "subscriptions": [snapshot[2]]}) == (
         "ok",
         None,
     )
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "no_access", None)
+
+
+def test_the_result_for_a_picker() -> None:
+    """`_summary`: available before used up, the earliest known release, no access before not offered (KONZEPT E-58:
+    the hub names it, the clients compute none of it)."""
+    early, late = "2026-12-07T10:00:00.000Z", "2026-12-08T10:00:00.000Z"
+
+    def entry(available: bool, reason: str | None = None, until: str | None = None) -> Json:
+        return {"kind": "x", "available": available, "reason": reason, "until": until}
+
+    assert choice._summary([entry(False, "quota_used_up", early), entry(True)]) == ("available", None)
+    used = [entry(False, "quota_used_up", late), entry(False, "quota_used_up", early), entry(False, "no_access")]
+    assert choice._summary(used) == ("quota_used_up", early)
+    assert choice._summary([entry(False, "quota_used_up"), entry(False, "not_offered")]) == ("quota_used_up", None)
+    assert choice._summary([entry(False, "not_offered"), entry(False, "no_access")]) == ("no_access", None)
+    assert choice._summary([entry(False, "not_offered")]) == ("not_offered", None)

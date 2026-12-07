@@ -22,6 +22,11 @@
     operator file the device reports `blocked`, `deferred` or `ignored` offers nothing;
   * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
+  Per model the hub also names the result for a picker (`_summary`, KONZEPT E-58: the clients compute none of it):
+  `state` - `available` when an access offers it now, else `quota_used_up` when an access has used up its quota for
+  it, else `no_access` when an access the catalog allows for it is missing, else `not_offered` -, `until` (for
+  `quota_used_up` the earliest known release among those accesses, else null) and `selectable` (`available` or
+  `quota_used_up`: a person may choose the model, a used-up one runs once its quota is free again).
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
   "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
   latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the token files and
@@ -60,6 +65,7 @@ CATALOG_KIND = {
     "platform": "platform",
 }
 """The catalog's access kind of each access of the list (the operator's subscriptions are subscriptions)."""
+AVAILABLE = "available"
 NOT_OFFERED = "not_offered"
 NO_ACCESS = "no_access"
 QUOTA = "quota_used_up"
@@ -185,6 +191,17 @@ def shared_with(connection: Connection, org: UUID, granted: bool) -> list[dict[s
     ]
 
 
+def _summary(found: list[dict[str, Any]]) -> tuple[str, str | None]:
+    """The model's `state` and `until` for a picker (module docstring) from its accesses."""
+    if any(entry["available"] for entry in found):
+        return AVAILABLE, None
+    used = [entry for entry in found if entry["reason"] == QUOTA]
+    if used:
+        known = [parse_time(entry["until"]) for entry in used if entry["until"] is not None]
+        return QUOTA, format_time(min(known)) if known else None
+    return (NO_ACCESS if any(entry["reason"] == NO_ACCESS for entry in found) else NOT_OFFERED), None
+
+
 def _model(
     connection: Connection, model: str, info: Any, *, catalog: ModelCatalog, accesses: dict[str, Any], now: datetime
 ) -> dict[str, Any]:
@@ -198,6 +215,7 @@ def _model(
             found.append(_operator(accesses["operator"], model, now))
         else:
             found.append(_entry(kind, available=accesses[kind], reason=NO_ACCESS))
+    state, until = _summary(found)
     return {
         "model_id": model,
         "label": info.get("label", model),
@@ -205,7 +223,10 @@ def _model(
         "context_window": info["context_window"],
         "max_output": info["max_output"],
         "price_per_mtok": dict(info["price_per_mtok"]),
-        "available": any(entry["available"] for entry in found),
+        "available": state == AVAILABLE,
+        "state": state,
+        "until": until,
+        "selectable": state in (AVAILABLE, QUOTA),
         "access": found,
     }
 

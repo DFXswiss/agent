@@ -26,9 +26,10 @@ The task's model (ADR-641; twin of the web's model picker):
   organization, else `org_ambiguous`): the caller's default (`settings`), every model of the catalog with its label,
   retirement day, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`,
   `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`),
-  and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one source:
-  the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without the
-  default or the two lists is `response_invalid`.
+  the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
+  client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
+  source: the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without
+  the default or the two lists is `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
   is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The main session runs
@@ -228,6 +229,7 @@ ACCESS_TEXT = {
     "api_key": "your own Anthropic API key",
     "platform": "DFX access over OpenRouter",
 }
+MODEL_STATES = ("available", "quota_used_up", "no_access", "not_offered")
 REASON_TEXT = {
     "not_offered": "does not offer this model",
     "no_access": "you have no such access for tasks of this organization",
@@ -313,6 +315,10 @@ def _model(value: object) -> dict[str, Any] | None:
     label, retires, available = row.get("label"), row.get("retires"), row.get("available")
     if not isinstance(label, str) or not isinstance(available, bool):
         return None
+    state, selectable = row.get("state"), row.get("selectable")
+    ok, until = _when(row.get("until"))
+    if state not in MODEL_STATES or not isinstance(selectable, bool) or not ok:
+        return None
     if retires is not None and not (isinstance(retires, str) and RETIRES.fullmatch(retires)):
         return None
     listed = row.get("access")
@@ -323,6 +329,9 @@ def _model(value: object) -> dict[str, Any] | None:
         "label": label,
         "retires": retires,
         "available": available,
+        "state": state,
+        "until": until,
+        "selectable": selectable,
         "context_window": number(row.get("context_window")),
         "max_output": number(row.get("max_output")),
         "price_per_mtok": prices if isinstance(prices, dict) else None,

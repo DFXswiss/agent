@@ -17,6 +17,9 @@
         "cache_write": 10.0
       },
       "available": true,
+      "state": "available",
+      "until": null,
+      "selectable": true,
       "access": [
         {
           "kind": "operator",

@@ -17,7 +17,7 @@ import {
   withheldModel,
 } from '../../../src/core/tasks/models';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
-import { access, LATER, model, MODELS, UNTIL } from './models-fixtures';
+import { access, LATER, model, MODELS, summary, UNTIL } from './models-fixtures';
 import { taskRow, taskWorld } from './world';
 
 const contract = (path: string): object =>
@@ -59,6 +59,9 @@ describe('parseOrgModels', () => {
       label: 'Fable 5.2',
       retires: null,
       available: false,
+      state: 'quota_used_up',
+      until: Date.parse(UNTIL),
+      selectable: true,
       access: [
         { kind: 'subscription', available: false, reason: 'quota_used_up', until: Date.parse(LATER) },
         { kind: 'operator', available: false, reason: 'quota_used_up', until: Date.parse(UNTIL) },
@@ -87,6 +90,9 @@ describe('parseOrgModels', () => {
       { ...OPUS, retires: 20270101 },
       { ...OPUS, retires: '1 Jan 2027' },
       { ...OPUS, available: 'yes' },
+      { ...OPUS, state: 'tired' },
+      { ...OPUS, until: 'soon' },
+      { ...OPUS, selectable: 'yes' },
       { ...OPUS, access: null },
       { ...OPUS, access: ['x'] },
       { ...OPUS, access: [{ ...access('subscription', null), kind: 'browser' }] },
@@ -139,6 +145,9 @@ describe('what a picker says of a model', () => {
     // an access would offer it, the person has none; no access offers it at all
     expect(modelState(haiku!)).toEqual({ kind: 'no_access' });
     expect(modelState(old!)).toEqual({ kind: 'not_offered' });
+    // the hub's result, never one of the client's own (KONZEPT E-58): the accesses are not read for it
+    const hub = offeredModel({ ...MODELS.models[0]!, ...summary('not_offered') })!;
+    expect([modelState(hub), selectable(hub)]).toEqual([{ kind: 'not_offered' }, false]);
     expect([opus, fable, sonnet, haiku, old].map((item) => selectable(item!))).toEqual([
       true,
       true,

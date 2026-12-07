@@ -47,6 +47,9 @@ MODEL: dict[str, Any] = {
     "max_output": 128000,
     "price_per_mtok": PRICES,
     "available": True,
+    "state": "available",
+    "until": None,
+    "selectable": True,
     "access": ACCESS,
 }
 FABLE: dict[str, Any] = {
@@ -58,6 +61,9 @@ FABLE: dict[str, Any] = {
     "max_output": None,
     "price_per_mtok": "cheap",
     "available": False,
+    "state": "quota_used_up",
+    "until": LATER,
+    "selectable": True,
     "access": None,
 }
 ANSWER: dict[str, Any] = {
@@ -69,6 +75,9 @@ ANSWER: dict[str, Any] = {
         {**MODEL, "model_id": "bad id"},
         {**MODEL, "label": 5},
         {**MODEL, "available": "yes"},
+        {**MODEL, "state": "tired"},
+        {**MODEL, "until": "soon"},
+        {**MODEL, "selectable": "yes"},
         {**MODEL, "retires": "soon"},
         {**MODEL, "retires": 20270601},
     ],
@@ -309,6 +318,11 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
         ("platform", False, None, None, "DFX access over OpenRouter: not offered now"),
     ]
     assert (fable["retires"], fable["available"], fable["access"]) == ("2027-06-01", False, [])
+    # the hub's result for a picker, as the hub names it (KONZEPT E-58)
+    assert [(row["state"], row["until"], row["selectable"]) for row in (opus, fable)] == [
+        ("available", None, True),
+        ("quota_used_up", LATER, True),
+    ]
     assert (fable["context_window"], fable["max_output"], fable["price_per_mtok"]) == (None, None, None)
     assert shown["withheld"] == [
         {

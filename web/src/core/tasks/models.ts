@@ -6,15 +6,14 @@
 // - `parseOrgModels`: the answer checked like the other reads of the hub – the caller's `default` (`model_access` read
 //   as text: the setting may also be `auto`), the models in the order of the catalog with their label, retirement day
 //   and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not
-//   (`not_offered`, `no_access`, `quota_used_up` with `until`), and the models the provider withholds with their reason
-//   (`verified_organizations_only`, `retired`). A malformed model or withheld row is left out; an answer without the
-//   three parts is `unavailable` (a hub of an older release has no such route and answers `not_found`).
-// - `modelState`: what the pickers say of a model and whether it may be chosen. A model an access offers now is
-//   `available`. A model whose accesses are only used up for now (`quota_used_up`) may be chosen: the task waits for
-//   the release (ADR-641 section 2, ADR-081 section 3); its earliest `until` is shown. A model no access of the person
-//   can serve (`no_access`, `not_offered` on every access) may not be chosen: the start would fail
-//   `model_access_unavailable`; the reason shown is `no_access` when an access would offer it but the person has none,
-//   else `not_offered`.
+//   (`not_offered`, `no_access`, `quota_used_up` with `until`), the hub's result for a picker (`state`, `until`,
+//   `selectable`), and the models the provider withholds with their reason (`verified_organizations_only`,
+//   `retired`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
+//   hub of an older release has no such route and answers `not_found`).
+// - `modelState` and `selectable`: what the pickers say of a model and whether it may be chosen, as the hub names them
+//   (KONZEPT E-58: the client computes none of it) - `available`; `quota_used_up` with the earliest release, which may
+//   be chosen because the task waits for the release (ADR-641 section 2, ADR-081 section 3); `no_access` and
+//   `not_offered`, which may not be chosen because the start would fail `model_access_unavailable`.
 // - `setTaskModel`: the change; the task row in the store follows (as `setTaskIdentity`).
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -27,6 +26,9 @@ export type ModelAccessKind = (typeof MODEL_ACCESSES)[number];
 
 export const ACCESS_REASONS = ['not_offered', 'no_access', 'quota_used_up'] as const;
 export type AccessReason = (typeof ACCESS_REASONS)[number];
+
+export const MODEL_STATES = ['available', 'quota_used_up', 'no_access', 'not_offered'] as const;
+export type ModelStateKind = (typeof MODEL_STATES)[number];
 
 export const WITHHELD_REASONS = ['verified_organizations_only', 'retired'] as const;
 export type WithheldReason = (typeof WITHHELD_REASONS)[number];
@@ -45,6 +47,11 @@ export interface OfferedModel {
   /** The day the provider retires the model (`YYYY-MM-DD`), null when none is announced. */
   readonly retires: string | null;
   readonly available: boolean;
+  /** The hub's result for a picker (module comment). */
+  readonly state: ModelStateKind;
+  /** For `quota_used_up` the earliest release (Unix ms), else null. */
+  readonly until: number | null;
+  readonly selectable: boolean;
   readonly access: readonly ModelAccess[];
 }
 
@@ -65,15 +72,21 @@ const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is
   (list as readonly unknown[]).includes(value);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** An optional time of the hub as Unix ms: null for none, undefined when it is malformed. */
+function moment(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return null;
+  const at = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : undefined;
+}
+
 /** One access of a model, or null when it is malformed. */
 function modelAccess(value: unknown): ModelAccess | null {
   if (!isRecord(value) || !isOneOf(MODEL_ACCESSES, value.kind) || typeof value.available !== 'boolean') return null;
   const reason = value.reason ?? null;
   if (reason !== null && !isOneOf(ACCESS_REASONS, reason)) return null;
-  const until = value.until ?? null;
-  const at = typeof until === 'string' ? Date.parse(until) : NaN;
-  if (until !== null && !Number.isFinite(at)) return null;
-  return { kind: value.kind, available: value.available, reason, until: until === null ? null : at };
+  const until = moment(value.until);
+  if (until === undefined) return null;
+  return { kind: value.kind, available: value.available, reason, until };
 }
 
 /** One model of the list, or null when it or one of its accesses is malformed. */
@@ -82,9 +95,13 @@ export function offeredModel(value: unknown): OfferedModel | null {
   const retires = value.retires ?? null;
   if (retires !== null && (typeof retires !== 'string' || !DAY.test(retires))) return null;
   if (typeof value.available !== 'boolean' || !Array.isArray(value.access)) return null;
+  if (!isOneOf(MODEL_STATES, value.state) || typeof value.selectable !== 'boolean') return null;
+  const until = moment(value.until);
+  if (until === undefined) return null;
   const access = value.access.map(modelAccess);
   if (!access.every((item) => item !== null)) return null;
-  return { modelId: value.model_id, label: value.label, retires, available: value.available, access };
+  const { model_id: modelId, label, available, state, selectable } = value;
+  return { modelId, label, retires, available, state, until, selectable, access };
 }
 
 /** One withheld model, or null when it is malformed. */
@@ -119,22 +136,14 @@ export type ModelState =
   | { readonly kind: 'quota_used_up'; readonly until: number | null }
   | { readonly kind: 'no_access' | 'not_offered' };
 
+/** The hub's `state` of the model with its `until` (module comment). */
 export function modelState(model: OfferedModel): ModelState {
-  // `available`: at least one access offers the model now (the hub's summary of its accesses)
-  if (model.available) return { kind: 'available' };
-  const used = model.access.filter((item) => item.reason === 'quota_used_up');
-  if (used.length > 0) {
-    const times = used.map((item) => item.until).filter((until) => until !== null);
-    return { kind: 'quota_used_up', until: times.length === 0 ? null : Math.min(...times) };
-  }
-  return { kind: model.access.some((item) => item.reason === 'no_access') ? 'no_access' : 'not_offered' };
+  if (model.state === 'quota_used_up') return { kind: 'quota_used_up', until: model.until };
+  return { kind: model.state };
 }
 
-/** The model may be chosen for a task: an access offers it now, or offers it once its quota is free again. */
-export const selectable = (model: OfferedModel): boolean => {
-  const kind = modelState(model).kind;
-  return kind === 'available' || kind === 'quota_used_up';
-};
+/** The model may be chosen for a task: the hub's `selectable`. */
+export const selectable = (model: OfferedModel): boolean => model.selectable;
 
 /** The label the hub gives `modelId` (a model of the list or a withheld one), or null when the list has none. */
 export function modelLabel(list: OrgModels | null, modelId: string): string | null {

@@ -92,7 +92,32 @@
           },
           "available": {
             "type": "boolean",
-            "description": "at least one access offers the model now"
+            "description": "at least one access offers the model now (state `available`)"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "quota_used_up",
+              "no_access",
+              "not_offered"
+            ],
+            "description": "what a picker says of the model, computed by the hub (KONZEPT E-58): available when an access offers it now, else quota_used_up when an access has used up its quota for it, else no_access when an access the catalog allows for it is missing, else not_offered"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "for quota_used_up the earliest known release among the used-up accesses, else null"
+          },
+          "selectable": {
+            "type": "boolean",
+            "description": "a person may choose the model for a task: state available or quota_used_up"
           },
           "access": {
             "type": "array",
@@ -159,6 +184,9 @@
           "max_output",
           "price_per_mtok",
           "available",
+          "state",
+          "until",
+          "selectable",
           "access"
         ],
         "additionalProperties": false

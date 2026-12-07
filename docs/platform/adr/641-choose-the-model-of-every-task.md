@@ -71,7 +71,10 @@ Decision for [E-59](../KONZEPT.md#e-59). (Numbered after its pull request, `adr/
    it or, while granted, with the operator's pool, ADR-090 section 3, each with its own reading), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
    `available` and the reason it is not: `not_offered` (the catalog does not allow the model on that access),
    `no_access` (the caller has no such access for the organization) or `quota_used_up` with `until` (every subscription
-   of that access has used up a window that counts for the model, for Fable the week of Fable). It is built from the
+   of that access has used up a window that counts for the model, for Fable the week of Fable); per model also the
+   result for a picker, computed by the hub ([E-58](../KONZEPT.md#e-58)): `state` (`available`, else `quota_used_up` with
+   `until` the earliest known release, else `no_access`, else `not_offered`) and `selectable` (`available` or
+   `quota_used_up`: a used-up model may be chosen and its task waits). It is built from the
    catalog and from what `GET /v1/orgs/{org}/quotas` reads (`agent_hub.models.quotas`); the caller's own API key is the
    presence of the caller's `anthropic_api_key` record. `withheld` lists the models the provider does not offer at all
    with their reason (`verified_organizations_only`, `retired`): a person who asks for one learns why, and the platform

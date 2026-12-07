@@ -44,6 +44,7 @@ const MODES = {
       accesses: [],
       passes_on: false,
       test: false,
+      needs_all: [],
     },
   ],
 };
@@ -170,6 +171,9 @@ describe('the field "Model" of a new task', () => {
     const blocked = {
       ...opus!,
       available: false,
+      state: 'no_access',
+      until: null,
+      selectable: false,
       access: opus!.access.map((item) => ({ ...item, available: false, reason: 'no_access' })),
     };
     t.client.on('GET /v1/modes', () => MODES);

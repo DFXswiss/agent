@@ -19,7 +19,16 @@ export const access = (kind: Kind, reason: Reason, until: string | null = null) 
 
 const PRICE = { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 };
 
-/** One model row; `accesses` in the order of the contract. */
+type State = 'available' | 'quota_used_up' | 'no_access' | 'not_offered';
+
+/** The hub's result for a picker: `state`, `until` and `selectable` (contract). */
+export const summary = (state: State, until: string | null = null) => ({
+  state,
+  until,
+  selectable: state === 'available' || state === 'quota_used_up',
+});
+
+/** One model row; `accesses` in the order of the contract, the hub's summary `available` unless `overrides` names it. */
 export const model = (
   id: string,
   label: string,
@@ -33,6 +42,7 @@ export const model = (
   max_output: 64000,
   price_per_mtok: PRICE,
   available: accesses.some((item) => item.available),
+  ...summary('available'),
   access: accesses,
   ...overrides,
 });
@@ -46,12 +56,17 @@ export const MODELS = {
       access('api_key', 'no_access'),
       access('platform', 'not_offered'),
     ]),
-    model('claude-fable-5-2', 'Fable 5.2', [
-      access('subscription', 'quota_used_up', LATER),
-      access('operator', 'quota_used_up', UNTIL),
-      access('api_key', 'no_access'),
-      access('platform', 'not_offered'),
-    ]),
+    model(
+      'claude-fable-5-2',
+      'Fable 5.2',
+      [
+        access('subscription', 'quota_used_up', LATER),
+        access('operator', 'quota_used_up', UNTIL),
+        access('api_key', 'no_access'),
+        access('platform', 'not_offered'),
+      ],
+      summary('quota_used_up', UNTIL),
+    ),
     model(
       'claude-sonnet-4-6',
       'Sonnet 4.6',
@@ -61,20 +76,30 @@ export const MODELS = {
         access('api_key', 'no_access'),
         access('platform', 'not_offered'),
       ],
-      { retires: '2027-02-15' },
+      { retires: '2027-02-15', ...summary('quota_used_up') },
     ),
-    model('claude-haiku-4-5', 'Haiku 4.5', [
-      access('subscription', 'not_offered'),
-      access('operator', 'not_offered'),
-      access('api_key', 'no_access'),
-      access('platform', 'not_offered'),
-    ]),
-    model('claude-opus-4-5', 'Opus 4.5', [
-      access('subscription', 'not_offered'),
-      access('operator', 'not_offered'),
-      access('api_key', 'not_offered'),
-      access('platform', 'not_offered'),
-    ]),
+    model(
+      'claude-haiku-4-5',
+      'Haiku 4.5',
+      [
+        access('subscription', 'not_offered'),
+        access('operator', 'not_offered'),
+        access('api_key', 'no_access'),
+        access('platform', 'not_offered'),
+      ],
+      summary('no_access'),
+    ),
+    model(
+      'claude-opus-4-5',
+      'Opus 4.5',
+      [
+        access('subscription', 'not_offered'),
+        access('operator', 'not_offered'),
+        access('api_key', 'not_offered'),
+        access('platform', 'not_offered'),
+      ],
+      summary('not_offered'),
+    ),
   ],
   withheld: [
     { model_id: 'claude-mythos-1', label: 'Mythos 1', reason: 'verified_organizations_only' },

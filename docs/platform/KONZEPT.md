@@ -1734,6 +1734,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
 
 <a id="e-59"></a>
+
 ### E-59 – Das Cloud-Modell jedes Agenten ist frei wählbar
 
 - **Datum:** 2026-12-04
