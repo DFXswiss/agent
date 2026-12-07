@@ -660,7 +660,8 @@ def link_pr(
 
 
 def pr_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    """`{task_id, session_id, linked_by, sealed, created_at}` of a tag, `404 not_found` for an unknown one."""
+    """`{task_id, session_id, linked_by, sealed, created_at, outcome, outcome_at}` of a tag, `404 not_found` for an
+    unknown one."""
     found = tag_link(connection, wg_id, epoch, tag)
     if found is None:
         raise HubError("not_found")
