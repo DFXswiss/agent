@@ -160,7 +160,9 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - No operator step balances the devices any more; `vm cordon` stays for a VM that must drain.
 - A workgroup may get a VM on a second device when the first device is a step of CPU headroom behind: one VM of 8 GiB
   for at least 20 points of CPU, the same trade as the RAM step of ADR-471.
-- The hub reads one more count per candidate (sessions of the device in a starting state) in the same query.
+- The hub reads the starts in flight of the candidate devices with one more query per placement (`load.starting`),
+  and routes the prompts of the tasks whose main session waits in `prompt_delivering` to leave out one waiting at its
+  terminal.
 - A lag remains after the start: a session counts as starting only until it reaches `working`; the 1-minute load
   average shows it about one to three minutes later, and its work VMs start later still. In that window the session is
   counted nowhere. It is bounded: 0.75 cores is about 2 points on 36 cores, so it takes about ten sessions in that
