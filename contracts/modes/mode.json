@@ -64,7 +64,7 @@
     },
     "listed": {
       "type": "object",
-      "description": "An entry as GET /v1/modes lists it: every field of $defs/mode, and needs_all, which the hub computes (E-57): every mode the entry needs, directly or through another mode, each once, in dependency order (depth first, the direct needs in their order, each mode after the modes it needs: switching them on in this order and then the entry meets every need). The web and the agent tool show it and compute none of it. The data files of the catalogue never carry needs_all.",
+      "description": "An entry as GET /v1/modes lists it: every field of $defs/mode, and needs_all, which the hub computes (E-58): every mode the entry needs, directly or through another mode, each once, in dependency order (depth first, the direct needs in their order, each mode after the modes it needs: switching them on in this order and then the entry meets every need). The web and the agent tool show it and compute none of it. The data files of the catalogue never carry needs_all.",
       "properties": {
         "name": {
           "$ref": "../common.json#/$defs/mode_name"

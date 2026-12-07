@@ -4,7 +4,7 @@ The contracts directory is not part of the installed package, so the entries are
 `test_catalog_equals_the_contract` fails when the two differ. `offered(test)` is what `GET /v1/modes` lists: every
 entry in catalogue order, an entry with `test: true` only on a hub configured with `AGENT_HUB_MODES_TEST=1`, each with
 `needs_all` (`contracts/modes/mode.json#/$defs/listed`). `needs_all(name)` is the one computation of which modes a
-mode needs transitively (E-57): the web and the agent tool show it and compute none of it. `find(name, test)` resolves
+mode needs transitively (E-58): the web and the agent tool show it and compute none of it. `find(name, test)` resolves
 a name among the offered entries (None: unknown here). Listing or resolving a mode never switches it on (ADR-098
 section 2).
 """

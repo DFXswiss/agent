@@ -26,7 +26,7 @@ def test_catalog_equals_the_contract(repo_root: Path) -> None:
 
 
 def test_a_listed_entry_is_a_catalogue_entry_with_needs_all(repo_root: Path) -> None:
-    """`$defs/listed` names every field of `$defs/mode` with the same schema, and `needs_all` besides (E-57)."""
+    """`$defs/listed` names every field of `$defs/mode` with the same schema, and `needs_all` besides (E-58)."""
     defs = json.loads((repo_root / "contracts/modes/mode.json").read_text(encoding="utf-8"))["$defs"]
     mode, listed = defs["mode"], defs["listed"]
     assert listed["required"] == [*mode["required"], "needs_all"]

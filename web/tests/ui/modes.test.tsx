@@ -134,7 +134,7 @@ describe('the working modes of a new task', () => {
   });
 
   it('names every mode the hub lists in needs_all, as the agent tool prints it', async () => {
-    // E-57: the shared fixture the hub test produces and `agent-platform modes list` prints
+    // E-58: the shared fixture the hub test produces and `agent-platform modes list` prints
     // (tests/platform/hub/modes/test_routes.py, tests/platform/tool/test_modes.py)
     await composer(SHARED);
     const rows = await screen.findAllByTestId('composer.mode');

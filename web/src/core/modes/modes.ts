@@ -7,7 +7,7 @@
 //   malformed items are left out. `newestMode`: the one switched on last (the notice line of the task page).
 // - `modeTitle` / `modeSummary`: the text of the user's language, the name where the catalogue does not know it.
 // - `missingNeeds(catalogue, chosen, name)`: the modes the hub names in `needs_all` of `name` (every mode it needs,
-//   directly or through another – the hub computes it, E-57) that are not chosen; `withNeeds`: the choice with `name`
+//   directly or through another – the hub computes it, E-58) that are not chosen; `withNeeds`: the choice with `name`
 //   and those – nothing is switched on implicitly, the web offers it as one step (E-05).
 // - `switchModeOn` / `switchModeOff`: `PUT` (body `{}`) / `DELETE /v1/tasks/{task}/modes/{mode}` (writers of the
 //   workgroup); the task row in the store follows. `neededModes(error, …)`: what a `409 mode_needs` asks for – the

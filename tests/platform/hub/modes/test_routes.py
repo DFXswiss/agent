@@ -81,7 +81,7 @@ def test_the_catalogue_lists_the_test_mode_only_where_configured(ops: Ops) -> No
 def test_the_catalogue_names_every_mode_an_entry_needs(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, repo_root: Path
 ) -> None:
-    """E-57: the hub computes `needs_all`; the shared fixture is what the web renders and the agent tool prints
+    """E-58: the hub computes `needs_all`; the shared fixture is what the web renders and the agent tool prints
     (`web/tests/ui/modes.test.tsx`, `tests/platform/tool/test_modes.py`)."""
     shared = json.loads((repo_root / NEEDS_ALL).read_text(encoding="utf-8"))
     entries = [{key: value for key, value in item.items() if key != "needs_all"} for item in shared["modes"]]

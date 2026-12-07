@@ -75,7 +75,7 @@ def _path(task: str, name: str) -> str:
 
 
 def _needs(row: Mapping[str, Any]) -> list[str]:
-    """Every mode the entry needs as the hub names it (`needs_all`, E-57: the tool computes none of it), then its
+    """Every mode the entry needs as the hub names it (`needs_all`, E-58: the tool computes none of it), then its
     prerequisites (`needs.prerequisites`)."""
     needs = row.get("needs")
     prerequisites = needs.get("prerequisites") if isinstance(needs, dict) else None

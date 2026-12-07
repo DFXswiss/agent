@@ -98,7 +98,7 @@ def test_modes_list(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_modes_list_prints_what_the_web_shows(tool: Tool, hub: HubFake, account: User, repo_root: Path) -> None:
-    """E-57: the shared fixture the hub test produces and the web renders (`web/tests/ui/modes.test.tsx`)."""
+    """E-58: the shared fixture the hub test produces and the web renders (`web/tests/ui/modes.test.tsx`)."""
     shared = json.loads((repo_root / NEEDS_ALL).read_text(encoding="utf-8"))
     hub.add_route("GET", r"/v1/modes", lambda request, body: (200, shared))
     code, listed = tool.run("modes", "list")
