@@ -160,7 +160,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/events.py",
-      "sha256": "9041e3ac80d57810d79844acb69649d0eb3899ea6583a9249ffbc47ce81d5b6e",
+      "sha256": "ea4aa69e9d55455c16aaa3cadbf5ef2e4ce6830d778ff9b1df370015af6fc260",
       "source": "src/agent_hub/log/events.py"
     },
     {

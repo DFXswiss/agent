@@ -6,9 +6,11 @@ one, else its App ID as text (`App.issuer`). The CI controller (`agent_runner.ci
 the company identity share it, and `mint` exchanges a JWT for an installation token.
 
 **The App form of a `github` record** (`contracts/credentials/github.json#/$defs/app_form`): `source: "app"`, `login`
-`<slug>[bot]`, `user_id` of the bot user, `app {app_id, client_id?, slug, private_key, installations[{id, account}]}`;
-no `token`, no `signing_key`. `app_of(body)` reads it (None for any other body or a body that does not fit); only a
-record owned by an organization may use it (`identity.company_app`).
+`<slug>[bot]`, `user_id` of the bot user, `scopes` `[]`, `created_at`, optional `name`, `app {app_id, client_id?, slug,
+private_key, installations[{id, account}]}`; no other field (no `token`, no `signing_key`). `app_of(body)` reads it:
+None for any other body and for every body the schema refuses (`tests/platform/contracts/test_github_app_form.py`
+runs every case of the contract through both); only a record owned by an organization may use it
+(`identity.company_app`).
 
 **Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and
 never written, logged or passed on):
@@ -232,6 +234,14 @@ ID_MAX = 2**53 - 1
 """The largest ID of the contract (`common.json#/$defs/positive`: an integer JSON numbers keep exactly)."""
 APP_KEYS = frozenset({"app_id", "client_id", "slug", "private_key", "installations"})
 """The fields of the record's `app` object (`contracts/credentials/github.json`, `app_form`); no other is taken."""
+BODY_KEYS = frozenset({"source", "login", "user_id", "scopes", "created_at", "name", "app"})
+"""The top-level fields of the App form; no other is taken (a `token` or `signing_key` makes no App)."""
+TIME_RE = re.compile(
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
+)
+"""`created_at`: `common.json#/$defs/time`."""
+NAME_RE = re.compile(r"^[ -;=?-~]{1,255}$")
+"""`name`: the App's display name, printable ASCII without angle brackets."""
 
 
 def _positive(value: object) -> bool:
@@ -257,9 +267,26 @@ def is_app(body: Mapping[str, Any]) -> bool:
     return body.get("source") == SOURCE
 
 
+def _top_fits(body: Mapping[str, Any]) -> bool:
+    """The top level of the App form apart from `login`, `user_id` and `app`: only its fields, `scopes` exactly `[]`,
+    `created_at` a contract time, `name` (optional) a display name."""
+    created, name = body.get("created_at"), body.get("name", "-")
+    return (
+        is_app(body)
+        and set(body) <= BODY_KEYS
+        and isinstance(body.get("scopes"), list)
+        and body["scopes"] == []
+        and isinstance(created, str)
+        and TIME_RE.fullmatch(created) is not None
+        and isinstance(name, str)
+        and NAME_RE.fullmatch(name) is not None
+    )
+
+
 def app_of(body: Mapping[str, Any]) -> App | None:
-    """The App of a body in the App form, None for any other body or one that does not fit the form."""
-    if not is_app(body) or "token" in body or "signing_key" in body or body.get("scopes", []) != []:
+    """The App of a body in the App form, None for any other body and for every body the schema's `app_form` refuses
+    (`contracts/credentials/github.json`; also a `login` that is not the bot of `app.slug`)."""
+    if not _top_fits(body):
         return None
     raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
     if not isinstance(raw, dict) or not set(raw) <= APP_KEYS or not isinstance(login, str):
@@ -278,7 +305,7 @@ def app_of(body: Mapping[str, Any]) -> App | None:
         or not 64 <= len(key) <= 8192
         or not PEM_RE.fullmatch(key)
         or installations is None
-        or (client_id is not None and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
+        or ("client_id" in raw and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
     ):
         return None
     return App(app_id, slug, key, installations, login, user, client_id)

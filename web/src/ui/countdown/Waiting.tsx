@@ -1,11 +1,12 @@
 // The real reason of a waiting task in the countdown panel (06-web.md section 4.4, ADR-075 section 7) and the step the
-// user can take: "Assign a device" for admins while no device is assigned (the first platform candidate, as in step 1
-// of the send sequence; everyone else learns that an admin can assign one), and "Choose automatically" while the
-// chosen device is full or offline, or failed while the task is pinned to it (`device_failed`, ADR-087 section 3;
-// `PUT /v1/tasks/{task}/placement` with nulls, writers). A chosen device is named.
+// hub names on the task row (`waiting_action`, contracts/changes/ATTENTION-STATE.md): `assign` – "Assign a device" for
+// admins while no device is assigned (the first platform candidate, as in step 1 of the send sequence; everyone else
+// learns that an admin can assign one) – and `automatic` – "Choose automatically" while the chosen device is full or
+// offline, or failed while the task is pinned to it (ADR-087 section 3; `PUT /v1/tasks/{task}/placement` with nulls,
+// writers). A chosen device is named.
 import { useState } from 'react';
 import type { TaskRow } from '../../core/store/slices/tasks';
-import { offersAutomatic, setTaskPlacement, taskPlacement } from '../../core/tasks/placement';
+import { setTaskPlacement, taskPlacement } from '../../core/tasks/placement';
 import { assignFirstCandidate, sendErrorCode } from '../../core/tasks/send';
 import { useI18n } from '../i18n';
 import { useDeviceNames } from '../screens/devices/labels';
@@ -28,8 +29,8 @@ export function ReasonText({ task, reason }: { readonly task: TaskRow; readonly 
   );
 }
 
-/** The action of a waiting reason, if the user can take one. */
-export function WaitingAction({ task, reason }: { readonly task: TaskRow; readonly reason: string }) {
+/** The action of a waiting task (the hub's `waiting_action`), if the user can take one. */
+export function WaitingAction({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const { state, userId } = useOrgView(task.org_id);
@@ -53,12 +54,14 @@ export function WaitingAction({ task, reason }: { readonly task: TaskRow; readon
   );
   if (state === null || userId === null) return null;
   const writer = state.canWriteWg(userId, task.wg_id);
+  // the step is the hub's (`waiting_action` of the row); who may take it is the user's right
+  const step = task.waiting_action ?? null;
   const kind =
-    reason === 'no_device'
+    step === 'assign'
       ? state.isAdmin(userId)
         ? 'assign'
         : 'ask'
-      : offersAutomatic(task, reason) && writer
+      : step === 'automatic' && writer
         ? 'automatic'
         : null;
   return (

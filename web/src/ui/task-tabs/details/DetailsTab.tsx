@@ -29,7 +29,7 @@ import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { LinkList } from '../../pulls/LinkList';
 import type { TaskTabProps } from '../../registries/task-tabs';
-import { AgentStateLine, useAgentState } from '../../screens/home/AgentStateLine';
+import { AgentStateLine } from '../../screens/home/AgentStateLine';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
@@ -51,7 +51,7 @@ function Item({
 }: {
   readonly label: string;
   readonly testId: string;
-  readonly state?: string;
+  readonly state?: string | undefined;
   readonly children: ReactNode;
 }) {
   return (
@@ -209,7 +209,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const owner = useOwner(row);
   const now = useNow(false);
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
-  const agent = useAgentState(record, row);
+  const agent = record?.agent_state;
   const changed = lastChange(row);
   const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
   return (
@@ -235,7 +235,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
         </Item>
         <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
           {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-          <AgentStateLine attention={record} task={row} now={now} testId="task.details.agent" />
+          <AgentStateLine attention={record} now={now} testId="task.details.agent" />
         </Item>
         <Item label={t('task.details.created-by')} testId="task.details.created-by">
           {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
