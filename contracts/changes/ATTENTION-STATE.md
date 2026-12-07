@@ -5,8 +5,11 @@ gehört."), ADR-076 section 9. What a client shows of an attention record is com
 (`agent_hub.attention.derive.served`), and the web client and `agent-platform` compute none of it.
 
 ## API (`api/objects.json`)
-- `attention_row` adds six required fields, derived on every read (nothing stored: a record written by an older release
-  reads with the same values):
+- `attention_row` adds six required fields, derived on every read from the stored category and reason (nothing of them
+  stored). One kind of old record differs: a `done/idle` record of a task that never had a session, written before
+  HOT-53 (#404). The web client read it as `none` and the hub serves `result` for it, but only until `attention.recheck`
+  re-derives it as `done/unstarted` (`none`, situation `todo`). That job has done so since the release of HOT-53, once
+  per record. Every other record reads with the same values. The six fields are:
   - `agent_state`: the one state word of the task (`working`, `result`, `question`, `merge`, `assigned`, `starting`,
     `failed`, `paused`, `closed`, `none`; 06-web.md section 4.0);
   - `since_kind`: the words of its "since" line (`working`, `done`, `needs_decision`, `starting`, `blocked`, `paused`,

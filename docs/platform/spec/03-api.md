@@ -297,7 +297,9 @@ prompts, operation states). `attention_row` = `{task_id,category,reason,ref_kind
 subagents_active,updated_at,wait_until?,agent_state,since_kind,overview,situation,next_action,waits_for}`. The last six
 are what every client shows of the record, derived by the hub on every read from the stored record, the task's owner
 and its chosen device (`agent_hub.attention.derive.served`, contracts/changes/ATTENTION-STATE.md; nothing of them is
-stored, so a record of an older release reads with the same values): `agent_state` the one state word of the task
+stored, so a record of an older release reads with the same values, except a `done/idle` record of a task that never
+had a session, written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`):
+`agent_state` the one state word of the task
 (`working`, `result`, `question`, `merge`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
