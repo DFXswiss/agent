@@ -15,4 +15,7 @@
 3. **Two quota sections told apart, not merged.** "Quotas" (`GET /v1/me/quotas`) is the user's own subscription,
    the same in every organization; it is now titled "My own subscription" with a one-line explanation. The
    organization's section is titled "Model access of the organization". Merging them would hide the own subscription
-   behind an organization; the full view of all subscriptions follows in the later stages of KOR-68.
+   behind an organization; the full view of all subscriptions follows in the later stages of KOR-68. (Since
+   [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, the section "My own subscription" is gone: the own
+   subscription is a row of the overview `/subscriptions`, and "Model access and quotas" keeps only its last observed
+   limit.)

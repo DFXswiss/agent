@@ -52,6 +52,7 @@ import { sessionVm } from '../../../core/tasks/placement';
 import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/tasks';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {

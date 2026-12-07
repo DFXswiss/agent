@@ -79,14 +79,18 @@ def iso(moment: datetime) -> str:
 
 
 def parse_time(text: str) -> datetime:
-    """An ISO-8601 time with a time zone, to the millisecond (`invalid_argument` otherwise)."""
+    """An ISO-8601 time with a time zone, to the millisecond (`invalid_argument` otherwise, also for a time whose UTC
+    form lies outside the years 1-9999, such as `0001-01-01T00:00:00+01:00`)."""
     try:
         moment = datetime.fromisoformat(text)
     except ValueError:
         raise PlatformError("invalid_argument", reason="time_invalid") from None
     if moment.tzinfo is None:
         raise PlatformError("invalid_argument", reason="time_invalid")
-    return _ms(moment)
+    try:
+        return _ms(moment)
+    except OverflowError:
+        raise PlatformError("invalid_argument", reason="time_invalid") from None
 
 
 def period(days: int | None, since: str | None, until: str | None) -> tuple[str, str]:

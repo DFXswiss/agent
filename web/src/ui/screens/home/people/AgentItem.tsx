@@ -17,6 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { TaskEntry } from '../../tasks/TaskItem';
 import { AgentStateLine } from '../AgentStateLine';
 import { SessionTree } from '../SessionTree';
+import '../../../../core/i18n/lazy/tasks';
 
 const IDS = { root: 'agents.item.agent', name: 'agents.item.name', handle: 'agents.item.handle' };
 
