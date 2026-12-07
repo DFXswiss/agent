@@ -29,8 +29,9 @@ makes by hand; what is new here:
   these rows - the page and the agent tool show it as it is and derive nothing themselves, so a suspended session is
   never shown as starting (2026-12-04: the page said "Orchestrator wird gestartet" for two days while the session was
   paused for model quota). `orchestrator` names the newest of them for clients before ADR-432 section 7.
-- **`newest_main_device`**: the device of the newest main session of `orchestrator` (the first entry of `view`), where
-  the Telegram channel of the user runs (`agent_hub.telegram`, the device request `telegram.link`).
+- **`newest_main_device`**: the Telegram channel runs on the device of the user's newest hosted orchestrator: the
+  device of the newest main session of the first row of `view` (`orchestrator`; `agent_hub.telegram`, the device
+  request `telegram.link`).
 """
 
 from __future__ import annotations
@@ -85,7 +86,7 @@ def _view_sql() -> str:
         f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
         f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted FROM hub.session s"
-        f" WHERE s.task_id = t.id{NEWEST_MAIN}) s ON true"
+        " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         " WHERE h.user_id = %s AND t.state <> 'closed'"
@@ -126,22 +127,13 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
     )
 
 
-NEWEST_MAIN = " AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
-"""The newest main session of a task (`view` and `newest_main_device` name the same session)."""
-
-
 def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
     """The device of the newest main session of the user's newest hosted orchestrator whose task is not closed (the
-    session of `orchestrator`, the first entry of `view`), None without such a hosted orchestrator, without a main
-    session or before the session has a device. The Telegram channel runs there (its status, `agent_hub.telegram`, and
-    the link request `telegram.link`, `agent_hub.requests.store`)."""
-    row = connection.execute(
-        f"SELECT s.device_id FROM (SELECT h.task_id FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
-        " WHERE h.user_id = %s AND t.state <> 'closed' ORDER BY h.created_at DESC, h.task_id DESC LIMIT 1) h"
-        f" JOIN hub.session s ON s.task_id = h.task_id WHERE true{NEWEST_MAIN}",
-        (user,),
-    ).fetchone()
-    return None if row is None else cast(UUID | None, row[0])
+    first row of `view`, which `GET /v1/me/orchestrator` names as `orchestrator`), None without such a hosted
+    orchestrator, without a main session or before the session has a device. The Telegram channel runs there (its
+    status, `agent_hub.telegram`, and the link request `telegram.link`, `agent_hub.requests.store`)."""
+    row = connection.execute(_view_sql(), (user, 1)).fetchone()
+    return None if row is None else cast(UUID | None, row[10])
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:

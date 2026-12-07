@@ -25,7 +25,7 @@ authorization code typed during `claude.login`). Rules:
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent only by the user's
   own browser (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the
-  user's hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`; any other device is
+  user's newest hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`; any other device is
   `403 device_not_assigned`); its slot is the user, so a new link replaces the open one; it lives 10 minutes
   (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
@@ -309,8 +309,8 @@ def _checked_header(
 def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID, *, browser: bool) -> UUID:
     """The slot of a `telegram.link` (the user: one open link per user) after its rules: only the user's own browser
     sends it (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the user's
-    hosted orchestrator, where its Telegram channel runs (`403 device_not_assigned` for any other device, as for a
-    device that cannot serve the user)."""
+    newest hosted orchestrator, where its Telegram channel runs (`403 device_not_assigned` for any other device, as for
+    a device that cannot serve the user)."""
     if not browser:
         raise HubError("forbidden")
     if hosted.newest_main_device(connection, user_id) != device_id:
