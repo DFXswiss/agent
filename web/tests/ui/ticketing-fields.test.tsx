@@ -635,6 +635,25 @@ describe('fields of this topic', () => {
     expect(again.close).toHaveBeenCalledTimes(1);
   });
 
+  it('asks before "Close" or Escape discards unsaved changes', async () => {
+    const { close } = await dialog(TOPIC);
+    const name = () => within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.name');
+    fireEvent.change(name(), { target: { value: 'Effort' } });
+    // "Close": the question, nothing closed or discarded
+    fireEvent.click(screen.getByTestId('fields.close'));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByTestId('fields.discard')).toHaveTextContent('Discard the unsaved changes of the fields?');
+    fireEvent.click(screen.getByTestId('fields.discard.keep'));
+    expect(screen.queryByTestId('fields.discard')).toBeNull();
+    expect(name()).toHaveValue('Effort');
+    // Escape asks the same
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByTestId('fields.discard.confirm')).toHaveTextContent('Discard changes');
+    fireEvent.click(screen.getByTestId('fields.discard.confirm'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the topic's newest definitions first: loading meanwhile, the newest shown, no change while unknown", async () => {
     const { t } = await ticketWorld();
     defs(t, 20, TOPIC, [PRIO]);

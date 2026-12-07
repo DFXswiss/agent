@@ -267,6 +267,9 @@ export function FieldsDialog({
   const [type, setType] = useState<FieldType>('text');
   const [working, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
+  // "Close" or Escape over unsaved changes asks first: the working copy is never discarded without a choice
+  const [leaving, setLeaving] = useState(false);
+  const requestClose = () => (draft === null ? onClose() : setLeaving(true));
   const busy = working || newest.status !== 'ready';
   const fields = draft?.fields ?? stored;
   const change = (next: readonly FieldDef[]) => {
@@ -291,7 +294,7 @@ export function FieldsDialog({
       title={t('ticketing.fields.heading', { topic: topicName })}
       testId="fields.dialog"
       busy={working}
-      onClose={onClose}
+      onClose={requestClose}
     >
       <p className="text-sm text-gray-700">{t('ticketing.fields.intro')}</p>
       {fields.length === 0 && (
@@ -387,10 +390,33 @@ export function FieldsDialog({
         >
           {t('ticketing.fields.save')}
         </button>
-        <button type="button" className={BUTTON} disabled={working} onClick={onClose} data-testid="fields.close">
+        <button type="button" className={BUTTON} disabled={working} onClick={requestClose} data-testid="fields.close">
           {t('ticketing.fields.close')}
         </button>
       </div>
+      {leaving && (
+        <div
+          className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 p-2"
+          data-testid="fields.discard"
+        >
+          <p className="text-sm" role="alert">
+            {t('ticketing.fields.discard.question')}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} onClick={onClose} data-testid="fields.discard.confirm">
+              {t('ticketing.fields.discard.confirm')}
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => setLeaving(false)}
+              data-testid="fields.discard.keep"
+            >
+              {t('ticketing.fields.discard.keep')}
+            </button>
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }
