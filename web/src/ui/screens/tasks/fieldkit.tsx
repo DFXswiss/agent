@@ -27,6 +27,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useStore } from '../../hooks/useStore';
+import { DEFAULT_LOCALE, formatNumber, type Locale } from '../../../core/i18n';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
@@ -249,6 +250,8 @@ export function valueError(
     invalid: 'ticketing.value.invalid',
     failed: 'tickets.panel.failed',
   },
+  /** The locale of the numbers a limit text names (`options_too_many`). */
+  locale: Locale = DEFAULT_LOCALE,
 ): string {
   switch (code) {
     case 'duplicate':
@@ -270,7 +273,7 @@ export function valueError(
     case 'values_too_many':
       return t('ticketing.value.too-many');
     case 'options_too_many':
-      return t('ticketing.fields.options-too-many', { max: String(TOPIC_OPTIONS_MAX) });
+      return t('ticketing.fields.options-too-many', { max: formatNumber(TOPIC_OPTIONS_MAX, locale) });
     case 'text_invalid':
       return t('ticketing.value.text-invalid');
     case 'request_invalid':

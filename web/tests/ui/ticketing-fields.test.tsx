@@ -6,12 +6,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { openEvent } from '../../src/core/crypto/event';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
-import { createI18n } from '../../src/core/i18n';
+import { createI18n, formatNumber } from '../../src/core/i18n';
 import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { FIELD_NAME_MAX, type FieldDef, type FieldValue } from '../../src/core/tasks/fields';
+import {
+  FIELD_NAME_MAX,
+  type FieldDef,
+  type FieldValue,
+  OPTIONS_MAX,
+  TOPIC_OPTIONS_MAX,
+} from '../../src/core/tasks/fields';
 import { filterKey } from '../../src/core/tasks/filters';
 import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
@@ -125,6 +131,13 @@ describe('the field kit', () => {
     }
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
     expect(valueError(tt, title, 'values_too_many')).toBe('ticketing.value.too-many');
+    // the options of all fields of a topic together, the number in the locale's form
+    expect(valueError(tt, title, 'options_too_many')).toBe(
+      `ticketing.fields.options-too-many {"max":"${formatNumber(TOPIC_OPTIONS_MAX, 'en')}"}`,
+    );
+    expect(valueError(tt, title, 'options_too_many', undefined, 'de')).toBe(
+      `ticketing.fields.options-too-many {"max":"${formatNumber(TOPIC_OPTIONS_MAX, 'de')}"}`,
+    );
     // the refusals of `writeTaskFields` before anything is sent (a set the panel reads never holds them: such a newest
     // set is locked), named by their cause
     expect(valueError(tt, title, 'labels_too_many')).toBe('ticketing.labels.too-many');
@@ -688,6 +701,32 @@ describe('fields of this topic', () => {
     const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
     const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
     expect(body).toEqual({ fields: [{ ...PRIO, name: 'Urgency' }, CODE] });
+  });
+
+  it('refuses to save more options than a topic holds together, and names the limit', async () => {
+    const { t } = await ticketWorld();
+    const uuid = (index: number) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`;
+    // stored by another client: one option beyond the limit (the contract takes it; this client never writes it)
+    const counts = [...Array.from({ length: TOPIC_OPTIONS_MAX / OPTIONS_MAX }, () => OPTIONS_MAX), 1];
+    const many: FieldDef[] = counts.map((count, index) => ({
+      id: uuid(0x100 + index),
+      name: `Choice ${index}`,
+      type: 'multi',
+      options: Array.from({ length: count }, (_, item) => ({
+        id: uuid(0x1000 + index * 100 + item),
+        label: `O${item}`,
+      })),
+    }));
+    defs(t, 20, TOPIC, many);
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    fireEvent.change(screen.getAllByTestId('fields.field.name')[0]!, { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'options_too_many'));
+    expect(screen.getByTestId('fields.error').textContent).toBe(
+      `Nothing was saved: the fields of a topic hold at most ${formatNumber(TOPIC_OPTIONS_MAX, 'en')} options together, archived ones included. Remove options you added.`,
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('refuses a change of definitions whose newest version is locked, and says when the hub lacks the kind', async () => {

@@ -253,7 +253,7 @@ export function FieldsDialog({
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const id = useId();
   const stored = useFieldDefs(org, topic);
   // the topic's newest definitions are read from the hub first: nothing is edited over the bounded pull
@@ -368,10 +368,13 @@ export function FieldsDialog({
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="fields.error" data-code={code}>
-          {valueError(t, (item) => error(item).title, code, {
-            invalid: 'ticketing.fields.invalid',
-            failed: 'ticketing.fields.failed',
-          })}
+          {valueError(
+            t,
+            (item) => error(item).title,
+            code,
+            { invalid: 'ticketing.fields.invalid', failed: 'ticketing.fields.failed' },
+            locale,
+          )}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
