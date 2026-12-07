@@ -1101,7 +1101,8 @@ const M6 = (m6Fixture as { devices: HubDevice[] }).devices[0]!;
 
 /** The hub's figures of the M6 as its fixture serves them (`Capacity.fields`), for the load and the reasons of `row`:
  *  the memory short exactly by the really free memory or the slots, the CPU by the hub's `cpu` (a hub that names no
- *  reasons: by its warning and the runner's CPU rule). Written out per case, the client computes none of them. */
+ *  reasons: by its warning and the runner's CPU rule). The test builds these rows by the hub's rule; the client itself
+ *  computes none of them. */
 function m6Served(row: Partial<HubDevice>): Pick<HubDevice, 'memory_use' | 'cpu_use'> {
   const capacity = row.capacity ?? M6.capacity;
   const reasons = row.capacity_reasons ?? null;
