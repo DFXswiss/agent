@@ -13,9 +13,9 @@ TEXT_ONLY = (
     " werden nicht weitergegeben."
 )
 NOT_RUNNING = (
-    "Your orchestrator is not running. Open the page \"Orchestrator\" in the web client to start it again."
+    'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"
-    "Dein Orchestrator läuft nicht. Öffne im Web-Client die Seite \"Orchestrator\", um ihn wieder zu starten."
+    'Dein Orchestrator läuft nicht. Öffne im Web-Client die Seite "Orchestrator", um ihn wieder zu starten.'
 )
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"

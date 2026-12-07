@@ -66,19 +66,22 @@ async def pending(context: Any, storage_key: bytes, current: LocalSession, chats
     """The messages of the session that are still due to a chat, oldest first (module docstring)."""
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
-    async with session(context.pool) as conn, session(context.pool) as rows:
-        async with aclosing(event_drafts(conn, storage_key, since, BATCH)) as drafts:
-            async for draft in drafts:
-                header, body = draft["header"], draft["body"]
-                if header["session"] != current.id or header["kind"] != OUTPUT:
-                    continue
-                text = body.get("text")
-                if not isinstance(text, str) or not text.strip():
-                    continue
-                message = Message(str(body.get("message_id", "")), str(header["ts"]), text)
-                if await _settled(rows, current.id, message, chats):
-                    break
-                found.append(message)
+    async with (
+        session(context.pool) as conn,
+        session(context.pool) as rows,
+        aclosing(event_drafts(conn, storage_key, since, BATCH)) as drafts,
+    ):
+        async for draft in drafts:
+            header, body = draft["header"], draft["body"]
+            if header["session"] != current.id or header["kind"] != OUTPUT:
+                continue
+            text = body.get("text")
+            if not isinstance(text, str) or not text.strip():
+                continue
+            message = Message(str(body.get("message_id", "")), str(header["ts"]), text)
+            if await _settled(rows, current.id, message, chats):
+                break
+            found.append(message)
     found.reverse()
     return found
 
@@ -95,7 +98,7 @@ async def _put(context: Any, session_id: str, message: Message, chat_id: int, **
 
 
 async def send(
-    context: Any, owner: str, client: TelegramClient, session_id: str, message: Message, chat_id: int, row: Any
+    context: Any, owner: str, client: TelegramClient, session_id: str, *, message: Message, chat_id: int, row: Any
 ) -> str | float:
     """Send the parts of one message to one chat that did not go out yet: `done`, `retry` (the chat waits) or the
     seconds the whole bot must wait (`429`)."""
@@ -161,7 +164,9 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
                 if row is not None and row.next_at is not None and row.next_at > now:
                     waiting.add(account.chat_id)  # its later messages wait behind it: the order holds
                     continue
-                outcome = await send(context, owner, client, current.id, message, account.chat_id, row)
+                outcome = await send(
+                    context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row
+                )
                 if isinstance(outcome, float):
                     return outcome
                 if outcome == RETRY:

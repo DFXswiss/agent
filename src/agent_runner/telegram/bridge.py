@@ -46,8 +46,8 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound, mirror, store
-from agent_runner.telegram.bot import Revoked
-from agent_runner.telegram.client import TelegramError
+from agent_runner.telegram.bot import Bot, Revoked
+from agent_runner.telegram.client import TelegramClient, TelegramError
 
 POLL_TIMEOUT_S = 25
 """Seconds Telegram holds one `getUpdates` open."""
@@ -116,6 +116,79 @@ def _updates(found: list[dict[str, Any]], offset: int) -> list[dict[str, Any]]:
     return sorted((item for item in found if int(item["update_id"]) >= offset), key=lambda item: int(item["update_id"]))
 
 
+async def _with_record(context: Any, owner: str, poll: store.Poll, found: Bot, checked: dict[str, int]) -> store.Poll:
+    """The owner's poll row for the opened record: a new record version or bot is stored and checked again."""
+    if poll.record_version == found.version and poll.bot_id == found.bot_id:
+        return poll
+    async with session(context.pool) as conn:
+        await store.set_record(conn, owner, found.version, found.bot_id)
+        current = await store.poll(conn, owner)
+    checked.pop(owner, None)
+    assert current is not None  # the row is never deleted
+    return current
+
+
+async def _checked_bot(
+    context: Any, owner: str, found: Bot, client: TelegramClient, *, backoff: Backoff, checked: dict[str, int]
+) -> float | None:
+    """`getMe` once per record version (module docstring): the wait when it failed or named another bot, else None."""
+    if checked.get(owner) == found.version:
+        return None
+    try:
+        me = await client.get_me()
+    except TelegramError as error:
+        return await _failed(context, owner, error, backoff)
+    if me.id != found.bot_id:
+        _line(context, f"bot_mismatch owner={owner}")
+        await _set_state(context, owner, "mismatch")
+        return IDLE_S
+    checked[owner] = found.version
+    return None
+
+
+async def _settle_updates(
+    context: Any, owner: str, poll: store.Poll, found: Bot, client: TelegramClient, *, answer: list[dict[str, Any]]
+) -> float:
+    """Handle the updates in order and confirm each settled one; an update that must wait stops the batch."""
+    for update in _updates(answer, poll.update_offset):
+        if not await inbound.handle(context, poll, found, client, update):
+            return HOLD_S
+        async with session(context.pool) as conn:
+            await store.confirm(conn, owner, int(update["update_id"]) + 1)
+    return 0.0
+
+
+async def _pass(
+    context: Any,
+    owner: str,
+    poll: store.Poll,
+    found: Bot,
+    client: TelegramClient,
+    *,
+    backoff: Backoff,
+    checked: dict[str, int],
+) -> float:
+    """One pass with the opened record (module docstring); the seconds until the next."""
+    poll = await _with_record(context, owner, poll, found, checked)
+    if poll.retired or poll.state in store.STOPPED:
+        return IDLE_S
+    wait = await _checked_bot(context, owner, found, client, backoff=backoff, checked=checked)
+    if wait is not None:
+        return wait
+    try:
+        answer = await client.get_updates(poll.update_offset, POLL_TIMEOUT_S)
+    except TelegramError as error:
+        return await _failed(context, owner, error, backoff)
+    backoff.reset()
+    async with session(context.pool) as conn:
+        if poll.state != "ok":
+            await store.set_state(conn, owner, "ok")
+        await store.forget_confirmed(conn, owner, poll.update_offset)
+        current = await store.poll(conn, owner)
+    assert current is not None
+    return await _settle_updates(context, owner, current, found, client, answer=answer)
+
+
 async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[str, int]) -> float:
     """One pass of the poller (module docstring); the seconds until the next. `checked`: the record version whose
     `getMe` passed since this daemon started, per owner."""
@@ -125,41 +198,7 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
         return IDLE_S
     try:
         async with bot.opened(context, owner) as (found, client):
-            if poll.record_version != found.version or poll.bot_id != found.bot_id:
-                async with session(context.pool) as conn:
-                    await store.set_record(conn, owner, found.version, found.bot_id)
-                    poll = await store.poll(conn, owner)
-                checked.pop(owner, None)
-            assert poll is not None  # the row is never deleted
-            if poll.retired or poll.state in store.STOPPED:
-                return IDLE_S
-            if checked.get(owner) != found.version:
-                try:
-                    me = await client.get_me()
-                except TelegramError as error:
-                    return await _failed(context, owner, error, backoff)
-                if me.id != found.bot_id:
-                    _line(context, f"bot_mismatch owner={owner}")
-                    await _set_state(context, owner, "mismatch")
-                    return IDLE_S
-                checked[owner] = found.version
-            try:
-                answer = await client.get_updates(poll.update_offset, POLL_TIMEOUT_S)
-            except TelegramError as error:
-                return await _failed(context, owner, error, backoff)
-            backoff.reset()
-            async with session(context.pool) as conn:
-                if poll.state != "ok":
-                    await store.set_state(conn, owner, "ok")
-                await store.forget_confirmed(conn, owner, poll.update_offset)
-                poll = await store.poll(conn, owner)
-            assert poll is not None
-            for update in _updates(answer, poll.update_offset):
-                if not await inbound.handle(context, poll, found, client, update):
-                    return HOLD_S
-                async with session(context.pool) as conn:
-                    await store.confirm(conn, owner, int(update["update_id"]) + 1)
-            return 0.0
+            return await _pass(context, owner, poll, found, client, backoff=backoff, checked=checked)
     except Revoked:
         await _set_state(context, owner, "token_revoked")
         return IDLE_S

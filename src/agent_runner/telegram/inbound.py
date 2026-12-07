@@ -39,13 +39,15 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
-from agent_runner.prompts.deliver import deliverer_for
+from agent_runner.prompts.deliver import Deliverer, deliverer_for
 from agent_runner.prompts.resume import vm_running
 from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
 from agent_runner.telegram import linking, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError
 from agent_runner.telegram.store import Poll
+from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT = "refuse", "text_only", "start", "prompt"
 MAX_HOLDS = 60
@@ -65,6 +67,22 @@ class Verdict:
     text: str = ""
 
 
+@dataclass(frozen=True)
+class _Item:
+    """One update in hand: the owner's poll, the client of the owner's bot, the update's ID, passes and verdict."""
+
+    context: Any
+    poll: Poll
+    client: TelegramClient
+    update_id: int
+    attempts: int
+    verdict: Verdict
+
+    @property
+    def owner(self) -> str:
+        return self.poll.owner_id
+
+
 def _id(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -74,21 +92,39 @@ def _is_start(text: str) -> bool:
     return first == "/start" or first.startswith("/start@")
 
 
-def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
-    """What the update is (module docstring)."""
+def _message(update: Mapping[str, Any]) -> tuple[Mapping[str, Any], object] | None:
+    """The update's message and its text; an `edited_message` never carries a prompt (no text), another kind is None."""
     message, edited = update.get("message"), update.get("edited_message")
-    found = message if isinstance(message, Mapping) else edited if isinstance(edited, Mapping) else None
-    if found is None:
-        return Verdict(REFUSE)
-    chat, sender = found.get("chat"), found.get("from")
+    if isinstance(message, Mapping):
+        return message, message.get("text")
+    if isinstance(edited, Mapping):
+        return edited, None
+    return None
+
+
+def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
+    """`(user_id, chat_id)` of a message from a person in a private chat, else None."""
+    chat, sender = message.get("chat"), message.get("from")
     if not isinstance(chat, Mapping) or chat.get("type") != "private":
-        return Verdict(REFUSE)
+        return None
     if not isinstance(sender, Mapping) or sender.get("is_bot") is not False:
-        return Verdict(REFUSE)
+        return None
     user_id, chat_id = _id(sender.get("id")), _id(chat.get("id"))
     if user_id is None or chat_id is None:
+        return None
+    return user_id, chat_id
+
+
+def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
+    """What the update is (module docstring)."""
+    found = _message(update)
+    if found is None:
         return Verdict(REFUSE)
-    text = found.get("text") if found is message else None
+    message, text = found
+    ids = _private_person(message)
+    if ids is None:
+        return Verdict(REFUSE)
+    user_id, chat_id = ids
     if isinstance(text, str) and _is_start(text):
         return Verdict(START, user_id, chat_id, text)
     account = bot.account(user_id)
@@ -130,17 +166,17 @@ async def _settle(context: Any, owner: str, update_id: int, state: str, refused:
     return True
 
 
-async def _answer(context: Any, owner: str, client: TelegramClient, update_id: int, chat_id: int, text: str) -> bool:
+async def _answer(item: _Item, text: str) -> bool:
     """Store `answered`, then send the fixed text (a crash in between sends nothing twice)."""
-    await _mark(context, owner, update_id, store.ANSWERED)
-    await send_fixed(context, owner, client, chat_id, text)
+    await _mark(item.context, item.owner, item.update_id, store.ANSWERED)
+    await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text)
     return True
 
 
-async def _uncertain(context: Any, owner: str, client: TelegramClient, update_id: int, chat_id: int) -> bool:
-    await _mark(context, owner, update_id, store.UNCERTAIN)
-    _line(context, f"uncertain owner={owner} update_id={update_id}")
-    await send_fixed(context, owner, client, chat_id, texts.MAY_NOT_HAVE_ARRIVED)
+async def _uncertain(item: _Item) -> bool:
+    await _mark(item.context, item.owner, item.update_id, store.UNCERTAIN)
+    _line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
+    await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, texts.MAY_NOT_HAVE_ARRIVED)
     return True
 
 
@@ -152,73 +188,99 @@ def _event_id(answer: object) -> str | None:
         return None
 
 
-async def _start(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update_id: int, verdict: Verdict) -> bool:
-    owner = poll.owner_id
+async def _start(item: _Item, bot: Bot) -> bool:
+    context, owner, verdict = item.context, item.owner, item.verdict
     outcome = await linking.on_start(context, owner, verdict.text, verdict.user_id, verdict.chat_id)
     if outcome == linking.LINKED:
-        await _mark(context, owner, update_id, store.ANSWERED)
+        await _mark(context, owner, item.update_id, store.ANSWERED)
         async with session(context.pool) as conn:
             first = await store.noticed(conn, owner, verdict.user_id)
         if first:
-            await send_fixed(context, owner, client, verdict.chat_id, texts.NOTICE)
+            await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
         return True
     if outcome == linking.FAILED or (outcome == linking.NO_REQUEST and bot.account(verdict.user_id) is not None):
-        return await _settle(context, owner, update_id, store.ANSWERED)
-    return await _settle(context, owner, update_id, store.REFUSED, refused=1)
+        return await _settle(context, owner, item.update_id, store.ANSWERED)
+    return await _settle(context, owner, item.update_id, store.REFUSED, refused=1)
 
 
-async def _prompt(
-    context: Any, poll: Poll, client: TelegramClient, update_id: int, attempts: int, verdict: Verdict
-) -> bool:
-    owner, sid = poll.owner_id, poll.session_id
-    deliverer = deliverer_for(context)
+async def _prompt(item: _Item) -> bool:
+    """Hand a prompt to the orchestrator's session, or answer or keep it by the session's state (module docstring)."""
+    deliverer = deliverer_for(item.context)
     if deliverer is None:
-        return await _hold(context, poll, client, update_id, attempts, verdict)
-    env = deliverer.env
-    async with env.transaction() as conn:
-        current = await records.get(conn, sid)
-        pairing = await orchestrator_store.get(conn, sid)
+        return await _hold(item)
+    async with deliverer.env.transaction() as conn:
+        current = await records.get(conn, item.poll.session_id)
+        pairing = await orchestrator_store.get(conn, item.poll.session_id)
     if current is None or current.state in ENDED:
-        return await _answer(context, owner, client, update_id, verdict.chat_id, texts.NOT_RUNNING)
-    if current.state == "suspended":
-        async with deliverer.lock(sid):
-            outcome = await deliverer.resumer.resume(current)
-        _line(context, f"resume owner={owner} session_id={sid} outcome={outcome}")
-        return await _hold(context, poll, client, update_id, attempts, verdict)
-    if current.state not in RUNNING:
-        return await _hold(context, poll, client, update_id, attempts, verdict)
-    if pairing is None or pairing.state not in orchestrator_store.RELAYING:
-        return await _answer(context, owner, client, update_id, verdict.chat_id, texts.NOT_RUNNING)
-    row = await vm_running(env, current)
+        return await _answer(item, texts.NOT_RUNNING)
+    waiting = await _not_ready(item, deliverer, current, pairing)
+    if waiting is not None:
+        return waiting
+    row = await vm_running(deliverer.env, current)
     if row is None:
-        return await _hold(context, poll, client, update_id, attempts, verdict)
-    await _mark(context, owner, update_id, store.DELIVERING)
+        return await _hold(item)
+    return await _hand_over(item, deliverer.env, row)
+
+
+async def _not_ready(
+    item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> bool | None:
+    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None."""
+    if current.state == "suspended":
+        async with deliverer.lock(item.poll.session_id):
+            outcome = await deliverer.resumer.resume(current)
+        _line(item.context, f"resume owner={item.owner} session_id={item.poll.session_id} outcome={outcome}")
+        return await _hold(item)
+    if current.state not in RUNNING:
+        return await _hold(item)
+    if pairing is None or pairing.state not in orchestrator_store.RELAYING:
+        return await _answer(item, texts.NOT_RUNNING)
+    return None
+
+
+async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
+    """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring)."""
+    await _mark(item.context, item.owner, item.update_id, store.DELIVERING)
     try:
         async with await env.client(row) as guest:
-            answer = await guest.orchestrator_telegram(sid, verdict.text)
+            answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text)
     except GuestRefused as refused:
-        if refused.error in KEEP:
-            return await _hold(context, poll, client, update_id, attempts, verdict)
-        if refused.error == "request_invalid":  # nothing was sent, and this text never will be
-            return await _answer(context, owner, client, update_id, verdict.chat_id, texts.NOT_DELIVERED)
-        return await _uncertain(context, owner, client, update_id, verdict.chat_id)
+        return await _refused(item, refused)
     except (GuestError, RunnerError):
-        return await _uncertain(context, owner, client, update_id, verdict.chat_id)
+        return await _uncertain(item)
     except Exception as exc:  # an outcome nobody can tell: never sent again by itself
-        _line(context, f"deliver_error owner={owner} error={type(exc).__name__}")
-        return await _uncertain(context, owner, client, update_id, verdict.chat_id)
-    await _mark(context, owner, update_id, store.ACCEPTED, _event_id(answer))
+        _line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
+        return await _uncertain(item)
+    await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True
 
 
-async def _hold(
-    context: Any, poll: Poll, client: TelegramClient, update_id: int, attempts: int, verdict: Verdict
-) -> bool:
+async def _refused(item: _Item, refused: GuestRefused) -> bool:
+    if refused.error in KEEP:
+        return await _hold(item)
+    if refused.error == "request_invalid":  # nothing was sent, and this text never will be
+        return await _answer(item, texts.NOT_DELIVERED)
+    return await _uncertain(item)
+
+
+async def _hold(item: _Item) -> bool:
     """Keep the update for a later pass; after `MAX_HOLDS` passes the fixed "not delivered" text settles it."""
-    if attempts + 1 >= MAX_HOLDS:
-        return await _answer(context, poll.owner_id, client, update_id, verdict.chat_id, texts.NOT_DELIVERED)
-    await _mark(context, poll.owner_id, update_id, store.HELD)
+    if item.attempts + 1 >= MAX_HOLDS:
+        return await _answer(item, texts.NOT_DELIVERED)
+    await _mark(item.context, item.owner, item.update_id, store.HELD)
     return False
+
+
+async def _act(item: _Item, bot: Bot) -> bool:
+    """Act on the verdict of an update that was not handed over before."""
+    action = item.verdict.action
+    if action == REFUSE:
+        return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
+    if action == START:
+        return await _start(item, bot)
+    if action == TEXT_ONLY:
+        return await _answer(item, texts.TEXT_ONLY)
+    return await _prompt(item)
 
 
 async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> bool:
@@ -228,16 +290,10 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
         found = await store.update(conn, owner, update_id)
     if found is not None and found[0] in store.SETTLED:
         return True  # a duplicate delivery of an update handled before
-    verdict = classify(update, bot)
-    if found is not None and found[0] == store.DELIVERING:
-        # handed over before the daemon stopped: the outcome is unknown (an account removed meanwhile gets nothing)
-        if verdict.action != PROMPT:
-            return await _settle(context, owner, update_id, store.UNCERTAIN)
-        return await _uncertain(context, owner, client, update_id, verdict.chat_id)
-    if verdict.action == REFUSE:
-        return await _settle(context, owner, update_id, store.REFUSED, refused=1)
-    if verdict.action == START:
-        return await _start(context, poll, bot, client, update_id, verdict)
-    if verdict.action == TEXT_ONLY:
-        return await _answer(context, owner, client, update_id, verdict.chat_id, texts.TEXT_ONLY)
-    return await _prompt(context, poll, client, update_id, 0 if found is None else found[1], verdict)
+    item = _Item(context, poll, client, update_id, 0 if found is None else found[1], classify(update, bot))
+    if found is None or found[0] != store.DELIVERING:
+        return await _act(item, bot)
+    # handed over before the daemon stopped: the outcome is unknown (an account removed meanwhile gets nothing)
+    if item.verdict.action != PROMPT:
+        return await _settle(context, owner, update_id, store.UNCERTAIN)
+    return await _uncertain(item)

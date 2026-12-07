@@ -129,9 +129,7 @@ async def confirm(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
 
 async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
     """Drop the rows of updates Telegram no longer delivers (below the offset a `getUpdates` just confirmed)."""
-    await conn.execute(
-        "DELETE FROM runner.telegram_update WHERE owner_id = %s AND update_id < %s", (owner, offset)
-    )
+    await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s AND update_id < %s", (owner, offset))
 
 
 async def reported(conn: AsyncConnection[Any], owner: str, status: tuple[str, int, int]) -> None:
