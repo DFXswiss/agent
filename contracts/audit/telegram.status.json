@@ -8,7 +8,6 @@
     "state": {
       "type": "string",
       "enum": [
-        "unchecked",
         "ok",
         "token_revoked",
         "conflict",
