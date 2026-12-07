@@ -365,6 +365,9 @@ export function OverviewScreen() {
     const label = directories.get(id)!.workgroups.get(wg) ?? t('tasks.wg.unnamed');
     return logs.get(id)!.writable(wg) ? label : t('tasks.overview.archived', { name: label });
   };
+  // a workgroup as the dashboard names it: the select above and the workgroup column's header alike
+  const placeName = (item: { readonly org: string; readonly wg: string }) =>
+    several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg);
   const filtered =
     shown.length !== verified.length ||
     filter !== null ||
@@ -582,7 +585,7 @@ export function OverviewScreen() {
               )}
               {places.map((item) => (
                 <option key={item.wg} value={item.wg}>
-                  {several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg)}
+                  {placeName(item)}
                 </option>
               ))}
             </select>
@@ -703,7 +706,7 @@ export function OverviewScreen() {
           onSearch={setSearch}
           workgroupFilter={viewWgs}
           onWorkgroupFilter={setChosen}
-          workgroupOptions={places.map((item) => item.wg)}
+          workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           labelFilter={labels}

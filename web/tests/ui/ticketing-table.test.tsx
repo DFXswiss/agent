@@ -275,7 +275,7 @@ function mount(
         onSearch={setSearch}
         workgroupFilter={chosen}
         onWorkgroupFilter={setChosen}
-        workgroupOptions={offered}
+        workgroupOptions={offered.map((id) => ({ id, label: id === t.wg ? 'Default' : id }))}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         labelFilter={labels}

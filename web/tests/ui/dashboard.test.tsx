@@ -62,7 +62,7 @@ const SITUATION_OF: Readonly<Record<string, string>> = { todo: 'todo', inProgres
  * Ada in two organizations: "Acme" (the route's, a captured urgent task and an agent task) and "Beta" (one task;
  * `named: false` leaves out its profiles).
  */
-async function world({ named = true }: { named?: boolean } = {}) {
+async function world({ named = true, betaWg = 'Ops' }: { named?: boolean; betaWg?: string } = {}) {
   const t = await taskWorld();
   // a second organization with its own IDs (`World.create` names every org alike)
   const beta = new World(await idOf('beta org'), await idOf('beta wg'));
@@ -88,7 +88,7 @@ async function world({ named = true }: { named?: boolean } = {}) {
   ]);
   putEvents(t.store, beta.org, [
     ...(named ? [event(beta.org, beta.org, 1, { kind: 'org.profile', author: t.me.id }, { name: 'Beta' })] : []),
-    event(beta.org, beta.org, 2, { kind: 'wg.profile', wg: beta.defaultWg, author: t.me.id }, { name: 'Ops' }),
+    event(beta.org, beta.org, 2, { kind: 'wg.profile', wg: beta.defaultWg, author: t.me.id }, { name: betaWg }),
   ]);
   const titles = (org: string, wg: string, items: [string, string][]) =>
     putEvents(
@@ -217,6 +217,29 @@ describe('task dashboard', () => {
     fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
+  });
+
+  it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
+    const { t } = await world({ betaWg: 'Default' });
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const named = ['Acme · Default', 'Beta · Default'];
+    expect(
+      within(screen.getByTestId('tasks.filter.wg'))
+        .getAllByRole('option')
+        .map((node) => node.textContent),
+    ).toEqual(['All workgroups', ...named]);
+    // the table with the workgroup column: its header is the one choice, with the same names
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'workgroup')!;
+    fireEvent.click(within(item).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    const choices = screen
+      .getAllByTestId('table.filter.workgroup.option')
+      .map((node) => node.closest('label')!.textContent!.trim());
+    expect(choices).toEqual(named);
   });
 
   it('applies a saved view of several organizations and workgroups (ADR-455 section 6)', async () => {

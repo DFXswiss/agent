@@ -147,8 +147,11 @@ export interface TableViewProps {
   /** The dashboard's chosen workgroups (none: all), shown and set in the workgroup column's header. */
   readonly workgroupFilter: readonly string[];
   readonly onWorkgroupFilter: (wgs: readonly string[]) => void;
-  /** The workgroups the dashboard offers (the choices of the workgroup column's filter). */
-  readonly workgroupOptions: readonly string[];
+  /**
+   * The workgroups the dashboard offers (the choices of the workgroup column's filter), each named as the dashboard's
+   * select names it (the organization first when there are several, archived ones marked).
+   */
+  readonly workgroupOptions: readonly { readonly id: string; readonly label: string }[];
   readonly githubOrg: string;
   readonly githubRepo: string;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
@@ -1125,13 +1128,8 @@ export function TableView(props: TableViewProps) {
   ).flatMap((item) => item.rows.map((row) => `${item.key}|${row.task_id}`));
   const at = useRowWindow(entries.length, TABLE_ROWS);
   const rendered = new Set(entries.slice(at.first, at.end));
-  // the workgroups the dashboard offers, by their names (the choices of the workgroup column's filter)
-  const workgroupChoices = props.workgroupOptions.map((wg) => ({
-    id: wg,
-    label:
-      [...directories.values()].map((directory) => directory.workgroups.get(wg)).find((name) => name !== undefined) ??
-      t('tasks.wg.unnamed'),
-  }));
+  // the workgroups the dashboard offers, named as its select names them (the choices of the workgroup column's filter)
+  const workgroupChoices = props.workgroupOptions;
   // the columns offered: the built-ins, the topic's fields that are not archived, and every column the table has – a
   // column of a field archived since stays offered, so it can be hidden, moved, renamed and sized
   const available = [
