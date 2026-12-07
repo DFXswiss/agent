@@ -1211,7 +1211,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
-  navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
+  the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
+  sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
   for the entries on screen). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
