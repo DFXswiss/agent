@@ -103,7 +103,7 @@ type falls into the roles by its class without a list being edited:
   right after the formal checks of its parameters, before any pre-check reaches GitHub (`rights_denied` with the sentence "This session works with the profile <name>, which does
   not allow <type>." and, for a main session, "A person can change the task's profile.", for a child "Ask the session
   that started you."), registered as `rejected` and audited; `subagent.request` checks the child profile as the hub
-  does; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
+  does, except the refusal of the built-in `orchestrator`, which only the hub's H2b makes; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
   stores every profile it learned (state and registration answers) and computes a child's effective rights from its
   own snapshot and its parent's; it starts no child before the decision named its snapshot. The `github.merge`
   executor checks the criteria and the separation (§5, §6) again right before the merge call, so a verdict
