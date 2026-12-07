@@ -168,6 +168,8 @@ class Link:
     reported to the hub."""
     state: str | None = None
     """The state the hub keeps for the link (its last report), None for a local link or one never reported."""
+    checked_at: datetime | None = None
+    """The hub's time of the report that read `state` (`_clean_since`)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -282,7 +284,18 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         prnotice.notice_key(workgroup_key),
         prnotice.conflict_mac_key(workgroup_key),
         state=kept_state if isinstance(kept_state, str) else None,
+        checked_at=_time(item.get("checked_at")),
     )
+
+
+def _time(value: object) -> datetime | None:
+    """A time of the hub (`…Z`), None when there is none or it does not parse."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 LOCAL = (
@@ -897,11 +910,11 @@ async def _scope(
 
 
 def _clean_since(kept: Memory, link: Link) -> datetime | None:
-    """When the pull request was last read `clean` (`Memory.clean_at`); with no read of this daemon, a link whose state
-    the hub keeps is `clean` counts as read so now (a restart forgets the time, the hub's state keeps the fact), None
-    otherwise."""
+    """When the pull request was last read `clean` (`Memory.clean_at`); with no read of this daemon (a restart, or a
+    link the last assignments did not name), a link whose state the hub keeps is `clean` counts as read so at the hub's
+    time of that report (`Link.checked_at`; now when the hub names none), None otherwise."""
     if link.candidate_key not in kept.clean_at and link.state == CLEAN:
-        kept.clean_at[link.candidate_key] = datetime.now(UTC)
+        kept.clean_at[link.candidate_key] = link.checked_at or datetime.now(UTC)
     return kept.clean_at.get(link.candidate_key)
 
 

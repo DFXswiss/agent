@@ -98,7 +98,7 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     )
     for entry in found["items"]:
         assert (entry["task_id"], entry["session_id"], entry["session_state"]) == (task, session, "working")
-        assert (entry["state"], entry["told_key"]) == (None, None)
+        assert (entry["state"], entry["told_key"], entry["checked_at"]) == (None, None, None)
     assert found["notices"] == []
     # another device holds no session of the task: nothing for it, and its report changes nothing
     assert watched(checkpoints, scene_.other_device) == {"items": [], "notices": []}
@@ -157,6 +157,9 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     assert (shown["state"], shown["conflict_since"]) == ("conflict", since)
     assert shown["told_at"] is not None
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
+    # the time of the stored state goes with the assignment: a device that forgot when it read the pull request clean
+    # takes it for that read (review 1 round 22)
+    assert watched(checkpoints)["items"][0]["checked_at"] == shown["checked_at"]
     # a new conflict is not told yet and keeps the start of the unbroken conflict; a clean state ends it
     assert report(checkpoints, item(key=NEWER)) == (200, {"items": [answer()]})
     shown = links(checkpoints)[0]["watch"]

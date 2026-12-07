@@ -2539,7 +2539,8 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
 the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
-row, or a new head whose conflicting files differ or are not named (a fork's, or not computed here) - gets a `conflict` row with the files of the keeper's merge. An idle
+row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
 until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
@@ -2552,7 +2553,8 @@ the watch in every live state - never by the keeper, which must not merge into a
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
 merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
-same head gets no second one until it is idle. An idle or suspended session the keeper skips (no person of its last turn who still writes
+same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
+count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes
 in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the
 session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
 is sealed for the hub; a notice acts for the person of the last turn, else for the person sealed into

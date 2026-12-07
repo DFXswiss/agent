@@ -10,7 +10,8 @@
       "session_id": "0193002d-0000-7000-8000-000000000030",
       "session_state": "failed",
       "state": "conflict",
-      "told_key": null
+      "told_key": null,
+      "checked_at": "2026-12-04T10:00:00.000Z"
     }
   ],
   "notices": [

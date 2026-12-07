@@ -62,6 +62,17 @@
                 "type": "null"
               }
             ]
+          },
+          "checked_at": {
+            "description": "the hub's time of the report that read the stored state (null before the first report): a device that no longer knows when it read the pull request clean takes it for that read",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -74,7 +85,8 @@
           "session_id",
           "session_state",
           "state",
-          "told_key"
+          "told_key",
+          "checked_at"
         ],
         "additionalProperties": false
       }

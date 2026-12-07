@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -478,7 +479,8 @@ def test_a_conflict_that_came_back_and_the_keeper_told_is_not_told_again_on_a_ne
     """An idle session is told by the keeper: once the conflict that came back after `clean` has its new row, that row
     is the current conflict - a new head with the same files moves only its head, nothing is told a second time (review
     1 round 21: the mark of a conflict that came back stayed until the watch itself handed a notice, which it never
-    does for an idle session). After a daemon restart the hub's `clean` stands for the forgotten time."""
+    does for an idle session). After a daemon restart the hub's `clean` stands for the forgotten time, at the hub's time
+    of that report."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -499,6 +501,7 @@ def test_a_conflict_that_came_back_and_the_keeper_told_is_not_told_again_on_a_ne
         advance(github, "feature", {APP: "x = 3\n"})  # fixed
         await tick(deliverer)
         assert hub.reports[-1]["state"] == "clean"
+        reported_clean = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")  # the hub's time of that report
         advance(github, "feature", {APP: "x = 2\n"})  # back, on the same base tip
         await tick(deliverer)
         assert len(files.prompts) == 2
@@ -508,11 +511,20 @@ def test_a_conflict_that_came_back_and_the_keeper_told_is_not_told_again_on_a_ne
         await tick(deliverer)
         await tick(deliverer)
         assert len(files.prompts) == 2
-        # a restarted daemon: the hub's `clean` counts as a read now, so the told row of the conflict before is old
-        watch.memory(r.ok.kit.session_env.context).clean_at.clear()
+        # a restarted daemon whose last report was that `clean` (a stale state at the hub, as the report of the
+        # conflict was lost): the hub's time of that report is the read, so the row told since is the current conflict
+        # - nothing is told again (review 1 round 22)
+        kept = watch.memory(r.ok.kit.session_env.context)
+        kept.clean_at.clear()
         await assign(r, hub, sid, state_name="idle")
-        hub.items[0]["state"] = "clean"
+        hub.items[0].update(state="clean", checked_at=reported_clean)
         advance(github, "feature", {"docs/c.md": "c\n"})
+        await tick(deliverer)
+        assert len(files.prompts) == 2
+        # without a time of the hub the read counts as now: the row told before is old, the conflict new
+        kept.clean_at.clear()
+        hub.items[0]["checked_at"] = "not a time"
+        advance(github, "feature", {"docs/d.md": "d\n"})
         await tick(deliverer)
         assert len(files.prompts) == 3
 

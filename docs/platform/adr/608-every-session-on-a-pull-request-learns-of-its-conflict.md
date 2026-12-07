@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) (the hub keeps the merge state of
 each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (the merge state of a link
 is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
-[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
+[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices). Under
+[ADR-538](538-a-runner-is-only-hardware.md) (rule E-62) the watch's GitHub reads are among the branch keeper's reads:
+with its step P4 they move to the central executor for sessions on platform devices, as the keeper's own; until then,
+and on devices of an organization until D-538-1, they run where the keeper's run
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -86,7 +89,8 @@ list. It is told:
   arrives while the guest holds the notice comes after it, in arrival order like two instructions (#498), and the
   agent is told with the first tool answer of the notice's turn to end it, so that prompt follows after one step. A
   session that holds or took a notice of the same conflicting files for an older base tip and the same head gets no
-  second one while it is in a turn (a branch that moved since means it acted: told at once) (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
+  second one while it is in a turn (a branch that moved since means it acted, and a notice handed before the pull
+  request was last read `clean` is of a conflict it fixed: told at once) (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
   conflict is told once the session is idle, if it still conflicts then;
 - **failed, stopped**: sealed for the hub with the person of the session's last turn while that person still writes
   in the workgroup, else with none (cause 2, section 3).

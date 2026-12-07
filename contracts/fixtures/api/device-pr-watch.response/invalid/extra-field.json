@@ -11,6 +11,7 @@
       "session_state": "failed",
       "state": "conflict",
       "told_key": null,
+      "checked_at": null,
       "repo": "a/b"
     }
   ],

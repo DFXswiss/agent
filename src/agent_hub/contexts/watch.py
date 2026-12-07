@@ -105,7 +105,7 @@ NEWEST_MAIN = (
 )
 _ASSIGNED = (
     "SELECT l.wg_id, l.epoch, l.tag, l.sealed, l.task_id, l.session_id, l.linked_by, n.id, n.state,"
-    " w.state, w.told_key FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    " w.state, w.told_key, w.checked_at FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE l.wg_id = ANY(%s) AND t.state <> 'closed' AND l.outcome IS NULL AND l.sealed IS NOT NULL"
@@ -164,6 +164,7 @@ def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str
             "session_state": row[8],
             "state": row[9],
             "told_key": row[10],
+            "checked_at": None if row[11] is None else format_time(row[11]),
         }
         for row in rows
     ]
