@@ -1218,6 +1218,9 @@
    "max_runtime_seconds": "setting",
    "max_total": "setting"
   },
+  "src/agent_runner/subagents/remote.py": {
+   "MAX_ENDED_AGE": "time"
+  },
   "src/agent_runner/subagents/rules.py": {
    "FINAL_TEXT_MAX_BYTES": "size"
   },

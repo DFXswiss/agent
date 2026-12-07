@@ -17,7 +17,8 @@ never stop, suspend, read or report it.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended, and an
-  instruction whose turn had not ended yet gets its `subagent.finished` ping then, with its stable ping ID. Its
+  instruction whose turn had not ended yet gets its `subagent.finished` ping then, with its stable ping ID; a day after
+  its end (`MAX_ENDED_AGE`) its row and kept events are dropped. Its
   `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
@@ -35,7 +36,9 @@ starting the child) or `subagent.instruct` for exactly that child.
   (`controller.Subagents.specs`, so its amender takes it), and answers step `accepted` once the start ran.
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
-  of a hand-over that failed for good (a retryable failure is tried again at the next reconcile).
+  of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
+  `MISSING_CODE` for an instruction whose params this device does not hold within the bounds of a missing request
+  (`_late`). A kept params event the hub still lists is never dropped (`KEEP_PARAMS`).
 - `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
   `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
   the child as keeping its parent's task, also while it is idle).
@@ -94,7 +97,16 @@ TURN_ENDS = frozenset({"Stop", "StopFailure"})
 ENDING = FINAL | {"stopping"}
 SUSPENDED = frozenset({"suspended", "resuming"})
 KEEP_PARAMS = timedelta(days=1)
-"""Kept `operation.params` events of other devices are dropped after this time."""
+"""Kept `operation.params` events of other devices are dropped after this time - never one the hub still lists in the
+`child_prompts` of a child placed here (`reconcile`): an instruction may wait longer than this for its turn."""
+MAX_ENDED_AGE = timedelta(days=1)
+"""On the parent's device a remote child that ended longer ago than this is dropped with its kept events (`reconcile`,
+`runner.remote_child_event` goes with its row): the hub lists an ended child for an hour
+(`agent_hub.operations.remote.RECENT`), and its result stays readable here for a day after its end."""
+MISSING_CODE = "timeout"
+"""The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
+bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
+dropped before the hub listed it; the instruction can never be handed over."""
 PARAMS_WAIT_S = 600.0
 """How long the device of a child placed for a parent on another device waits for the parent's `operation.params` of
 the request (the inbox normally has it within seconds; 600 s is the hub's own bound for a session that does not move,
@@ -108,7 +120,10 @@ drains - its store refuses every page (blocked), or the hub keeps answering `mor
 `requested`, the hub's booking held and the parent's request open for good. 3600 s is six times `PARAMS_WAIT_S`: room
 for a long catching-up before the 600 s wait, and short enough that the parent learns of the failure within the hour."""
 NOT_CHILD = "The session is no running subagent of this session."
-REFUSED = "The device of the subagent cannot hand the instruction over (the subagent ended, or its guest refused it)."
+REFUSED = (
+    "The device of the subagent cannot hand the instruction over (the subagent ended, its guest refused it, or the"
+    " instruction's text did not reach that device in time)."
+)
 START_FAILED = (
     "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
     " that device in time, or its start failed there)."
@@ -461,9 +476,13 @@ class Remote:
         return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
 
     async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
-        """The states of the remote children from `remote_children`, then the children placed here (`place`) and
-        the pruning of kept `operation.params` events."""
+        """The states of the remote children from `remote_children`, then the pruning: remote children that ended
+        longer ago than `MAX_ENDED_AGE` with their kept events, and - only against a device state the hub sent - kept
+        `operation.params` events older than `KEEP_PARAMS` that no child placed here lists, and the clocks of children
+        and instructions no longer listed (`_late`)."""
         listed = listing(desired)
+        here = placed(desired)
+        kept = [prompt.params_event_id for prompts in here.values() for prompt in prompts]
         now = datetime.fromtimestamp(self.env.wall(), UTC)
         ended: list[RemoteChild] = []
         async with self.env.transaction() as conn:
@@ -479,11 +498,24 @@ class Remote:
                 )
                 if state in FINAL:
                     ended.append(child)
-            await conn.execute(
-                "DELETE FROM runner.child_params WHERE kept_at < now() - make_interval(secs => %s)",
-                (KEEP_PARAMS.total_seconds(),),
+            cursor = await conn.execute(
+                "DELETE FROM runner.remote_child WHERE ended_at < %s RETURNING session_id::text",
+                (now - MAX_ENDED_AGE,),
             )
+            dropped = {str(row[0]) for row in await cursor.fetchall()}
+            if desired is not None:
+                await conn.execute(
+                    "DELETE FROM runner.child_params WHERE kept_at < now() - make_interval(secs => %s)"
+                    " AND NOT (event_id::text = ANY(%s::text[]))",
+                    (KEEP_PARAMS.total_seconds(), kept),
+                )
             newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
+        self.pinged = {key for key in self.pinged if key.split(":", 1)[0] not in dropped}
+        if desired is not None:
+            current = set(here) | {prompt.operation_id for prompts in here.values() for prompt in prompts}
+            for clocks in (self.waiting, self.first_pull, self.sighted):
+                for key in [key for key in clocks if key not in current]:
+                    del clocks[key]
         for child in ended:
             # the end pings once with the ID of its newest instruction, as a local child's end (`controller._ended`)
             found = newest.get(child.session_id)
@@ -663,29 +695,39 @@ class Remote:
         since its first sight when the scope never drains, it fails it like a child it never started
         (`agent_start_failed`, `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the
         parent's request fails."""
-        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
-
-        now = self.env.clock()
-        sighted = self.sighted.setdefault(item.session_id, now)
-        inbox = inbox_for(self.env.context)
-        first = self.first_pull.setdefault(item.session_id, -1 if inbox is None else inbox.started)
-        if now - sighted >= PARAMS_CEILING_S:
-            waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait
-        elif inbox is None or inbox.drained.get(item.wg_id, 0) <= first:
-            return  # the inbox has not reached the workgroup's head since the child was listed: the event may come
-        elif now - self.waiting.setdefault(item.session_id, now) < PARAMS_WAIT_S:
+        waited = self._late(item.session_id, item.wg_id)
+        if waited is None:
             return
-        else:
-            waited = PARAMS_WAIT_S
-        self._forget(item.session_id)
         self.line(f"request_missing child_session_id={item.session_id} waited_s={waited:g}")
         await self.c.orphan(item)
 
-    def _forget(self, child_id: str) -> None:
-        """Drop the clocks of a placed child whose request was taken or that was failed."""
-        self.waiting.pop(child_id, None)
-        self.first_pull.pop(child_id, None)
-        self.sighted.pop(child_id, None)
+    def _late(self, key: str, wg_id: str) -> float | None:
+        """The wait after which the params event of `key` (a placed child's request: the child's ID; a further
+        instruction: its operation ID) counts as missing (`_overdue`), None while it may still come; the clocks of a
+        missing one are dropped."""
+        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
+
+        now = self.env.clock()
+        sighted = self.sighted.setdefault(key, now)
+        inbox = inbox_for(self.env.context)
+        first = self.first_pull.setdefault(key, -1 if inbox is None else inbox.started)
+        if now - sighted >= PARAMS_CEILING_S:
+            waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait
+        elif inbox is None or inbox.drained.get(wg_id, 0) <= first:
+            return None  # the inbox has not reached the workgroup's head since it was listed: the event may come
+        elif now - self.waiting.setdefault(key, now) < PARAMS_WAIT_S:
+            return None
+        else:
+            waited = PARAMS_WAIT_S
+        self._forget(key)
+        return waited
+
+    def _forget(self, key: str) -> None:
+        """Drop the clocks of a placed child whose request was taken or that was failed, or of an instruction that was
+        taken or refused (`_late`)."""
+        self.waiting.pop(key, None)
+        self.first_pull.pop(key, None)
+        self.sighted.pop(key, None)
 
     async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
         parent_id = cast(str, item.parent_session_id)
@@ -693,7 +735,15 @@ class Remote:
             async with store_session(self.env.db) as conn:
                 found = await params(conn, self.env.storage_key, prompt, child_id=item.session_id, parent_id=parent_id)
             if found is None:
-                return  # its event has not arrived yet: the next reconcile looks again, in order
+                waited = self._late(prompt.operation_id, item.wg_id)
+                if waited is None:
+                    return  # its event has not arrived yet: the next reconcile looks again, in order
+                # never arrived, or dropped before the hub listed it: it can never be handed over
+                self.line(f"params_missing child_session_id={item.session_id} operation_id={prompt.operation_id}"
+                          f" waited_s={waited:g}")  # fmt: skip
+                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=MISSING_CODE)
+                continue
+            self._forget(prompt.operation_id)
             if found["type"] == REQUEST:
                 # the child runs: its start took the request before the hub saw the acceptance
                 await self._route(prompt.operation_id, item.session_id, ACCEPTED)

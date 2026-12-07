@@ -353,7 +353,13 @@ limit ended and their continuation, and the cause `retry` of `platform_prompt`; 
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
-when each was handed over, accepted and its turn ended, no text, ADR-088 §1; HOT-28 (migration 0040): `platform_prompt`
+when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration
+`0073_remote_children`, `agent_runner.subagents.remote`): `remote_child` – on the parent's device a child the hub
+placed on another device, with the state the hub lists for it, dropped a day after its end, `remote_child_event` – the
+verified `session.output`, `session.hook` and instruction marks (`session.status`) of such a child, kept sealed as
+received and dropped with its row, `child_params` – on the child's device the verified `operation.params` events of
+`subagent.request`/`subagent.instruct` of other devices, kept sealed as received for a day, never while the hub still
+lists the instruction; HOT-28 (migration 0040): `platform_prompt`
 – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
 cause (`credit`, `model`) and when the guest accepted it, no text, and `actor_id` on `credit_pause` and `model_pause`
 – the acting user of the turn a pause interrupted; KOR-70: `golden_switch` – a workgroup VM

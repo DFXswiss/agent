@@ -2793,10 +2793,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   child's device starts a child listed with `parent_elsewhere` from its listed request and hands over its listed
   instructions one per turn with the parent's sender line, each read from the parent's `operation.params` and answered
   with step `accepted`; an instruction it can never hand over - the hand-over fails for good, for example the child
-  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
+  ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its `operation.params` are not on that
+  device within the bounds of a missing request above (`timeout`) - it answers once with step `refused` and that
   code (the first answer counts) and goes on with the next one; a retryable failure is tried again at the next
-  reconcile. From its start on it is a child like any other there. It ends with its parent: the hub lists it
-  `stopping` when the parent ends.
+  reconcile. A kept `operation.params` event is dropped a day after it arrived, never while the hub lists its
+  instruction; the parent's device drops a remote child and its kept events a day after the child ended. From its
+  start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
+  ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

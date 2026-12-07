@@ -957,6 +957,103 @@ def test_a_placed_child_fails_after_the_ceiling_when_its_scope_never_drains(rig:
     run(rig, body)
 
 
+def test_kept_params_the_hub_lists_are_never_dropped_and_missing_ones_are_refused(rig: Rig) -> None:
+    """Review 2 of #675: an instruction that waits longer than `KEEP_PARAMS` keeps its params while the hub lists it;
+    only an unlisted old event is dropped, and only against a device state the hub sent. An instruction whose params
+    this device does not hold within the bounds of a missing request is refused (`MISSING_CODE`), and the next one is
+    still handed over."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        waiting, old, missing, later = uuid7(), uuid7(), uuid7(), uuid7()
+        kept = await events.params(
+            waiting, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=ELSEWHERE_PARENT
+        )
+        unlisted = await events.params(
+            old, "subagent.instruct", {"session_id": child, "prompt": "y"}, parent=ELSEWHERE_PARENT
+        )
+        await sql(env, "UPDATE runner.child_params SET kept_at = kept_at - interval '2 days'")
+        remote_ = found.controller.remote
+        # no device state yet (a restart): nothing is dropped
+        await remote_.reconcile(None)
+        assert len(await env.rows("SELECT event_id FROM runner.child_params WHERE kept_at < now()")) == 3
+        # the hub lists the waiting instruction: its event stays, the old unlisted one goes
+        prompts = [{"operation_id": waiting, "params_event_id": kept, "triggered_by": None}]
+        state(found, sessions=[{"session_id": child, "parent_elsewhere": True, "child_prompts": prompts}])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        left = {row[0] for row in await env.rows("SELECT event_id::text FROM runner.child_params")}
+        assert kept in left
+        assert unlisted not in left
+        # a listed instruction whose params never arrive: refused after the bound, the next one is handed over
+        two = await events.params(
+            later, "subagent.instruct", {"session_id": child, "prompt": "z"}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [
+            {"operation_id": missing, "params_event_id": uuid7(), "triggered_by": None},
+            {"operation_id": later, "params_event_id": two, "triggered_by": None},
+        ]
+        wanted = placed_state(found, child, prompts, "idle")
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([remote_.placing[child]])
+        await pull(env)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([remote_.placing[child]])
+        assert missing in remote_.waiting
+        assert [item["operation_id"] for item in await routed(found)] == [request]
+        found.env.clock.now += remote.PARAMS_WAIT_S
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([remote_.placing[child]])
+        answered = [(item["operation_id"], item["step"], item.get("code")) for item in await routed(found)]
+        assert answered[1:] == [(missing, "refused", remote.MISSING_CODE), (later, "accepted", None)]
+        for item in await routed(found):
+            assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+        assert any(f"remote params_missing child_session_id={child} operation_id={missing}" in x for x in found.lines)
+        assert missing not in remote_.waiting
+        # the clocks of an instruction the hub no longer lists are dropped with the next device state
+        remote_.sighted[old] = 0.0
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        assert old not in remote_.sighted
+
+    run(rig, body)
+
+
+def test_a_remote_child_that_ended_a_day_ago_is_dropped_with_its_events(rig: Rig) -> None:
+    """Review 2 of #675: `runner.remote_child` and `runner.remote_child_event` never grow without bound on the
+    parent's device; a child that ended longer ago than `MAX_ENDED_AGE` goes with its kept events, a younger end and a
+    running child stay."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        running = uuid7()
+        state(found, remote_children=[listed(running, parent, "agent_starting")])
+        elsewhere = {"state": "accepted", "child_session_id": running, "child_elsewhere": True}
+        assert (await found.subagent(parent, child=running, decision=elsewhere)).state == "succeeded"
+        await events.mark(child, request)
+        await events.output(child, "Done.", "msg_a")
+        await events.output(running, "Working.", "msg_b")
+        state(found, remote_children=[listed(child, parent, "stopped"), listed(running, parent, "working")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert f"{child}:end" in found.controller.remote.pinged
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '23 hours'")
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert (await _row(found, child)).state == "stopped"
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '2 hours'")
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child") == [(running,)]
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == [(running,)]
+        assert not any(key.startswith(child) for key in found.controller.remote.pinged)
+        assert remote.MAX_ENDED_AGE.total_seconds() == 86400
+
+    run(rig, body)
+
+
 def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig) -> None:
     """ADR-631 section 5: `jobs` of the child's `session_transition`, with every change (`report_jobs`)."""
 

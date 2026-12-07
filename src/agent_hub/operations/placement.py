@@ -17,8 +17,9 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
 **Short**: the device is over its bound (`Capacity.low`) and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not
 stale) holds a work start that waits longer than `SLOW_QUEUE_SECONDS`. **Room** for a child: the device is not over its
 bound and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers the
-child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): a child placed there while its parent
-runs on another device, until that device reported the child's VM and then a capacity report newer than that.
+child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): every child placed there that has not
+ended - one kept with its parent as well as one whose parent runs on another device -, until that device reported the
+child's VM and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its device).
 
 These are the terms of today's capacity warning; ADR-631 names those of ADR-626. `agent_hub.capacity.room` of
 implementation step 3 holds the same terms for a moving task; once both are merged, its `is_short` and `has_room`
@@ -51,11 +52,11 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
     """The RAM booked on the device by children placed there while its capacity does not show them yet (module
     docstring): a child that has not ended stays booked until the device reported its VM (`vm_ready`) and then a
     capacity report (a heartbeat, `device_presence.last_heartbeat_at`) newer than that - before, the device's free RAM
-    is the one without the child's VM."""
+    is the one without the child's VM. Wherever its parent runs: a child kept on its parent's device is a start in
+    flight there as well, so many requests in a row never all fit into the room of one."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        " LEFT JOIN hub.device_presence d ON d.device_id = c.device_id"
-        " WHERE c.device_id = %s AND c.device_id IS DISTINCT FROM p.device_id"
+        "SELECT count(*) FROM hub.session c LEFT JOIN hub.device_presence d ON d.device_id = c.device_id"
+        " WHERE c.device_id = %s AND c.parent_session_id IS NOT NULL"
         " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
         " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)",
         (device_id,),

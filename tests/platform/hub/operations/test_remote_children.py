@@ -635,10 +635,46 @@ def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: No
         assert all(instruct not in ids for ids in state["delivered_prompt_event_ids"].values())
 
 
-def test_the_booking_hook_counts_only_children_of_other_devices(ops: Ops, moving: None) -> None:
-    _task, _parent, _request, child = _remote_child(ops)
+def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: Ops, moving: None) -> None:
+    """Review 2 of #675 (ADR-631 section 7.1): a child kept with its parent is booked on the parent's device like one
+    placed elsewhere; never the parent itself, never an ended child."""
+    task, parent, _request, child = _remote_child(ops)
+    _capacity(ops, ops.device, children=3)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert _device_of(ops, local) == ops.device.id
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.scene.other_device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, ops.device.id) == 0
+        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
         assert remote.elsewhere(connection, child) is True
+        assert remote.elsewhere(connection, local) is False
         assert remote.elsewhere(connection, new_id()) is False
+    # its device reports the VM and then its capacity: the booking ends; an ended child is never booked
+    ops.scene.sessions[local] = (task, ops.desk.wg)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(
+        ops.outbox.transition(seq, local, "vm_assigning"), ops.outbox.transition(seq + 1, local, "vm_ready")
+    ) == [(seq, "ok", None), (seq + 1, "ok", None)]
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
+    ops.hub.clock.advance(1)
+    ops.desk.online(ops.device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": placement.CHILD_MIB})
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", child)
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, ops.device.id) == 0
+        assert placement.booked_mib(connection, ops.scene.other_device.id) == 0
+
+
+def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops, moving: None) -> None:
+    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for five;
+    four requests in a row keep the first with its parent and send the next three to the other device, because the
+    first is booked on the parent's device until that device shows it."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    _capacity(ops, ops.device, children=1.5)
+    _capacity(ops, other, children=5)
+    children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(4)]
+    assert [_device_of(ops, child) for child in children] == [ops.device.id, other.id, other.id, other.id]
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
