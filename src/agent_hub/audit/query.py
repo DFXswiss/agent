@@ -208,6 +208,14 @@ def list_audit(
     }
 
 
+ACCOUNT_ROWS = (
+    "((actor_id = %s AND org_id IS NULL) OR agent_id = ANY(ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)))"
+)
+"""The rows of a user's account audit (parameters: the user twice). The agents are read once into an array, so the
+time window is found through `audit_actor_at` and `audit_agent_at`; an `IN (SELECT ...)` would be a filter on every row.
+"""
+
+
 def list_account_audit(
     connection: Connection,
     user: UUID,
@@ -222,7 +230,7 @@ def list_account_audit(
     cursor = None if before is None else decode_before(before)
     if window.empty:
         return {"rows": [], "next_before": None}
-    clauses = ["((actor_id = %s AND org_id IS NULL) OR agent_id IN (SELECT id FROM hub.agent WHERE user_id = %s))"]
+    clauses = [ACCOUNT_ROWS]
     params: list[Any] = [user, user]
     if cursor is not None:
         clauses.append("seq < %s")
