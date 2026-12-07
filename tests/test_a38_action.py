@@ -119,15 +119,16 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     example = yaml.safe_load(
         (ROOT / "examples/a38-guard.yml").read_text(encoding="utf-8")
     )
-    assert "concurrency" not in workflow
+    # workflow-level concurrency, so waiting runs collapse before a job exists
+    assert workflow["concurrency"] == {
+        "group": example["concurrency"]["group"],
+        "cancel-in-progress": False,
+    }
 
     guard_job = workflow["jobs"]["guard"]
     example_guard_job = example["jobs"]["guard"]
     assert guard_job["if"] == example_guard_job["if"]
-    assert guard_job["concurrency"] == {
-        "group": example_guard_job["concurrency"]["group"],
-        "cancel-in-progress": False,
-    }
+    assert "concurrency" not in guard_job
 
     steps = workflow["jobs"]["guard"]["steps"]
 

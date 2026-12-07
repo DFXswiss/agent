@@ -257,11 +257,12 @@ NO_TEXT = (
     re.compile(r"/repos/o/r/git/(blobs|trees|refs)(/.*)?"),
     re.compile(r"/repos/o/r/forks"),
     re.compile(r"/repos/o/r/merge-upstream"),
+    re.compile(r"/repos/o/r/actions/runs/1/[^/]+"),
     re.compile(r"/app/installations/1/access_tokens"),
     re.compile(r"/app-manifests/1/conversions"),
 )
-"""The write requests of `agent_runner` that carry no text: file content, refs, forks, App tokens and the App's
-manifest."""
+"""The write requests of `agent_runner` that carry no text: file content, refs, forks, the new run of a workflow (an
+empty body), App tokens and the App's manifest."""
 
 
 def _sample(path: str) -> str:

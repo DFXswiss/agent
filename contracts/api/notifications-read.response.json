@@ -4,6 +4,15 @@
   "title": "POST /v1/notifications/read response",
   "description": "Body of a successful response to POST /v1/notifications/read (03-api.md section 4.9).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "unread": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the caller's unread notifications after the marking (unread_notifications of GET /v1/me)"
+    }
+  },
+  "required": [
+    "unread"
+  ],
   "additionalProperties": false
 }

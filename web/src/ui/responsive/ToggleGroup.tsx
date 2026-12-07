@@ -1,0 +1,48 @@
+// The one switch between a few views of a screen (a closed list of values): a named group of buttons, the chosen one
+// pressed (`aria-pressed`), each at least 44 px high. The start page's "By situation | By person" and the task
+// dashboard's "List | Table" are this switch.
+export function ToggleGroup<T extends string>({
+  value,
+  values,
+  label,
+  text,
+  onChange,
+  testId,
+  data,
+}: {
+  readonly value: T;
+  readonly values: readonly T[];
+  /** The group's accessible name. */
+  readonly label: string;
+  readonly text: (value: T) => string;
+  readonly onChange: (value: T) => void;
+  /** The group's test id; each button is `<testId>.<value>`. */
+  readonly testId: string;
+  /** Further `data-*` attributes of the group. */
+  readonly data?: Readonly<Record<`data-${string}`, string>>;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex self-start rounded border border-gray-300"
+      data-testid={testId}
+      {...data}
+    >
+      {values.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className={`min-h-11 px-4 text-sm first:rounded-l last:rounded-r ${
+            value === item ? 'bg-blue-700 text-white' : 'bg-white text-gray-800'
+          }`}
+          aria-pressed={value === item}
+          onClick={() => onChange(item)}
+          data-testid={`${testId}.${item}`}
+        >
+          {text(item)}
+        </button>
+      ))}
+    </div>
+  );
+}

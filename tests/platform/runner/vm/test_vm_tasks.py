@@ -404,6 +404,9 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
                         # the inputs of the capacity warning (DEVICE-CPU): the room beside the VM, an idle CPU and
                         # the bound of the device's setting (`cpu_load_max_percent` 85)
                         "memory_free_mib": 4 * 8400 - 8400, "cpu_load_pct": 0, "cpu_load_max_pct": 85,
+                        # its inputs on their own (CAPACITY-STATE): no measurement here, so the promise is the use
+                        "memory_measured_free_mib": 4 * 8400 - 8400, "memory_promised_mib": 8400,
+                        "memory_promise_max_mib": 2 * 4 * 8400, "memory_queued_mib": 0, "vms_queued": 0,
                         **{key: capacity[key] for key in ("disk_free_mib",) if key in capacity}}  # fmt: skip
     assert vms == [{"vm_id": row.id, "state": "running"}]
     sections = extensions.heartbeat_sections()
