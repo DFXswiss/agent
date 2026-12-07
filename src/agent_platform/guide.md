@@ -441,9 +441,10 @@ agent-platform task mode on --task <task_id> --mode <mode>        # several --mo
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
 
-`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
-that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
-first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`modes list` names after `needs:` every mode a mode needs, also through another mode, as the hub lists it in
+`needs_all` (the web shows the same), then its prerequisites. `task show` lists the modes that are on (`modes`, and
+`modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode that needs another that is off is refused with
+`mode_needs` and `missing`: switch on both in one call, the needed one first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
@@ -528,7 +529,8 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it. While it is a settled state at most 15 minutes old,
 `merge_state` comes from it (`state_source: platform`, no device read); a kept `checking` is always read fresh;
 otherwise, and always with `--fresh`, the state (`pull`) comes
-fresh from an execution device that reads GitHub with your user's connection (`state_source: device`). `merge_state` is
+fresh from an execution device that reads GitHub with your user's connection - the one the platform prefers: the
+task's device, else one of the workgroup, online first (`state_source: device`). `merge_state` is
 `conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
 `status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
 `no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
@@ -658,7 +660,7 @@ agent-platform github connect              # opens GitHub's device page for your
 agent-platform github connect --request <request_id> --wait 120  # until done
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
-agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults (no token)
+agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults, choices (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
@@ -685,7 +687,9 @@ there (`revoke_at` names the page).
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
 the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
-company accounts. A company account belongs to an organization: only its admins connect one. The company account of a
+company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`)
+and the one "Automatic" acts with (`automatic`, null: the person's own account), as the platform computes them. A
+company account belongs to an organization: only its admins connect one. The company account of a
 team organization is a GitHub App owned by its GitHub organization (ADR-681): `github connect --org <org_id> --app-id
 <app_id> --private-key <file>` reads the App's private key file (never printed), asks GitHub with the App's JWT for
 the App, its bot user `<slug>[bot]` and its installations (`--installation <id>` names them instead; `--client-id` when
@@ -808,8 +812,8 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Account**
 
 ```sh
-agent-platform notifications list [--unread]
-agent-platform notifications read --all                          # or --id <id> (repeatable)
+agent-platform notifications list [--unread]                     # each row with the hub's detail and target
+agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them

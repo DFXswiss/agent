@@ -34,8 +34,9 @@ or unavailable).
   platform`); a kept `checking`, an older or missing state, and every state with `--fresh` are read fresh through a
   device (`state_source: device`). `pr show` reads a kept conflict fresh, because "Fix conflicts" needs the pull
   request.
-- The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to a device that
-  serves the workgroup (the task's device first, then online ones), at most `PULLS_MAX` pull requests per request.
+- The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
+  prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
+  online first; E-58), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
   `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read.
@@ -53,13 +54,13 @@ import re
 import time
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 from agent_platform import involvement, tasks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.devicereq import Keys, device_keys, submit, wait
+from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
@@ -294,20 +295,14 @@ def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str
 # --- the fresh state ---
 
 
-def status_device(account: Account, wg: str, first: str | None) -> tuple[str, Keys]:
-    """A device that serves the workgroup (`first`, the task's device, before the others; online before offline),
-    with its keys from the verified logs; `no_device` without one."""
-    rows = [
-        row
-        for row in rows_of(account.call("GET", "/v1/me/devices"), "devices")
-        if isinstance(row.get("wg_ids"), list) and wg in row["wg_ids"] and isinstance(row.get("device_id"), str)
-    ]
-    rows.sort(key=lambda row: (row["device_id"] != first, row.get("online") is not True, row["device_id"]))
-    for row in rows:
-        keys = device_keys(account, row["device_id"])
-        if keys is not None:
-            return row["device_id"], keys
-    raise PlatformError("no_device")
+def status_device(account: Account, wg: str, task: str | None) -> tuple[str, Keys]:
+    """The device the hub prefers for a pull-status read of the workgroup (`pull_status`: the device of the task's
+    main session first, then the workgroup's devices, online first), with its keys from the verified logs;
+    `no_device` without one or when the logs do not confirm it."""
+    found = preferred_device(account, PULL_STATUS, wg=wg, task=task)
+    if found is None:
+        raise PlatformError("no_device")
+    return found
 
 
 def _ask(
@@ -330,12 +325,12 @@ def _ask(
 
 
 def read_states(
-    account: Account, place: tuple[str, str, str | None], pulls: list[Pull], seconds: int, first: str | None = None
+    account: Account, place: tuple[str, str, str | None], pulls: list[Pull], seconds: int
 ) -> dict[Pull, dict[str, Any]]:
     """The fresh state of every pull request by its `key_of`, read through one device of the workgroup
     `place = (org, wg, task or None)`; a `checking` one is asked once more after `RECHECK_S`."""
     wanted = list({key_of(*pull): pull for pull in pulls}.values())
-    target = status_device(account, place[1], first)
+    target = status_device(account, place[1], place[2])
     states: dict[Pull, dict[str, Any]] = {}
     for start in range(0, len(wanted), PULLS_MAX):
         states.update(_ask(account, target, place, wanted[start : start + PULLS_MAX], seconds))
@@ -358,7 +353,6 @@ def _with_states(
     place: tuple[str, str, str | None],
     items: list[dict[str, Any]],
     seconds: int,
-    first: str | None,
     *,
     fresh: bool = False,
 ) -> None:
@@ -381,7 +375,7 @@ def _with_states(
     for start in range(0, len(unread), PULLS_MAX):
         batch = unread[start : start + PULLS_MAX]
         try:
-            states = read_states(account, place, [(item["repo"], item["number"]) for item in batch], seconds, first)
+            states = read_states(account, place, [(item["repo"], item["number"]) for item in batch], seconds)
         except PlatformError as error:
             code = _status_error(error)
             for item in batch:
@@ -392,12 +386,9 @@ def _with_states(
             item.update(pull=pull, merge_state=merge_state(pull), state_source="device")
 
 
-def _task_device(account: Account, task: str) -> tuple[dict[str, Any], str | None]:
-    """The task row and the device of its main session (None without one)."""
-    answer = tasks.task_answer(account, uuid_argument(task))
-    session = tasks.main_session(answer)
-    device = session.get("device_id") if session is not None else None
-    return answer["task"], device if isinstance(device, str) else None
+def _task_row(account: Account, task: str) -> dict[str, Any]:
+    """The task row."""
+    return cast(dict[str, Any], tasks.task_answer(account, uuid_argument(task))["task"])
 
 
 # --- commands ---
@@ -413,9 +404,8 @@ def pr_list(
 ) -> dict[str, Any]:
     """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state."""
     wg, task, org = where
-    first: str | None = None
     if task is not None:
-        row, first = _task_device(account, task)
+        row = _task_row(account, task)
         groups = [(find_org(account, str(row["wg_id"])), str(row["wg_id"]))]
     elif wg is not None:
         groups = [(find_org(account, uuid_argument(wg)), wg)]
@@ -429,7 +419,7 @@ def pr_list(
     for place_org, place_wg in groups:
         items, left_out = wg_links(account, place_org, place_wg, task)
         if status:
-            _with_states(account, (place_org, place_wg, task), items, seconds, first, fresh=fresh)
+            _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh)
         links.extend(items)
         skipped += left_out
     return {"links": links, "unverified": skipped}
@@ -460,16 +450,14 @@ def pr_show(
         # the task that owns the pull request (its link) reads the state, else the task that took part first - never
         # merely the newest one, which may be a review in another workgroup without access to the repository
         lead = links[0] if links else min(tasks_found, key=lambda item: str(item["first_at"]))
-        task = str(lead["task_id"])
-        _row, first = _task_device(account, task)
-        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), task)
+        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), str(lead["task_id"]))
     elif wg is not None:
-        place, first = (find_org(account, wg), wg, None), None
+        place = (find_org(account, wg), wg, None)
     else:
         return {**result, "pull": None, "merge_state": None, "fixable": False, "status_error": "no_workgroup"}
     # a kept conflict is read fresh: whether "Fix conflicts" applies needs the pull request (a fork's is not fixable)
     conflict = kept is not None and kept["state"] == "conflict"
-    _with_states(account, place, [shown], seconds, first, fresh=fresh or conflict)
+    _with_states(account, place, [shown], seconds, fresh=fresh or conflict)
     pull = shown["pull"]
     return {
         **result,
@@ -485,7 +473,7 @@ def pr_show(
 def pr_link(account: Account, ref: str, task: str) -> dict[str, Any]:
     """Link the pull request to the task under the workgroup's current epoch, or report the link it has."""
     repo, number = parse_ref(ref)
-    row, _first = _task_device(account, task)
+    row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     existing = lookup(account, (repo, number), wg)
@@ -555,12 +543,11 @@ def fix_conflicts(
     chosen = _chosen_task(links, None if task is None else uuid_argument(task))
     mine = [link for link in links if link["task_id"] == chosen]
     shown = str(mine[0]["repo"]) if mine else repo
-    row, first = _task_device(account, chosen)
-    task_wg = str(row["wg_id"])
+    task_wg = str(_task_row(account, chosen)["wg_id"])
     pull: dict[str, Any] | None = None
     if not anyway:
         place = (find_org(account, task_wg), task_wg, chosen)
-        pull = read_states(account, place, [(shown, number)], seconds, first)[key_of(shown, number)]
+        pull = read_states(account, place, [(shown, number)], seconds)[key_of(shown, number)]
         if not fixable(pull):
             found = merge_state(pull) or pull["code"]
             raise PlatformError("pr_no_conflict", reason="fork" if found == "conflict" and is_fork(pull) else found)
