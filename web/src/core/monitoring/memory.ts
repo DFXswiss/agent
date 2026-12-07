@@ -3,10 +3,10 @@
 // runner measured inside the VM - MemAvailable against the VM's RAM, the reserve it always keeps free, the memory
 // pressure (PSI `some`/`full`), the processes the kernel ended for lack of memory and whether swap is set up - and the
 // runner's light: `ok` (enough reserve), `tight`, `full` (at the limit). The rule of the light lives in the runner
-// (`agent_runner.metrics.memory`); the client only shows it and checks the shape. A sample without these fields (a
-// device or session, an older runner, a VM whose guest did not answer) has none.
+// (`agent_runner.metrics.memory`); the client only shows it and checks the shape. The available share of the RAM is the
+// hub's (`guest_mem_available_share` of the sample, `agent_hub.monitoring.read.share`). A sample without these fields
+// (a device or session, an older runner, a VM whose guest did not answer) has none.
 import type { MetricSample } from './overview';
-import { share } from './units';
 
 export const MEMORY_STATES = ['ok', 'tight', 'full'] as const;
 export type MemoryState = (typeof MEMORY_STATES)[number];
@@ -16,6 +16,8 @@ export type MemoryAlarm = (typeof MEMORY_ALARMS)[number];
 export interface VmMemory {
   readonly totalBytes: number;
   readonly availableBytes: number;
+  /** The hub's share of `availableBytes` in `totalBytes` (0…1); null when the values do not fit together. */
+  readonly availableShare: number | null;
   readonly reserveBytes: number;
   /** 0: no swap set up; null: not reported. */
   readonly swapTotalBytes: number | null;
@@ -65,6 +67,7 @@ export function vmMemory(sample: MetricSample | null): VmMemory | null {
   return {
     totalBytes: total,
     availableBytes: available,
+    availableShare: (sample as MetricSample).guest_mem_available_share,
     reserveBytes: reserve,
     swapTotalBytes: swap,
     someAvg10: some10,
@@ -80,18 +83,4 @@ export function vmMemory(sample: MetricSample | null): VmMemory | null {
 /** A PSI value (percent of wall time) with at most two decimals: `0.13 %`. */
 export function formatPsi(percent: number, locale: string): string {
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(percent)} %`;
-}
-
-/** The available share of `MemTotal` (0…1); null without RAM or when the values do not fit together (available above
- * the total: no percentage, 08-monitoring.md section 1). */
-export function availableShare(memory: VmMemory): number | null {
-  return share(memory.availableBytes, memory.totalBytes);
-}
-
-/** The entities of `items` whose newest memory raised an alarm (below the reserve, pressure, a process ended); a stale
- * sample (an offline device, a work VM that is gone) counts no more. */
-export function alarmed<T extends { readonly latest: MetricSample | null; readonly stale: boolean }>(
-  items: readonly T[],
-): T[] {
-  return items.filter((item) => !item.stale && (vmMemory(item.latest)?.alarms.length ?? 0) > 0);
 }

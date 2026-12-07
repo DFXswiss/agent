@@ -1,5 +1,7 @@
-// The capacity a device reports to the hub (03-api.md section 4.6.2, ADR-075 section 2) and its check. A module of its
-// own so that the monitoring slice of the first load does not pull the device screen's flows (`devices.ts`).
+// The capacity a device reports to the hub (03-api.md section 4.6.2, ADR-075 section 2) and its check, and the figures
+// the hub computes from it for every device row (why the capacity is low, the memory and CPU use, the session limit per
+// VM): the client shows them and judges nothing itself. A module of its own so that the monitoring slice of the first
+// load does not pull the device screen's flows (`devices.ts`).
 import { isRecord } from '../registry';
 
 export interface Capacity {
@@ -70,3 +72,69 @@ const HOST_SHORT: readonly CapacityReason[] = ['cpu', 'memory', 'slots'];
 /** Whether the badge of `reasons` is red: the host itself is short, or the hub names no reason (an older hub). */
 export const hostShort = (reasons: readonly CapacityReason[] | null): boolean =>
   reasons === null || reasons.length === 0 || reasons.some((reason) => HOST_SHORT.includes(reason));
+
+// --- the hub's figures of every device row (03-api.md section 4.5, `agent_hub.scheduler.core.Capacity.fields`) ---
+
+/** The memory the host really uses of the RAM above its reserve, its share, whether the host itself is short of memory
+ *  (the hub names the really free memory or an older runner's slots, `capacity_reasons`) and the free RAM under which a
+ *  memory figure is short. */
+export interface MemoryUse {
+  readonly used_mib: number;
+  readonly budget_mib: number;
+  readonly share: number;
+  readonly short: boolean;
+  readonly low_below_mib: number;
+}
+
+/** The CPU load per core and the admission's bound in percent, whether the load is over the bound, the busy share of
+ *  the cores and – with the reported cores – load and bound in cores. */
+export interface CpuUse {
+  readonly load_pct: number;
+  readonly bound_pct: number;
+  readonly short: boolean;
+  readonly share: number;
+  readonly cores: number | null;
+  readonly load_cores: number | null;
+  readonly bound_cores: number | null;
+}
+
+/** The capacity figures the hub serves with every device row (its reasons: `capacityReasons`). */
+export interface CapacityFigures {
+  readonly memory_use: MemoryUse;
+  readonly cpu_use: CpuUse | null;
+  readonly session_limit: number | null;
+}
+
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const isShare = (value: unknown): value is number => isAmount(value) && value <= 1;
+const isAmountOrNull = (value: unknown): boolean => value === null || isAmount(value);
+
+const isMemoryUse = (value: unknown): value is MemoryUse =>
+  isRecord(value) &&
+  count(value.used_mib) &&
+  count(value.budget_mib) &&
+  isShare(value.share) &&
+  typeof value.short === 'boolean' &&
+  isAmount(value.low_below_mib);
+
+const isCpuUse = (value: unknown): value is CpuUse =>
+  isRecord(value) &&
+  count(value.load_pct) &&
+  count(value.bound_pct) &&
+  typeof value.short === 'boolean' &&
+  isShare(value.share) &&
+  (value.cores === null || (count(value.cores) && value.cores > 0)) &&
+  isAmountOrNull(value.load_cores) &&
+  isAmountOrNull(value.bound_cores);
+
+/** The figures of a device row, null when one of them is missing or malformed. */
+export function capacityFigures(row: Readonly<Record<string, unknown>>): CapacityFigures | null {
+  const limit = row.session_limit;
+  if (!isMemoryUse(row.memory_use) || !(row.cpu_use === null || isCpuUse(row.cpu_use))) return null;
+  if (!(limit === null || (count(limit) && limit > 0))) return null;
+  return {
+    memory_use: row.memory_use,
+    cpu_use: row.cpu_use,
+    session_limit: limit,
+  };
+}

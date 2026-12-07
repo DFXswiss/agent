@@ -54,6 +54,7 @@ export function AccountSection() {
 
 export const section: SettingsSection = {
   id: 'account',
+  page: 'account',
   order: 5,
   titleKey: 'account.title',
   Component: AccountSection,

@@ -11,6 +11,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { joinWithCode } from './helpers/members.ts';
 import { onboard, type Onboarded } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
+import { openPage } from './helpers/nav.ts';
 
 interface Person {
   readonly page: Page;
@@ -43,7 +44,7 @@ async function navigateInApp(page: Page, path: string): Promise<void> {
 
 /** Ada invites through the screen; returns the code shown once. */
 async function invite(page: Page, org: string, role: 'member' | 'admin' = 'member', message?: string): Promise<string> {
-  if (!page.url().endsWith(`/o/${org}/members`)) await page.getByTestId('shell.nav.members').click();
+  if (!page.url().endsWith(`/o/${org}/members`)) await openPage(page, 'members');
   await page.getByTestId('members.invite.open').click();
   await page.getByTestId('members.invite.role').selectOption(role);
   if (message !== undefined) await page.getByTestId('members.invite.message').fill(message);
@@ -69,7 +70,7 @@ const member = (page: Page, name: string) => page.getByTestId('members.item').fi
 test('an admin creates an invitation shown once and revokes it @R-1.4 @R-1.11', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Admin' });
-  await page.getByTestId('shell.nav.members').click();
+  await openPage(page, 'members');
   await expect(page.getByTestId('members.screen')).toBeVisible();
   await expect(member(page, 'Ada Admin').getByTestId('members.item.role')).toHaveText('Admin');
   // the only admin: no role control and no leave
@@ -201,13 +202,13 @@ test('a plain member sees no admin controls and leaves; the admin rotates automa
   ]) {
     await expect(bob.page.getByTestId(id)).toHaveCount(0);
   }
-  await bob.page.getByTestId('shell.nav.workgroups').click();
+  await openPage(bob.page, 'workgroups');
   await expect(bob.page.getByTestId('workgroups.item')).toHaveCount(1);
   for (const id of ['workgroups.create.open', 'workgroups.item.rename', 'workgroups.item.archive']) {
     await expect(bob.page.getByTestId(id)).toHaveCount(0);
   }
   // leave
-  await bob.page.getByTestId('shell.nav.members').click();
+  await openPage(bob.page, 'members');
   await bob.page.getByTestId('members.leave').click();
   await bob.page.getByTestId('members.leave-dialog.confirm').click();
   await expect(bob.page).toHaveURL(new RegExp(`/o/${bob.onboarded.org}$`));

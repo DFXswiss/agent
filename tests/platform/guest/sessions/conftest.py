@@ -67,6 +67,7 @@ class FakeSystem:
     fail_remove: bool = False
     oom: set[str] = field(default_factory=set)
     oom_checked: list[tuple[str, float | None]] = field(default_factory=list)
+    vm_short: set[str] = field(default_factory=set)
 
     def used_ids(self) -> set[int]:
         return set(self.used) | set(self.users.values())
@@ -95,6 +96,9 @@ class FakeSystem:
     def oom_killed(self, name: str, since: float | None = None) -> bool:
         self.oom_checked.append((name, since))
         return name in self.oom
+
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
+        return name in self.vm_short
 
 
 @dataclass
