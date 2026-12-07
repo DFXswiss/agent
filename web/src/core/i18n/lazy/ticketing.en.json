@@ -48,6 +48,7 @@
   "group.empty.assignee": "No person",
   "group.empty.value": "No value",
   "group.locked": "Locked",
+  "group.collapsed-max": "At most {max} groups can be collapsed. Expand one to collapse another.",
   "history.event.created": "Created the task",
   "history.event.captured": "Captured the task",
   "history.event.imported": "Imported the task",

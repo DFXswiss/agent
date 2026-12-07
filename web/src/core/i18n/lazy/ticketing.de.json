@@ -48,6 +48,7 @@
   "group.empty.assignee": "Niemand zuständig",
   "group.empty.value": "Kein Wert",
   "group.locked": "Gesperrt",
+  "group.collapsed-max": "Höchstens {max} Gruppen lassen sich zuklappen. Klappe eine auf, um eine andere zuzuklappen.",
   "history.event.created": "Hat die Aufgabe angelegt",
   "history.event.captured": "Hat die Aufgabe erfasst",
   "history.event.imported": "Hat die Aufgabe importiert",

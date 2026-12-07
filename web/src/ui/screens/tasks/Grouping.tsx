@@ -6,7 +6,7 @@
 import { useId, useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { FieldDef } from '../../../core/tasks/fields';
-import { GROUP_BYS, LOCKED, NO_VALUE, UNKNOWN } from '../../../core/tasks/grouping';
+import { COLLAPSED_MAX, collapsedKeys, GROUP_BYS, LOCKED, NO_VALUE, UNKNOWN } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { fieldColumn } from '../../../core/tasks/table';
 import { useI18n } from '../../i18n';
@@ -44,7 +44,7 @@ export function GroupControl({
   /** The custom fields of the topic filter: its single-choice fields can group. */
   readonly fields: readonly FieldDef[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const id = useId();
   // the built-ins and the single-choice fields of the topic filter (`value` is a grouping that applies, `groupingFor`)
   const singles = fields.filter((field) => field.type === 'single' && field.archived !== true);
@@ -82,6 +82,12 @@ export function GroupControl({
       >
         {t('ticketing.group.topic')}
       </button>
+      {/* a further collapse is refused (`toggleCollapsed`): a view keeps at most COLLAPSED_MAX collapsed groups */}
+      {value.by !== null && collapsedKeys(value.collapsed).length >= COLLAPSED_MAX && (
+        <p role="status" className="text-sm text-gray-700" data-testid="tasks.group.collapsed-max">
+          {t('ticketing.group.collapsed-max', { max: formatNumber(COLLAPSED_MAX, locale) })}
+        </p>
+      )}
     </div>
   );
 }

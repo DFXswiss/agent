@@ -6,6 +6,7 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   collapsedKeys,
+  collapseRefused,
   COLLAPSED_MAX,
   GROUP_BYS,
   groupingFor,
@@ -221,5 +222,23 @@ describe('toggleCollapsed', () => {
   it('collapses a group and expands it again', () => {
     expect(toggleCollapsed([], 'a')).toEqual(['a']);
     expect(toggleCollapsed(['a', 'b'], 'a')).toEqual(['b']);
+  });
+
+  it('refuses the collapse beyond COLLAPSED_MAX instead of losing it on saving', () => {
+    const full = Array.from({ length: COLLAPSED_MAX }, (_, index) => uuid(index));
+    const next = uuid(COLLAPSED_MAX);
+    expect(collapseRefused(full.slice(1), next)).toBe(false);
+    expect(toggleCollapsed(full.slice(1), next)).toHaveLength(COLLAPSED_MAX);
+    // the 201st: refused, unchanged (the same list), and saved as it is
+    expect(collapseRefused(full, next)).toBe(true);
+    expect(toggleCollapsed(full, next)).toBe(full);
+    expect(collapsedKeys(toggleCollapsed(full, next))).toEqual(full);
+    // expanding stays possible, and frees a place
+    expect(collapseRefused(full, full[0]!)).toBe(false);
+    const fewer = toggleCollapsed(full, full[0]!);
+    expect(fewer).toHaveLength(COLLAPSED_MAX - 1);
+    expect(toggleCollapsed(fewer, next)).toEqual([...fewer, next]);
+    // keys the view never keeps (not read yet, locked) do not count
+    expect(collapseRefused([...full.slice(1), UNKNOWN, LOCKED], next)).toBe(false);
   });
 });

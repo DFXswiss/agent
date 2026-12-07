@@ -45,7 +45,10 @@ export function groupingFor(by: string | null, fields: readonly FieldDef[]): str
 /** Whether `value` is the key of a group of the contract (`view_group_key`). */
 export const isGroupKey = (value: unknown): value is string => typeof value === 'string' && GROUP_KEY_RE.test(value);
 
-/** The collapsed groups as a view keeps them: contract keys only, each once, at most `COLLAPSED_MAX`. */
+/**
+ * The collapsed groups as a view keeps them: contract keys only, each once, at most `COLLAPSED_MAX` (the screen never
+ * collapses more, `toggleCollapsed`; the bound only cuts a stored view of another client beyond the contract).
+ */
 export const collapsedKeys = (keys: readonly unknown[]): string[] =>
   [...new Set(keys.filter(isGroupKey))].slice(0, COLLAPSED_MAX);
 
@@ -131,6 +134,18 @@ export function groupRows<T>(
     .sort((a, b) => rank(a.key) - rank(b.key) || compare(a.key, b.key));
 }
 
-/** `collapsed` with `key` collapsed or expanded again. */
-export const toggleCollapsed = (collapsed: readonly string[], key: string): string[] =>
-  collapsed.includes(key) ? collapsed.filter((item) => item !== key) : [...collapsed, key];
+/** Whether collapsing `key` is refused: it is not collapsed yet and `COLLAPSED_MAX` groups already are. */
+export const collapseRefused = (collapsed: readonly string[], key: string): boolean =>
+  !collapsed.includes(key) && collapsedKeys(collapsed).length >= COLLAPSED_MAX;
+
+/**
+ * `collapsed` with `key` collapsed or expanded again; `collapsed` itself, unchanged, when the collapse is refused
+ * (`collapseRefused`: a view keeps at most `COLLAPSED_MAX`, so the 201st collapse would be lost on saving) – the screen
+ * says so.
+ */
+export const toggleCollapsed = (collapsed: readonly string[], key: string): readonly string[] =>
+  collapsed.includes(key)
+    ? collapsed.filter((item) => item !== key)
+    : collapseRefused(collapsed, key)
+      ? collapsed
+      : [...collapsed, key];
