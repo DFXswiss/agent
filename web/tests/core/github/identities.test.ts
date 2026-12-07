@@ -61,7 +61,7 @@ describe('listIdentities and fetchIdentity', () => {
       defaults: [{ scope: 'org', scopeId: t.org, identityId: COMPANY, setBy: t.me.id, setAt: TS }],
       enablement: null,
       // what the hub computes for the workgroup (E-58)
-      choices: [{ wgId: t.wg, usable: [COMPANY], automatic: COMPANY }],
+      choices: [{ wgId: t.wg, usable: [COMPANY], usableOthers: [COMPANY], automatic: COMPANY }],
     });
     // a company record that holds a GitHub App (ADR-681); a hub before it sends no `app`
     company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
@@ -102,6 +102,8 @@ describe('listIdentities and fetchIdentity', () => {
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: 'x', automatic: null }] },
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [1], automatic: null }] },
       { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [] }] },
+      { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [], usable_others: 'x', automatic: null }] },
+      { identities: [], defaults: [], choices: [{ wg_id: 'w', usable: [], usable_others: [1], automatic: null }] },
       // `app` (ADR-681): an object of App ID and slug only
       { identities: [{ ...meta, updated_at: TS, app: 'acme-agent' }], defaults: [], choices: [] },
       { identities: [{ ...meta, updated_at: TS, app: { app_id: 0, slug: 'acme' } }], defaults: [], choices: [] },
@@ -249,7 +251,7 @@ describe('loadIdentities', () => {
     ]);
     expect(loaded[0]).toMatchObject({ revokedAuthor: true });
     // offered to no task (`usableIdentities`), whatever the hub lists
-    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND, third, gone], automatic: null }];
+    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND, third, gone], usableOthers: [], automatic: null }];
     const scope = { wg: t.wg, private: false };
     expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);
   });
@@ -447,8 +449,8 @@ describe('views', () => {
     revokedAuthor: true,
   };
   const choices = [
-    { wgId: 'wg-1', usable: ['u1', 'u2', 'c2', 'c1', 'c3', 'gone'], automatic: 'c2' },
-    { wgId: 'wg-2', usable: ['u1'], automatic: null },
+    { wgId: 'wg-1', usable: ['u1', 'u2', 'c2', 'c1', 'c3', 'gone'], usableOthers: ['c2', 'c1', 'c3'], automatic: 'c2' },
+    { wgId: 'wg-2', usable: ['u1'], usableOthers: [], automatic: null },
   ];
 
   it('offers what the hub lists for the workgroup, in its order, as far as the browser verified it (E-58)', () => {
@@ -461,6 +463,10 @@ describe('views', () => {
     expect(usableIdentities(all, choices, { wg: 'wg-9', private: false })).toEqual([]);
     expect(usableIn(choices, 'wg-1')).toEqual(choices[0]!.usable);
     expect(usableIn(choices, 'wg-9')).toEqual([]);
+    // a task of another owner: the hub's list for such tasks, never an own account of the viewer (ADR-628)
+    expect(usableIn(choices, 'wg-1', true)).toEqual(choices[0]!.usableOthers);
+    expect(usableIdentities(all, choices, { ...team, others: true }).map((item) => item.id)).toEqual(['c2', 'c1']);
+    expect(usableIdentities(all, choices, { wg: 'wg-2', private: false, others: true })).toEqual([]);
     const enabled = [{ identityId: 'c1', wgId: 'wg-1' }];
     expect(enabledWorkgroups(null, 'c1')).toBeNull();
     expect(

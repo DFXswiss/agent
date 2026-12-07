@@ -1810,9 +1810,9 @@ header names the account that acts – the chosen one or, for "Automatic", the e
 else "the own GitHub account of the task owner" – and, for a company account, that it commits and opens the pull
 requests (GitHub signs a GitHub App's commits, ADR-681) and names the person who gave the instruction as co-author.
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
-`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
-account a revoked agent wrote, while the verified log does not name a team organization every company account, and
-in another person's task the viewer's own accounts (ADR-628).
+`GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no own account
+of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a revoked
+agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.

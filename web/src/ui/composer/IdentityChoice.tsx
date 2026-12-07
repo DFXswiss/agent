@@ -2,8 +2,8 @@
 // default when it is enabled for the workgroup, else the task owner's primary account, else the operator's) or one of
 // the identities the task may choose, as the hub lists them for the workgroup (`choices`, E-58) – the viewer's own
 // accounts and the company accounts of the organization enabled for the workgroup. `ownerId` is the task's owner
-// (absent: a new task, whose creator is its owner); the viewer's own accounts are offered only when the viewer is that
-// owner, so a writer of another person's task never sees an own account the hub would refuse. Shown only when there is
+// (absent: a new task, whose creator is its owner); for a task of another owner the hub's `usable_others` apply, which
+// hold no own account of the viewer (ADR-628), so a writer of another person's task never sees one the hub would refuse. Shown only when there is
 // a choice, or with `always` (a task with a stored choice, which stays listed as the current value when it is not
 // offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
 // a line says that GitHub actions always use the task owner's own account. With a company account chosen a line says
@@ -29,9 +29,9 @@ function useUsableIdentities(org: string, wg: string, ownerId?: string) {
   // the hub names what the workgroup may use; an organization whose log is not verified yet offers nothing but the
   // own accounts
   const isPrivate = log === null || log.private;
-  const usable = usableIdentities(state.identities, state.choices, { wg, private: isPrivate });
-  // the owner's own accounts only: the viewer's when the viewer owns the task (or creates it), none otherwise
-  return ownerId === undefined || ownerId === viewer ? usable : usable.filter((item) => item.status === 'company');
+  // a task of another owner takes the hub's list for such tasks (`usable_others`: no own account of the viewer)
+  const others = ownerId !== undefined && ownerId !== viewer;
+  return usableIdentities(state.identities, state.choices, { wg, private: isPrivate, others });
 }
 
 export function IdentityChoice({

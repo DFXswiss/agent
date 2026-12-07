@@ -27,9 +27,9 @@
 // - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
 //   (ADR-113; admins of its organization).
 // - `usableIdentities` / `automaticIdentity` / `identityName`: the identities a task may choose and the one
-//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; the browser only drops what it
-//   could not verify itself; the viewer's own accounts only count for a task the viewer owns, ADR-628, see
-//   `ui/composer/IdentityChoice.tsx`) and the name of an identity for the Operations tab.
+//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; `usable` for a task the viewer
+//   owns, `usable_others` for a task of another owner, ADR-628; the browser only drops what it could not verify
+//   itself) and the name of an identity for the Operations tab.
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
@@ -110,9 +110,11 @@ export interface GithubEnablement {
 /** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-58). */
 export interface GithubChoice {
   readonly wgId: string;
-  /** The own records (they count only for tasks the viewer owns, ADR-628), then the company records enabled for the
-   *  workgroup (none in a private organization). */
+  /** What a task the viewer owns may choose: the own records, then the company records enabled for the workgroup
+   *  (none in a private organization). */
   readonly usable: readonly string[];
+  /** What a task of another owner may choose: the company records alone (ADR-628; empty from an older hub). */
+  readonly usableOthers: readonly string[];
   /** The record "Automatic" acts with; null: the task owner's own account (ADR-628). */
   readonly automatic: string | null;
 }
@@ -180,6 +182,7 @@ const isChoice = (value: unknown): boolean =>
   isText(value.wg_id) &&
   Array.isArray(value.usable) &&
   value.usable.every(isText) &&
+  (value.usable_others === undefined || (Array.isArray(value.usable_others) && value.usable_others.every(isText))) &&
   (value.automatic === null || isText(value.automatic));
 
 /** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
@@ -225,6 +228,7 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
     choices: (body.choices as Record<string, unknown>[]).map((item) => ({
       wgId: item.wg_id as string,
       usable: item.usable as string[],
+      usableOthers: (item.usable_others as string[] | undefined) ?? [],
       automatic: item.automatic as string | null,
     })),
   };
@@ -476,6 +480,8 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
 export interface TaskScope {
   readonly wg: string;
   readonly private: boolean;
+  /** A task of another owner than the viewer: the hub's `usable_others` apply (ADR-628). */
+  readonly others?: boolean;
 }
 
 /** The workgroups a company record is enabled for (null: not known, a hub before ADR-113). */
@@ -485,9 +491,12 @@ export const enabledWorkgroups = (enablement: readonly GithubEnablement[] | null
 const choiceOf = (choices: readonly GithubChoice[], wg: string): GithubChoice | undefined =>
   choices.find((item) => item.wgId === wg);
 
-/** The records the hub lets a task of the workgroup choose, in its order (none for a workgroup it does not list). */
-export const usableIn = (choices: readonly GithubChoice[], wg: string): readonly string[] =>
-  choiceOf(choices, wg)?.usable ?? [];
+/** The records the hub lets a task of the workgroup choose, in its order (none for a workgroup it does not list): for
+ *  a task of another owner the hub's `usable_others` (ADR-628). */
+export const usableIn = (choices: readonly GithubChoice[], wg: string, others = false): readonly string[] => {
+  const found = choiceOf(choices, wg);
+  return (others ? found?.usableOthers : found?.usable) ?? [];
+};
 
 /**
  * The identities a task may choose, in the hub's order (`choices` of `GET /v1/me/github-identities`, ADR-078 section 3,
@@ -500,7 +509,7 @@ export function usableIdentities(
   choices: readonly GithubChoice[],
   scope: TaskScope,
 ): (VerifiedIdentity | CompanyIdentity)[] {
-  return usableIn(choices, scope.wg).flatMap((id) =>
+  return usableIn(choices, scope.wg, scope.others === true).flatMap((id) =>
     identities.filter(
       (item): item is VerifiedIdentity | CompanyIdentity =>
         item.id === id &&
