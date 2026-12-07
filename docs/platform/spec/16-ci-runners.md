@@ -1510,20 +1510,23 @@ Billing, audit and monitoring as in §17.6 with these changes: the audit target 
 for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repository, pull request number, head SHA
 and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
 The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
-the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log line
-`ci.audit` ties a target to its pull request number on the device (the line names no repository, as every log line
-of the controller: where one controller serves several repositories, the number alone does not name the pull request).
+the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log lines
+`ci.audit` and `ci.audit_failed` (a call that failed; the runner may still have taken its row when the connection
+broke after it) tie a target to its pull request number on the device (the lines name no repository, as every log
+line of the controller: where one controller serves several repositories, the number alone does not name the pull
+request).
 A restart of the controller draws a new key and forgets the heads it accepted and refused: a head it follows again
 gets a second `accepted` row, a check that had already ended a second `ended` row, and an open pull request it had
-refused a second `refused` row (at its first poll: the wait for a link, `LINK_WAIT_S`, counts from the pull request's
-creation and does not start anew), each under a new target that
-nothing at the hub ties to the earlier one (the rows share the task; only the `ci.audit` lines of the device's log
-tie both targets to the pull request number). Roll-out of this form: first `agent-ci` on every device
-that runs it, updated with `install --source <release commit> --start` (a restart keeps its program environment and
-with it the old controller), before the hub and at the latest together with that device's runner; then the hub; then
-the runners (the hub before the runners, as for every contract change, §18.6). An older runner and an older hub take
-the opaque form (their former pattern covers it); a newer runner and a newer hub refuse the rows of an older
-controller, which are then lost (`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
+refused is attributed anew - a second `refused` row at its first poll (the wait for a link, `LINK_WAIT_S`, counts from
+the pull request's creation and does not start anew), or an `accepted` row for the same head when a link or a release
+rule attributes it by then - each under a new target that nothing at the hub ties to the earlier one (the rows share
+the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both targets to the pull request
+number). Roll-out of this form: first `agent-ci` on every device that runs it, updated with
+`install --source <release commit> --start` (a restart keeps its program environment and with it the old controller),
+before the hub and at the latest together with that device's runner; then the hub; then the runners (the hub before
+the runners, as for every contract change, §18.6). An older runner and an older hub take the opaque form (their
+former pattern covers it); a newer runner and a newer hub refuse the rows of an older controller, which are then lost
+(`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
 `refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`,
 `agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,

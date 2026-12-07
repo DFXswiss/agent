@@ -101,8 +101,8 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
-is an opaque keyed ID of the head or check (`target_of`); only the controller's own log line `ci.audit` ties it to the
-pull request number.
+is an opaque keyed ID of the head or check (`target_of`); only the controller's own log lines `ci.audit` and
+`ci.audit_failed` (a failed call whose row the runner may still have taken) tie it to the pull request number.
 """
 
 from __future__ import annotations
@@ -373,8 +373,8 @@ def _keyed_digest(key: bytes, text: str) -> str:
 def target_of(key: bytes, repository: str, number: int, sha: str, name: str | None = None) -> str:
     """The audit target of a head (`ci:<24 hex>`) or of one of its checks (`ci:<24 hex>:<8 hex>`): HMAC-SHA-256 under
     the controller's own random key (`Controller.audit_key`, kept in memory only), so the hub learns no repository,
-    pull request number, commit or check name. The controller's log line `ci.audit` names the target next to the pull
-    request number (no repository: log lines carry IDs and codes only)."""
+    pull request number, commit or check name. The controller's log lines `ci.audit` and `ci.audit_failed` name the
+    target next to the pull request number (no repository: log lines carry IDs and codes only)."""
     head = f"{repository}#{number}@{sha}"
     target = "ci:" + _keyed_digest(key, head)[:24]
     if name is None:

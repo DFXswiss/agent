@@ -294,7 +294,8 @@ no live log. Who may read the task reads the page; nobody else.
   head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
   draws a new key of the audit targets and forgets the heads the controller accepted and refused: the head gets a
   second `accepted` row, a check that had already ended a second `ended` row and an open pull request it had refused a
-  second `refused` row, each under a new `ci:` target; only the `ci.audit` lines of `agent-ci.log` tie the targets of
+  second `refused` row (or an `accepted` row for the same head when a link or a release rule attributes it by then),
+  each under a new `ci:` target; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie the targets of
   before and after the restart to the same pull request number.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
@@ -319,13 +320,14 @@ no live log. Who may read the task reads the page; nobody else.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
-  target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`); the controller's log line
-  `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request number (it names no
-  repository; next to it stand the lines `ci.head_accepted`, `ci.head_refused` and `ci.check_ended` of the same
-  number); a pull request no session
-  created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
-  (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
-  pull request leaves a read row `read.device.pr_link` of this device.
+  target `ci:<24 hex>`: per start of the controller `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`);
+  the controller's log line `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request
+  number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
+  (the runner may still have taken that row when the connection broke after it; both lines name no repository; next
+  to them stand the lines `ci.head_accepted`, `ci.head_refused` and `ci.check_ended` of the same number); a pull
+  request no session created gives one `refused` row per head and start of the controller under the fixed task
+  (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with reason
+  `release_rule`). A lookup of another device's pull request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
   fit), each linked to the head's page `<task_url>?tab=ci&run=<run>` (the definition error to the task, §6 "The link of
