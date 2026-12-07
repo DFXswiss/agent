@@ -132,7 +132,9 @@ sentence names devices of an organization itself, that sentence holds.
 
 - The pull requests' outcome reads (HOT-53) move with P4 as well: the repository and number of a task's pull request
   exist only on the device today; the runner hands them sealed to the central executor's key, which reads the
-  outcome with the acting person's identity and reports it.
+  outcome with the acting person's identity and reports it. The hub's `POST /v1/device/pr-outcomes` (03-api.md §6.1)
+  accepts today only items of sessions that ran on the reporting device; with P1 it also accepts a device named in a
+  central certificate for sessions on platform devices, with the session's workgroup checked as today.
 - The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`) to a central executor - for sessions on platform devices; devices of an organization are the
@@ -274,8 +276,9 @@ sentence names devices of an organization itself, that sentence holds.
     the platform; each stays a residual (section 8) with its remedy, which the P6 release names to the owner in the
     web: a person's or company's commit signing key (a new key, the old one removed at GitHub), an organization's
     GitHub App private key of ADR-681 (a new key, the old one deleted at GitHub), a person's GitHub token and
-    subscription tokens (connect or log in again), the password of a subscription's mailbox (change it at the mail
-    provider) and the `dfx.debug` sign-in (a new sign-in).
+    subscription tokens (connect or log in again), the password of every mailbox record - a subscription's own mailbox
+    (ADR-100) and a mailbox released for `mail.find` and `mailbox.check` (ADR-099) - (change it at the mail provider
+    and update the record) and the `dfx.debug` sign-in (a new sign-in).
   - Residual: until a person's or an organization's rotation is done, a runner device that copied that `CK` or that
     `cred` key before the strip can open the records sealed under it with its copy (section 8); no new secret is sealed
     for a key it holds.
@@ -325,7 +328,8 @@ path is removed only after every running session moved over by itself.
 
 1. **P0** (this pull request): rule E-58, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
-2. **P1 hub**: central certificate, routing of device requests and operations to central executors, a flag in the
+2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
+   pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
