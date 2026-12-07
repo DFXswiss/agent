@@ -36,28 +36,45 @@ interface Stored {
   version: number;
 }
 
-/** The status of `GET /v1/me/orchestrator` for a phase and a session device (null: no session). */
-export function orchestrator(t: CredWorld, phase: string, device: string | null, session = true) {
+/** One entry of the list of `GET /v1/me/orchestrator` for a phase and a session device (no session: `session`
+ *  false), with the hub's `number` and the task `task`. */
+export function hostedEntry(
+  t: CredWorld,
+  phase: string,
+  device: string | null,
+  session = true,
+  number = 1,
+  task = ORCH_TASK,
+): Record<string, unknown> {
   return {
-    orchestrator: {
-      task_id: ORCH_TASK,
-      org_id: t.org,
-      wg_id: t.wg,
-      task_state: 'working',
-      created_at: T0,
-      session: session ? { session_id: SESSION, state: 'running', device_id: device } : null,
-      agent: null,
-      status: {
-        phase,
-        step: null,
-        since: T0,
-        reason: null,
-        until: null,
-        resumable: false,
-        prompt_waiting: false,
-      },
+    task_id: task,
+    number,
+    org_id: t.org,
+    wg_id: t.wg,
+    task_state: 'working',
+    created_at: T0,
+    session: session ? { session_id: SESSION, state: 'running', device_id: device } : null,
+    agent: null,
+    status: {
+      phase,
+      step: null,
+      since: T0,
+      reason: null,
+      until: null,
+      resumable: false,
+      prompt_waiting: false,
     },
   };
+}
+
+/** The answer of `GET /v1/me/orchestrator` with `entries` (newest first), as the hub gives it. */
+export function listed(...entries: Record<string, unknown>[]) {
+  return { orchestrator: entries[0] ?? null, orchestrators: entries };
+}
+
+/** The answer of `GET /v1/me/orchestrator` with one orchestrator in a phase with a session device. */
+export function orchestrator(t: CredWorld, phase: string, device: string | null, session = true) {
+  return listed(hostedEntry(t, phase, device, session));
 }
 
 export class TelegramHub {
@@ -70,7 +87,7 @@ export class TelegramHub {
   failDelete: HubError | null = null;
   deleted = 0;
   status: unknown = { telegram: null };
-  hosted: unknown = { orchestrator: null };
+  hosted: unknown = listed();
 
   constructor(readonly t: CredWorld) {
     const path = '/v1/me/credentials/telegram_bot';

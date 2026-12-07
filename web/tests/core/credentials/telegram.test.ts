@@ -34,6 +34,8 @@ import {
   account,
   BOT_ID,
   botBody,
+  hostedEntry,
+  listed,
   orchestrator,
   OTHER_TOKEN,
   RECORD_ID,
@@ -43,6 +45,9 @@ import {
 } from './telegram-hub';
 
 const NOW = Date.parse('2026-11-21T12:00:00.000Z');
+/** An older hosted orchestrator and the device of its main session. */
+const OLDER_TASK = '0190f000-0000-7000-8000-0000000000c4';
+const OLDER_DEVICE = '0190f000-0000-7000-8000-0000000000c5';
 
 describe('the body', () => {
   it('names the bot ID of a token of the form only', () => {
@@ -417,6 +422,25 @@ describe('the link of a Telegram account', () => {
     }
     hub.hosted = new HubError('unavailable', 503);
     await expect(linkDevice(t.context)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('takes the newest of several orchestrators whatever its phase; an older one never takes the link', async () => {
+    const { t, hub } = await telegramWorld();
+    const older = hostedEntry(t, 'running', OLDER_DEVICE, true, 1, OLDER_TASK);
+    hub.hosted = listed(hostedEntry(t, 'paused', t.device.id, true, 2), older);
+    expect(await linkDevice(t.context)).toEqual({ device: t.device.id });
+    for (const newest of [
+      hostedEntry(t, 'ended', t.device.id, true, 2),
+      hostedEntry(t, 'starting', t.device.id, true, 2),
+      hostedEntry(t, 'stopping', t.device.id, true, 2),
+      hostedEntry(t, 'waiting', t.device.id, true, 2),
+      hostedEntry(t, 'running', null, true, 2),
+    ]) {
+      hub.hosted = listed(newest, older);
+      expect(await linkDevice(t.context), JSON.stringify(newest.status)).toEqual({ missing: 'no_orchestrator' });
+    }
+    hub.hosted = listed(older);
+    expect(await linkDevice(t.context)).toEqual({ device: OLDER_DEVICE });
   });
 
   it('seals the hash of the code to the device; the code itself is never sent', async () => {
