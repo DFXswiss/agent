@@ -121,6 +121,12 @@ function fail(code: string): never {
   throw new HubError(code, 0);
 }
 
+/** A start the page no longer follows (left, or replaced by a newer start) sends nothing more: `unavailable` before
+ * each request that changes something (the creation, a prompt, each step of the approval). */
+function going(env: HostedEnv): void {
+  if (env.live?.() === false) fail('unavailable');
+}
+
 const text = (value: unknown): string => (typeof value === 'string' ? value : fail('header_invalid'));
 const nullableText = (value: unknown): string | null => (value === null ? null : text(value));
 
@@ -236,6 +242,7 @@ async function create(env: HostedEnv, progress: Progress): Promise<void> {
   const wg = orgEntry(env.tasks.store.getState().orgs, org).log!.state.defaultWg;
   const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title: env.title });
   progress('create', prepared.taskId, null);
+  going(env);
   try {
     await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
   } catch (caught) {
@@ -260,7 +267,9 @@ export interface Held {
 
 async function prompt(env: HostedEnv, taskId: string, words: string): Promise<void> {
   const task = await loadTask(env.tasks, taskId);
-  await sendFollowUp(env.tasks, task, await prepareFollowUp(env.tasks, task, words));
+  const prepared = await prepareFollowUp(env.tasks, task, words);
+  going(env);
+  await sendFollowUp(env.tasks, task, prepared);
 }
 
 /** The hosted orchestrator once its main session runs, or `Held` (step 2 of the module comment). */
@@ -280,7 +289,7 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
       // a pause that cannot go on now (credit, quota ahead, a prompt that already waits), or one that stays
       return { held: status, resumed: prompted !== null };
     }
-    if (env.live?.() === false) fail('unavailable');
+    going(env);
     // a long start or stop is not an error: the page shows its state and follows it live
     if (env.now() >= until) return { held: status, resumed: prompted !== null };
     await env.sleep(POLL_MS);
@@ -293,12 +302,15 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
 async function pair(env: HostedEnv, org: string, sessionId: string): Promise<void> {
   const { client, store } = env.tasks;
   const identity = store.getState().me.identity ?? fail('unauthorized');
+  going(env);
   const view = await waitForPairing(client, await requestOrchestrator(client, sessionId), env);
   const state = orgEntry(store.getState().orgs, org).log?.state ?? null;
   const found = await checkSessionPairing(view, verifiedPlatform(store), view.pairing!, state, env.userId);
   const gen = await pairingGen(client, found.pairingId);
   const prepared = await preparePairing(found, sessionLabel(null, env.label), env.userId, identity, env.rootKey, gen);
+  going(env);
   await confirmPairing(env.confirm, prepared);
+  going(env);
   await handOver(client, prepared, found, sessionId, identity, env.rootKey);
   const until = env.now() + CLAIM_MS;
   for (;;) {

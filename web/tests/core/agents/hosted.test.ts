@@ -453,6 +453,41 @@ describe('startHosted', () => {
     ]);
   });
 
+  it('sends nothing more once the page no longer follows the start (left, or a newer start began)', async () => {
+    // before the creation is sent
+    const create = await scene();
+    create.answers.push(NONE);
+    const notSent = { ...create.env, live: () => mocks.prepareTask.mock.calls.length === 0 };
+    await expect(startHosted(notSent)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.prepareTask).toHaveBeenCalledTimes(1);
+    expect(mocks.sendTask).not.toHaveBeenCalled();
+    // before the prompt of an ended (or closed) one is sent
+    const ended = await scene();
+    ended.answers.push(hosted(ended.t, running('stopped'), null, 'closed'));
+    const noPrompt = { ...ended.env, live: () => mocks.prepareFollowUp.mock.calls.length === 0 };
+    await expect(startHosted(noPrompt)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.prepareFollowUp).toHaveBeenCalledTimes(1);
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+    // before each step of the approval: the request, the confirmation, the handover
+    const pairing = await scene();
+    pairing.answers.push(hosted(pairing.t, running()));
+    await expect(startHosted({ ...pairing.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    const confirm = await scene();
+    confirm.answers.push(hosted(confirm.t, running()));
+    const noConfirm = { ...confirm.env, live: () => mocks.preparePairing.mock.calls.length === 0 };
+    await expect(startHosted(noConfirm)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.requestOrchestrator).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmPairing).not.toHaveBeenCalled();
+    const hand = await scene();
+    hand.answers.push(hosted(hand.t, running()));
+    const before = mocks.confirmPairing.mock.calls.length;
+    const noHandOver = { ...hand.env, live: () => mocks.confirmPairing.mock.calls.length === before };
+    await expect(startHosted(noHandOver)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.confirmPairing).toHaveBeenCalledTimes(before + 1);
+    expect(mocks.handOver).not.toHaveBeenCalled();
+  });
+
   it('hands a start longer than START_MS to the live view, and stops when the page left or the one disappears', async () => {
     const slow = await scene();
     slow.answers.push(hosted(slow.t, running('vm_assigning')));
@@ -482,10 +517,14 @@ describe('startHosted', () => {
     const left = await scene();
     left.answers.push(hosted(left.t, running()));
     agentsSay(left.t, 'confirmed');
+    // live through the three steps of the approval, left while the claim is awaited
     let reads = 0;
-    await expect(startHosted({ ...left.env, live: () => reads++ < 1 })).rejects.toMatchObject({
+    const handedOver = mocks.handOver.mock.calls.length;
+    await expect(startHosted({ ...left.env, live: () => reads++ < 3 })).rejects.toMatchObject({
       code: 'unavailable',
     });
+    expect(mocks.handOver).toHaveBeenCalledTimes(handedOver + 1);
+    expect(reads).toBe(4);
     const refused = await scene();
     refused.answers.push(hosted(refused.t, running()));
     mocks.checkSessionPairing.mockRejectedValueOnce(new HubError('pairing_mismatch', 0));
