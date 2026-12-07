@@ -16,6 +16,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { loadFieldDefs } from '../../../src/core/tasks/fields';
 import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
 import { loadLabels } from '../../../src/core/tasks/labels';
+import { markReadToStart, readToStart } from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
@@ -435,6 +436,7 @@ describe('selectViews', () => {
     const t = await taskWorld();
     const me = t.me.id;
     expect(selectViews(t.org, me)(t.store.getState())).toEqual([]);
+    markReadToStart(t.store, t.org, 'view.profile');
     putEvents(t.store, t.org, [
       entry(t, 1, V1, me, { ...BODY, name: 'Zeta' }),
       // another member's event on my view is ignored
@@ -459,10 +461,33 @@ describe('selectViews', () => {
     expect(selectViews('another org', me)(t.store.getState())).toEqual([]);
   });
 
+  it('lists a view only while its first event is known: a foreign event alone never makes its author the owner', async () => {
+    const t = await taskWorld();
+    const me = t.me.id;
+    // only a foreign event of V1 reached the store (live, or before the pull), the start was not reached
+    putEvents(t.store, t.org, [entry(t, 90, V1, OTHER_USER, { ...BODY, name: 'Taken', shared: true })]);
+    expect(selectViews(t.org, me)(t.store.getState())).toEqual([]);
+    expect(selectViews(t.org, OTHER_USER)(t.store.getState())).toEqual([]);
+    // the view read to the start by its ref: its first event (mine) decides
+    putEvents(t.store, t.org, [entry(t, 1, V1, me, { ...BODY, name: 'Mine' })]);
+    markReadToStart(t.store, t.org, 'view.profile', V1);
+    expect(selectViews(t.org, me)(t.store.getState()).map((view) => [view.name, view.author])).toEqual([['Mine', me]]);
+    // another view of the org is still not listed until the views of the org were read to the start
+    putEvents(t.store, t.org, [entry(t, 91, V2, OTHER_USER, { ...BODY, name: 'Shared', shared: true })]);
+    expect(selectViews(t.org, me)(t.store.getState()).map((view) => view.id)).toEqual([V1]);
+    // a change of another paged list keeps the same array
+    const views = selectViews(t.org, me)(t.store.getState());
+    markReadToStart(t.store, t.org, 'label.profile');
+    expect(selectViews(t.org, me)(t.store.getState())).toBe(views);
+    markReadToStart(t.store, t.org, 'view.profile');
+    expect(selectViews(t.org, me)(t.store.getState()).map((view) => view.name)).toEqual(['Mine', 'Shared']);
+  });
+
   it('counts an agent of the owner as the owner, and takes the author itself without a verified log', async () => {
     const t = await taskWorld();
     const me = t.me.id;
     const bot = await actor('bot');
+    markReadToStart(t.store, t.org, 'view.profile');
     putEvents(t.store, t.org, [
       entry(t, 1, V1, me, { ...BODY, name: 'Mine' }),
       entry(t, 2, V1, bot.id, { ...BODY, name: 'Renamed by my agent' }),
@@ -493,6 +518,7 @@ describe('selectViews', () => {
 
   it('sorts views of the same name by ID either way round', async () => {
     const t = await taskWorld();
+    markReadToStart(t.store, t.org, 'view.profile');
     putEvents(t.store, t.org, [
       entry(t, 1, V3, t.me.id, { ...BODY, name: 'Same' }),
       entry(t, 2, V1, t.me.id, { ...BODY, name: 'Same' }),
@@ -535,9 +561,12 @@ describe('loading, saving and deleting', () => {
       const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
       expect(calls).toHaveLength(7);
       expect(calls.every((call) => call.target.includes(`kinds=${kind}`))).toBe(true);
+      // no page bound: the kind counts as read to the start
+      expect(readToStart(t.store.getState(), t.org, kind)).toBe(true);
     }
     // with every event of the view known, its first author owns it; a foreign later event is not its owner's
     const t = await taskWorld();
+    markReadToStart(t.store, t.org, 'view.profile');
     putEvents(t.store, t.org, [entry(t, 1, V1, t.me.id, { ...BODY, name: 'Mine' })]);
     putEvents(t.store, t.org, [entry(t, 90, V1, OTHER_USER, { ...BODY, name: 'Taken', shared: true })]);
     expect(selectViews(t.org, t.me.id)(t.store.getState()).map((view) => [view.name, view.author])).toEqual([
@@ -566,6 +595,9 @@ describe('loading, saving and deleting', () => {
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`).map((call) => call.target)).toEqual([
       eventsTarget(t.org, { kinds: ['view.profile'], ref: ID }, { before: NEWEST }, PAGE_MAX),
     ]);
+    // the view counts as read to the start; the views of the org do not
+    expect(readToStart(t.store.getState(), t.org, 'view.profile', ID)).toBe(true);
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(false);
   });
 
   it('saves exactly the fields of the view with the contract filters and an order, and deletes it', async () => {
@@ -732,6 +764,7 @@ describe('loading, saving and deleting', () => {
   it('names the owner by the first event of a view also when this browser cannot open it', async () => {
     const t = await taskWorld({ member: true });
     // Bob's first event is locked here; Ada's verified one after it does not make the view hers (the agent tool's rule)
+    markReadToStart(t.store, t.org, 'view.profile');
     putEvents(t.store, t.org, [
       { ...entry(t, 1, V1, OTHER_USER, null), status: 'locked', code: 'key_missing' },
       entry(t, 2, V1, t.me.id, { ...WRITTEN, name: 'Taken', shared: true }),
@@ -741,6 +774,7 @@ describe('loading, saving and deleting', () => {
     expect(views.map((view) => [view.name, view.author])).toEqual([["Bob's", OTHER_USER]]);
     // a view whose owner wrote only what this browser cannot open: none of its readable versions is the owner's
     const u = await taskWorld({ member: true });
+    markReadToStart(u.store, u.org, 'view.profile');
     putEvents(u.store, u.org, [
       { ...entry(u, 1, V1, OTHER_USER, null), status: 'locked', code: 'key_missing' },
       entry(u, 2, V1, u.me.id, { ...WRITTEN, name: 'Taken', shared: true }),

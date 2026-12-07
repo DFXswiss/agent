@@ -14,6 +14,8 @@ import {
   writeLabel,
   type LabelColor,
 } from '../../../src/core/tasks/labels';
+import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
+import { readToStart } from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { type TaskWorld, taskWorld } from './world';
 
@@ -92,6 +94,32 @@ describe('labels', () => {
     const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.target).toContain('kinds=label.profile');
+    // no page bound: the labels count as read to the start
+    expect(readToStart(t.store.getState(), t.org, 'label.profile')).toBe(true);
+  });
+
+  it('reads every label of the org past the first page before a new name: a clash on the second is duplicate', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    const targets: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      targets.push(target);
+      if (targets.length === 1) {
+        putEvents(t.store, t.org, [entry(t, 8, A, { name: 'Docs' })]);
+        return { events: [{ scope_seq: 8, received_at: null, event: { header: { ref: A } } }], next_before: 8 };
+      }
+      // the older label named "Bug" lies on the second page
+      putEvents(t.store, t.org, [entry(t, 2, B, { name: 'Bug' })]);
+      return { events: [{ scope_seq: 2, received_at: null, event: { header: { ref: B } } }], next_before: null };
+    });
+    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'bug', color: null, archived: false }))).toBe(
+      'duplicate',
+    );
+    expect(targets).toEqual([
+      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: 8 }, PAGE_MAX),
+    ]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 
   it('checks label names', () => {

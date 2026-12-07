@@ -11,6 +11,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import {
+  changeOrgEvent,
   newestByRef,
   readRefs,
   readRefToStart,
@@ -164,6 +165,30 @@ describe('writeOrgEvent', () => {
     expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('view_locked');
     expect(await rejects(readRefs(t.context, t.org, 'other.kind', [REF]))).toBe('locked');
     expect(await rejects(readRefToStart(t.context, t.org, 'other.kind', REF))).toBe('locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('refuses a change when an empty first page leads to an unverifiable newest event', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 40 }] }));
+    const stored = (seq: number) => ({ scope_seq: seq, received_at: null, event: { header: { ref: REF } } });
+    for (const read of ['newest', 'all'] as const) {
+      let call = 0;
+      t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+        call += 1;
+        if (call === 1) return { events: [], next_before: 8 };
+        return call === 2 ? { events: [stored(6), stored(7)], next_before: 6 } : { events: [], next_before: null };
+      });
+      // an older verified version (6); the newest one (7) did not verify
+      putEvents(t.store, t.org, [
+        entry(t, 6, { kind: 'view.profile', ref: REF }, {}),
+        { ...entry(t, 7, {}, null, 'unverifiable'), event: { header: { kind: 'view.profile', ref: REF } } },
+      ]);
+      expect(await rejects(changeOrgEvent(t.context, t.org, 'view.profile', REF, () => ({}), read))).toBe(
+        'view_locked',
+      );
+      expect(call).toBe(2);
+    }
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 

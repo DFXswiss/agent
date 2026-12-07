@@ -66,6 +66,7 @@ import {
 } from '../../../src/core/tasks/fields';
 import { filterKey } from '../../../src/core/tasks/filters';
 import { loadTasks } from '../../../src/core/tasks/list';
+import { readToStart } from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { T0 } from '../log/world';
 import { taskRow, type TaskWorld, taskWorld } from './world';
@@ -218,6 +219,8 @@ describe('definitions', () => {
     const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.target).toContain('kinds=topic.fields');
+    // no page bound: the definitions count as read to the start
+    expect(readToStart(t.store.getState(), t.org, 'topic.fields')).toBe(true);
   });
 
   it('checks and trims the definitions as written', () => {

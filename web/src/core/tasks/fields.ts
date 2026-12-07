@@ -43,6 +43,7 @@ import { loadTasks, pullMissing, type TitleTarget } from './list';
 import {
   changeOrgEvent,
   KIND_PAGES,
+  markReadToStart,
   newestByRef,
   postEvent,
   readEvents,
@@ -234,8 +235,10 @@ export const selectFieldDefs =
     selectDefsByTopic(org)(state).get(topic) ?? NO_DEFS;
 
 /** Pulls the field definitions of every topic of `org` once per sign-in, newest first to the start (`KIND_PAGES`). */
-export function loadFieldDefs(context: TasksContext, org: string): Promise<number> {
-  return pullOnce(context, org, org, { kinds: [TOPIC_FIELDS_KIND], pages: KIND_PAGES });
+export async function loadFieldDefs(context: TasksContext, org: string): Promise<number> {
+  const count = await pullOnce(context, org, org, { kinds: [TOPIC_FIELDS_KIND], pages: KIND_PAGES });
+  markReadToStart(context.store, org, TOPIC_FIELDS_KIND);
+  return count;
 }
 
 function invalid(): never {

@@ -23,7 +23,15 @@ import type { StoreState } from '../store/store';
 import { byCodePoints, codePoints, folded, isDate, stripped } from './fields';
 import { COARSE, OVERVIEWS } from './filters';
 import { collapsedKeys, isGroupBy } from './grouping';
-import { changeOrgEvent, KIND_PAGES, readRefToStart, refEntries, writeOrgEvent } from './org-events';
+import {
+  changeOrgEvent,
+  KIND_PAGES,
+  markReadToStart,
+  readRefToStart,
+  readToStart,
+  refEntries,
+  writeOrgEvent,
+} from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { checkRange, type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
@@ -307,7 +315,10 @@ export function parseView(body: unknown): ViewBody | null {
 const NO_VIEWS: readonly SavedView[] = [];
 const listed = new WeakMap<
   object,
-  Map<string, { readonly log: OrgState | null; readonly views: readonly SavedView[] }>
+  Map<
+    string,
+    { readonly log: OrgState | null; readonly pages: StoreState['pages']; readonly views: readonly SavedView[] }
+  >
 >();
 
 /** The person an event's author writes for (an agent writes for its person; the author itself without a log). */
@@ -328,7 +339,9 @@ const ownerOf = (scope: NonNullable<StoreState['events'][string]>, log: OrgState
 /**
  * The views `user` sees in `org` (own ones and shared ones), by name; the same array while unchanged. The owner of a
  * view is the person of the author of its first event – verified or locked, as the agent tool counts it (an agent of a
- * person writes for that person); the newest readable event of the owner's person wins.
+ * person writes for that person); the newest readable event of the owner's person wins. A view is listed only while
+ * its first event is known – the views of the org or the view itself were read to the start (`readToStart`): a foreign
+ * event that reached the store alone (live, or before the pull) never passes for the first one.
  */
 export const selectViews =
   (org: string, user: string | null) =>
@@ -340,10 +353,12 @@ export const selectViews =
     const byUser = listed.get(byRef) ?? new Map();
     listed.set(byRef, byUser);
     const known = byUser.get(user);
-    if (known !== undefined && known.log === log) return known.views;
+    if (known !== undefined && known.log === log && known.pages === state.pages) return known.views;
     const person = personOf(log);
-    const views = [...byRef]
+    const all = readToStart(state, org, VIEW_KIND);
+    const found = [...byRef]
       .flatMap(([id, entries]): SavedView[] => {
+        if (!all && !readToStart(state, org, VIEW_KIND, id)) return [];
         const owner = ownerOf(scope, log, id);
         const own = entries.filter((entry) => person(entry) === owner);
         const body = own.length === 0 ? null : parseView(own.at(-1)!.body);
@@ -351,7 +366,9 @@ export const selectViews =
       })
       // by name in the one rule of case, then by ID, both by code points: the agent tool's `task view list`
       .sort((a, b) => byCodePoints(folded(a.name), folded(b.name)) || byCodePoints(a.id, b.id));
-    byUser.set(user, { log, views });
+    // the same array while the list is unchanged (a change of another paged list recomputes, never re-renders)
+    const views = known !== undefined && JSON.stringify(known.views) === JSON.stringify(found) ? known.views : found;
+    byUser.set(user, { log, pages: state.pages, views });
     return views;
   };
 
@@ -359,8 +376,10 @@ export const selectViews =
  * Pulls the views of `org` once per sign-in, newest first to the start (`KIND_PAGES`): the owner of a view is the
  * author of its first event, never decided on a bounded pull (a foreign event would else pass for the first).
  */
-export function loadViews(context: TasksContext, org: string): Promise<number> {
-  return pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: KIND_PAGES });
+export async function loadViews(context: TasksContext, org: string): Promise<number> {
+  const count = await pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: KIND_PAGES });
+  markReadToStart(context.store, org, VIEW_KIND);
+  return count;
 }
 
 /**

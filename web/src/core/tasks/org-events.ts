@@ -22,7 +22,9 @@ import { isRecord } from '../registry';
 import { type EventEntry, kindOf, type ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import { memoize } from '../store/selectors';
-import type { StoreState } from '../store/store';
+import { setPage } from '../store/slices/pages';
+import type { Store, StoreState } from '../store/store';
+import { pagesKey } from './paged-list';
 import type { TasksContext } from './pull';
 import { SendError } from './send';
 
@@ -131,6 +133,32 @@ export async function readRefs(
  */
 export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
   await readRef(context, org, kind, ref, true);
+  markReadToStart(context.store, org, kind, ref);
+}
+
+/** The paged list of the events of `kind` in `org` (with `ref`: of that `ref` only), in the `pages` slice. */
+const toStartKey = (org: string, kind: string, ref?: string): string =>
+  pagesKey({ org, scope: org, query: { kinds: [kind], ...(ref !== undefined && { ref }) } });
+
+/**
+ * Records that every event of `kind` in `org` (with `ref`: of that `ref`) was read into the store, to the start: a
+ * paged list without a further page (`before` null). When the store evicts one of those events, the list's boundary
+ * rises (`slices/events.ts`) and the kind (or `ref`) counts as not read to the start again.
+ */
+export function markReadToStart(store: Store, org: string, kind: string, ref?: string): void {
+  const query = { kinds: [kind], ...(ref !== undefined && { ref }) };
+  setPage(store, toStartKey(org, kind, ref), {
+    status: 'ready',
+    code: null,
+    before: null,
+    list: { scope: org, query },
+  });
+}
+
+/** Whether every event of `kind` in `org` (with `ref`: of that `ref`) is in the store (`markReadToStart`). */
+export function readToStart(state: StoreState, org: string, kind: string, ref?: string): boolean {
+  const page = state.pages[toStartKey(org, kind, ref)];
+  return page !== undefined && page.status === 'ready' && page.before === null;
 }
 
 /**
@@ -144,6 +172,7 @@ export async function readKindToStart(context: TasksContext, org: string, kind: 
     await context.ingest(org, org, read.events);
     before = read.nextBefore;
   }
+  markReadToStart(context.store, org, kind);
 }
 
 /**
