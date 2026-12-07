@@ -2373,7 +2373,9 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
 > from its keys); the login VMs leave the runner devices of the platform with P6.
-> `session` and `mac` stay on the runner device. This section describes the state built today.
+> `session` and `mac` stay on the runner device. Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
+> `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
+> by the runner as part of the residual of the dedicated Macs. This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
