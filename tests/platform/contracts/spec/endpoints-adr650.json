@@ -1,0 +1,38 @@
+{
+  "description": "Endpoints added by ADR-650: from a pull request to every task and session involved in it - the device registers each succeeded operation that touched a pull request, a person records that they asked a task to work on one, and a member reads them all with the tasks' sessions; 03-api.md sections 4.6 and 6.1.",
+  "rights": [
+    "device:session",
+    "wg:read",
+    "wg:write"
+  ],
+  "auth": [
+    "device",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-involvement",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-involvement",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

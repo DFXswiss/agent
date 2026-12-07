@@ -82,8 +82,12 @@ def install(hub: HubFake) -> None:
             mine = [task for task in mine if (task["last_activity_at"], task["task_id"]) < (at, last)]
         page = mine[:limit]
         following = f"{page[-1]['last_activity_at']}|{page[-1]['task_id']}" if len(mine) > limit else None
-        items = [{"task": task, "attention": hub.attention.get(task["task_id"])} for task in page]
-        return 200, {"items": items, "next_before": following}
+        return 200, {"items": [{"task": task, "attention": record(task)} for task in page], "next_before": following}
+
+    def record(task: Json) -> Json | None:
+        """The task's record as the hub serves it (`HubFake.served`), null while the double holds none."""
+        stored = hub.attention.get(task["task_id"])
+        return None if stored is None else hub.served(task, stored)
 
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/people/agents", people)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/main-agents", main_agents)

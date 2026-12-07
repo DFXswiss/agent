@@ -8,7 +8,8 @@ unchanged against its own base. The files both origins had are united: `pyprojec
 new keys in the extras, scripts and package-data tables, new dependencies after the existing ones; agent-core side:
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
-reviewed with the unification; they may change but not disappear.
+reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
+4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`) may change as well.
 """
 
 from __future__ import annotations
@@ -47,6 +48,25 @@ PLATFORM_PREFIXES = (
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
+# The CI installation of the legacy side that the owner ordered changed on 4 December, when GitHub refused the guard's
+# pull_request_target trigger on this public repository: the guard takes pull request events from a permissionless
+# signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them,
+# and the guard's configuration). These files may change; the rest of the legacy side stays untouched.
+ORDERED_CI_FILES = frozenset(
+    {
+        ".github/a38.json",
+        ".github/pr-guard.json",
+        ".github/workflows/a38-guard.yml",
+        ".github/workflows/a38-pr-event.yml",
+        "examples/a38-guard.yml",
+        "examples/a38-pr-event.yml",
+        "docs/a38-guard.md",
+        "docs/a38.md",
+        "docs/pull-request-lifecycle.md",
+        "tests/test_a38_action.py",
+        "tests/test_a38_guard.py",
+    }
+)
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))
@@ -314,7 +334,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path):
+        if is_platform_path(path) or path in ORDERED_CI_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)

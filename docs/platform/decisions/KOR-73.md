@@ -22,7 +22,8 @@ Architecture: [ADR-100](../adr/100-parallel-subscription-logins.md). Rule: [E-33
    (unticked by default); the signed request records who declared it; the provider's terms are not judged.
 8. **Mail code**: the legacy link poll takes only `https://` links and stays untouched; a small reader
    (`login/mailcode.py`, reusing the legacy helpers) finds the six-digit code. In the hermetic five-login test the
-   pages are plain HTTP, so those logins sign in with the code.
+   pages are plain HTTP, so those logins sign in with the code. Later replaced: the same reader also finds the link,
+   and the runner no longer calls the legacy poll (RUN-13 decision 12, 05-runner §11.3).
 9. **Five parallel logins are tested with the real browser helper** (one state directory and socket per login, as one
    VM per login) instead of five Lima VMs: the VM path itself (obtain, delete, no billing, no limits) is tested with the
    work-VM kit; a real-Lima run would need the boundary to reach the doubles.

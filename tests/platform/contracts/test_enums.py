@@ -145,6 +145,8 @@ SPEC_AUDIT_FIXED = (
     " session.context_refused session.pr_linked"
     # ADR-083 (KOR-46): withdrawing a waiting prompt
     " prompt.withdraw session.prompt_withdrawn"
+    # CI-02: a session seals its pull-request link again (an adopted pull request)
+    " session.pr_resealed"
 )
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
@@ -200,6 +202,8 @@ KOR50_AUDIT = "session.model_switched task.model_consent"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
 HOT53_AUDIT = "pr.outcome"
+# ADR-650: a device registered that an operation touched a pull request, or a person asked a task to work on one.
+ADR650_AUDIT = "pr.involved"
 # ADR-087 section 2 (contracts/changes/KOR-58.md): the hub marks and clears the interruption of a session.
 KOR58_AUDIT = "session.interrupted session.interruption_ended"
 KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
@@ -305,6 +309,7 @@ SPEC_EVENT_MATRIX = [
     ("browser.state", "wg", "device", "device_assigned_wg_session"),
     # ADR-325, 17-dedicated-mac.md section 8
     ("mac.state", "wg", "device", "device_assigned_wg_session"),
+    ("ci.check", "wg", "device", "device_ci_run"),  # ADR-691 (contracts/changes/CI-03.md)
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -316,6 +321,7 @@ SPEC_EVENT_KINDS = (
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
     " rules.org rules.workgroup"  # ADR-478 section 2
+    " ci.check"  # ADR-691
 )
 
 

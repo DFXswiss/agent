@@ -44,12 +44,14 @@ def test_the_host_key_is_made_once_and_its_public_line_shown(tmp_path: Path) -> 
         calls.append(argv)
         if "-y" in argv:
             return done(argv, out=f"{KEY} root@vm\n")
-        path.write_text("private", encoding="ascii")
+        Path(argv[-1]).write_text("private", encoding="ascii")
         return done(argv)
 
     assert attach.host_key(run, str(path)) == KEY
     assert calls[0][:3] == [attach.SSH_KEYGEN, "-q", "-t"]
-    assert calls[0][-1] == str(path)
+    assert Path(calls[0][-1]).parent.parent == path.parent  # made under a temporary name, then linked into place
+    assert path.read_text(encoding="ascii") == "private"
+    assert [entry.name for entry in path.parent.iterdir()] == ["key"]  # the temporary name is gone
     assert oct(os.stat(path.parent).st_mode & 0o777) == "0o700"
     calls.clear()
     assert attach.host_key(run, str(path)) == KEY  # made already: only shown
@@ -62,10 +64,36 @@ def test_the_host_key_is_made_once_and_its_public_line_shown(tmp_path: Path) -> 
 )
 def test_a_host_key_that_cannot_be_made_or_read_is_refused(tmp_path: Path, made: int, shown: int, out: str) -> None:
     def run(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        if "-y" not in argv and made == 0:
+            Path(argv[-1]).write_text("private", encoding="ascii")
         return done(argv, shown if "-y" in argv else made, out)
 
     with pytest.raises(attach.AttachError):
         attach.host_key(run, str(tmp_path / "key"))
+
+
+def test_a_keygen_that_writes_no_key_is_refused(tmp_path: Path) -> None:
+    def run(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        return done(argv)  # status 0, but no key file
+
+    with pytest.raises(attach.AttachError, match="keygen"):
+        attach.host_key(run, str(tmp_path / "host" / "key"))
+    assert list((tmp_path / "host").iterdir()) == []
+
+
+def test_two_first_connections_at_once_keep_the_key_linked_first(tmp_path: Path) -> None:
+    path = tmp_path / "host" / "key"
+
+    def run(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        if "-y" in argv:
+            return done(argv, out=f"{KEY} root@vm\n")
+        Path(argv[-1]).write_text("second", encoding="ascii")
+        path.write_text("first", encoding="ascii")  # the other connection linked its key meanwhile
+        return done(argv)
+
+    assert attach.host_key(run, str(path)) == KEY
+    assert path.read_text(encoding="ascii") == "first"  # never overwritten
+    assert [entry.name for entry in path.parent.iterdir()] == ["key"]
 
 
 def test_an_unreadable_host_key_is_an_error_and_never_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,7 +106,7 @@ def test_an_unreadable_host_key_is_an_error_and_never_replaced(tmp_path: Path, m
         calls.append(argv)
         return done(argv)
 
-    monkeypatch.setattr(attach.os, "stat", stat)
+    monkeypatch.setattr(os, "stat", stat)
     with pytest.raises(PermissionError):
         attach.host_key(run, str(tmp_path / "key"))
     assert calls == []  # no ssh-keygen over a key that exists but cannot be read
@@ -117,9 +145,12 @@ def test_one_connection_runs_sshd_with_its_own_directory_which_goes_afterwards(t
         seen["mode"] = oct(os.stat(config.parent).st_mode & 0o777)
         return 7
 
-    run_dir = tmp_path / "run"
-    code = attach.serve(SESSION, "write", KEY, call=call, run_dir=str(run_dir), host="/h", sshd="/s", wrapper="/w")
+    run_dir, privsep = tmp_path / "run", tmp_path / "privsep"
+    code = attach.serve(
+        SESSION, "write", KEY, call=call, run_dir=str(run_dir), host="/h", sshd="/s", wrapper="/w", privsep=str(privsep)
+    )
     assert code == 7
+    assert oct(os.stat(privsep).st_mode & 0o777) == "0o755"  # sshd refuses to start without it
     assert seen["argv"] == "/s -i -f"
     assert seen["keys"] == f'restrict,pty,command="/w run {SESSION} write" {KEY}\n'
     assert f"ForceCommand /w run {SESSION} write" in seen["config"]
@@ -146,11 +177,17 @@ class Server:
 
 
 @pytest.mark.parametrize(
-    ("access", "after", "expected"),
-    [("write", True, 0), ("write", False, attach.GONE), ("read", True, 0)],
+    ("access", "after", "status", "expected"),
+    [
+        ("write", True, 0, 0),
+        ("write", False, 0, attach.GONE),
+        ("read", True, 0, 0),
+        ("write", True, 1, attach.FAILED),  # the client failed, the pane is there: the window connects again
+        ("write", False, 1, attach.GONE),
+    ],
 )
 def test_the_forced_command_attaches_to_the_pane_with_the_reduced_key_tables(
-    access: str, after: bool, expected: int
+    access: str, after: bool, status: int, expected: int
 ) -> None:
     server = Server([True, after])
     found = tmux.Tmux("/sock", server.run, scope=False)
@@ -158,7 +195,7 @@ def test_the_forced_command_attaches_to_the_pane_with_the_reduced_key_tables(
 
     def call(argv: list[str], env: dict[str, str]) -> int:
         attached.append((argv, env))
-        return 0
+        return status
 
     assert attach.attach(SESSION, access, server=found, call=call) == expected
     tables = [call for call in server.calls if call[0] in ("set-option", "unbind-key", "bind-key")]
@@ -206,6 +243,7 @@ def test_main_dispatches_the_three_forms_with_the_modules_paths(
     monkeypatch.setattr(attach, "RUN_DIR", "/r")
     monkeypatch.setattr(attach, "WRAPPER", "/w")
     monkeypatch.setattr(attach, "SOCKET", "/sock")
+    monkeypatch.setattr(attach, "PRIVSEP_DIR", "/p")
 
     def host_key(path: str) -> str:
         calls.append(("hostkey", path))
@@ -229,7 +267,11 @@ def test_main_dispatches_the_three_forms_with_the_modules_paths(
     assert attach.main(["run", SESSION, "write"]) == 3
     assert calls == [
         ("hostkey", "/h"),
-        ("sshd", (SESSION, "read", KEY), {"run_dir": "/r", "host": "/h", "sshd": attach.SSHD, "wrapper": "/w"}),
+        (
+            "sshd",
+            (SESSION, "read", KEY),
+            {"run_dir": "/r", "host": "/h", "sshd": attach.SSHD, "wrapper": "/w", "privsep": "/p"},
+        ),
         ("run", SESSION, "write", "/sock"),
     ]
 
