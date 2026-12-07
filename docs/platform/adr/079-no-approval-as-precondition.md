@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-24). Amends ADR-026 (platform access), ADR-052 (operator subscriptions), ADR-053 (protected
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): decision (c): the operator pool is served by the central executor from further subscriptions of the operator, not by a runner device from `OPERATOR_SUBSCRIPTION_DIR`, which a runner device of the platform refuses from P6; the root-signed list of organizations stays.
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

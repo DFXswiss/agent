@@ -6,6 +6,11 @@ App and makes it the default, every GitHub step of a task - reads, branches, com
 reviews - acts as the App's bot user `<slug>[bot]`. GitHub signs the App's commits, and the person who gave the
 instruction is named in a `Co-authored-by` trailer.
 
+> Target of [ADR-538](platform/adr/538-a-runner-is-only-hardware.md) (rule E-62): for sessions on platform devices the
+> central executor of the platform holds the App's private key and mints the installation tokens, never a runner
+> device; "the runner" and "the organization's devices" below describe the state built today (from P6 the platform
+> devices among the readers of the key are the central executors only).
+
 This guide is for an admin of the organization on agent.dfx.swiss who is also an owner of the GitHub organization (or
 one of its GitHub App managers). The examples use placeholders: `example-org` for the GitHub organization,
 `example-agent` for the App's slug, `<org_id>`, `<wg_id>` and `<identity_id>` for IDs of the platform.

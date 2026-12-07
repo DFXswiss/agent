@@ -2591,6 +2591,10 @@
               "$ref": "../common.json#/$defs/uuid",
               "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
             },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
+            },
             "status": {
               "type": "string",
               "const": "succeeded"
@@ -2615,6 +2619,10 @@
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+            },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
             },
             "status": {
               "type": "string",

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the step
 of a refused access goes to the task owner, whose GitHub identity the task acts with.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.connect` and its device flow run in the central executor for sessions on platform devices, never on a runner device of the platform (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [E-05](../KONZEPT.md#e-05), [E-27](../KONZEPT.md#e-27), [E-29](../KONZEPT.md#e-29)
 - Deviates from DESIGN.md: no

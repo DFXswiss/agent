@@ -170,6 +170,7 @@ SPEC_RULES = {
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
     "agent-runner-self-check-failed": "0m",  # the runner restarts itself after one minute of refused probes
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
+    "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
@@ -357,6 +358,9 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    # Release 44: requests waiting for the device's admission
+    assert expr("agent-runner-admission-wait") == "max by (server, kind) (agent_runner_admission_wait_seconds)"
+    assert evaluator("agent-runner-admission-wait") == {"type": "gt", "params": [120]}
     assert expr("agent-runner-vm-memory") == "max by (server, vm, kind) (agent_runner_vm_memory_alarm)"
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-disk-low") == "max by (server, vm, wg) (agent_runner_vm_disk_low)"
