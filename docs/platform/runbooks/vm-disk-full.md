@@ -39,10 +39,11 @@ state `full`, `empty` or `nothing`. The new guest also releases a session whose 
 workspace out (`partial`, `omitted`); by hand those stay for their seven days.
 
 1. List them from the runner store (the runner's own PostgreSQL on the loopback, port in `<runner home>/pg/port`,
-   database `agent_runner`), with the VM's ID `<vm_id>`:
+   role `agent` with the password file `<runner home>/pg/pgpass`, database `agent_runner`; as the runner account),
+   with the VM's ID `<vm_id>`:
 
    ```sh
-   psql -h 127.0.0.1 -p "$(cat <runner home>/pg/port)" -d agent_runner -At -c "
+   PGPASSFILE="<runner home>/pg/pgpass" psql -h 127.0.0.1 -p "$(cat <runner home>/pg/port)" -U agent -d agent_runner -At -c "
      SELECT s.id FROM runner.session s
        LEFT JOIN runner.context_session c ON c.session_id = s.id
       WHERE s.vm_id = '<vm_id>' AND s.state IN ('stopped', 'failed')

@@ -1,8 +1,7 @@
 // U-WEB-ui-platform-invites (core part): the inviter right from the verified platform log, the code drawn in the
-// browser (only the ID and the expiry reach the hub), the list and the revocation.
+// browser (only the ID and the validity in hours reach the hub, which sets the expiry), the list and the revocation.
 import { describe, expect, it } from 'vitest';
 import { formatCode, inviteId, inviteSecrets } from '../../../src/core/crypto/invite';
-import { formatTime } from '../../../src/core/encoding/time';
 import { actionErrorCode } from '../../../src/core/org/batch';
 import {
   createPlatformInvite,
@@ -16,7 +15,7 @@ import {
   USER_EXPIRY_HOURS,
 } from '../../../src/core/platform/invites';
 import { pairKey } from '../../../src/core/log/state';
-import { platformWith, T0 } from '../log/world';
+import { platformWith } from '../log/world';
 import { FakeClient } from '../tasks/world';
 
 const CODE = new Uint8Array(16).fill(7);
@@ -60,45 +59,40 @@ describe('the inviter right', () => {
 });
 
 describe('creating an invitation', () => {
-  it('draws the code once and sends only the ID, the invitation key and the expiry', async () => {
+  it('draws the code once, sends only the ID, the invitation key and the hours, and takes the hub’s expiry', async () => {
     expect(USER_EXPIRY_HOURS).toBe(72);
     expect(EXPIRY_HOURS).toContain(720);
-    const prepared = await preparePlatformInvite({
-      hours: 72,
-      now: T0,
-      origin: 'https://hub.example',
-      code: () => CODE,
-    });
+    const prepared = await preparePlatformInvite({ hours: 720, origin: 'https://hub.example', code: () => CODE });
     expect(prepared).toEqual({
       inviteId: await inviteId(CODE),
       pkInv: (await inviteSecrets(CODE)).pkInv,
       code: formatCode(CODE),
       link: `https://hub.example/invite#${formatCode(CODE)}`,
-      expires: formatTime(T0 + 72 * 3600_000),
+      hours: 720,
     });
-    const client = new FakeClient().on('POST /v1/platform/invites', () => ({}));
-    await createPlatformInvite(client, prepared);
+    // the hub sets the expiry by its own clock (no margin for the browser's clock any more)
+    const client = new FakeClient().on('POST /v1/platform/invites', () => ({ expires_at: '2026-12-21T12:00:00.000Z' }));
+    expect(await createPlatformInvite(client, prepared)).toBe('2026-12-21T12:00:00.000Z');
     expect(client.calls[0]!.body).toEqual({
       invite_id: prepared.inviteId,
       pk_inv: prepared.pkInv,
       kind: 'user',
-      expires_at: prepared.expires,
+      hours: 720,
     });
     expect(JSON.stringify(client.calls)).not.toContain(prepared.code);
-    // the longest choice keeps a margin for the clock skew between browser and hub
-    const longest = await preparePlatformInvite({ hours: 720, now: T0, origin: 'o', code: () => CODE });
-    expect(longest.expires).toBe(formatTime(T0 + 720 * 3600_000 - 120_000));
-    const random = await preparePlatformInvite({ hours: 1, now: T0, origin: 'https://hub.example' });
+    const random = await preparePlatformInvite({ hours: 1, origin: 'https://hub.example' });
     expect(random.code).not.toBe(prepared.code);
   });
 
-  it('refuses expiries outside 1 h – 30 d and malformed answers', async () => {
+  it('refuses validities outside 1 h – 30 d and malformed answers', async () => {
     for (const hours of [0, 721, 1.5]) {
-      expect(await refusal(preparePlatformInvite({ hours, now: T0, origin: 'o' }))).toBe('params_invalid');
+      expect(await refusal(preparePlatformInvite({ hours, origin: 'o' }))).toBe('params_invalid');
     }
-    const prepared = await preparePlatformInvite({ hours: 1, now: T0, origin: 'o', code: () => CODE });
-    const client = new FakeClient().on('POST /v1/platform/invites', () => null);
-    expect(await refusal(createPlatformInvite(client, prepared))).toBe('unavailable');
+    const prepared = await preparePlatformInvite({ hours: 1, origin: 'o', code: () => CODE });
+    for (const answer of [null, {}, { expires_at: 1 }]) {
+      const client = new FakeClient().on('POST /v1/platform/invites', () => answer);
+      expect(await refusal(createPlatformInvite(client, prepared))).toBe('unavailable');
+    }
   });
 });
 
