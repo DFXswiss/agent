@@ -55,8 +55,8 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   back and writes the entry.
 - `workvm_image` (HOT-60): ok `off` without work VM slots, ok `current` (value: the image) when the newest `ready` work
   image carries the source tag of the runner's own `images/` (`workvm.image.source_tag`); warn `outdated` (value
-  `<image>:source=<tag>`), `no_image` (value: the tag) or `source_unreadable`. Remedy: `agent-runner workvm image
-  build` (the root maintenance does it by itself).
+  `<image>:source=<tag>`), `no_image` (value: the tag), `source_unreadable` or `unknown` (the store cannot be read,
+  as `workvm_queue`). Remedy: `agent-runner workvm image build` (the root maintenance does it by itself).
 - `workvm_boundary` (HOT-57): ok `off` / `self` as `workvm_volume`; fail `watcher_down` when the watcher of the
   boundary does not run (its state file is missing or older than `firewall.STATE_FRESH_SECONDS`), `watcher_unhooked` /
   `watcher_unordered` / `watcher_state` for its own findings, `unreadable`, or the first problem of the boundary check
@@ -561,6 +561,8 @@ def check_workvm_image(facts: StoreFacts, slots: int, tag: str | None) -> Check:
     """The `ready` work image against the runner's own sources (`workvm.image.freshness`, HOT-60)."""
     if slots == 0:
         return Check("workvm_image", OK, "off")
+    if not facts.reachable:  # the store says nothing about the image: no `no_image` on a guess
+        return Check("workvm_image", WARN, "unknown")
     if tag is None:
         return Check("workvm_image", WARN, "source_unreadable")
     found = workvm_image.freshness(tag, facts.work_image)

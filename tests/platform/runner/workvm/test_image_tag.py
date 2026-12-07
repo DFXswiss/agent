@@ -114,3 +114,11 @@ def test_doctor_names_an_outdated_work_image(
 ) -> None:
     found = checks.check_workvm_image(checks.StoreFacts(reachable=True, work_image=ready), slots, tag)
     assert (found.name, found.result, found.detail, found.value) == ("workvm_image", *expected)
+
+
+@pytest.mark.parametrize("facts", [checks.StoreFacts(), checks.StoreFacts(exists=False)])
+def test_doctor_does_not_guess_the_work_image_without_the_store(facts: checks.StoreFacts) -> None:
+    """Review 2 of HOT-60: a store that cannot be read (or none yet) knows no image; that is `unknown`, not
+    `no_image` with the remedy to build one."""
+    found = checks.check_workvm_image(facts, 4, "0123456789ab")
+    assert (found.name, found.result, found.detail, found.value) == ("workvm_image", "warn", "unknown", None)

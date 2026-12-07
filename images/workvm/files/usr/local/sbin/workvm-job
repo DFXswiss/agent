@@ -324,6 +324,10 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
             # killed and its command ran again); `kill` signals the process group, a shutdown still stops it. A start
             # cannot be refused (systemd-run's own start would be): `_run` runs a job once.
             "--property=RefuseManualStop=yes",
+            # HOT-60 review: the out-of-memory killer taking one process of the job does not stop its unit (systemd's
+            # default `stop` sent SIGTERM to the supervisor, and the job ended `stopped`); the command decides, and
+            # the job's end names `out_of_memory`.
+            "--property=OOMPolicy=continue",
             f"--property=Nice={JOB_NICE}",
             "--property=IOSchedulingClass=best-effort",
             "--property=IOSchedulingPriority=7",
@@ -457,9 +461,11 @@ def end_of(code: int, timed_out: bool, kill_file: bool, stop_signal: int | None,
         return "exited", "out_of_memory" if code != 0 and oom else None
     if kill_file:
         return "killed", "kill"
+    if oom:  # the cause, also when systemd then stopped the unit (the default `OOMPolicy=stop` of an older unit)
+        return "killed", "out_of_memory"
     if stop_signal is not None:
         return "killed", "stopped"
-    return "killed", "out_of_memory" if oom else "signal"
+    return "killed", "signal"
 
 
 def cmd_wait(job_id: str, offset: str, limit: str, wait: str) -> None:

@@ -301,8 +301,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
-login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), and `_run` runs a
-job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
+login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
+of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
+`_run` runs a job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
 file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
 is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
 `reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
