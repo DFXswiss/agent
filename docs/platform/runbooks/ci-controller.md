@@ -151,6 +151,11 @@ shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=relea
 row with basis `repository_task` and reason `release_rule`. Whoever can push to `develop` decides what runs in the CI
 VM; the VM holds no secret and the statuses are informational (security review in spec 16 §18.2).
 
+The checks of a release pull request come from `.agent/ci.json` on the rule's base branch (`main`), as for every pull
+request (spec 16 §18.1 step 3): a change of the file on `develop` counts only once the release is merged. Put a valid
+`.agent/ci.json` on the base branch before the first release pull request; while it has none, no check runs
+(`ci.head_without_checks`) and a gated `github.merge` refuses.
+
 When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
 app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the
 checklist in its text. The log shows `ci.release_opened number=<n> commits=<k> task_id=<fixed task id>`, and the next
@@ -250,7 +255,10 @@ After the service was loaded, the same run removes every environment except `<ne
 (the fallback; `+ remove the program environment ...`). Environments are removed only by a run with `--start`: an
 install without `--start` builds and points the plist at the new environment but removes none, because launchd runs
 whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then. A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
-Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
+Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites, with
+one exception: the release that makes the audit target of `ci.job` opaque (spec 16 §18.1,
+`contracts/changes/CI-01.md`) updates `agent-ci` on every device before the hub, because a hub of that release
+refuses the `ci.job` rows of an older controller and they are lost; the runners still follow the hub.
 An install from before the program was recorded (`service_program` in `/var/db/agent-ci/install.json`) records it
 with its first run of this version; until then a run without `--source` and `--program` keeps the recorded program
 environment, as before.
@@ -283,7 +291,10 @@ no live log. Who may read the task reads the page; nobody else.
   and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
-  head by this device, and the address of an older run says it was replaced and links to the newest.
+  head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
+  draws a new key of the audit targets: the `ci.job` rows the controller writes for a head after the restart carry
+  other `ci:` targets than its rows before it; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie
+  the targets of before and after the restart to the same pull request number.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
@@ -299,18 +310,26 @@ no live log. Who may read the task reads the page; nobody else.
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - For a pull request a platform session opened (on any pool device), `/var/agent-ci/log/agent-ci.log` shows, in this
-  order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>`, then - while Review 1 is
-  missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this head"; a
-  release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
+  order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` and the line of its audit row
+  (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed` when the call failed), then - while
+  Review 1 is missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this
+  head"; a release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
   `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device),
-  `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`.
+  `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`
+  with the line of its audit row (`ci.audit number=<n> target=<target> stage=ended`).
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
-- The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the target
-  `pull:<n>:<head 12>`: `accepted`, then one `ended` per check (`pull:<n>:<head 12>:<name>`); a pull request no session
-  created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
-  (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
-  pull request leaves a read row `read.device.pr_link` of this device.
+- The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
+  target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`); the controller's log line
+  `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
+  (the runner may still have taken that row when the connection broke after it; both lines name no repository; next
+  to them stand the lines `ci.head_accepted`, `ci.head_refused`, `ci.check_ended` and, for checks cancelled with their
+  head, `ci.head_ended` of the same number); a pull request no session created gives a `refused` row under the fixed
+  task (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with
+  reason `release_rule`). Within one start of the controller a head and its checks keep their targets, so rows the
+  controller writes again for the same head carry the same targets; after a restart they carry new ones ("After a
+  restart of the controller" above). Rows stored before the opaque form keep their former targets. A lookup of another device's pull
+  request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
   fit), each linked to the head's page `<task_url>?tab=ci&run=<run>` (the definition error to the task, §6 "The link of
@@ -357,20 +376,27 @@ Preconditions before any repository is switched to `aggregate`:
   precondition is met once it is deployed: the hub first (it must accept the event `ci.check`; an older hub refuses
   each report with `kind_not_allowed`), then the runner and the controller of every pool device that serves the
   repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
-  task, not to the page). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
+  task, not to the page; this is the order of that release - the release of the opaque audit target updates the
+  controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
   checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
-- The merge gate requires `agent/ci`, not `agent/<name>`: open pull request #574 binds the gate to `agent/<name>` per
-  check and must be changed to require `agent/ci` first, or a switched repository merges nothing through the gate.
-  This is still open.
+- The merge gate accepts `agent/ci`: for every check of `.agent/ci.json` on the base branch it needs the app's newest
+  `agent/<name>` `success` under the digest of that file, or the app's `agent/ci` `success` under that digest, which
+  stands for every check (spec 16 §18.1 step 7). A repository switched to `aggregate` therefore passes the gate.
+- On a device whose merge gate (`merge_gate` in the runner's `ci/area.json`) names a repository, deploy the controller
+  together with or before the runner. The gate counts only statuses of the app's own account, which the controller
+  names to the runner on every tick (op `app`); a runner of this version next to an older controller refuses every
+  merge of a gated repository (`GATE_NO_APP`), and statuses an older controller posted without a digest never count.
+  A newer controller next to an older runner is harmless: the runner answers `app` with `unknown_op`, which the
+  controller ignores.
 
 Then switch a repository to `aggregate` in this order:
 
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
    required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
-2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate of this
-   version needs no change: it reads the state of all statuses of the head, which `agent/ci` alone carries (a gate
-   that requires `agent/<name>`, as #574 proposes, does need the change of the preconditions).
+2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate needs
+   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every check
+   (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses

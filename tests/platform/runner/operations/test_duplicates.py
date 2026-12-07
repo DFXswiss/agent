@@ -220,7 +220,10 @@ def test_a_local_original_still_running_is_waited_for_without_pulls(rig: Rig) ->
         sid = await kit_.session()
         first_id = await kit_.request(sid, "github.comment", PARAMS)
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (first_id,))
+            # an original that runs went through its registration, which recorded its dedupe tag (#592)
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', dedupe_tag = %s WHERE id = %s", (TAG, first_id)
+            )
         kit_.hub.decisions.append(duplicate_of(first_id, "executing"))
         dup_id = await kit_.request(sid, "github.comment", PARAMS)
         await kit_.pipeline.process(dup_id)

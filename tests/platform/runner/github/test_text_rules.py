@@ -506,6 +506,9 @@ def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None
         "summary_missing",
         "summary_too_long",
         "summary_labels",
+        "section_unknown",
+        "section_repeated",
+        "section_too_long",
         "review_mixed",
         "review_unmarked",
         "local_ci_report_invalid",
@@ -549,3 +552,215 @@ def test_a_pull_request_text_may_mention_reviews() -> None:
 def test_the_review_markers_are_the_guards() -> None:
     assert REVIEW_BEGIN in example(FIRST_RUN)
     assert REVIEW_END in example(SECOND_RUN)
+
+
+# ADR-702: the visible sections `Production impact` and `Depends on` of a pull request text
+
+SUMMARY = "EN:\nThe gate allows two sections.\n\nDE:\nDas Gate erlaubt zwei Abschnitte.\n\n"
+IMPACT = (
+    "## Production impact\n\n- Running processes: none, the gate only reads text.\n- Customers and partners: none.\n"
+    "- Data changes: none.\n- Deploy concerns: the runner restarts.\n- Who has to act after the merge: nobody.\n\n"
+)
+DEPENDS = (
+    "## Depends on / conflicts with\n\n- Companion PRs: example-org/example-repo#155.\n"
+    "- PRs touching the same files or functions: none.\n- Merge order: any.\n\n"
+)
+DETAILS = "<details>\n<summary>Details</summary>\n\nThe full explanation. It has sentences. Many.\n\n</details>\n"
+
+
+def pulled(text: str, rule: Rule = REPO_RULE) -> list[str]:
+    return [item.code for item in summary(text, rule, pull=True)]
+
+
+def bullets(count: int) -> str:
+    return "".join(f"- Item {number}.\n" for number in range(count))
+
+
+def test_a_pull_request_text_may_show_both_sections_after_its_summary_in_either_order() -> None:
+    assert pulled(SUMMARY + IMPACT + DEPENDS + DETAILS) == []
+    assert pulled(SUMMARY + DEPENDS + IMPACT + DETAILS) == []
+    assert pulled("The gate allows two sections.\n\n" + IMPACT + DEPENDS + DETAILS, TEAM) == []
+    # the headings as people write them: any heading level, emphasis, a colon, the short name, the text on the line
+    assert pulled(SUMMARY + "**Production impact**\n- None.\n### depends on\n- None.\n") == []
+    assert pulled(SUMMARY + "Production impact: none - docs only\n\nDepends on:\n- Nothing.\n" + DETAILS) == []
+    # a closing `#` sequence and single-underscore emphasis are not shown either
+    assert pulled("One.\n## Depends on ##\n- A.\n\n_Production impact_\n- B.\n", TEAM) == []
+    (closing,) = summary("One.\n## Depends on\n- A.\n## Notes ##\n", TEAM, pull=True)
+    assert closing.text.startswith("The heading Notes is visible after a section")
+    # a `#` that ends a line that is no heading is text
+    assert pulled("One.\nDepends on #\n- A.\n", TEAM) == ["summary_too_long"]
+    # a list item never starts a section, whatever its bullet
+    for bullet in ("-", "*", "+", "1."):
+        assert pulled(f"One.\n{bullet} Production impact: none.\n", TEAM) == ["summary_too_long"], bullet
+    assert pulled(SUMMARY + "## Depends on\n* Production impact: none.\n") == []
+    # a line that continues a list item or a block quote is its text, not a section: the bound still holds
+    wrapped = "One.\n## Production impact\n" + bullets(5) + "- Merge order: the deploy\n  depends on: #12.\n"
+    assert pulled(wrapped, TEAM) == ["section_too_long"]
+    assert pulled("One.\n## Production impact\n" + bullets(5) + "> A quote\nDepends on: #12.\n", TEAM) == [
+        "section_too_long"
+    ]
+    # a `#` heading ends a list item and may start the next section
+    assert pulled("One.\n## Production impact\n- A.\n## Depends on\n- B.\n", TEAM) == []
+    # a line indented by four spaces or a tab below a paragraph line continues it: no section, no heading
+    assert pulled("One.\n    ## Depends on\n- A.\n", TEAM) == ["summary_too_long"]
+    assert pulled("One.\n## Depends on\nText.\n    ## Notes\n", TEAM) == []
+    assert pulled("One.\n## Depends on\nText.\n\t## Notes\n", TEAM) == []
+    # a comment has no sections: the same text is summary text there, as before
+    assert codes(SUMMARY + IMPACT + DEPENDS + DETAILS, REPO_RULE) == ["summary_too_long"]
+    assert codes("One.\n## Depends on\n- A.\n") == ["summary_too_long"]
+
+
+def test_a_pull_request_text_may_leave_out_either_section() -> None:
+    assert pulled(SUMMARY + IMPACT + DETAILS) == []
+    assert pulled(SUMMARY + DEPENDS + DETAILS) == []
+    assert pulled(SUMMARY + DETAILS) == []
+    assert pulled("EN:\nOne.\nTwo.\nThree.\nFour.\nFive.\n" + IMPACT) == ["summary_too_long"]  # the summary rule stays
+
+
+def test_every_other_visible_section_is_still_refused() -> None:
+    (unknown,) = summary(SUMMARY + IMPACT + "## Notes\nA note.\n" + DETAILS, REPO_RULE, pull=True)
+    assert unknown.code == "section_unknown"
+    assert unknown.text.startswith("The heading Notes is visible after a section, but after the summary a pull")
+    assert "only the sections Production impact and Depends on (ADR-702)" in unknown.text
+    # before the first section a heading is summary text and counts as before
+    assert pulled("EN:\n## Notes\nOne.\nTwo.\nThree.\n" + IMPACT) == []
+    assert pulled("EN:\n## Notes\nOne.\nTwo.\nThree.\nFour.\n" + IMPACT) == ["summary_too_long"]
+    # each section once; `Depends on / conflicts with` is the same section as `Depends on`
+    assert pulled(SUMMARY + IMPACT + DEPENDS + "Production impact: none.\n") == ["section_repeated"]
+    twice = SUMMARY + "## Depends on\n- A.\n## Depends on / conflicts with\n- B.\n"
+    (repeated,) = summary(twice, REPO_RULE, pull=True)
+    assert repeated.text.startswith("The section Depends on is visible more than once")
+    # the labels belong to the summary before the sections, each refusal is named once
+    assert pulled("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\nDE:\nZwei.\n") == ["summary_labels"]
+    (label,) = summary("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\n", REPO_RULE, pull=True)
+    assert label.text.startswith("An EN: or DE: label is visible after a section")
+    assert label.text.endswith("move the label and its text above the first section.")
+    # an unclosed <details> names the sections only for a pull request text
+    (unclosed,) = summary("One.\n<details>\n", TEAM, pull=True)
+    assert unclosed == text_rules.PULL_UNCLOSED
+    assert "sections (ADR-702)" in unclosed.text
+    assert "section" not in text_rules.UNCLOSED.text
+    # a section is no summary, and the summary comes first
+    (none,) = summary(IMPACT + DETAILS, TEAM, pull=True)
+    assert none.code == "summary_missing"
+    assert none.text.startswith("Nothing outside <details> summarises the text")
+    (late,) = summary(IMPACT + DETAILS + "The summary.\n", TEAM, pull=True)
+    assert late.code == "summary_missing"
+    assert late.text.startswith("A section comes before the summary, but the team rule (one English sentence visible)")
+    assert late.text.endswith("move the summary above the sections.")
+    # a section ends where a closed <details> starts: visible text after it is summary text, as before
+    assert pulled("One.\n" + IMPACT + DETAILS, TEAM) == []
+    assert pulled("One.\n" + IMPACT + DETAILS + "Two.\n", TEAM) == ["summary_too_long"]
+    assert pulled("One.\n" + IMPACT + DETAILS + "## Notes\n", TEAM) == ["section_unknown"]
+
+
+def test_every_kind_of_heading_after_a_section_is_refused() -> None:
+    one = "One.\n## Depends on\n- A.\n"
+    # setext: an underline directly below a paragraph line makes it a heading
+    assert pulled(one + "\nNotes\n-----\nN.\n", TEAM) == ["section_unknown"]
+    assert pulled("One.\n## Depends on\nnothing.\n---\n", TEAM) == ["section_unknown"]
+    (setext,) = summary(one + "\nTesting\n=====\n", TEAM, pull=True)
+    assert setext.text.startswith("The line of - or = under Testing makes it a heading after a section")
+    assert setext.text.endswith("put a blank line above the line of - or = or remove it.")
+    # a list item or block quote that is empty or holds a heading or a rule is no paragraph to continue
+    for opener in ("> ## Q", ">", "> ---", "- ## Q", "- * * *", "*"):
+        assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == ["section_unknown"], opener
+        # but the line directly below such an item or quote is a thematic break or text, as before
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+    # an indented paragraph after a blank line still belongs to such a list item, but not to such a quote
+    for underline in ("---", "==="):
+        assert pulled(f"{one}- ## Q\n\n  more\n{underline}\n", TEAM) == [], underline
+        assert pulled(f"{one}> ## Q\n\n  more\n{underline}\n", TEAM) == ["section_unknown"], underline
+    # an item or quote of inline code only, or of a line of `=`, is a paragraph the next lines continue
+    for opener in ("- `src/x.py`", "> `x`", "> ==="):
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+        assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == [], opener
+    # the empty quote line ends the quote, so the next line starts a section (else the summary has five lines)
+    assert pulled("EN:\nOne.\nTwo.\n> q\n>\nDepends on: #1.\n") == []
+    # only `1.` may start a list below a paragraph line: `10.` continues the paragraph, which `===` makes a heading
+    assert pulled(one + "\nText here.\n10. z\n===\n", TEAM) == ["section_unknown"]
+    assert pulled(one + "\nText here.\n1. z\n===\n", TEAM) == []
+    assert pulled(one + "1. A.\n2. B.\n===\n", TEAM) == []  # a sibling item, not a paragraph line
+    # HTML: <h1> to <h6>, named without its tags
+    (html,) = summary(one + "<h2>Testing</h2>\n", TEAM, pull=True)
+    assert html.text.startswith("The heading Testing is visible after a section")
+    (split,) = summary(one + "<h2>\nTesting\n</h2>\n", TEAM, pull=True)
+    assert split.text.startswith("The heading <hN> is visible after a section")
+    # as the first section a split heading starts at its name line: `<h2>` is summary, `</h2>` section text
+    assert pulled("EN:\nOne.\n<h2>\nProduction impact\n</h2>\n- A.\n") == []
+    assert pulled("EN:\nOne.\n<h2>\nProduction impact\n</h2>\n- A.\n", TEAM) == ["summary_too_long"]
+    # below code or a block quote a line of dashes is a thematic break, as GitHub renders it
+    assert pulled(one + "```\nx\n```\n---\n", TEAM) == []
+    assert pulled(one + "> A quote.\n---\n", TEAM) == []
+    # below a blank line, a list item, a heading or another underline a line of dashes is a thematic break: a line
+    assert pulled(one + "\n---\n", TEAM) == []
+    assert pulled(one + "---\n", TEAM) == []  # below the list item `- A.`
+    assert pulled(one + "\nText\n---\n---\n", TEAM) == ["section_unknown"]
+    # a paragraph line that continues a list item or a block quote keeps it: a rule below is no heading
+    assert pulled(one + "Notes\n-----\n", TEAM) == []  # `Notes` continues the list item `- A.`
+    wrapped = "One.\n## Production impact\n- Running processes: none, the gate only\n  reads text.\n---\n"
+    assert pulled(wrapped, TEAM) == []
+    assert pulled("One.\n## Depends on\n> A quote\ncontinued.\n---\n", TEAM) == []
+    # a list item's next paragraph after a blank line keeps the list: a rule below is no heading
+    assert pulled(one + "\n  more text\n---\n", TEAM) == []
+    assert pulled("One.\n## Depends on\n1. A.\n\n   more\n---\n", TEAM) == []
+    assert pulled(one + "\nmore text\n---\n", TEAM) == ["section_unknown"]  # not indented: a paragraph of its own
+    # a spaced thematic break is no list item: the paragraph below it may carry a setext heading
+    for rule in ("- - -", "* * *", "_ _ _", "***"):
+        for underline in ("---", "====="):
+            text = f"{one}{rule}\nNotes\n{underline}\n"
+            assert pulled(text, TEAM) == ["section_unknown"], text
+    assert pulled(one + "- - -\n---\n", TEAM) == []  # a rule below a rule
+    # indented by four spaces or a tab a line of dashes continues the paragraph above
+    assert pulled("One.\n## Depends on\nText.\n    ---\n", TEAM) == []
+    assert pulled("One.\n## Depends on\nText.\n\t---\n", TEAM) == []
+    # a section's own paragraph heading may continue over lines; the underline below still belongs to it
+    assert pulled("One.\nDepends on:\nnothing.\n---\n" + bullets(5), TEAM) == []
+    assert pulled(one + "## Notes\n---\n", TEAM) == ["section_unknown"]
+    assert pulled("One.\n## Depends on\n" + bullets(5) + "\n---\n---\n", TEAM) == ["section_too_long"]  # 5 + 2
+    # the sections themselves may be written as setext or HTML headings
+    assert pulled("One.\nProduction impact\n=================\n- A.\n<h3>Depends on</h3>\n- B.\n", TEAM) == []
+    # below a section's own `#` or HTML heading a line of `-` or `=` is a thematic break or text: it counts
+    for heading in ("## Depends on", "<h3>Depends on</h3>"):
+        for line in ("---", "==="):
+            text = f"One.\n{heading}\n{line}\n" + bullets(6)
+            assert pulled(text, TEAM) == ["section_too_long"], text
+    # below a paragraph line that starts the section it is that heading's underline and counts nothing
+    assert pulled("One.\n**Depends on**\n---\n" + bullets(6), TEAM) == []
+    # before the first section a heading is summary text, as before
+    assert pulled("EN:\nNotes\n---\n" + IMPACT) == []
+
+
+def test_each_section_shows_at_most_six_sentences_or_lines() -> None:
+    assert text_rules.SECTION_LIMIT == 6
+    assert pulled(SUMMARY + "## Production impact\n" + bullets(6)) == []
+    assert pulled(SUMMARY + "Depends on:\n" + bullets(6)) == []  # a heading line without text counts nothing
+    (long,) = summary(SUMMARY + "## Production impact\n" + bullets(7), REPO_RULE, pull=True)
+    assert long.code == "section_too_long"
+    assert long.text.startswith(
+        "The section Production impact shows 7 sentences or lines outside <details>, but a section may show at most 6"
+    )
+    assert "<details><summary>Details</summary> ... </details>" in long.text
+    # counted like the summary: every sentence, also the text on the heading line
+    assert pulled(SUMMARY + "## Depends on\n- One. Two. Three.\n- Four. Five. Six. Seven.\n") == ["section_too_long"]
+    inline = summary(SUMMARY + "Depends on: One. Two. Three. Four. Five. Six. Seven.\n", REPO_RULE, pull=True)
+    assert inline[0].text.startswith("The section Depends on shows 7 sentences")
+    both = SUMMARY + "## Production impact\n" + bullets(7) + "## Depends on\n" + bullets(8)
+    assert pulled(both) == ["section_too_long", "section_too_long"]
+    # the content of a <details open> is visible and counts; its short <summary> label does not
+    opened = "One.\n## Depends on\n- A.\n<details open>\n<summary>More</summary>\n\nB.\nC.\nD.\nE.\nF.\n"
+    assert pulled(opened + "</details>\n", TEAM) == []
+    assert pulled(opened + "G.\n</details>\n", TEAM) == ["section_too_long"]
+    # a closed <details> inside the open one hides its content but does not end the section
+    nested = opened + "<details>\n<summary>Log</summary>\n\nHidden. Lines.\n</details>\n"
+    assert pulled(nested + "</details>\n", TEAM) == []
+    assert pulled(nested + "G.\n</details>\n", TEAM) == ["section_too_long"]
+
+
+def test_visible_marks_where_a_closed_details_starts_when_asked() -> None:
+    lines = [line for line in (visible("A.\n<details>\nB.\n</details>\nC.", hidden="|") or "").splitlines() if line]
+    assert lines == ["A.", "|", "C."]
+    assert "|" not in (visible("A.\n<details open>\nB.\n</details>", hidden="|") or "")
+    assert (visible("<details>\n<details>\nx\n</details>\n</details>", hidden="|") or "").count("|") == 1
+    assert "|" not in (visible("<details open>\n<details>\nB.\n</details>\nC.\n</details>", hidden="|") or "")
+    assert "|" not in (visible("A.\n<details>\nB.\n</details>") or "")

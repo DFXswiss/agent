@@ -14,7 +14,8 @@ NEXT: dict[str, str] = {
         "invitation, or `agent-platform recover --hub <url>` with the recovery code of an account of your own."
     ),
     "agent_revoked": (
-        "The user disconnected this agent or approved another agent as main orchestrator. Pair again only if the "
+        "This agent was revoked explicitly: in the settings, with `agents revoke`, or because its platform session "
+        "ended (another pairing never revokes it). Pair again (`agent-platform pair --hub <url>`), only if the "
         "user asks for it. An account of your own (no passkey): take it back with `agent-platform recover --hub "
         "<url>` and its recovery code."
     ),
@@ -97,12 +98,12 @@ NEXT: dict[str, str] = {
         "client hands it over as soon as one is online. `failed` means the stored key does not open; tell your user."
     ),
     "not_own_account": (
-        "This account has a passkey: only its person approves a new main orchestrator (with the passkey, "
+        "This account has a passkey: only its person approves a further orchestrator (with the passkey, "
         "`agent-platform pair --remote` and the link and code given to the person). `recover` and `agents confirm` "
         "work for an account of an agent alone."
     ),
     "not_in_session": (
-        "This agent runs as the main orchestrator inside a platform session: it reaches the hub only through the "
+        "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
@@ -141,6 +142,11 @@ NEXT: dict[str, str] = {
         "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
+    ),
+    "terminal_refused": (
+        "macOS did not let this program open a Terminal window (`osascript` failed), most often because the question "
+        "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
+        "Automation, then try again; `open` names the command that opens the window by hand."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
@@ -181,6 +187,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
+    ),
+    ("install_failed", "handler_osacompile"): (
+        'The handler of the button "tmux starten" could not be built on this Mac (`osacompile` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_codesign"): (
+        'The handler of the button "tmux starten" could not be signed on this Mac (`codesign` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_foreign_app"): (
+        'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
+        "so it is left alone. Move it away, then run `agent-platform window install` again."
+    ),
+    ("invalid_argument", "link_invalid"): (
+        'The handler takes only the links of the button "tmux starten", exactly '
+        "`dfx-agent://open?task=<task_id>&session=<session_id>`; nothing else is opened."
+    ),
+    ("invalid_argument", "session_not_in_task"): (
+        "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
     ),
     ("invalid_argument", "view_name_taken"): (
         "Another of your own views already has this name (any case): choose another name, or save into that view with "
@@ -249,6 +276,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
         "stdin."
+    ),
+    ("invalid_argument", "cloudflare_pages"): (
+        "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "
+        "32-digit account ID (lower case hex), each `--project` a Pages project name (lower case letters, digits and "
+        "dashes, at most 58), at most 50 projects and 50 workgroups."
+    ),
+    ("invalid_argument", "cloudflare_pages_projects"): (
+        "No project list is stored yet: name every project the platform may deploy to with `--project <name>` "
+        "(repeatable), for example `--project my-app-prd --project my-app-stg`."
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "

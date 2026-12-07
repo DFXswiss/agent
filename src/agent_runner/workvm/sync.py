@@ -53,6 +53,10 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   or changed against the workspace, `deleted` = workspace files dropped, `skipped` = refused VM members + excluded
   entries + listed files missing from the archive; a file whose execute bit alone changed counts in `files`. The result
   obeys the guest import's limits (`MAX_ENTRIES` members, `MAX_BYTES`).
+* `merge_from_vm(..., only=name)` merges the pack of one requested file (`workvm-job packfile`, a browser download or
+  screenshot): the pack must hold exactly the regular file `name` and nothing else - no other file, no directory (also
+  no member `.` or `./`), no excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`)
+  before anything is written.
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -528,6 +532,8 @@ class _Pack:
     skipped: int = 0
     executable: set[str] | None = None
     """The listed files the helper packed as executable; None from a helper before HOT-62 (no modes)."""
+    root: int = 0
+    """Members named `.` or `./` after the manifest (of any type); the merge ignores them, `only` refuses them."""
 
 
 def _executable(data: dict[str, Any], listed: set[str]) -> set[str] | None:
@@ -582,6 +588,7 @@ def _scan_pack(path: Path | str) -> _Pack:
                 pack.excluded = set(listed_excluded)
                 continue
             if member.path is None:
+                pack.root += 1
                 continue
             refused = member.kind == "other" or tarsafe.protected(member.path)
             if refused or (member.kind == "file" and member.path not in listed):
@@ -609,6 +616,24 @@ def _scan_pack(path: Path | str) -> _Pack:
     return pack
 
 
+@dataclass(frozen=True)
+class Packed:
+    """A checked pack tar for an operation that reads the files themselves (`cloudflare.pages_deploy`, ADR-524)."""
+
+    files: dict[str, tuple[int, str, int]]
+    """path -> (size, SHA-256, offset of the data in the archive)."""
+    left_out: list[str]
+    """Sorted: what the helper excluded or the check skipped (links, special files, protected or git-ignored entries,
+    `.git`; a directory ends with `/`)."""
+
+
+def read_pack(tar_path: Path | str) -> Packed:
+    """Check a pack tar (the rules of `from_vm` above) and name its files and what it left out."""
+    pack = _scan_pack(tar_path)
+    left_out = sorted(pack.excluded | {directory + "/" for directory in pack.excluded_dirs})
+    return Packed(dict(pack.files), left_out)
+
+
 def _covered(path: str, pack: _Pack) -> bool:
     """Whether the VM side excluded or skipped `path` (itself or a directory above it)."""
     if path in pack.excluded or path in pack.excluded_dirs:
@@ -626,6 +651,15 @@ def _vm_executable(path: str, pack: _Pack, workspace: Export) -> bool:
     return entry is not None and entry.executable
 
 
+def _check_only(pack: _Pack, only: str | None) -> None:
+    """With `only`, the pack must hold exactly that one file: no other file, no directory (also not the root), no
+    excluded or skipped entry, the listed file present (module docstring)."""
+    if only is None:
+        return
+    if set(pack.files) != {only} or pack.dirs or pack.root or pack.excluded or pack.excluded_dirs:
+        raise _invalid("manifest_invalid")
+
+
 def merge_from_vm(
     workspace_tar_path: Path | str,
     vm_tar_path: Path | str,
@@ -633,12 +667,15 @@ def merge_from_vm(
     out_path: Path | str,
     *,
     now: Callable[[], float] = time.time,
+    only: str | None = None,
 ) -> MergeResult:
-    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring)."""
+    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring); with `only` the
+    pack must hold exactly that one file."""
     workspace, offsets = _scan_export(workspace_tar_path)
     if workspace.omitted:
         raise _invalid("content_mismatch")
     pack = _scan_pack(vm_tar_path)
+    _check_only(pack, only)
     mirrored = pushed or {}
     vm_dirs = set(pack.dirs)
     for item in pack.files:

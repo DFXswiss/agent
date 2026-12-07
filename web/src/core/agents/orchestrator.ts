@@ -1,5 +1,5 @@
-// A running session on DFX hardware as the user's main orchestrator (11-agent-access.md section 11, ADR-082 sections 6
-// and 9.6-9.9). The hub admits only a running main session of a task the user owns in the user's private organization
+// A running session on DFX hardware as one of the user's orchestrators (11-agent-access.md section 11, ADR-082 sections
+// 6 and 9.6-9.9, ADR-432). The hub admits only a running main session of a task the user owns in the user's private organization
 // on a platform device (`available`, else `reason`); the session page offers the step only then.
 //
 // 1. `requestOrchestrator`: `POST /v1/sessions/{id}/orchestrator` (the browser session of the task owner); the runner
@@ -11,7 +11,7 @@
 //    the session's device over `P || "orchestrator-key\0" || canonical({"fp","pairing_id","session"})` under the
 //    device's key from the verified platform log (a platform device certified there); else `pairing_mismatch` (a
 //    client-only code: the hub swapped the keys or the device). The checked pairing then goes through the ordinary
-//    confirmation (`pairing.ts`: the login ceremony tagged with the pairing, certificate, batches, replacement).
+//    confirmation (`pairing.ts`: the login ceremony tagged with the pairing, certificate, batches `alongside`).
 // 3. `handOver`: after the confirmation the browser seals `{k, r}` to the session's key in the remote handover format
 //    of ADR-067 and signs the ciphertext with the user's identity
 //    (`P || "orchestrator-handover\0" || canonical({"ct","pairing","session"})`); the runner checks that signature

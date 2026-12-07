@@ -1,6 +1,7 @@
 # ADR-094: Rights profiles and agent roles – work, review and release kept apart, a voluntary setting and never a precondition
 
 Status: Accepted (2026-11-25, after a review of the draft with fresh context; its findings are worked in)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the `summary`, the evidence and the findings of `review.verdict` and `security.report` are sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks these fields and writes them; the runner keeps the checks it can make on `repo`, `number`, `head_sha`, `outcome`, `run_id` and the profile (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 42](../KONZEPT.md#k-idee-42), [§10 Punkt 7](../KONZEPT.md#k-10-b7), [A1](../KONZEPT.md#a-1), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -65,7 +66,8 @@ Every operation type **and every platform MCP tool** has one **class** in `contr
 source; tests refuse a type or a tool without a class – E-19): `read` (reads GitHub or the platform), `write`
 (changes a repository, an issue, the task or the platform), `run` (starts compute: work VM, test run, browser),
 `delegate` (subagents), `ask` (asks a person), `scan` (`security.report`), `review` (`review.verdict`), `merge`
-(`github.merge`). A tool is allowed when its class is allowed by the profile's types: the work VM tools
+(`github.merge`; amended by ADR-524 §7: also `cloudflare.pages_deploy` and `cloudflare.pages_rollback`, a deployment
+being a release). A tool is allowed when its class is allowed by the profile's types: the work VM tools
 (`workvm_*`) need `workvm.request`, the browser tools (`browser_*`) `browser.open`; the read tools are `read` and
 bounded by the reach. These tools reach the runner as `workvm.call` and `platform.query`, never as an operation, so
 the runner checks them there (review finding: a `read_only` session could otherwise run commands in a work VM).
@@ -155,7 +157,8 @@ of `github.merge`, deterministically and formally (§10 point 7), never on conte
   to the device count: a task's sessions run on one device and children on their parent's; combining verdicts of
   other devices is a v1 scope choice not built (the refusal says that only this device's verdicts were counted).
 - `checks_green`: `github.get_checks` of the head is `success` (a repository without any check is `none` and blocks;
-  the sentence says so).
+  the sentence says so). In a repository under the merge gate of agent CI the criterion reads the gate's state, which
+  leaves out what an earlier definition of the base left on the head (spec 16 section 18.1 step 7).
 - `github_approvals` n > 0: at least n GitHub reviews `APPROVED` on this head by distinct accounts (people's
   independent approval, review finding 7).
 - A criterion not met refuses `rights_denied` with a sentence that names the criterion, what is there and what is

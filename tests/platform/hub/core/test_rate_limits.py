@@ -64,6 +64,17 @@ def test_bucket_count_is_bounded(clock: FixedClock) -> None:
     assert limiter.hit("anonymous", "d") is not None
 
 
+def test_each_class_keeps_its_own_buckets(clock: FixedClock) -> None:
+    limiter = RateLimiter(clock, max_buckets=2)
+    for _ in range(SESSION_PER_MINUTE):
+        limiter.hit("session", "k")
+    for number in range(5):
+        limiter.hit("anonymous", f"192.0.2.{number}")
+        limiter.blocked("failed", f"192.0.2.{number}")
+    assert limiter.hit("session", "k") == 1
+    assert len(limiter) == 5
+
+
 def test_anonymous_limit_per_source(hub: HubHarness) -> None:
     for _ in range(30):
         assert hub.anon.get("/v1/health").status_code == 200

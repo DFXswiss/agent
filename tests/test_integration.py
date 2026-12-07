@@ -37,9 +37,9 @@ class _Client:
 def _pair(client: TestClient, store: Store, code: str, name: str) -> None:
     challenge = "c" + store.device_id().replace("-", "")[:20]
     hub = Hub("http://hub", client=_Client(client))
-    hub.prepare(store.device_id(), challenge, name)
+    prepared = hub.prepare(store.device_id(), challenge, name)
     sign_in(client, code)
-    confirm = client.post("/pair/confirm", json={"challenge": challenge})
+    confirm = client.post("/pair/confirm", json={"challenge": challenge, "pair_code": prepared["pair_code"]})
     assert confirm.status_code == 200, confirm.text
     wait = hub.wait(store.device_id(), challenge)
     store.set_meta("device_token", wait["token"])

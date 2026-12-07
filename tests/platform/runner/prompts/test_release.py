@@ -406,7 +406,7 @@ def test_the_decision_does_not_consume_the_record_of_attaches_the_idle_suspensio
             pass
         await r.ask()
         assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["terminal"])
-        assert MAIN in attached.touched()
+        assert MAIN in attached.touched(attached.DELIVERY)
 
     go(rig, tmp_path, body)
 

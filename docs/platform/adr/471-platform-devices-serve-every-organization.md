@@ -117,8 +117,9 @@ for availability; whether they stay is that task's decision.
 
 ### 4. Placement: the device with the most free room
 
-The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first two keys - a device that
-would take the session only as a last resort (level 4) after all others, and a device whose inbox is still working through the
+The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first keys - a device that
+would take the session only as a last resort (level 4) after all others, a device whose work starts wait after one
+whose do not (`work_waits`, addendum of 2026-12-07), and a device whose inbox is still working through the
 workgroup's events (`catching_up`) after one that is not - and then puts the free room of the device first: a device without the capacity
 warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
 its reserve less what the work VMs waiting in its queue will take (`Capacity.host_free_mib`: `memory_free_mib` less
@@ -129,12 +130,29 @@ the one of ADR-075 §3), then the existing order (level, free slots, free VM mem
 one VM of that best one ranks like it, so there the level decides: a workgroup's running VM is used before a new VM is
 started elsewhere for a difference that would not hold one more VM. The steps count from the best device, not from
 zero, so no fixed boundary splits the devices; two devices less than one VM apart further down can still fall into
-neighbouring steps, never more than one apart. A platform device that joined an organization by itself is no candidate there while the organization has no
+neighbouring steps, never more than one apart. (Since the addendum of 2026-12-07 the running VM is used first only
+among devices whose work starts do not wait: a device whose work starts wait goes after the others even with the
+workgroup's running VM.) A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
 chose are unchanged. (Addendum 2026-12-05, ADR-631, behind the hub's `AGENT_HUB_CAPACITY_MOVE`: a test run or a CI
 check of a device short of room may run on a device with room; ADR-631 §8, 13-work-vm.md §12.2a, 16-ci-runners.md
 §18.1.)
+
+*Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
+CPU comes before the RAM - after the last resort, a device whose work starts wait (addendum of 2026-12-07) and the
+catch-up, which stay the first three keys, a device whose CPU
+load with its starts in flight is over its bound after every device that is not, then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
+before it (last resort, work starts wait, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
+candidates.*
+
+*Addendum 2026-12-07 ([ADR-626](626-placement-follows-cpu-load.md), its addendum): a device over its capacity gets no
+new main session while another usable device is not (and is neither the last resort nor catching up, and its work
+starts do not wait), also not into a running VM of the workgroup - the hub's order already ranks it so, and its runner
+refuses a new main session while its host is over its CPU bound or short of really free memory (05-runner.md §3.3), so the hub places the attempt elsewhere. With every device over its capacity
+the attempt the hub sends back to a device that refused the task's previous attempt there is admitted (the last
+resort).*
 
 ### 5. Visible
 
@@ -195,3 +213,39 @@ updated or removed.
 ## Deviation from DESIGN.md
 
 None beyond ADR-001.
+
+## Addendum (2026-12-07): a device whose work starts wait goes after the others
+
+Observed on 2026-12-07: a newly added platform device got new tasks while four work VM requests of one of them in a
+row waited 15 minutes each at place 1 or 2 of its queue and ended with "No capacity for a work VM became free in
+time"; two other platform devices had room for work VMs at the same time. The order of section 4 judges the room of a
+device for a session (since ADR-626 its CPU with the starts in flight, its memory warning and its free RAM), not whether it can start the work VMs that run beside the
+session, and the admission of a work VM is stricter than that of a session for the CPU (05-runner.md §3.8).
+
+Decision: a device whose newest VM start queue (VM-QUEUE, 08-monitoring.md §4.2, `hub.device_vm_queue`; fresh, below)
+holds a work start that had waited longer than `WORK_WAIT_SECONDS` (60 s, the runner's `SLOW_QUEUE_SECONDS`) when the
+device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device: it
+is the second key, after the last resort and before the catch-up and the CPU and memory keys of ADR-626 (03-api.md
+§4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
+session waits for it. It uses only what the hub already stores (no new field, no migration), the same for every hub
+process and after a restart. The hub does not know whether a session will need a work VM, so every session is
+ordered this way, also away from a device that holds the workgroup's running VM. A chosen device and the rules of an
+organization's own devices are unchanged. It applies to every placement through the scheduler: a new task, a follow-up
+after a stop, the next attempt after a refusal and the move of a failed device (ADR-087). A session already on such a
+device stays there: ADR-631 moves a task off a device that is short of room and is the complete answer; this order
+holds until it is live.
+
+Its limits; each fails open, so the device is then not passed over:
+
+- The age of a start takes both times from the device (the sample's `ts`, the entry's `since`), so no clock
+  difference decides the age. Whether the queue is fresh, however, compares the device's `ts` with the hub's clock:
+  the placement counts a queue only while its `ts` lies within the monitoring's stale bound (`STALE_SECONDS`, 60 s)
+  behind or ahead of the hub's clock, judged by the database on the stored `ts`, so no stored time can make a
+  placement fail. A device clock more than 60 s behind or ahead, or samples that arrive more than 60 s late, switch
+  the rule off for that device. The store replaces a queue only with a newer `ts`, so a sample with a `ts` far in the
+  future (the outbox accepts any `ts` up to the year 9999) keeps the rule off for that device until the hub's clock
+  reaches it or the row is deleted; it never passes the device over.
+- After a time-out the runner keeps the request's place without an admission ticket (`Place.kept_until`), so between
+  two requests of the same task the queue reports no work entry, and a placement in that gap goes to the device.
+- The outbox checks only the pattern of a stored `since`; an entry whose `since` names no real day (02-31) or whose
+  shape cannot be read proves no wait, and the other entries are still judged.

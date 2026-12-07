@@ -16,8 +16,9 @@ one of its GitHub App managers). The examples use placeholders: `example-org` fo
 `example-agent` for the App's slug, `<org_id>`, `<wg_id>` and `<identity_id>` for IDs of the platform.
 
 A private organization on agent.dfx.swiss never uses a company identity: every GitHub step there acts with the own
-account of the person who gave the instruction ([ADR-113](platform/adr/113-github-account-private-org-and-company.md)
-section 1). The hub refuses the App there (`identity_forbidden`).
+account of the task owner ([ADR-628](platform/adr/628-github-identity-of-the-task-owner.md);
+[ADR-113](platform/adr/113-github-account-private-org-and-company.md) section 1). The hub refuses the App there
+(`identity_forbidden`).
 
 ## 1. Create the App at GitHub
 

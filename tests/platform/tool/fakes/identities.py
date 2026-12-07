@@ -173,7 +173,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             ]
             named = [found.defaults.get(key, {}).get("identity_id") for key in (("wg", wg), (ORG, org))]
             automatic = None if private else next((item for item in named if item in enabled), None)
-            made.append({"wg_id": wg, "usable": own + usable, "automatic": automatic})
+            made.append({"wg_id": wg, "usable": own + usable, "usable_others": usable, "automatic": automatic})
         return made
 
     def enable(request: Request, body: Json, identity: str) -> tuple[int, Any]:
