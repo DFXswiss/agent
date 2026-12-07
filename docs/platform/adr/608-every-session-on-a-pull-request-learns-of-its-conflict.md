@@ -67,7 +67,9 @@ nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported to
 head are the same conflict and are not told again). It is told:
 
 - **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
-  before, resuming a suspended session for it;
+  before, resuming a suspended session for it; by the watch itself where the keeper does not tell - a session whose
+  last turn has no person who still writes in the workgroup (the keeper skips it) and a pull request the task only
+  continues;
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
   never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first;
@@ -82,7 +84,11 @@ keeper notice was not handed over yet (a merge note, findings) is not overwritte
 (`too_many_blobs`) is told without its file list. A pull request a task only continues without a link of its own (it
 ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
 never by the keeper, which must not merge into a branch of another task's pull request. The links' rounds run at the
-same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. Every state goes
+same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. A notice acts
+for the person of the session's last turn, else for the person sealed into a notice the hub relays for the link (a
+session the hub started has no turn yet), also when the conflict changed since. A link the device could not read or
+open this round is reported `checking`, which keeps the stored state and only renews `checked_at`, so such links go
+behind the others and never hold the head of every assignment of at most 500. Every state goes
 to the hub (`POST /v1/device/pr-watch`) with the session told, if any; `checking` changes nothing at the hub but the
 time of the check.
 
@@ -90,9 +96,11 @@ time of the check.
 
 The hub keeps the sealed notice for the task (one per link; a newer conflict replaces it; it goes when told or when the
 conflict ends) and, when the task is open and its newest main session ended `failed` or `stopped` without a person's
-stop, for a failure only with a reason HOT-51 recovers by itself (`recovery.CAUSES`; credit, a refused model or a
-failure a person must fix waits for that person), and not when that session was itself started for a notice (no restart
-loop), starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
+stop, for a failure only where HOT-51 itself would start an attempt (`recovery._applies`: a reason of
+`recovery.CAUSES`, a model access failure only while the owner holds a model credential; credit, budget or a refused
+prompt wait for a person) and only while HOT-51 has not given up on the task (`recovery.MAX_ATTEMPTS`: an exhausted task
+stays `failed` for a person's "Retry"), and not when that session was itself started for a notice (no restart loop),
+starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it (re-checked) - the hub never chooses who a session
 acts for. The device hands it over in the round of its link and only while that round reads the same conflict, instead

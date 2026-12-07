@@ -316,7 +316,9 @@ def test_what_the_device_cannot_watch_is_left_out(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A link of a session this device does not hold (the task moved to another device), a body that does not open, an
-    epoch without a key, a notice that does not open; an unreachable hub or none at all ends the round quietly."""
+    epoch without a key, a notice that does not open: nothing is read, and each is reported `checking` so the hub moves
+    it behind the links not checked for longer (defect 4 of review 1 round 3: never reported, they stayed first in every
+    assignment); an item without its names is not reported; an unreachable hub or none at all ends the round quietly."""
     github = start_github(world=world())
     hub = Hub()
     files = guest(tmp_path)
@@ -330,7 +332,7 @@ def test_what_the_device_cannot_watch_is_left_out(
         good = dict(hub.items[0], session_id=sid)
         broken = dict(good, sealed="A" * 379)
         keyless = dict(good, epoch=7)
-        hub.items = [hub.items[0], broken, keyless]
+        hub.items = [hub.items[0], broken, keyless, {"wg_id": WG}]
         hub.notices = [
             {
                 "wg_id": WG,
@@ -342,9 +344,13 @@ def test_what_the_device_cannot_watch_is_left_out(
                 "session_id": sid,
             }
         ]
-        assert await watch.run_once(deliverer) == 0
+        assert await watch.run_once(deliverer) == 3
         assert watch.memory(r.ok.kit.session_env.context).links == []
-        assert hub.reports == []
+        assert hub.reports == [
+            {"wg_id": WG, "epoch": epoch, "tag": good["tag"], "state": "checking", "conflict_key": None}
+            for epoch in (1, 1, 7)
+        ]
+        hub.reports = []
         hub.down = True
         assert await watch.run_once(deliverer) == 0
         assert any("watch assignment_failed" in line for line in r.ok.lines)

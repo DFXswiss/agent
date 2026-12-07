@@ -113,6 +113,13 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
             assert await watch.relayed(deliverer, link, notice, found) is False
         assert sum("relayed_unreadable" in line for line in r.ok.lines) == 2
         assert files.prompts == []
+        # the person of a relayed notice counts only for the link's session and task and from a notice that opens
+        for notice in (
+            sealed_notice(link, session_id="01930005-0000-7000-8000-0000000000cc"),
+            sealed_notice(link, task_id=WG),
+            {**sealed_notice(link), "sealed": "A" * 40},
+        ):
+            assert watch._sealed_actor(link, notice) is None
         assert await watch.relayed(deliverer, link, sealed_notice(link), current) is True
         assert (current.told, [p[2] for p in files.prompts]) == (True, ["Fix it."])
 
@@ -167,6 +174,60 @@ def test_the_person_acted_for_is_checked_again(
         monkeypatch.setattr(acting, "still_acting", only_owner)
         assert await watch._reader(r.ok.kit.session_env, session) == owner  # nobody's turn: the owner reads
         monkeypatch.setattr(acting, "still_acting", real)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defects 1 and 2 of review 1 round 3: an idle session whose last turn has no person who still writes in the
+    workgroup is skipped by the keeper (`no_actor`, `actor_gone`), so the watch tells it itself, acting for nobody - and
+    once; when the hub relays a notice for the session (one it started) whose conflict changed since, the round's own
+    notice acts for the person sealed into it, re-checked."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        env = r.ok.kit.session_env
+        person = await watch._actor(env, sid)
+        assert person is not None
+        tag = await assign(r, hub, sid, state_name="idle")
+        acted: list[str | None] = []
+        continuation = acting.continuation
+
+        async def recorded(conn: Any, **kwargs: Any) -> None:
+            acted.append(kwargs["actor_id"])
+            await continuation(conn, **kwargs)
+
+        async def nobody(*_args: Any) -> None:
+            return None
+
+        async def reads(*_args: Any) -> str:
+            return person
+
+        monkeypatch.setattr(acting, "continuation", recorded)
+        monkeypatch.setattr(watch, "_actor", nobody)  # the person of the last turn no longer writes
+        monkeypatch.setattr(watch, "_reader", reads)
+        await watch.run_once(deliverer)
+        assert (len(files.prompts), acted) == (1, [None])
+        assert hub.reports[-1]["told_session_id"] == sid
+        await keeper.run_once(deliverer)
+        assert len(files.prompts) == 1  # told once: the keeper finds the row told
+        # a new conflict state (a new base tip); the hub relays a notice of the older state with the person sealed in
+        advance(github, "main", {"docs/later.md": "later\n"})
+        [link] = (await watch.assignment(deliverer) or ([], []))[0]
+        hub.notices = [sealed_notice(link, conflict=KEY, text="Old.")]
+        hub.notices[0]["sealed"] = prnotice.seal_notice(
+            link.key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, actor=person, conflict=KEY, text="Old."
+        )
+        await watch.run_once(deliverer)
+        assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old."] == []
+        assert (len(files.prompts), acted) == (2, [None, person])
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -318,7 +379,7 @@ def test_a_merge_too_large_to_compute_is_told_without_its_files(
         await assign(r, hub, sid, state_name="working")
         monkeypatch.setattr(keeper, "compute", _raises(keeper.Skip("identity")))
         await watch.run_once(deliverer)
-        assert hub.reports == []
+        assert [report["state"] for report in hub.reports] == ["checking"]
         assert any("reason=identity" in line for line in r.ok.lines)
         monkeypatch.setattr(keeper, "compute", _raises(keeper.Skip("too_many_blobs")))
         await watch.run_once(deliverer)
@@ -340,8 +401,8 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
     ]
     running, peak, reported = [0], [0], []
 
-    async def assignment(_deliverer: Any) -> tuple[list[watch.Link], list[dict[str, Any]]]:
-        return list(links), []
+    async def assignment(_deliverer: Any) -> tuple[list[watch.Link], list[dict[str, Any]], list[dict[str, Any]]]:
+        return list(links), [], []
 
     async def local_links(_env: Any, _assigned: list[watch.Link]) -> list[watch.Link]:
         return []
@@ -369,7 +430,8 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unknown session, a repository outside the workgroup's list, a low quota, no GitHub connection: nothing is
-    read and nothing reported for the link; every failure of a round names only its link."""
+    read; every failure of a round names only its link, whose report is `checking` (it keeps the stored state and
+    moves the link behind the others in the hub's order, defect 4 of review 1 round 3)."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -409,8 +471,11 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
             (ValueError("x"), "error=ValueError"),
         ):
             monkeypatch.setattr(watch, "_link_round", _raises(error))
-            assert await watch._one(deliverer, link) is None
+            assert (await watch._one(deliverer, link) or {}).get("state") == watch.CHECKING
             assert any(reason in line for line in r.ok.lines), reason
+        monkeypatch.setattr(watch, "_link_round", lambda *_a: _async(None))  # nothing read, no failure
+        assert (await watch._one(deliverer, link) or {}).get("state") == watch.CHECKING
+        assert await watch._one(deliverer, watch.Link(**{**link.__dict__, "local": True})) is None
         assert hub.reports == []
         assert files.prompts == []
 

@@ -25,8 +25,9 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
-  `stop`), not a failure a person must change (only a reason of HOT-51's `recovery.CAUSES`), not a session this watch
-  started itself (at most one start in a row, no loop), and never a closed task. The session's first transition
+  `stop`), not a failure a person must change (only where HOT-51 itself would start an attempt, `_may_restart`, and
+  not once it gave up on the task), not a session this watch started itself (at most one start in a row, no loop),
+  and never a closed task. The session's first transition
   `requested` carries the reason `WAKE_REASON` and acts for nobody (`triggered_by` NULL); the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
@@ -251,17 +252,20 @@ def _wake(
     stopped, _interrupted = failover.held(connection, session)
     return (
         "waits"
-        if stopped or newest[1] == STOPPING or not _may_restart(connection, session)
+        if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session)
         else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects)
     )
 
 
-def _may_restart(connection: Connection, session: UUID) -> bool:
-    """The limits against loops of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`): a session that
-    failed is started again only for a failure the platform is responsible for (`recovery.CAUSES`) - never for a
-    credit, budget, runtime, quota or refusal stop a person must change - and a session this watch started itself is
-    never followed by another start (at most one start per stop of a person-caused session; the notice then waits for
-    the next session a person or HOT-51 starts)."""
+def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
+    """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
+    them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
+    (`recovery._applies`: a reason of `recovery.CAUSES`, `model_access_unavailable` only while the owner holds a model
+    credential) and only while HOT-51 has not given up on the task (`recovery.attempt_number` within
+    `recovery.MAX_ATTEMPTS`: an exhausted task stays `failed` for a person's "Retry") - never for a credit, budget,
+    runtime, quota or refusal stop a person must change; and a session this watch started itself is never followed by
+    another start (at most one start per stop of a person-caused session; the notice then waits for the next session a
+    person or HOT-51 starts)."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
     row = connection.execute(
@@ -271,7 +275,10 @@ def _may_restart(connection: Connection, session: UUID) -> bool:
     ).fetchone()
     if row is None or row[2] == WAKE_REASON:
         return False
-    return row[0] != "failed" or row[1] in recovery.CAUSES
+    if row[0] != "failed":
+        return True
+    applies = recovery._applies(connection, task, session, row[1])
+    return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
 
 
 def _start(connection: Connection, task: TaskRow, *, now: datetime, online_seconds: int, effects: Effects) -> str:

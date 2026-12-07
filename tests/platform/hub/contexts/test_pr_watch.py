@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto import context
+from agent_hub.sessions import recovery
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -241,18 +244,35 @@ def test_a_link_that_moves_to_another_task_forgets_what_the_old_task_was_told(ch
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
 
 
-def test_a_failure_a_person_must_change_starts_nothing(checkpoints: Checkpoints) -> None:
-    """Defect 1 of review 1 round 2: a session that failed for a reason a person or the organization must change
-    (credit, budget, runtime, a refused prompt) or without a reason is not started again for a notice - only a reason
-    of HOT-51's `recovery.CAUSES` is; a session that stopped without a person's stop is."""
+def test_a_failure_a_person_must_change_starts_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 2 and defect 3 of round 3: a session is started again for a notice only where HOT-51
+    would start one - never after a failure a person or the organization must change (credit, budget, a refused prompt,
+    a model access without the owner's credential), without a reason, or once HOT-51 gave up on the task after
+    `recovery.MAX_ATTEMPTS`; within that limit a platform failure is."""
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
-    for reason in ("credit_exhausted", "budget_exceeded", "prompt_refused"):
+    # `model_access_unavailable` counts only while the owner holds a model credential (HOT-51), and the scene has none
+    for reason in ("credit_exhausted", "budget_exceeded", "prompt_refused", "model_access_unavailable"):
         failed(checkpoints, session, reason)
         assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]}), reason
     desk.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
     assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    # HOT-51 gave up on the task (its next attempt would be past `MAX_ATTEMPTS`, its own count `attempt_number`): the
+    # task stays `failed` for a person's "Retry"; within the limit a platform failure gets its session
+    failed(checkpoints, session, "agent_exited")
+    monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS + 1)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS)
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
+    """A session that stopped without a person's stop (its idle end) is followed by a session for the notice."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
     state(checkpoints, session, "stopped")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]

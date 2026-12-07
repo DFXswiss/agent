@@ -2357,7 +2357,10 @@ a live main session ran `github.merge_base` on without a link of its own is watc
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
 merge too large for the keeper (`too_many_blobs`) is told without its file list. The links' rounds run at most eight at
-a time (`watch.PARALLEL`).
+a time (`watch.PARALLEL`). An idle or suspended session the keeper skips (no person of its last turn who still writes
+in the workgroup) is told by the watch; a notice acts for the person of the last turn, else for the person sealed into
+a notice the hub relays for the link. A link the device could not read or open is reported `checking`, so it goes
+behind the others in the hub's order.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
