@@ -303,7 +303,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("topic_id", U),
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
-        ("moved_at", TS),  # ADR-631, migration 0080_task_move_marks: the cooldown of capacity.rebalance
+        ("moved_at", TS),  # ADR-631, migration 0082_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
@@ -374,7 +374,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
-        ("release_requested_at", TS),  # ADR-631, migration 0080_task_move_marks: the mark release_requested
+        ("release_requested_at", TS),  # ADR-631, migration 0082_task_move_marks: the mark release_requested
         ("release_closed_at", TS),
         ("release_target", U),
         ("release_cut", BOOL),
@@ -1211,7 +1211,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
-        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0080_task_move_marks: one next session (ADR-631)
+        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0082_task_move_marks: one next session (ADR-631)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1264,7 +1264,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
-        # 0080_task_move_marks (ADR-631): the open release marks per target, read for the bookings
+        # 0082_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
 )
@@ -1303,7 +1303,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
-        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0080_task_move_marks
+        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0082_task_move_marks
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
             "session",
