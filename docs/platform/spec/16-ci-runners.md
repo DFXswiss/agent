@@ -1460,7 +1460,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
    `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
-   another account posts - for example a workflow of the pull request - never counts, also when it is newer, and
+   another account posts never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
    every required check (it is `success` only when every check of that definition passed), so a repository whose
@@ -1579,7 +1579,10 @@ replaced (a run of another device never replaces one).
   `repository_task` and reason `release_rule`, the log line `ci.head_accepted ... rule=release_rule`), and its checks
   are **not held** for a Review 1 comment (§18.1 step 5), since each of its commits was reviewed in its own pull
   request. Everything else is unchanged: a fork, another pair of branches or a head branch GitHub does not name follows
-  §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read at the head.
+  §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read on the base branch
+  (§18.1 step 3), so a release pull request runs the checks of the file on the rule's base branch (`main`): a change
+  of the file on the head branch counts only once the release is merged, and while the base branch has no valid
+  file no check runs (`ci.head_without_checks`) and a gated `github.merge` refuses.
 - **Security review of the release rule.** Whoever can push to the head branch (`develop`) decides what runs in the
   CI VM of a release pull request, without a review comment of the platform. Bounds:
   - the CI VM is a fresh work VM of scope `ci` (§18.1 step 5): it holds no secret - no app key, no installation token,
@@ -1741,7 +1744,7 @@ session's own device. A release pull request `develop` -> `main` that no session
 bot) is served since 2026-12-06 by the repository's release rule (§18.2) - attributed to the fixed task and not held
 for Review 1; without a rule it is still not checked.
 
-**`.agent/ci.json`** is read at the head of the pull request (§18.1 step 3), unchanged by this section.
+**`.agent/ci.json`** is read on the base branch of the pull request (§18.1 step 3), unchanged by this section.
 
 ### 18.7 Installation on a pool device (`agent-ci install`)
 `src/agent_runner/ci/install.py`, run by the operator with `sudo` (passwordless) once per pool device; the runbook
