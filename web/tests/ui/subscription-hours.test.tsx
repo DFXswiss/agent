@@ -140,6 +140,12 @@ describe('the token use per hour', () => {
     const week = hoursWindow(historyRange('7d'), T0, zoneMinute(T0));
     await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(week)));
     await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '169'));
+    // 30 days: 721 bars; the data table shows the newest 360 hours and says so
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.30d'));
+    await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '721'));
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(360);
+    expect(within(section).getByTestId('monitoring.chart.table.cut')).toHaveTextContent(/360.*721/);
   });
 
   it('stands alone with its own range switch for a person without a subscription of their own', async () => {

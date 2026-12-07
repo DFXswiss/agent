@@ -503,7 +503,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
   end) and the exact value under the mouse, and on the keyboard – the chart takes the focus, the arrow keys, Home and End
   choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars on a phone and the data table
-  with every hour and its exact value. Loading, failure with reload and the empty state ("No data", for a range
+  with the hours and their exact values, newest first (at most 360 rows, §9.1: for 30 and 90 days it shows the newest
+  360 hours and says so; the older ones are on the chart under the mouse and the keyboard). Loading, failure with reload and the empty state ("No data", for a range
   without any use) as the course shows them. Read when shown, when the range changes and every minute; only the user
   reads it. A person without a subscription of their own has no course: the chart is shown alone, with the range
   switch of its own, and counts that person's use of other people's subscriptions.

@@ -6,7 +6,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import { barIndex, barKey, barRange, sparkBars } from '../../src/ui/charts/bars';
+import { BAR_PAGE, barIndex, barKey, barRange, sparkBars } from '../../src/ui/charts/bars';
 import { Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
 import UPlotChart, { pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
@@ -115,14 +115,19 @@ describe('the parts of a bar chart', () => {
     expect(barKey('Home', 2, 3)).toBe(0);
     expect(barKey('End', 0, 3)).toBe(2);
     expect(barKey('a', 0, 3)).toBeNull();
+    expect(barKey('toString', null, 3)).toBeNull();
+    expect(barKey('toString', 1, 3)).toBeNull();
+    // a day of hours with Page Up and Page Down, within the bars
+    expect(barKey('PageDown', null, 100)).toBe(99);
+    expect(barKey('PageUp', 99, 100)).toBe(99 - BAR_PAGE);
+    expect(barKey('PageUp', 10, 100)).toBe(0);
+    expect(barKey('PageDown', 10, 100)).toBe(10 + BAR_PAGE);
+    expect(barKey('PageDown', 90, 100)).toBe(99);
   });
 
-  it('draws a rectangle per used bar in the sparkline', () => {
-    expect(sparkBars([10, 0, 5, null], 10, 120, 32)).toEqual([
-      { x: 0, y: 0, width: 30, height: 32 },
-      { x: 60, y: 16, width: 30, height: 16 },
-    ]);
-    expect(sparkBars([], 1, 120, 32)).toEqual([]);
+  it('draws the used bars of a sparkline as one path', () => {
+    expect(sparkBars([10, 0, 5, null], 10, 120, 32)).toBe('M0.0 32 V0.0 H30.0 V32 Z M60.0 32 V16.0 H90.0 V32 Z');
+    expect(sparkBars([], 1, 120, 32)).toBe('');
   });
 });
 
@@ -176,6 +181,15 @@ describe('the uPlot chart as bars', () => {
     expect(tooltip.hidden).toBe(true);
     fireEvent.keyDown(chart, { key: 'ArrowRight' });
     expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });
+    act(() => chart.blur());
+    // a click focuses the chart without moving the cursor to a bar; the next focus by the keyboard does again
+    const before = record.cursors.length;
+    fireEvent.mouseDown(chart);
+    act(() => chart.focus());
+    expect(record.cursors).toHaveLength(before);
+    act(() => chart.blur());
+    act(() => chart.focus());
+    expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });
     // a chart of lines takes no focus
     view.rerender(<UPlotChart {...props({ bars: undefined, axes: undefined })} />);
     expect(screen.queryByRole('group')).toBeNull();
@@ -188,12 +202,13 @@ describe('the uPlot chart as bars', () => {
 });
 
 describe('the sparkline of a bar chart', () => {
-  it('draws a rectangle per used bar with the newest value as its label', () => {
+  it('draws the bars of each series as one path with the newest value as its label', () => {
     render(<Sparkline {...props()} emptyLabel="–" />);
-    const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bar"]');
-    expect(bars).toHaveLength(2);
+    const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bars"]');
+    expect(bars).toHaveLength(1);
     expect(bars[0]).toHaveAttribute('fill', '#1d4ed8');
-    expect(bars[0]).toHaveAttribute('height', '32');
+    // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one
+    expect(bars[0]).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
     expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens');
   });
 });

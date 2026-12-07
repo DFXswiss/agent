@@ -68,7 +68,7 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
     query = {"since": _text(since), "until": _text(now), "minute": str(shift)}
     answer = account.call("GET", f"/v1/me/subscriptions/usage/hours?{urlencode(query)}")
     listed = answer.get("hours")
-    if not isinstance(listed, list):
+    if not isinstance(listed, list) or any(parsed_time(answer.get(name)) is None for name in ("since", "until")):
         raise unverified("response_invalid")
     found = [_hour(item) for item in listed]
     return {

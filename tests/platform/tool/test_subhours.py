@@ -100,18 +100,23 @@ def test_the_start_of_an_hour() -> None:
     assert subhours.hour_start(at, 45) == int(datetime(2026, 12, 2, 12, 45, tzinfo=UTC).timestamp() * 1000)
 
 
+SPAN = {"since": "2026-12-01T12:00:00.000Z", "until": "2026-12-01T13:00:00.000Z"}
+
+
 @pytest.mark.parametrize(
     "answer",
     [
         {},
-        {"hours": "noise"},
-        {"hours": ["noise"]},
-        {"hours": [{"start": "noon", "tokens": 1}]},
-        {"hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": True}]},
-        {"hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 1.5}]},
-        {"hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": -1}]},
+        {**SPAN, "hours": "noise"},
+        {"since": "2026-12-01T12:00:00.000Z", "hours": []},
+        {"until": "2026-12-01T12:00:00.000Z", "hours": []},
+        {**SPAN, "hours": ["noise"]},
+        {**SPAN, "hours": [{"start": "noon", "tokens": 1}]},
+        {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": True}]},
+        {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 1.5}]},
+        {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": -1}]},
     ],
 )
-def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, answer: object) -> None:
+def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, answer: dict[str, object]) -> None:
     state_of(hub).hours = answer
     assert tool.run("subscriptions", "hours", "--minute", "0")[1]["reason"] == "response_invalid"

@@ -40,7 +40,8 @@ SUM = "input_tokens + output_tokens + cache_read_tokens + cache_write_tokens"
 HOURS = (
     "SELECT hour, sum(tokens) FROM ("
     f" SELECT floor(extract(epoch FROM slot - %(since)s) / 3600)::int AS hour, {SUM} AS tokens"
-    " FROM hub.subscription_usage WHERE owner_id = %(caller)s AND slot >= %(since)s AND slot < %(until)s"
+    " FROM hub.subscription_usage WHERE credential_id IN (SELECT id FROM hub.credential WHERE owner_id = %(caller)s)"
+    " AND slot >= %(since)s AND slot < %(until)s"
     " UNION ALL"
     f" SELECT floor(extract(epoch FROM slot - %(since)s) / 3600)::int, {SUM}"
     " FROM hub.subscription_usage WHERE user_id = %(caller)s AND owner_id <> %(caller)s"
@@ -48,8 +49,9 @@ HOURS = (
     ") AS used GROUP BY hour"
 )
 """Per hour of the span (its index from `since`) the tokens of the rows the usage overview counts (module docstring):
-the own subscriptions' rows by `subscription_usage_owner`, the caller's rows on other owners' by
-`subscription_usage_user`."""
+the rows of the caller's own records by the primary key (record and slot, as the overview reads them; a row's
+`owner_id` is its record's owner), the caller's rows on other owners' records by `subscription_usage_user` (person and
+slot)."""
 
 
 @dataclass(frozen=True)

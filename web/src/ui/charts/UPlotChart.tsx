@@ -11,7 +11,8 @@
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
 // the room of its label (`tickSpace`), so labels never overlap. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
 // bars from each point on up to the end of the last one, its tooltip names the bar the cursor is in, and it takes the
-// focus: the arrow keys, Home and End choose a bar, whose tooltip shows and is read out (a live region).
+// focus: the arrow keys, Page Up and Page Down (a day), Home and End choose a bar, whose tooltip shows and is read out
+// (a live region); a click that focuses it leaves the cursor to the mouse.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -169,6 +170,8 @@ export default function UPlotChart(props: ChartProps) {
   const built = useRef<uPlot | null>(null);
   // the bar chosen with the keyboard (a bar chart, `bars`); null while none is
   const chosen = useRef<number | null>(null);
+  // the focus comes from a click (not from the keyboard)
+  const pointer = useRef(false);
   useLayoutEffect(() => {
     latest.current = props;
   });
@@ -307,7 +310,14 @@ export default function UPlotChart(props: ChartProps) {
       aria-label={props.title}
       className="rounded focus:outline focus:outline-2 focus:outline-blue-700"
       onKeyDown={keys}
-      onFocus={() => show(chosen.current ?? built.current!.data[0].length - 1)}
+      // a click focuses the chart too: the mouse keeps its own cursor, only the keyboard's focus chooses the newest bar
+      onMouseDown={() => {
+        pointer.current = true;
+      }}
+      onFocus={() => {
+        if (!pointer.current) show(chosen.current ?? built.current!.data[0].length - 1);
+        pointer.current = false;
+      }}
       onBlur={() => {
         chosen.current = null;
         built.current!.setCursor({ left: -10, top: -10 });

@@ -13,16 +13,24 @@ export function barIndex(x: ArrayLike<number>, seconds: number, closest: number)
   return found;
 }
 
-/** The bar the keyboard moves to from `current` (null: none chosen yet, the newest bar on any key) with `key`; null
- *  for a key that moves nothing. */
+/** The bars Page Up and Page Down move by: a day of hours. */
+export const BAR_PAGE = 24;
+
+/** The bar the keyboard moves to from `current` (null: none chosen yet, the newest bar on any key) with `key`: the
+ *  arrows by one bar, Page Up and Page Down by `BAR_PAGE`, Home and End to the first and the last; null for a key that
+ *  moves nothing. */
 export function barKey(key: string, current: number | null, count: number): number | null {
   const last = count - 1;
-  if (current === null) return ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key) ? last : null;
+  const steps = new Map([
+    ['ArrowLeft', -1],
+    ['ArrowRight', 1],
+    ['PageUp', -BAR_PAGE],
+    ['PageDown', BAR_PAGE],
+  ]);
+  if (current === null) return steps.has(key) || key === 'Home' || key === 'End' ? last : null;
+  const step = steps.get(key);
+  if (step !== undefined) return Math.min(Math.max(current + step, 0), last);
   switch (key) {
-    case 'ArrowLeft':
-      return Math.max(current - 1, 0);
-    case 'ArrowRight':
-      return Math.min(current + 1, last);
     case 'Home':
       return 0;
     case 'End':
@@ -32,18 +40,16 @@ export function barKey(key: string, current: number | null, count: number): numb
   }
 }
 
-/** The rectangles of a sparkline of `values` in a box of `width` × `height` with the top `max`: one per value, side by
- *  side over the whole width; a value of 0 or null has none. */
-export function sparkBars(
-  values: readonly (number | null)[],
-  max: number,
-  width: number,
-  height: number,
-): { readonly x: number; readonly y: number; readonly width: number; readonly height: number }[] {
+/** The bars of a sparkline of `values` in a box of `width` × `height` with the top `max`, as one SVG path (one closed
+ *  rectangle per value, side by side over the whole width; a value of 0 or null has none) – one element whatever the
+ *  number of bars, so 90 days of hours are no list of 2161 elements. */
+export function sparkBars(values: readonly (number | null)[], max: number, width: number, height: number): string {
   const step = width / Math.max(values.length, 1);
-  return values.flatMap((value, index) => {
-    if (value === null || value <= 0) return [];
-    const tall = (value / max) * height;
-    return [{ x: index * step, y: height - tall, width: step, height: tall }];
-  });
+  return values
+    .flatMap((value, index) => {
+      if (value === null || value <= 0) return [];
+      const top = (height - (value / max) * height).toFixed(1);
+      return [`M${(index * step).toFixed(1)} ${height} V${top} H${((index + 1) * step).toFixed(1)} V${height} Z`];
+    })
+    .join(' ');
 }
