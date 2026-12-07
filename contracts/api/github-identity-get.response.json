@@ -20,6 +20,17 @@
     },
     "record": {
       "$ref": "../common.json#/$defs/credential_record"
+    },
+    "app": {
+      "description": "the GitHub App the company record holds (ADR-681), null for a record without; missing from a hub before ADR-681 (a client reads missing as null; this hub always sends it)",
+      "oneOf": [
+        {
+          "$ref": "objects.json#/$defs/github_app"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

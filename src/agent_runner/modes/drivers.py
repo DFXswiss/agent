@@ -13,6 +13,9 @@ driver and a live main session of its task on this device, one step each when it
    no row for a mode **takes it over** from the state the hub reported last (`driver` of the section, ADR-087: the
    task moved here) or starts at `START`. A mode that is no longer in the section is off: its row is deleted - the
    driver stops at this step boundary (operations it already requested stay, waiting ones run out as the session's).
+   While the verified log no longer gives the chooser `wg:write` on the session's workgroup
+   (`credentials.acting.still_acting`), the mode is **held**: no step, no operation, no wake and no change of its state,
+   until the hub switches it off (`chooser_left`, ADR-098 section 3) and its row is deleted.
 2. **Rate budget**: a step that reads GitHub (`Step.github` of the driver's declaration `reads_github`) takes one unit
    of the budget of the GitHub identity it acts for (`Budget`: `BUDGET_PER_HOUR` per identity and hour, shared by
    every driver of the device); without a unit the step waits for the next window.
@@ -201,19 +204,29 @@ async def request(conn: AsyncConnection[Any], session: LocalSession, chooser: st
 
 async def wake(context: Any, session_id: str, ref: str, actor: str | None = None) -> bool:
     """Resume a paused session and hand it the platform sentence of the operation (module docstring, step 5); False
-    when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake."""
+    when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake; while that person
+    no longer writes in the session's workgroup the wake is held (module docstring, step 1). The person is checked in
+    the transaction that stores the wake, under the session's lock, before the session is resumed for it; a hold
+    stores the wake for nobody (`acting.continuation` clears the person of a wake an earlier pass stored but could not
+    hand over, and stores the chooser again once they write again), leaves the session as it is and hands nothing
+    over."""
     deliverer = deliverer_for(context)
-    if deliverer is None or not await _instruction_first(deliverer, session_id):
+    if deliverer is None:
         return False
     env = deliverer.env
+    if not await _instruction_first(deliverer, session_id):
+        return False
     prompt_id = stable_ping_id("mode.wake", ref)
     async with deliverer.lock(session_id):
+        async with env.transaction() as conn:
+            acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
+            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=CAUSE)
+            if acts != actor:
+                return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await _wake_vm(deliverer, session_id)
         if row is None:
             return False
         try:
-            async with env.transaction() as conn:
-                await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
                     env,
@@ -336,6 +349,8 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
         session = await _main_session(conn, mode.task_id)
         if session is None or (next_at is not None and next_at > at):
             return False
+        if await acting.still_acting(context, conn, session.id, mode.chosen_by) is None:
+            return False  # held: the hub switches the mode off (`chooser_left`), the state stays as it is
         if driver.reads_github:
             waiting = await budget.take(conn, f"github:{mode.chosen_by}", at)
             if waiting is not None:

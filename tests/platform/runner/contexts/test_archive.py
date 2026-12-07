@@ -306,6 +306,22 @@ def test_a_conversation_without_a_complete_turn_is_incomplete(transcript: bytes)
         check(make_archive(transcript=transcript))
 
 
+def test_whether_the_conversation_waits_for_input() -> None:
+    """`turn_ended`: the last record of the conversation (side chains and other files left out) is a final answer -
+    an `assistant` record without a `tool_use` block (a missed end of a turn, `checkpoint`)."""
+    call = b'{"type":"assistant","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","id":"t"}]}}\n'
+    result = b'{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t"}]}}\n'
+    side = b'{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"y"}]}}\n'
+    plain = b'{"type":"assistant","message":"text"}\n'
+    assert check(make_archive()).turn_ended
+    assert not check(make_archive(transcript=TURN + call)).turn_ended
+    assert not check(make_archive(transcript=TURN + call + result)).turn_ended
+    assert not check(make_archive(transcript=TURN + call + side + b'{"type":"summary"}\nnot json\n')).turn_ended
+    assert check(make_archive(transcript=TURN + call + result + plain)).turn_ended
+    other = (f"transcript/projects/{SLUG}/{CLAUDE_ID}/subagents/agent-1.jsonl", TURN)
+    assert not check(make_archive(transcript=TURN + call, extra=[other])).turn_ended
+
+
 def test_only_the_conversation_file_itself_counts_for_the_turn() -> None:
     """A turn in a subagent file or in another conversation's file does not make the archive complete."""
     sub = (f"transcript/projects/{SLUG}/{CLAUDE_ID}/subagents/agent-1.jsonl", TURN)
