@@ -449,7 +449,8 @@ point 9).
   `portForwards: [{guestSocket: "/run/agent-guest/control.sock", hostSocket: "{{.Dir}}/sock/agent-guest.sock"}]`.
 - Provisioning (system mode, idempotent, guarded by `/var/lib/agent-golden.done`): slim steps of Spike A
   (`slim.yaml`: purge snapd and listed packages, disable timers, mask `systemd-networkd-wait-online`, GRUB timeout
-  0); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
+  0; no automatic package update (HOT-60): `apt-daily`, `apt-daily-upgrade` and `unattended-upgrades` masked,
+  `APT::Periodic` set to 0, `unattended-upgrades` and `needrestart` purged); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
   **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
@@ -472,8 +473,9 @@ point 9).
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in
   `/opt/agent-guest/build.json` (`{claude_version, guest_version, landlock_abi, exec_paths_sha256, built_at}`) →
-  smoke tests inside (guest services healthy, `claude --version`, sandbox self-test §4.5, Claude TUI start time
-  under Landlock measured and stored in `build.json`) → `limactl stop` →
+  smoke tests inside (guest services healthy, `claude --version`, no automatic package updates (step `updates`,
+  `images/no-auto-updates-check.sh`, HOT-60), sandbox self-test §4.5, Claude TUI start time under Landlock measured
+  and stored in `build.json`) → `limactl stop` →
   `limactl rename` to `golden-<claude>-<guest>-<yyyymmdd>` → `golden` row `ready`. Build time target < 2 min.
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
 - Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`. The daemon deletes
@@ -1763,7 +1765,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
-- Organization skills (ADR-433, rule E-61): the inbox consumer `skills.settings` keeps the newest verified
+- Organization skills (ADR-433, rule E-62): the inbox consumer `skills.settings` keeps the newest verified
   `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0072_skill_settings`; an event
   without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
   way and kept, so the start fails `settings_unreadable` instead of using an older setting; the migration pulls the
@@ -2132,7 +2134,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the settings section "Model access and quotas" and, for the holder of the role `operator`, as the token-file
+  it in the section "Model access and quotas" of the page "Model access" (ADR-642) and, for the holder of the role `operator`, as the token-file
   rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`. The snapshot, `doctor`
   `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
   the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).

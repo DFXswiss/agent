@@ -10,12 +10,13 @@ import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+import { openPage } from '../helpers/nav.ts';
 
 /** Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
-  else await page.getByTestId('shell.nav.tasks').click();
+  else await openPage(page, 'tasks');
   await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}\/tasks$/);
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
@@ -35,12 +36,12 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   if (await page.getByTestId('shell.nav').isVisible()) {
     const entries = page.getByTestId('shell.nav').locator('[data-testid^="shell.nav."]');
     await expect(entries.nth(0)).toHaveAttribute('data-testid', 'shell.nav.home');
-    await expect(entries.nth(1)).toHaveAttribute('data-testid', 'shell.nav.tasks');
+    await expect(entries.nth(1)).toHaveAttribute('data-testid', 'shell.nav.work');
     // Home is the current page only on its own path
     await expect(page.getByTestId('shell.nav.home')).toHaveAttribute('aria-current', 'page');
   }
   await openTasks(page);
-  const nav = page.getByTestId('shell.bottom.tasks').or(page.getByTestId('shell.nav.tasks'));
+  const nav = page.getByTestId('shell.bottom.tasks').or(page.getByTestId('shell.nav.work'));
   await expect(nav.filter({ visible: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('tasks.empty')).toContainText('To create a task, open Home');
@@ -72,7 +73,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   const ada = await freshUser(adaPage, origin);
   await sendPrompt(adaPage, 'Plan the product launch');
   const adaUser = await PageUser.open(adaPage, ada.recoveryCode);
-  await adaPage.getByTestId('shell.nav.members').click();
+  await openPage(adaPage, 'members');
   await adaPage.getByTestId('members.invite.open').click();
   await adaPage.getByTestId('members.invite.name').fill('Invited person');
   await adaPage.getByTestId('members.invite.submit').click();

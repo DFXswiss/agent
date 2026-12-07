@@ -33,6 +33,7 @@ import { type SearchScan, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import '../../../core/i18n/lazy/tasks';
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;

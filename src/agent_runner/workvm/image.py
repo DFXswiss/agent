@@ -3,13 +3,15 @@
 `Builder.build(...)` turns `images/workvm.yaml` (or the configured template; its directory is the `images/` tree)
 into a stopped Lima instance in the runner's own Lima home:
 
-1. `limactl` >= 2.3.0; the name `<prefix>wimg-<yyyymmdd>-<6 hex>` (or `<prefix>wimg-<NAME>`) must be free.
+1. `limactl` >= 2.3.0; the name `<prefix>wimg-<yyyymmdd>-<source tag>` (or `<prefix>wimg-<NAME>`) must be free.
 2. `limactl create --name=<prefix>wimg-build-<8 hex>` from the template + `start`.
 3. `bundle`: the `images/` tree as a tar (root-owned entries, no hidden files or caches) copied in and extracted to
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
 4. `reboot`: stop and start the build VM; `smoke`: `python3 --version`, `node --version`, every virtio disk in
-   write-through mode as the boot left it (`WRITE_THROUGH_CHECK`, HOT-61), `workvm-job selftest`; `seal`: bundle
-   removed, `sync`.
+   write-through mode as the boot left it (`WRITE_THROUGH_CHECK`, HOT-61), `workvm-job selftest` and `version`
+   (= `jobs.HELPER_VERSION`) and no job left from the build, no automatic package updates (`NO_AUTO_UPDATES_CHECK`
+   as installed into the image, `INSTALLED_UPDATES_CHECK`, HOT-60), the platform browser; `seal`: bundle removed,
+   `sync`.
 5. `stop`, the empty mode-000 `sock/` directory Lima leaves behind removed (it makes `limactl clone` fail),
    `rename` to the final name.
 6. `export` (slot accounts only, `export_dir` set): the instance's writable disk (`shell.disk_path`: `disk` with
@@ -23,13 +25,25 @@ Every step is announced as `workvm.image step=<step> name=<instance> seconds=<s>
 stderr tail to `log`, deletes the instance and the partial export and re-raises; a failed file operation (`OSError`)
 becomes `workvm_image_failed <step>` instead of an internal error. `list_images` reads the registry. All effects are
 injected (Lima, clock, now, random source, disk copy, registration), so the tests need neither Lima nor root.
+
+Source tag (HOT-60): an image carries the state of the sources it was built from in its name, `source_tag(images)`:
+the first `TAG_LENGTH` hex digits of SHA-256 over the sorted lines `<sha256(file)>  <path>` of the bundle files the
+work image is made of (`images/workvm.yaml`, everything below `images/workvm/`, `images/no-auto-updates-check.sh`) and
+the pins of `images/versions.json` its provisioning reads (`SOURCE_PINS`), like the golden's cache tag. `tag_of(name)`
+reads it back; a name without one (an image before HOT-60, a `--name` build) has none. `freshness(tag, ready)` is
+`current` when the `ready` image carries the runner's own tag, `outdated` otherwise and `missing` without one: the
+daemon logs `runner.alert workvm_image_outdated` and sets `agent_runner_workvm_image_outdated`, `doctor` warns,
+`workvm image list` prints it and the root maintenance (`install.root.ensure_work_image`) builds a new image. Before,
+HOT-45 changed the job helper and the image of the VMs stayed the one of 2026-11-25 for every release after.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import secrets
@@ -45,7 +59,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import golden
 from agent_runner.vm.lima import Lima, LimaError
-from agent_runner.workvm import records
+from agent_runner.workvm import jobs, records
 from agent_runner.workvm.shell import disk_path
 
 GUEST_BUNDLE = "/tmp/agent-workvm.tar"
@@ -53,20 +67,29 @@ GUEST_BUNDLE_DIR = "/tmp/agent-workvm"
 PROVISION = "images/workvm/provision.sh"
 PROVISION_TIMEOUT_S = 3600.0
 SMOKE_TIMEOUT_S = 300.0
+NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
+INSTALLED_UPDATES_CHECK = "/usr/local/sbin/no-auto-updates-check"
+"""Where `images/workvm/provision.sh` installs `NO_AUTO_UPDATES_CHECK` (HOT-60): the smoke step runs after the step
+`reboot`, and the boot empties `/tmp` with the bundle in `GUEST_BUNDLE_DIR` (Ubuntu's `tmp.conf`)."""
 WRITE_THROUGH_CHECK = "ls /sys/block/vd*/queue/write_cache && ! grep -l back /sys/block/vd*/queue/write_cache"
 """HOT-61: the udev rule of the image puts every virtio disk into write-through mode (no flush requests to the host).
 The check runs after the build VM was stopped and started again (step `reboot`), so it sees the mode the rule set at
 boot, as in a clone; it fails when there is no virtio disk or one still reports `write back` (`grep -l` names it in
-the log). No quotes and no `$` in it: it travels through `limactl shell` and `sh -c`."""
+the log). No quotes and no `$` in this check itself; `SMOKE_SCRIPT` as a whole has both (HOT-60), which is fine:
+`limactl shell` quotes each argument before `sh -c` sees it."""
 SMOKE_SCRIPT = (
     f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
+    f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
+    ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
+    f" && {INSTALLED_UPDATES_CHECK}"
     " && /usr/local/bin/workvm-browser selftest"
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"
 )
-"""The smoke test of a new work image: the toolchains, the write-through disks (HOT-61), the job helper and the
-platform browser (KOR-44); the browser the selftest started is stopped and its profile removed, so no clone starts
-with a used profile."""
+"""The smoke test of a new work image: the toolchains, the write-through disks (HOT-61), the job helper (its version
+is the runner's, and no job is left from the build: a fresh VM knows no job, HOT-60), no automatic package updates
+(HOT-60) and the platform browser (KOR-44); the browser the selftest started is stopped and its profile removed, so
+no clone starts with a used profile."""
 CHUNK = 1 << 20
 _NAME_RE = re.compile(r"^[0-9a-z]+(?:[.-][0-9a-z]+)*$")
 
@@ -85,6 +108,55 @@ def bundle_members(images: Path) -> list[tuple[str, Path]]:
                 continue
             members.append((f"images/{path.relative_to(images).as_posix()}", path))
     return sorted(members)
+
+
+TAG_LENGTH = 12
+SOURCE_FILES = frozenset({"images/workvm.yaml", NO_AUTO_UPDATES_CHECK})
+SOURCE_DIR = "images/workvm/"
+SOURCE_PINS = ("node", "node_tarball_url", "node_tarball_sha256")
+"""The pins of `images/versions.json` that `images/workvm/provision.sh` reads (`$(version ...)`)."""
+_TAG_RE = re.compile(rf"wimg-[0-9]{{8}}-([0-9a-f]{{{TAG_LENGTH}}})$")
+CURRENT, OUTDATED, MISSING = "current", "outdated", "missing"
+
+
+def source_tag(images: Path) -> str:
+    """The source tag of a work image built from the `images/` tree `images` (module docstring)."""
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n"
+        for name, path in bundle_members(images)
+        if name in SOURCE_FILES or name.startswith(SOURCE_DIR)
+    ]
+    versions = json.loads((images / "versions.json").read_text(encoding="utf-8"))
+    pins = json.dumps({key: versions.get(key) for key in SOURCE_PINS}, sort_keys=True)
+    lines.append(f"{hashlib.sha256(pins.encode()).hexdigest()}  images/versions.json#pins\n")
+    return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:TAG_LENGTH]
+
+
+def tag_of(name: str) -> str | None:
+    """The source tag in an image's name; None for a name without one."""
+    found = _TAG_RE.search(name)
+    return found.group(1) if found else None
+
+
+def base_suffix(name: str) -> str:
+    """The name (without the Lima prefix) of a slot's clone base of the image `name` (`service.Bases`), which the
+    daemon deletes once the image is `retired` (`WorkVms._delete_orphans`)."""
+    return "wbase-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+
+
+def freshness(tag: str, ready: str | None) -> str:
+    """`current`, `outdated` or `missing` for the `ready` image against the runner's own source tag."""
+    if ready is None:
+        return MISSING
+    return CURRENT if tag_of(ready) == tag else OUTDATED
+
+
+def own_tag(template: Path) -> str | None:
+    """The source tag of the runner's own `images/` tree (the template's directory); None when it cannot be read."""
+    try:
+        return source_tag(template.resolve().parent)
+    except (OSError, ValueError):
+        return None
 
 
 def write_bundle(images: Path, target: Path) -> None:
@@ -170,7 +242,7 @@ class Builder:
             raise RunnerError("workvm_not_installed", "images")
         started = self.clock()
         self.lima.check_version()
-        final = self.lima.name(f"wimg-{suffix or f'{self.now():%Y%m%d}-{self.token_hex(3)}'}")
+        final = self.lima.name(f"wimg-{suffix or f'{self.now():%Y%m%d}-{source_tag(self.images)}'}")
         if self.lima.get(final) is not None:
             raise RunnerError("workvm_image_exists")
         build = self.lima.name(f"wimg-build-{self.token_hex(4)}")
@@ -278,3 +350,40 @@ def list_images(dsn: str) -> list[Image]:
     with golden.connect(dsn) as conn:
         rows = conn.execute("SELECT name, state, built_at FROM runner.workvm_image ORDER BY built_at, name").fetchall()
     return [Image(name=row["name"], state=row["state"], built_at=row["built_at"]) for row in rows]
+
+
+KEEP_READY = 2
+"""Ready work images kept after a build (HOT-60 review): the new one and the one before it, so a clone that read the
+previous image just before the new one was registered still finds its source."""
+
+
+def retire_superseded(
+    dsn: str, lima: Lima, export_dir: Path | None, announce: Announce = lambda _name, _fields: None
+) -> list[str]:
+    """Retire every `ready` work image older than the `KEEP_READY` newest (HOT-60 review): the root maintenance builds
+    one per change of the image's sources, and each kept its instance in the runner's Lima home and its exported disk.
+    Per image the instance is deleted, the exported disk and the clone template the slots made from it
+    (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own and
+    keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
+    (`workvm.image.retire_failed name=<name>`). Returns the retired names, oldest first."""
+    newest_first = sorted(
+        (row for row in list_images(dsn) if row.state == "ready"),
+        key=lambda row: (row.built_at, row.name),
+        reverse=True,
+    )
+    retired: list[str] = []
+    for row in reversed(newest_first[KEEP_READY:]):
+        try:
+            if lima.owns(row.name):
+                lima.delete(row.name)
+            if export_dir is not None:
+                for suffix in (".img", ".yaml"):
+                    (export_dir / f"{row.name}{suffix}").unlink(missing_ok=True)
+        except (LimaError, OSError):
+            announce("workvm.image.retire_failed", {"name": row.name})
+            continue
+        with golden.connect(dsn) as conn:
+            conn.execute("UPDATE runner.workvm_image SET state = 'retired' WHERE name = %s", (row.name,))
+        announce("workvm.image.retired", {"name": row.name})
+        retired.append(row.name)
+    return retired

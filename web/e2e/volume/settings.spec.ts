@@ -1,7 +1,10 @@
-// Volume gate (ADR-086 §4): the account settings and every settings section, for a member of a large org (the
-// security activity of the agents section reads the user's audit).
+// Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
+// subscriptions" and "Model access" of the category "AI subscriptions", "Credit and usage" of the organization) and
+// every settings section on its page, for a member of a large org (the security activity of the agents section reads
+// the user's audit).
 import type { Locator, Page } from '@playwright/test';
-import { test } from './fixtures.ts';
+import { orgPath, test } from './fixtures.ts';
+import type { VolumeData } from './data.ts';
 import { measureHere, openView } from './views.ts';
 
 /** Every section of `src/ui/settings/sections/` and the control that shows it loaded. */
@@ -16,16 +19,65 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   mailboxes: (page) => page.getByTestId('mailboxes.add'),
   model: (page) => page.getByTestId('model.save'),
   'model-quotas': (page) => page.getByTestId('settings.model-quotas'),
-  quotas: (page) => page.getByTestId('quotas.section'),
-  subscriptions: (page) => page.getByTestId('settings.subscriptions.link'),
   'subscription-logins': (page) => page.getByTestId('submanage.add'),
   'personal-rules': (page) => page.getByTestId('rules.section'),
   'org-skills': (page) => page.getByTestId('skills.org-source'),
   push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
 };
 
+/** The pages: their route, their address, the control that shows each loaded, and their sections. */
+const PAGES: readonly {
+  readonly route: string;
+  readonly path: (data: VolumeData) => string;
+  readonly primary: (page: Page) => Locator;
+  readonly sections: readonly string[];
+}[] = [
+  {
+    route: '/settings',
+    path: () => '/settings',
+    primary: (page) => page.getByTestId('settings.sign-out'),
+    sections: ['account', 'passkeys', 'agents'],
+  },
+  {
+    route: '/settings/preferences',
+    path: () => '/settings/preferences',
+    primary: (page) => page.getByTestId('settings.language.select'),
+    sections: ['personal-rules', 'push', 'language'],
+  },
+  {
+    route: '/settings/connections',
+    path: () => '/settings/connections',
+    primary: (page) => page.getByTestId('github.state'),
+    sections: ['github', 'mailboxes'],
+  },
+  {
+    route: '/subscriptions/manage',
+    path: () => '/subscriptions/manage',
+    primary: (page) => page.getByTestId('submanage.add'),
+    sections: ['subscription-logins'],
+  },
+  {
+    route: '/subscriptions/access',
+    path: () => '/subscriptions/access',
+    primary: (page) => page.getByTestId('model.save'),
+    sections: ['model', 'credentials', 'model-quotas'],
+  },
+  {
+    route: '/o/:org/billing',
+    path: (data) => orgPath(data, '/billing'),
+    primary: (page) => page.getByTestId('settings.billing'),
+    sections: ['billing'],
+  },
+];
+
+// literal ids: the completeness check reads them from this file (`coversOf`)
 export const COVERS = [
   'route:/settings',
+  'route:/settings/preferences',
+  'route:/settings/connections',
+  'route:/subscriptions/manage',
+  'route:/subscriptions/access',
+  'route:/o/:org/billing',
   'settings:account',
   'settings:agents',
   'settings:billing',
@@ -39,30 +91,26 @@ export const COVERS = [
   'settings:passkeys',
   'settings:personal-rules',
   'settings:push',
-  'settings:quotas',
-  'settings:subscriptions',
   'settings:subscription-logins',
   'list:settings.agents.activity',
 ];
 
-test('route:/settings', async ({ volume }, info) => {
-  await openView(volume, info, {
-    id: 'route:/settings',
-    path: '/settings',
-    primary: (page) => page.getByTestId('settings.sign-out'),
+for (const view of PAGES) {
+  test(`route:${view.route}`, async ({ volume }, info) => {
+    await openView(volume, info, { id: `route:${view.route}`, path: view.path(volume.data), primary: view.primary });
+    // the sections are measured on the desktop only (`PHONE_EXEMPT`, ADR-086 §4)
+    if (info.project.name.endsWith('-mobile')) return;
+    const page = volume.page;
+    for (const id of view.sections) {
+      const section = page.getByTestId(`settings.${id}`);
+      const since = Date.now();
+      await section.scrollIntoViewIfNeeded({ timeout: 30_000 }).catch(() => undefined);
+      await measureHere(volume, info, since, {
+        id: `settings:${id}`,
+        ready: () => section,
+        primary: () => SECTIONS[id]!(page),
+        ...(id === 'agents' && { also: ['list:settings.agents.activity'] }),
+      });
+    }
   });
-  // the sections are measured on the desktop only (`PHONE_EXEMPT`, ADR-086 §4)
-  if (info.project.name.endsWith('-mobile')) return;
-  const page = volume.page;
-  for (const [id, control] of Object.entries(SECTIONS)) {
-    const section = page.getByTestId(`settings.${id}`);
-    const since = Date.now();
-    await section.scrollIntoViewIfNeeded({ timeout: 30_000 }).catch(() => undefined);
-    await measureHere(volume, info, since, {
-      id: `settings:${id}`,
-      ready: () => section,
-      primary: () => control(page),
-      ...(id === 'agents' && { also: ['list:settings.agents.activity'] }),
-    });
-  }
-});
+}

@@ -79,13 +79,13 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page.getByTestId('overview')).toBeVisible();
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);
-  // what needs a decision is shown first, right below the tiles; then the composer and the subscriptions
+  // what needs a decision is shown first, right below the tiles; then the composer and the link to the subscriptions
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText(['Ask about the release']);
   const order = (await sections(page)).filter((id) =>
-    ['overview', 'attention.group.situation:answer', 'attention.compose', 'subscriptions.card'].includes(id),
+    ['overview', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions'].includes(id),
   );
-  expect(order).toEqual(['overview', 'attention.group.situation:answer', 'attention.compose', 'subscriptions.card']);
+  expect(order).toEqual(['overview', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions']);
   expect(await layoutProblems(page)).toEqual([]);
   // what the page says at this point, as text (no screenshot, E-46): each tile its number, its name and its one hint
   await expect(tile(page, 'answer')).toContainText('Waiting for an answer');

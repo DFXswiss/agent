@@ -16,13 +16,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import Lima, LimaError
-from agent_runner.workvm import image, records
+from agent_runner.workvm import image, jobs, records
 
 PREFIX = "wp-t-"
 DISK = b"head" + bytes(3 * image.CHUNK) + b"tail" + bytes(image.CHUNK)
@@ -177,19 +178,19 @@ def rig(tmp_path: Path) -> Rig:
 
 STEPS = ["create", "start", "bundle", "provision", "reboot", "smoke", "seal", "stop", "rename"]
 BUILD = f"{PREFIX}wimg-build-abababab"
-FINAL = f"{PREFIX}wimg-20261123-ababab"
 
 
 def test_build_in_self_mode(rig: Rig) -> None:
+    final = f"{PREFIX}wimg-20261123-{image.source_tag(rig.template.parent)}"  # HOT-60: the source tag, not random
     built = rig.builder().build()
-    assert (built.name, built.export) == (FINAL, None)
+    assert (built.name, built.export) == (final, None)
     assert built.seconds >= 0
     names = [(name, values["step"], values["name"]) for name, values in rig.facts]
-    expected = [("workvm.image", step, BUILD) for step in STEPS] + [("workvm.image", "register", FINAL)]
+    expected = [("workvm.image", step, BUILD) for step in STEPS] + [("workvm.image", "register", final)]
     assert names == expected
-    assert rig.registered == [(FINAL, AT)]
-    assert rig.fake.instances == {FINAL: "Stopped"}
-    assert not (rig.fake.home / FINAL / "sock").exists()
+    assert rig.registered == [(final, AT)]
+    assert rig.fake.instances == {final: "Stopped"}
+    assert not (rig.fake.home / final / "sock").exists()
     assert rig.fake.bundle == [
         "images/versions.json",
         "images/workvm.yaml",
@@ -352,6 +353,84 @@ def test_registry(runner_dsn: str) -> None:
     assert asyncio.run(ready()) == f"{PREFIX}wimg-b"
 
 
+def _states(dsn: str) -> dict[str, str]:
+    return {row.name: row.state for row in image.list_images(dsn)}
+
+
+def _instance(rig: Rig, name: str) -> None:
+    (rig.fake.home / name).mkdir()
+    rig.fake.instances[name] = "Stopped"
+
+
+def test_superseded_images_are_retired_and_the_two_newest_stay(runner_dsn: str, rig: Rig) -> None:
+    """HOT-60 review: every build of the root maintenance kept its instance and its exported disk; after a build only
+    the `KEEP_READY` newest ready images stay, the older ones lose instance, disk and clone template and are `retired`
+    (oldest first). An image already retired and a name outside the runner's prefix are handled too."""
+    assert migrate(runner_dsn).status == "applied"
+    names = [f"{PREFIX}wimg-{letter}" for letter in "abcde"]
+    foreign = "other-wimg-x"
+    image.register_ready(runner_dsn, foreign, AT.replace(hour=0))
+    for hour, name in enumerate(names, start=1):
+        image.register_ready(runner_dsn, name, AT.replace(hour=hour))
+    gone = f"{PREFIX}wimg-gone"
+    image.register_ready(runner_dsn, gone, AT.replace(hour=0, minute=30))
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("UPDATE runner.workvm_image SET state = 'retired' WHERE name = %s", (gone,))
+    for name in names[:3]:
+        _instance(rig, name)
+    for name in names:
+        for suffix in (".img", ".yaml"):
+            (rig.exports / f"{name}{suffix}").write_bytes(b"x")
+    facts: list[tuple[str, dict[str, Any]]] = []
+
+    retired = image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports, lambda n, f: facts.append((n, f)))
+
+    assert retired == [foreign, *names[:3]]
+    assert facts == [("workvm.image.retired", {"name": name}) for name in retired]
+    assert sorted(rig.fake.instances) == []
+    assert sorted(path.name for path in rig.exports.iterdir()) == sorted(
+        f"{name}{suffix}" for name in names[3:] for suffix in (".img", ".yaml")
+    )
+    assert _states(runner_dsn) == {
+        foreign: "retired",
+        gone: "retired",
+        **dict.fromkeys(names[:3], "retired"),
+        **dict.fromkeys(names[3:], "ready"),
+    }
+    assert ["delete", "-f", foreign] not in rig.fake.calls
+    assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == []
+
+
+def test_an_image_that_cannot_be_removed_stays_ready(runner_dsn: str, rig: Rig) -> None:
+    """A failed delete of the instance or of the exported disk keeps the image `ready` (tried after the next build);
+    in self mode (no export directory) only the instance goes."""
+    assert migrate(runner_dsn).status == "applied"
+    # `blocked` and `old` are outside the runner's prefix: Lima is not asked, so only the disk can fail
+    stuck, kept = f"{PREFIX}wimg-stuck", f"{PREFIX}wimg-kept"
+    blocked, old = "other-wimg-blocked", "other-wimg-old"
+    for hour, name in enumerate((stuck, blocked, old, kept, f"{PREFIX}wimg-new"), start=1):
+        image.register_ready(runner_dsn, name, AT.replace(hour=hour))
+    _instance(rig, stuck)
+    (rig.exports / f"{blocked}.img").mkdir()  # a directory in the way: unlink fails
+    rig.fake.fail["delete"] = (1, "boom")
+    facts: list[tuple[str, dict[str, Any]]] = []
+    announce = lambda n, f: facts.append((n, f))  # noqa: E731
+
+    assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports, announce) == [old]
+    assert facts == [
+        ("workvm.image.retire_failed", {"name": stuck}),
+        ("workvm.image.retire_failed", {"name": blocked}),
+        ("workvm.image.retired", {"name": old}),
+    ]
+    assert _states(runner_dsn)[stuck] == _states(runner_dsn)[blocked] == "ready"
+
+    del rig.fake.fail["delete"]
+    assert image.retire_superseded(runner_dsn, rig.fake.lima(), None) == [stuck, blocked]
+    assert stuck not in rig.fake.instances
+    assert (rig.exports / f"{blocked}.img").is_dir()  # self mode exports nothing and removes nothing there
+    assert _states(runner_dsn)[kept] == "ready"
+
+
 def test_bundle_members_skip_links_hidden_and_caches(tmp_path: Path) -> None:
     template = make_images(tmp_path)
     names = [name for name, _ in image.bundle_members(template.parent)]
@@ -389,10 +468,21 @@ def test_the_smoke_test_checks_the_write_through_disks_after_a_reboot(rig: Rig) 
         assert character not in image.WRITE_THROUGH_CHECK
 
 
+def test_the_smoke_test_uses_nothing_of_the_bundle_the_reboot_removed() -> None:
+    """Review 1 of HOT-60: the smoke step ran the update check from the bundle below /tmp, which the step `reboot`
+    empties (Ubuntu's tmp.conf), so every build failed there. The smoke step runs only what the image itself holds."""
+    assert image.GUEST_BUNDLE_DIR.startswith("/tmp/")
+    assert "/tmp/" not in image.SMOKE_SCRIPT
+    assert image.INSTALLED_UPDATES_CHECK in image.SMOKE_SCRIPT.split(" && ")
+
+
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:
     steps = image.SMOKE_SCRIPT.split(" && ")
-    assert steps[-4:] == [
+    assert steps[-7:] == [
         "/usr/local/sbin/workvm-job selftest",
+        f'[ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]',  # HOT-60: the runner's helper
+        '[ "$(/usr/local/sbin/workvm-job list)" = "[]" ]',  # HOT-60: no job of the build is left in the image
+        "/usr/local/sbin/no-auto-updates-check",  # HOT-60: no automatic package updates, installed into the image
         "/usr/local/bin/workvm-browser selftest",
         "{ systemctl stop workvm-browser.service || true; }",
         "rm -rf /var/lib/workvm-browser /run/workvm-browser.sock",

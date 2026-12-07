@@ -188,7 +188,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
+        "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -207,6 +207,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["test_mode"] == [("warn", "test_mode_on", None)]
     assert found["operator_github"] == [("ok", "off", None)]
     assert found["workvm_volume"] == [("ok", "off", None)]
+    assert found["workvm_image"] == [("ok", "off", None)]  # HOT-60; a device without work VM slots
     assert found["workvm_boundary"] == [("ok", "off", None)]
     assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test

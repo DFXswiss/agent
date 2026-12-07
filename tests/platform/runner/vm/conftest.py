@@ -72,6 +72,7 @@ def default_shell_answers() -> dict[str, tuple[int, str, str]]:
         "token": (0, TOKEN + "\n", ""),
         "api": (0, json.dumps({"state": "ok", "guest_version": GUEST}), ""),
         "claude": (0, f"{CLAUDE} (Claude Code)\n", ""),
+        "updates": (0, "no-auto-updates: ok\n", ""),
         "selftest": (0, SELFTEST_OK + "\n", ""),
         "tui": (0, json.dumps({"ok": True, "tui_start_ms": 180, "screen": "Welcome to Claude Code"}) + "\n", ""),
         "seal": (0, "", ""),
@@ -87,6 +88,7 @@ def shell_step(argv: Sequence[str]) -> str:
     if golden.TUI_SCRIPT in argv:
         return "tui"
     for marker, step in (
+        (golden.NO_AUTO_UPDATES_CHECK, "updates"),
         ("install.sh", "install"),
         ("agent_guest.sandbox.selftest", "selftest"),
         ("tar -xf", "extract"),

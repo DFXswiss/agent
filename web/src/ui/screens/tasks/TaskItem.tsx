@@ -38,6 +38,7 @@ import { ModeChips } from '../../modes/ModeChips';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
+import '../../../core/i18n/lazy/tasks';
 
 /** The colour of the state badge per state of the agent (`core/attention/agent-state.ts`). */
 const BADGE: Readonly<Partial<Record<AgentState, string>>> = {

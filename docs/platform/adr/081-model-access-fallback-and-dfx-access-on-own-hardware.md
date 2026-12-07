@@ -215,7 +215,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   (until the latest reset of its full windows, or by its latest limit). `GET /v1/me/subscriptions` names the same state
   for every subscription record of the caller (`state {usable, binding, release}`), always over the windows its
   reading shows (for the own subscription those of the newest measuring device, with its latest limit), so the page "My
-  subscriptions" and its card count "usable now" and the next release by the rule of this summary. Shares are shown as
+  subscriptions" counts "usable now" and the next release by the rule of this summary (its card on the home page is
+  gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04). Shares are shown as
   what is left (100 % less the used share; a window whose reset has passed is free again) in the settings sections and
   on that page alike.
 - The runner sends the new fields and items only to a hub whose device state carries `model_fallback: {api: 1}`;
