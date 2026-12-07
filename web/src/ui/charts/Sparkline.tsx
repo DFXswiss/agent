@@ -3,8 +3,9 @@
 // line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
-// of the preview.
+// of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line.
 import { type ChartData, lastValue } from '../../core/monitoring/series';
+import { sparkBars } from './bars';
 import { nowValues, topPoints } from './preview';
 import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
@@ -101,7 +102,22 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
-        {ahead === null
+        {props.bars !== undefined
+          ? // a bar chart (`bars.ts`): a rectangle per bar of every series, side by side
+            series.flatMap((item, index) =>
+              sparkBars(item.values, max, WIDTH, HEIGHT).map((bar) => (
+                <rect
+                  key={`${item.metric}:${bar.x}`}
+                  x={bar.x}
+                  y={bar.y}
+                  width={bar.width}
+                  height={bar.height}
+                  fill={colorOf(index)}
+                  data-part="bar"
+                />
+              )),
+            )
+          : ahead === null
           ? series.map((item, index) => (
               <path
                 key={item.metric}

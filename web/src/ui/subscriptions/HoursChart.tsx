@@ -1,0 +1,124 @@
+// The token use per hour on "My subscriptions", below the course of "net free" (SUB-HOURS,
+// `core/subscriptions/hours.ts`): one bar per hour of the range of the course's switch, its height the tokens of that
+// hour as the hub sums them (every use of the own subscriptions and the own use of other owners'), the hours of the
+// viewer's clock, an hour without use an empty slot. The chart of the monitoring screens (`Chart`: uPlot with tooltip
+// and keyboard on wide screens, a sparkline on a phone, the data table with every hour and its exact value), its axes
+// named; loading, failure with reload and the empty state as the course shows them. Read when shown, when the range
+// changes and every `REFRESH_MS`.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { localTimeZone } from '../../core/i18n';
+import { requestErrorCode } from '../../core/requests/client';
+import type { HistoryRange } from '../../core/subscriptions/history';
+import { type Hour, HOUR_MS, hourLabel, hoursChart, loadHours } from '../../core/subscriptions/hours';
+import { Chart } from '../charts/Chart';
+import { useI18n } from '../i18n';
+import { useUnits } from '../screens/monitoring/units';
+import { useAppEnv } from '../shell/context';
+import { useTexts } from './texts';
+import { REFRESH_MS } from './useSubscriptions';
+
+/** The hours of a range as read. */
+interface Read {
+  readonly range: string;
+  readonly hours: readonly Hour[];
+}
+
+function useHours(range: HistoryRange) {
+  const { app } = useAppEnv();
+  const [found, setFound] = useState<Read | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      loadHours(app.tasks, range, app.tasks.now()).then(
+        (hours) => {
+          if (!live) return;
+          setFound({ range: range.id, hours });
+          setError(null);
+        },
+        (failure: unknown) => live && setError(requestErrorCode(failure)),
+      );
+    void read();
+    const timer = setInterval(() => void read(), REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [app, range, round]);
+  const reload = useCallback(() => {
+    setError(null);
+    setRound((value) => value + 1);
+  }, []);
+  return { read: found !== null && found.range === range.id ? found : null, error, reload };
+}
+
+/** The time of a bar's start or end in the viewer's zone (24 hours), the start with its date, both with the zone's
+ *  offset where the clock changes (`hourLabel`). */
+function useHourTime(): (at: number, zoned: boolean, first: boolean) => string {
+  const { locale } = useI18n();
+  return useMemo(() => {
+    const timeZone = localTimeZone();
+    const formats = new Map<string, Intl.DateTimeFormat>();
+    return (at, zoned, first) => {
+      const key = `${String(zoned)} ${String(first)}`;
+      let format = formats.get(key);
+      if (format === undefined) {
+        format = new Intl.DateTimeFormat(locale, {
+          timeZone,
+          hourCycle: 'h23',
+          hour: '2-digit',
+          minute: '2-digit',
+          ...(first && { day: '2-digit', month: '2-digit' }),
+          ...(zoned && { timeZoneName: 'short' }),
+        });
+        formats.set(key, format);
+      }
+      return format.format(at);
+    };
+  }, [locale]);
+}
+
+export function HoursChart({ range }: { readonly range: HistoryRange }) {
+  const { t } = useTexts();
+  const units = useUnits();
+  const time = useHourTime();
+  const { read, error, reload } = useHours(range);
+  const data = useMemo(() => (read === null ? null : hoursChart(read.hours)), [read]);
+  const title = t('subscriptions.hours.title');
+  return (
+    <section className="flex flex-col gap-2" data-testid="subscriptions.hours" data-range={range.id}>
+      <p className="text-sm text-gray-700" data-testid="subscriptions.hours.note">
+        {t('subscriptions.hours.note')}
+      </p>
+      {error !== null && (
+        // the failure and loading texts of the course of "net free" (`FreeChart`)
+        <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.hours.failed" data-code={error}>
+          {t('monitoring.chart.failed', { title, code: error })}{' '}
+          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="subscriptions.hours.reload">
+            {t('subscriptions.reload')}
+          </button>
+        </p>
+      )}
+      {data === null ? (
+        error === null && (
+          <p className="text-sm text-gray-600" data-testid="subscriptions.hours.loading">
+            {t('monitoring.chart.loading')}
+          </p>
+        )
+      ) : (
+        <Chart
+          id="subscriptions-hours"
+          title={title}
+          data={data}
+          labels={[t('subscriptions.hours.series')]}
+          format={units.number}
+          formatTime={(seconds) => hourLabel(seconds * 1000, time)}
+          formatTick={units.tick}
+          bars={HOUR_MS / 1000}
+          axes={{ x: t('subscriptions.hours.axis.x'), y: t('subscriptions.hours.axis.y') }}
+        />
+      )}
+    </section>
+  );
+}

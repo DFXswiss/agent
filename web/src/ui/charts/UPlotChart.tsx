@@ -9,16 +9,31 @@
 // (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
 // preview's mark in the legend), the preview's area its background, caption and the line "now", and the time axis the
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
-// the room of its label (`tickSpace`), so labels never overlap.
-import { useEffect, useLayoutEffect, useRef } from 'react';
+// the room of its label (`tickSpace`), so labels never overlap. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
+// bars from each point on up to the end of the last one, its tooltip names the bar the cursor is in, and it takes the
+// focus: the arrow keys, Home and End choose a bar, whose tooltip shows and is read out (a live region).
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
+import { barIndex, barKey, barRange } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
 import { colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from './types';
 
 export const HEIGHT = 200;
 
-function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLDivElement): uPlot.Plugin {
+/** The point the cursor at `seconds` stands on: in a bar chart the bar it is in (`barIndex`), else as `stepIndex`. */
+export const pointIndex = (
+  x: ArrayLike<number>,
+  seconds: number,
+  props: Pick<ChartProps, 'bars' | 'preview'>,
+  closest: number,
+): number => (props.bars === undefined ? stepIndex(x, seconds, props.preview, closest) : barIndex(x, seconds, closest));
+
+function tooltipPlugin(
+  current: { readonly current: ChartProps },
+  tooltip: HTMLDivElement,
+  live: HTMLElement | null,
+): uPlot.Plugin {
   return {
     hooks: {
       setCursor: (plot) => {
@@ -28,8 +43,9 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
           tooltip.hidden = true;
           return;
         }
-        // in the preview the step the cursor is in (a value holds until the next point), else the nearest point
-        const index = stepIndex(plot.data[0], plot.posToVal(plot.cursor.left!, 'x'), props.preview, closest);
+        // in the preview the step the cursor is in (a value holds until the next point), in a bar chart the bar it is
+        // in, else the nearest point
+        const index = pointIndex(plot.data[0], plot.posToVal(plot.cursor.left!, 'x'), props, closest);
         const seconds = plot.data[0][index]!;
         const lines = [pointTime(seconds, props.preview, props.formatTime(seconds))];
         props.data.series.forEach((series, position) => {
@@ -37,6 +53,8 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
           lines.push(`${props.labels[position]}: ${typeof value === 'number' ? props.format(value) : '–'}`);
         });
         tooltip.textContent = lines.join('\n');
+        // a bar chosen with the keyboard (the chart has the focus): its text is read out as well (the live region)
+        if (live !== null && live.parentElement === document.activeElement) live.textContent = tooltip.textContent;
         tooltip.hidden = false;
         tooltip.style.left = `${Math.round(plot.cursor.left as number) + 8}px`;
         tooltip.style.top = `${Math.round(plot.cursor.top as number) + 8}px`;
@@ -115,9 +133,28 @@ export const TICK_SPACE = 50;
 export const tickSpace = (label: string, measure: (text: string) => number, ratio: number): number =>
   Math.max(TICK_SPACE, Math.ceil(measure(label) / ratio) + 16);
 
-/** The time axis: the preview's `span` when it has one (`ChartPreview`), else the first to the last point. */
-export const xRange = (preview: ChartProps['preview'], min: number, max: number): [number, number] =>
-  preview?.span === undefined ? [min, max] : [preview.span[0], preview.span[1]];
+/** The time axis: the preview's `span` when it has one (`ChartPreview`), in a bar chart up to the end of the last bar
+ *  (`barRange`), else the first to the last point. */
+export const xRange = (
+  preview: ChartProps['preview'],
+  min: number,
+  max: number,
+  bars?: number,
+): [number, number] => {
+  if (preview?.span !== undefined) return [preview.span[0], preview.span[1]];
+  return bars === undefined ? [min, max] : barRange(min, max, bars);
+};
+
+/** A series of a bar chart: filled bars from each point on (`ChartProps.bars`), in the colour of its position. */
+const barSeries = (label: string, index: number, value: uPlot.Series['value']): uPlot.Series => ({
+  label,
+  stroke: colorOf(index),
+  fill: colorOf(index),
+  width: 1,
+  paths: uPlot.paths.bars!({ size: [0.8, Infinity], align: 1 }),
+  points: { show: false },
+  value,
+});
 
 /** The series of `props` as uPlot takes them: the times, then per series its values – with a preview its measured and
  *  its foreseen part (`splitAt`). */
@@ -132,13 +169,17 @@ function aligned({ data, preview }: ChartProps): uPlot.AlignedData {
 
 export default function UPlotChart(props: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
+  const live = useRef<HTMLParagraphElement>(null);
   const latest = useRef(props);
   const built = useRef<uPlot | null>(null);
+  // the bar chosen with the keyboard (a bar chart, `bars`); null while none is
+  const chosen = useRef<number | null>(null);
   useLayoutEffect(() => {
     latest.current = props;
   });
-  const { data, yMax } = props;
+  const { data, yMax, bars } = props;
   const labels = props.labels.join('\n');
+  const axisNames = props.axes === undefined ? null : `${props.axes.x}\n${props.axes.y}`;
   // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the legend
   // names the foreseen part when it is built, the canvas draws the caption and "now"; its start (`from`) is new data
   const from = props.preview?.from ?? null;
@@ -147,6 +188,7 @@ export default function UPlotChart(props: ChartProps) {
   useEffect(() => {
     const element = host.current!;
     const names = labels.split('\n');
+    const [xName, yName] = axisNames === null ? [] : axisNames.split('\n');
     const tooltip = document.createElement('div');
     tooltip.hidden = true;
     tooltip.setAttribute('role', 'tooltip');
@@ -160,7 +202,9 @@ export default function UPlotChart(props: ChartProps) {
       series: [
         { value: (_plot, seconds) => latest.current.formatTime(seconds) },
         ...names.flatMap((label, index) => [
-          { label, stroke: colorOf(index), width: 2, spanGaps: false, value },
+          bars === undefined
+            ? { label, stroke: colorOf(index), width: 2, spanGaps: false, value }
+            : barSeries(label, index, value),
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
           ...(!ahead
             ? []
@@ -180,10 +224,11 @@ export default function UPlotChart(props: ChartProps) {
       ],
       // in the preview the cursor (and with it the legend's values) stands on the step it is in, not on the nearest point
       cursor: {
-        dataIdx: (plot, _series, closest, seconds) => stepIndex(plot.data[0], seconds, latest.current.preview, closest),
+        dataIdx: (plot, _series, closest, seconds) => pointIndex(plot.data[0], seconds, latest.current, closest),
       },
       axes: [
         {
+          ...(xName !== undefined && { label: xName }),
           // as much room per tick as its widest label (the one of the end of the axis, in the format of the span)
           space: (plot, _axis, min, max) => {
             const { ctx } = plot;
@@ -199,16 +244,21 @@ export default function UPlotChart(props: ChartProps) {
             return ticks.map((tick) => latest.current.formatTick(tick, span));
           },
         },
-        { size: 80, values: (_plot, values) => values.map((value) => latest.current.format(value)) },
+        {
+          ...(yName !== undefined && { label: yName }),
+          size: 80,
+          values: (_plot, values) => values.map((value) => latest.current.format(value)),
+        },
       ],
       scales: {
-        // the time axis of the preview (`span`: "now" in its middle), else the points'
-        x: { time: true, range: (_plot, min, max) => xRange(latest.current.preview, min, max) },
+        // the time axis of the preview (`span`: "now" in its middle), of the bars up to the end of the last, else the
+        // points'
+        x: { time: true, range: (_plot, min, max) => xRange(latest.current.preview, min, max, latest.current.bars) },
         // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an
         // axis)
         y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
       },
-      plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest)] : [])],
+      plugins: [tooltipPlugin(latest, tooltip, live.current), ...(ahead ? [previewPlugin(latest)] : [])],
     };
     const plot = new uPlot(options, aligned(latest.current), element);
     built.current = plot;
@@ -222,16 +272,54 @@ export default function UPlotChart(props: ChartProps) {
       plot.destroy();
       built.current = null;
     };
-  }, [labels, yMax, ahead, texts]);
+  }, [labels, yMax, ahead, texts, bars, axisNames]);
   // new points, a new start or a new time axis of the preview: into the chart as it is (built just before when it was
   // built again); setting the data sets the time axis again (`xRange`)
   const span = props.preview?.span?.join(' ') ?? null;
   useEffect(() => {
     built.current!.setData(aligned(latest.current));
   }, [data, from, span]);
+  if (bars === undefined) {
+    return (
+      <div data-testid="monitoring.chart.canvas">
+        <div ref={host} aria-hidden="true" />
+      </div>
+    );
+  }
+  // a bar chart: the chart takes the focus, the arrow keys (Home, End) choose a bar, and its tooltip – its time and
+  // value – shows and is read out as it does under the mouse; leaving the chart hides it
+  const show = (index: number) => {
+    const plot = built.current!;
+    const x = plot.data[0];
+    chosen.current = index;
+    plot.setCursor({
+      left: plot.valToPos(x[index]! + bars / 2, 'x'),
+      top: plot.bbox.height / uPlot.pxRatio / 2,
+    });
+  };
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const next = barKey(event.key, chosen.current, built.current!.data[0].length);
+    if (next === null) return;
+    event.preventDefault();
+    show(next);
+  };
   return (
-    <div data-testid="monitoring.chart.canvas">
+    <div
+      data-testid="monitoring.chart.canvas"
+      // the chart is reached with the keyboard, named by its title
+      tabIndex={0}
+      role="group"
+      aria-label={props.title}
+      className="rounded focus:outline focus:outline-2 focus:outline-blue-700"
+      onKeyDown={keys}
+      onFocus={() => show(chosen.current ?? built.current!.data[0].length - 1)}
+      onBlur={() => {
+        chosen.current = null;
+        built.current!.setCursor({ left: -10, top: -10 });
+      }}
+    >
       <div ref={host} aria-hidden="true" />
+      <p ref={live} className="sr-only" aria-live="polite" data-testid="monitoring.chart.live" />
     </div>
   );
 }

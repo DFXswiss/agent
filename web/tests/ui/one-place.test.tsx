@@ -42,6 +42,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  HoursChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
