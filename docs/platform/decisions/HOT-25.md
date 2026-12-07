@@ -77,10 +77,10 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      (`WorkVms.volume_gone`, log `deletion_held`): an instance the slot pass does not find, a leftover of the start
      reconciliation, a row the sweep finds `deleting`, the orphans of the sweep and the reconciliation, and a VM the
      idle pass would stop because its job list cannot be read. The one exception is the boundary guard
-     (`guard_pass`): a boundary that no longer holds tears every VM down at once, whatever the volume. The teardowns of one VM that its own event decides (a release, a pause or the end of its
-     session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room) are
-     no passes and go on; an instance a deletion leaves on the volume is deleted by the sweep as an orphan once it is
-     back (point 4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6).
+     (`guard_pass`): a boundary that no longer holds tears every VM down at once, whatever the volume. The teardowns
+     of one VM that its own event decides (a release, a pause or the end of its session, the end of its task, test
+     run, login or CI job, a failed start or resize, a start that makes room) are no passes and go on; an instance a
+     deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point 4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

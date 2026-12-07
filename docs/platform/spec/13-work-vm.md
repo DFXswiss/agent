@@ -317,8 +317,7 @@ state file while it waits and asks systemd once, for its answer.
   once a minute while it is in place, every 10 s while it is away) does not hang at `/var/agent-workvm` and logs
   `runner.workvm volume_missing` at the start.
   Every round of its task it takes a fresh look at the volume (never the cached answer, which serves the starts and
-  may be up to a minute old) and mounts it back itself when it was unmounted while the device
-  runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
+  may be up to a minute old) and mounts it back itself when it was unmounted while the device runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
   `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log `runner.workvm volume_remounted` /
   `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
   problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
@@ -335,9 +334,8 @@ state file while it waits and asks systemd once, for its answer.
   the volume is away (log `runner.workvm deletion_held step=<pass> ... cause=volume_not_in_place`): an instance the
   slot pass does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
   `deleting`, the orphans of the sweep and the reconciliation, and a VM the idle pass would stop because its job list
-  cannot be read. The one exception is the boundary
-  guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
-  passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
+  cannot be read. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no longer holds tears
+  every VM down at once, whatever the volume. Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back. One
   look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged once
