@@ -57,6 +57,21 @@ def required_by(schema: dict[str, Any]) -> set[str]:
     return found
 
 
+@pytest.mark.parametrize(
+    ("schema", "required"),
+    [
+        ({"required": ["a", "b"]}, {"a", "b"}),
+        ({"required": ["a"], "allOf": [{"required": ["b"]}, {"required": ["c"]}]}, {"a", "b", "c"}),
+        ({"oneOf": [{"required": ["a", "b"]}, {"required": ["a", "c"]}]}, {"a"}),
+        ({"anyOf": [{"required": ["a", "b"]}, {"required": ["b"]}]}, {"b"}),
+        ({"oneOf": [{"required": ["a"]}, {"required": ["b"]}]}, set()),
+        ({"oneOf": []}, set()),
+    ],
+)
+def test_required_by_keeps_what_every_instance_must_hold(schema: dict[str, Any], required: set[str]) -> None:
+    assert required_by(schema) == required
+
+
 def comparable(response: httpx.Response) -> tuple[int, dict[str, str]]:
     headers = {name: value for name, value in response.headers.items() if not name.startswith(PER_ANSWER)}
     return response.status_code, headers
