@@ -30,6 +30,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin, pause_json
@@ -61,6 +62,7 @@ def set_pause(
         raise HubError("not_found")
     since = row[0]
     if (since is not None) == paused:
+        unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
         return {"device_id": str(device), "changed": False, "pause": pause_json(*row)}
     stored = (now, user, reason) if paused else (None, None, None)
     connection.execute(
