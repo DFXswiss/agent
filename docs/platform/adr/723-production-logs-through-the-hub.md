@@ -1,0 +1,129 @@
+# ADR-723: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, Anthropic only
+
+Status: Proposed (2026-12-07)
+
+- [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
+- Deviates from DESIGN.md: no
+- Summary: A session queries the production logs (Loki) with the read-only operation `loki.query`; the runner checks the time range and the Anthropic rule and relays the attempt to the hub (`POST /v1/device/loki/query`), and the hub runs the one `GET` of `query_range` with the platform's only log login `agent-hub`, held by the hub alone. The result passes through the hub's memory to the session, whose history keeps it sealed under the workgroup key; the hub keeps the query's text and metadata (`hub.log_query`) and the audit `loki.read`, never a line. A workgroup's sessions query only after an admin of its organization released it (`PUT /v1/workgroups/{wg}/logs`, off by default). Bounds per query and per person, task and hub.
+
+## Context
+
+- **Decision of the CEO, 2026-12-07:** platform sessions may read the DFX production logs. It reverts the owner's
+  decision of 2026-12-04 ("no log access for platform agents"), which had closed the first attempt
+  (DFXswiss/agent#527, the owner's sealed login used by the device) unmerged.
+- The decisions taken with it: the query runs **on the hub**, with **one** read login `agent-hub` that only the hub
+  holds (server-side secret, never in a repository, never on a runner); **pass-through only** - the hub sees a result
+  only in memory while it relays it; **release per workgroup**, off by default; **audit** of every query with task,
+  session, person, workgroup, time range and query text, never a line; **all production streams**, with bounds; the
+  **Anthropic-only** rule of #527 stays.
+- Rule E-62 ([ADR-538](538-a-runner-is-only-hardware.md)): a runner device holds no credential and runs no operation
+  with one. The hub is no runner device; the central executor of ADR-538 does not run yet, and the hub is the one
+  central place that already holds server-side secrets. A per-owner credential sealed under the owner's `CK` (the form
+  of #527 and of `dfx.debug`, [ADR-110](110-dfx-debug-queries-by-the-platform.md)) would need a device that opens it.
+
+## Decision
+
+### 1. The hub runs the query, the device relays it
+
+`loki.query` is an operation type of class `read`, no dedupe, no work VM. The runner registers it like every operation
+(the hub's checks H1-H6 and the rights profile, ADR-094) and, when it executes an attempt, sends `POST
+/v1/device/loki/query` `{operation_id, session_id, attempt, params}` to the hub. The hub admits it, sends the one
+request to the log store with its login, shapes the answer and answers `{outcome: "ok", result}` or `{outcome:
+"failed", code, message, retryable}`; the runner makes that the operation's result or failure. Neither the login nor
+the address of the log store ever reaches a runner, a VM or a session. Sessions use `request_operation` (no MCP tool),
+like `dfx.debug`.
+
+### 2. One hub login, configured
+
+`AGENT_HUB_LOKI_URL` (an `https` base URL), `AGENT_HUB_LOKI_USER` (default `agent-hub`) and `AGENT_HUB_LOKI_PASSWORD`
+(the secret, from the operator's vault through the hub's deployment) are settings of the hub process. URL and password
+come together or not at all; without them every query is refused `upstream_error` ("no login at the log store
+configured"). The URL is configuration only, so a move of the log store is a change of one setting. The log store
+admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration).
+
+### 3. Who may read
+
+- **Release per workgroup** (`hub.logs_release`, rule E-31): an admin of the workgroup's organization switches it on
+  or off (`PUT /v1/workgroups/{wg}/logs {enabled}`, web: the workgroup's settings, section "Production logs"; agent
+  tool: `agent-platform wg logs --wg <id> --on|--off`); nothing is released by default. A change is audited
+  `logs.release`.
+- The hub admits an attempt only for a registered `loki.query` of that session on the asking device that is
+  `accepted` or `executing`, whose session has not ended and whose task is not closed.
+- **Anthropic only.** Production logs may carry personal data; the exception that admits them to a model covers
+  Anthropic's models only. The runner refuses (`rights_denied`) a session whose recorded model access is not an
+  Anthropic one (`api_key`, `subscription`) and a read while any session of the task that has not ended runs outside
+  Anthropic, on no known access or is resuming (`agent_runner.loki.access`, pre-check and executor); the hub checks
+  the same rule over its own records of the task's sessions before it queries. **After a read the logs stay with
+  Anthropic:** once a `loki.query` of a task is executing or succeeded on a device, no start, resume, fallback or
+  subagent of that task moves to an access outside Anthropic (`agent_runner.loki.reads`, `model.access.walk`; taken
+  from #527 unchanged). The mark is local to the device that ran the query, as in #527.
+
+### 4. The query
+
+- Parameters (`contracts/ops/objects.json#/$defs/params_loki_query`): `query` (LogQL, printable, 1-2048 characters);
+  either `since_minutes` (1-1440, default 60) or `start` and `end` (at most 24 h apart, `end` at most 60 s ahead,
+  `start` at most 30 days back - the store keeps 30 days); `limit` 1-1000 (default 100); `direction` `backward`
+  (default) or `forward`; `step` 1-3600 s. The runner checks them formally (`params_invalid` with pointers); the hub
+  checks them again (`agent_hub.loki.params`), because it does not trust a device and cannot import the runner.
+- The request: `GET {url}/loki/api/v1/query_range` with Basic authentication, no redirects, one total deadline of
+  20 s (below the runner's 30 s for its request to the hub), the answer read as a stream of at most 16 MiB (beyond:
+  `upstream_error` asking for a narrower query). Parsing and shaping run in a worker thread, never on the hub's event
+  loop. There is no other path and no other method.
+- The result `{result_type, entries: [{ts, labels, line}], series: [{labels, values}], rows_total, truncated}`: the
+  streams merged and ordered by time in the requested direction (each line cut to 2000 characters, at most `limit`),
+  or the series of a metric query; at most 200 KiB.
+- The store's refusals in plain words (E-05): `400` -> `params_invalid` with the store's message (secrets replaced by
+  `[hidden]`); `401`/`403` -> `upstream_error` naming the operator's remedy; `429`/`5xx` -> `upstream_error`,
+  retryable; no answer -> `timeout`, retryable; anything else -> `upstream_error`.
+
+### 5. Bounds, record and audit
+
+- **Bounds** (the hub, over `hub.log_query` under one transaction lock): at most 4 queries of the whole hub at the
+  store at once (retryable), 2 of one task owner at once, 20 of one task owner and 20 of one task per minute
+  (`limit_exceeded`). An attempt that did not finish within 120 s no longer counts as open (a hub restart under it).
+  These sit well inside the store's own limits (query timeout 1 min, 5000 entries, no length limit on dfx2605).
+- **Record** (`hub.log_query`, one row per attempt, migration `0087_production_logs`): task, session, task owner, the
+  person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
+  entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
+  (`GET /v1/workgroups/{wg}/logs`, the web's "Production logs" section) - the same audience that reads the task
+  histories with the results. An attempt runs once (`(operation_id, attempt)`).
+- **Audit** `loki.read` (actor the session, on behalf of the person of its turn; target the operation), twice per
+  admitted attempt: as it starts, in the same transaction that stores the record (outcome `started`, the time range,
+  its length, the limit, the direction and the SHA-256 of the query text, which binds the chained row to the record),
+  so a query that ran is in the chain also when the hub stops before it ends; and as it ends (the outcome and the
+  number of entries). The audit chain stays metadata only (02-data-model.md section 2.9): the text lives in the
+  record. Refusals of the hub are audited once with result `denied` and the refusal's code. The runner maps a refusal
+  of the hub's endpoint itself (`404` for an operation the hub does not know, `400`, `403`) to `upstream_error`, not
+  retried; `429`/`5xx` and transport errors to `hub_unreachable`, retried.
+- **Pass-through.** The hub holds a result only in the memory of the request that relays it: no table, cache, log
+  line, metric label or error text receives it. The session's history keeps it sealed under the workgroup key like
+  every result (04-crypto.md section 4.3).
+
+### 6. Rights profiles
+
+`loki.query` is of class `read`: the built-in roles keep it; a profile whose operation list leaves it out forbids it
+(ADR-094 section 3).
+
+## Consequences
+
+- The hub sees the query text and the result in plaintext while it runs a query (04-crypto.md section 7 names it); it
+  stores the text and the metadata, never the result.
+- The bundled contracts change (LOKI-01): an older guest refuses the type locally (`unknown_type`), an older hub
+  refuses the registration (`unknown_type`).
+- Go-live needs the operator: the login `agent-hub` at the log store, the three settings and the hub's way out to the
+  store (DFXServer/server, DFXServer/dfxstuff), then the release of a workgroup.
+- Not part of this decision: any other path of the log store (labels, series, tail), a release to single persons.
+
+## Alternatives considered
+
+- The owner's sealed login used by the device (#527): a runner device would hold and use a credential (E-62) and each
+  person would keep a login of their own.
+- One login per person `<who>-platform` at the log store: many secrets for one audience; the hub's audit already names
+  task, session and person.
+- A `logcli` in the work VM: the password would sit in a VM (§10 point 3).
+- The query text in the audit row itself: the chain is metadata only and a detail value holds at most 256 characters;
+  the record with its hash in the row keeps both.
+
+## Deviation from DESIGN.md
+
+None.

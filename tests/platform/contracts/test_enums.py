@@ -228,6 +228,9 @@ KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
+LOKI01_AUDIT = "loki.read logs.release"
+"""ADR-723 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
+workgroup for production logs."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"

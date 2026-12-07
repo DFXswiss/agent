@@ -1,0 +1,3 @@
+{
+  "query": "{app=\"api\"} |= \"error\""
+}

@@ -3038,6 +3038,32 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
 
+### 12.3a `loki.query`: the production logs through the hub (LOKI-01, ADR-723)
+
+`loki.query` (`agent_runner.loki`), read only; the hub runs the query, this device holds no login of the log store
+(rule E-62):
+- **Checks** (`loki.window`, formal step 1): `query` printable ASCII 1–2048; either `since_minutes` (1–1440, default
+  60) or `start` and `end` (`end` ≤ now + 60 s, `end` > `start`, at most 24 h apart, `start` ≥ now − 30 days, a valid
+  calendar time; the valid times, the order and the span are `queries.analysis_api.period` with these bounds);
+  `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
+  pointer to every field concerned.
+- **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
+  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
+  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
+  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
+  state `resuming` counts as outside whatever its `model_access`.
+- **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a `loki.query` of a task is executing or succeeded
+  (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
+  fallback onto the platform access; a query that ended `failed` stops counting.
+- **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
+  hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
+  answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
+  `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
+  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried. The release of the workgroup,
+  the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1). Nothing of the result is
+  logged on the device.
+
 ## 13. Subagents (ADR-088, ADR-038)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of

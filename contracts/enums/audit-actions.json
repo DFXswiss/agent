@@ -1018,6 +1018,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.logs",
+      "group": "read"
+    },
+    {
       "action": "read.platform.waiting",
       "group": "read"
     },
@@ -1028,6 +1032,10 @@
     {
       "action": "github.enablement",
       "group": "credential"
+    },
+    {
+      "action": "logs.release",
+      "group": "settings"
     },
     {
       "action": "github.primary",
@@ -1244,6 +1252,10 @@
     {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "loki.read",
+      "group": "operation"
     },
     {
       "action": "read.me.personal_rules",
