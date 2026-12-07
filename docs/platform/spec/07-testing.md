@@ -427,7 +427,7 @@ held runs once the comment exists. Pushes, the release pull request `develop` ->
 `platform-review-hold.yml` is not active are not held.
 
 A pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml` and
-`platform-web.yml`, `scripts/ci_plan.py` over `scripts/affected_tests.py --ci`): the tests of the changed areas, every
+`platform-web.yml`, `scripts/ci_plan.py` over `plan` of `scripts/affected_tests.py`): the tests of the changed areas, every
 test that uses a changed module directly or through other modules (read from the `import` statements), the top-level
 tests always, in as few shards as they need; the 100 % gate covers the platform modules it changed and those its
 changed tests import, and each of them must be in the coverage data of the run (`scripts/ci_plan.py measured`), so a

@@ -137,9 +137,10 @@ guard.
   author names this head with 0 defects.
 - The checks of a held head are red, not yellow (section 3).
 - A held push still takes runners, each for seconds instead of minutes: `test` 3 jobs (`review 1`, `timing` with its
-  PostgreSQL service, `pytest`), `platform-static` 1, `platform-web` 1, `platform-runner` 3 (`review 1`,
-  `guest-linux`, `combine`; none while `platform-runner` stays disabled, so 5 in all today); a released or unheld head
-  starts the about 20 jobs of section 8 of spec 07 as before.
+  PostgreSQL service, `pytest`), `platform-static` 1, `platform-web` 2 (`plan`, `web`; #621), `platform-runner` 4
+  (`review 1`, `plan`, `guest-linux`, `combine`; none while `platform-runner` stays disabled, so 6 in all today); a
+  push starts the about 20 jobs of section 8 of spec 07, and a released pull request those its jobs `plan` select
+  (#621).
 - Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
   pull request, and every run leaves a check run there (a skipped one for a comment without the review marker): one per
   comment in the repository and 48 a day from the schedule, about 110 a day at the comment rate of 2026-12-06; the tip

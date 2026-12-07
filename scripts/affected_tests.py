@@ -38,7 +38,7 @@ unknown revision the selection is the whole of `tests/platform`.
 `python scripts/affected_tests.py [SINCE]` prints the targets, one per line, for the files that differ between `SINCE`
 (default `HEAD^1`, the branch before the merge commit at `HEAD`) and `HEAD`.
 
-`python scripts/affected_tests.py --ci BASE` prints, as one JSON object, what a pull request's CI runs (`plan`): the
+`plan(paths)` is what a pull request's CI runs (`scripts/ci_plan.py` writes it as the outputs of the jobs `plan`): the
 platform targets and how many shards they need, the changed platform modules whose coverage is gated, whether the
 Linux guest tests run and whether the web client is tested. A push to `develop` does not use it: there every suite runs
 in full. The legacy suite (`test.yml`) is a legacy file (ADR-001) and runs in full on every pull request.
@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import ast
 import functools
-import json
 import math
 import subprocess
 import sys
@@ -467,9 +466,6 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args[:1] == ["--ci"] and len(args) == 2:
-        print(json.dumps(plan(changed(args[1], root), root), separators=(",", ":")))
-        return 0
     since = args[0] if args else "HEAD^1"
     paths = changed(since, root)
     print("\n".join([TESTS] if paths is None else affected(paths, root)))

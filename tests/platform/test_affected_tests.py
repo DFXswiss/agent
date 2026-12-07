@@ -266,13 +266,6 @@ def test_many_test_files_get_more_shards(tmp_path: Path) -> None:
     assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
 
 
-def test_the_ci_command_prints_the_plan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = tree(tmp_path)
-    SCRIPT.importers.cache_clear()
-    assert SCRIPT.main(["--ci", "no-such-revision"], root) == 0
-    assert '"targets":["tests/platform"]' in capsys.readouterr().out
-
-
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
     root = tree(tmp_path)
     _graph(root)
