@@ -1679,9 +1679,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-57"></a>
+<a id="e-58"></a>
 
-### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+### E-58 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
+
+- **Datum:** 2026-12-04
+- **Regel:** Jede fachliche Grösse, jeder fachliche Zustand und jede fachliche Regel (Kontingente und Abos, Guthaben,
+  Preise und Verbrauch, Zustände von Tasks und Sessions mit ihrem Wortlaut, Platzierung, was eine Person tun darf,
+  Überwachungszahlen, Zustände von Pull Requests, Grenzen) wird einmal berechnet, vom Hub, und auf einer Route
+  ausgeliefert. Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
+  berechnet ihn ein zweites Mal. Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
+  die vom Hub unabhängige Prüfung des verifizierten Logs (Zero Trust) und reine Darstellung (Layout, Formatierung
+  eines Werts des Hubs, Sprache).
+- **Wortlaut:** Nachdem sich zeigte, dass die Seite „Abos“ „netto frei“ selbst aus Rohwerten berechnet:
+  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler. Das gehört doch
+  > in die API. Das gehört doch nicht ins Frontend.
+
+  und
+  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt. Untersuch das in der gesamten
+  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand. Kann nicht sein,
+  > dass irgendwas im Frontend berechnet wird, was ins Backend gehört.
+- **Bezug:** ergänzt [E-26](#e-26) und [E-49](#e-49) (ein KI-Agent mit dem Agentenwerkzeug sieht dieselben Zahlen
+  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral). Die Ausnahmen folgen
+  dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
+- **Umsetzung:** offen – Bestandsaufnahme und Plan in
+  [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
+
+<a id="e-59"></a>
+
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
 
 - **Datum:** 2026-12-04
 - **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
@@ -1706,6 +1732,40 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
+<a id="e-60"></a>
+
+### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+
+- **Datum:** 2026-12-05
+- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+  Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  `.agent/ci.json`, den Guard, den Treiber),
+  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+- **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
+  er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
+  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  pro pr einstellbar“.
+- **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
+  Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
+  `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
+  `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
+  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
+  ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
+  Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
+  des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
+  Entscheiden des Owners (§9).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -1879,4 +1939,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
+| [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

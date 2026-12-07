@@ -1,6 +1,9 @@
 # ADR-005: Invitation code lifecycle (KONZEPT §1 proposals)
 
 Status: Accepted (2026-11-21)
+Changed 2026-12-04 (`contracts/changes/INVITE-STATUS.md`): a platform invitation's expiry is set by the hub from the
+validity in hours the client sends (`POST /v1/platform/invites {hours}`), by the hub's own clock; the absolute expiry
+older clients compute is still taken. Org invitations keep the expiry of their signed `invite` entry.
 
 - [KONZEPT](../KONZEPT.md): §1 proposals
 - Deviates from DESIGN.md: no

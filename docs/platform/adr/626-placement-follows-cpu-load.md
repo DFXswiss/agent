@@ -73,7 +73,8 @@ because the hub sends the session there already.
 1. last resort (level 4) after all others - unchanged;
 2. catching up after not - unchanged;
 3. **CPU over the bound** with the starts in flight (`Candidate.cpu_over`) after not;
-4. **memory short** (`Capacity.memory_short`, the memory half of the former warning) after not;
+4. **memory short** (`Capacity.memory_short`, the memory half of the warning: one of its memory reasons `memory`,
+   `promised`, `queued` or `slots` of `Capacity.reasons`) after not;
 5. **CPU headroom** (`cpu_load_max_pct - cpu_load_pct - ceil(starting x 75 / cpus)`) below the best device's, in
    steps of 20 points (`CPU_STEP_PCT`);
 6. free host RAM below the best device's in steps of 8 GiB (ADR-471);

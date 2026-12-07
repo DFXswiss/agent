@@ -11,7 +11,8 @@ from dataclasses import replace
 import pytest
 
 from agent_hub.notifications.rules import publish_rows, row
-from agent_hub.stream.publish import MemoryPublisher, close_keys
+from agent_hub.stream.bus import BusMessage, decode, encode
+from agent_hub.stream.publish import CLOSE_KEYS_BATCH, MemoryPublisher, close_keys
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.orgs.support import World
@@ -70,7 +71,7 @@ def test_account_notifications_reach_only_streams_with_the_account_flag(hub: Hub
         (uuid7(now), uuid.UUID(founder.id), "agent.account_change", None, None, None, "agent_revoked::", now, None)
     )
     org_row = replace(account_row, id=uuid7(now), kind="task.idle", org_id=uuid.UUID(draft.id), ref=None)
-    publish_rows([account_row, org_row])
+    publish_rows([account_row, org_row], hub.pool)
     received = flagged.frames(2)
     assert sorted(frame.data["kind"] for frame in received) == ["agent.account_change", "task.idle"]
     only = plain.frame()
@@ -85,3 +86,14 @@ def test_account_notifications_reach_only_streams_with_the_account_flag(hub: Hub
 def test_closing_no_keys_publishes_nothing(published: MemoryPublisher) -> None:
     close_keys(uuid.uuid4(), [])
     assert published.items() == []
+
+
+def test_closing_many_keys_sends_every_key_in_frames_the_bus_carries(published: MemoryPublisher) -> None:
+    keys = [f"session.{index:032x}" for index in range(2 * CLOSE_KEYS_BATCH + 1)]
+    close_keys(uuid.uuid4(), keys)
+    items = published.items()
+    assert [len(item.data["key_ids"]) for item in items] == [CLOSE_KEYS_BATCH, CLOSE_KEYS_BATCH, 1]
+    assert [key for item in items for key in item.data["key_ids"]] == keys
+    # every frame reaches the other hub processes with its keys, not as the data-less resync form
+    for item in items:
+        assert decode(encode("other", item)) == BusMessage("other", item)

@@ -64,7 +64,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
-  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, counted in
+  `agent_runner_device_loop_stalls_total`, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; the log line `runner.supervisor task_failed` names the place of the failure (type, closed code, errno
   name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
   raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
@@ -82,7 +83,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
   `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
-  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
+  after three passing rounds in a row). Every round first reads the memory the process costs now
+  (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
+  `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
+  on every `fork` and full garbage collection for 1.5 to 2.2 s, and operations of sessions stayed pending for a quarter
+  of an hour until a person restarted it). When a limit of the process itself (`threads`, `open_files`, `memory`) is
   still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
   stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
   {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
@@ -196,6 +201,17 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
   8 GiB, the 512 GB platform device 508 GiB for 61.
+- The runner stays near what a fresh daemon of its device holds - the 0.23 GB of the base need above, about 400 MiB
+  on the 512 GB platform device, whose pools scale with the host (382 MiB right after a restart on 2026-12-04) - only
+  while its store connections give back what a large message made libpq hold:
+  libpq keeps a connection's buffers at the largest message it ever carried, and the pool hands out its connections in
+  turn, so every connection of a large pool ends up holding the largest messages of the device (2026-12-04: a pool of
+  about 550 connections, 5.8 GiB after 2 h 38 min). A connection that carried a message above 512 KiB (a statement's
+  parameters, a row) is therefore retired on its return and replaced by a fresh one (`agent_runner.store.pool`, metric
+  `agent_runner_store_connections_retired_total`); above 4 GiB the daemon restarts itself (§1.1). Not counted, and not
+  reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
+  the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
+  cursor's page counts toward the page's first row only, not toward the row that carries it.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -212,9 +228,19 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 ### 1.4 Files and store
 
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
-  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `initdb --auth=trust`,
-  `127.0.0.1` only, own port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation
-  scratch, wiped at start).
+  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
+  port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation scratch, wiped at start).
+- Store authentication: the cluster accepts only the role `agent` with the cluster's own password over `127.0.0.1`
+  (`scram-sha-256`, `pg_hba.conf` holds that one rule and nothing else). The password is random per cluster and kept
+  in `pg/pgpass` (libpq password file, 0600), on the drive (file and directory entry) before the cluster depends on
+  it; the store's DSN names that file, never the password (`password=''`: a `PGPASSWORD` of the environment is never
+  used instead of the file). A new cluster is
+  created with it (`initdb --auth=scram-sha-256`); a cluster of an older runner (`--auth=trust`) gets the password and
+  the rule at its next start (a reload, no restart; `store.cluster.ensure_device_cluster`). Every start waits until
+  the server answers logins, checks what it admits and ends only when it refuses a login without the password, so a start that stopped
+  half way is finished by the next one. A cluster that needs its password and has lost `pg/pgpass` does not start
+  (`store_unavailable`); it is never given a new password. `doctor` asks the running store the same question
+  (`store.cluster.store_auth`) and fails `postgresql` with `store_auth` unless it asks for the password.
 - Durable commits (HOT-25): a commit may already be on its way to the hub (outbox), so a power cut must not take it.
   On macOS `fsync` does not empty the drive's write cache (only `F_FULLFSYNC`), and PostgreSQL's default
   `wal_sync_method` there loses the last commits in a power cut. Every start of the store checks
@@ -737,10 +763,13 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
-waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
-device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+budget), and every input of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `CAPACITY-STATE.md`):
+`memory_free_mib` (the room as far as the memory goes, whatever the CPU, at most the RAM above the reserve - the room
+`vm_slots_free` is derived from), `memory_measured_free_mib` (the real room alone), `memory_promised_mib` with its
+bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's queue with their RAM (`vms_queued`,
+`memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
+so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
+`cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
@@ -1211,9 +1240,30 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 | `agent-guest-api` | `platform` (system user, no login) | `127.0.0.1:7700` | `/mcp`, `/hooks/<Event>`, `/model/…`; forwards journal records and pending calls to control over `api.sock` (JSON lines request/response); the API process may journal only `session.hook`, `usage`, `ping.delivered`, `guest.error` and `platform.refused`, every other kind is written by control (KOR-07) |
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
-Both services: `Restart=always`, `NoNewPrivileges=yes`; api additionally `ProtectSystem=strict`, `ProtectHome=yes`,
-`PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s internally (below the 15 s hook
-timeout).
+Both services: `Restart=always`, `NoNewPrivileges=yes`, `OOMScoreAdjust=-900` (when the whole VM runs out of memory
+the kernel ends a session's process, not the path every session's hooks and tools take) with a bound of their own,
+`MemoryMax=2G` for control and `1G` for api, so the protection never turns a growth of these services into kills of
+sessions (both hold about 50 MB on a fresh VM, the alert `agent-runner-guest-memory-high` fires above 300 MB; a kill at
+the bound stops the whole unit, `OOMPolicy=stop`, and `Restart=always` starts it again while the sessions' calls wait
+for it). The tmux server runs in a scope of its own (`tmux.py`), so the sessions survive that restart; it inherits
+`-900` from the control process without a bound of its own - its panes keep tmux's default 2000 lines each; api
+additionally
+`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s
+internally (below the 15 s hook timeout). A request over `api.sock` that finds the control process away (its socket
+missing or refusing, or a new connection broken before the request left: it is starting again) waits for it, every
+0.25 s, at most 10 s and never longer than its own time limit (`apisock.RECONNECT_SECONDS`); nothing was sent, so this
+holds for every op. A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
+(it only reads; the pending call is in the journal). So a control process that is back within that wait (a restart:
+about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
+with "The platform is not reachable right now" (2026-12-04). A `prompt.check` that was never sent because the control
+process stayed away longer (the client marks it `apisock.NOT_SENT`) accepted nothing: Claude Code has its `block` and
+the session goes on, like a refusal; an `unavailable` the control process answered itself may come after the
+acceptance was committed and still ends the session. A turn's end tries its calls again (`hooks._again`,
+`TURN_RETRY_SECONDS`) and waits no further after an attempt that found the control process away (`NOT_SENT`) once its
+attempts and waits took `TURN_RETRY_BUDGET_SECONDS`, since each such attempt may itself wait for it; a control process
+that is there but slow (`SENT`) keeps every wait (HOT-51 stage 2). A `pending.wait` whose connection broke when its
+time was over is no answer in time (the tool's `timeout`), not "not reachable". The change is a guest version of its
+own (`contract_changes/GUEST-OUTAGE.json`, no contract part), so the runner builds the golden image that carries it.
 
 ### 5.2 Hook events
 
@@ -1279,7 +1329,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   (or `tool_choice`, `mcp_servers`) only during a turn the `UserPromptSubmit` hook confirmed (session `working`),
   else `403` and `guest.error turn_unconfirmed`. A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
-  `failed hook_unavailable`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
+  `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
+  `apisock.NOT_SENT`, nothing accepted, Claude Code has its `block`) and a `PreToolUse`, which gets its `deny`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
   with the switch `open` and the production reaction with `500` (ATK-38 `outage`). Hook failures are counted
   (`agent_runner_session_hook_errors_total`).
 - Pings: see §9; the `additionalContext` text is exactly the one of `03-api.md` §8.2.
@@ -1463,7 +1514,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
 - Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
-  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
+  session waiting in its terminal; an older guest's is not asked and holds its VM until a prompt reaches it or it is
+  stopped) for
   `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
@@ -1512,6 +1564,18 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `model_access_unavailable`, `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
   `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
+- An agent the kernel's OOM killer ended is `oom` unless the kill was for a shortage of the whole VM
+  (`LinuxSystem.vm_out_of_memory`): while the unit exists its `memory.events` show the kill (`oom_kill`) without the
+  unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the newest of the kernel's messages of a kill
+  in the unit (`_TRANSPORT=kernel`) has `,global_oom,` right before the unit as `task_memcg` (a part the kernel writes;
+  the process name, the only text of the session in the line, comes after it). Such a kill is the platform's, not the
+  session's own work: the session fails `agent_exited` - also within the start window, since `agent_start_failed`
+  would mark a restored checkpoint as the cause -, which the hub answers with a new attempt of the interrupted
+  instruction when it is the newest main session of an open task with an unanswered instruction
+  (`agent_hub.sessions.recovery`, at most three attempts in a row; a subagent is not started again, its main session
+  gets its end), and the control process logs
+  `agent-guest-control: session <id> ended by the VM's out-of-memory killer`. On 2026-12-04 two sessions of about
+  0.4 GiB each, far below their 4 GiB, ended `oom` this way and waited for a person to start them again.
 
 ### 6.4 Capture
 
@@ -2530,7 +2594,9 @@ Pipeline for every `request_operation`:
    writes); `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
    `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
-   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
+   `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
+   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
    upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
@@ -2587,6 +2653,8 @@ Pipeline for every `request_operation`:
 | `github.update_pull_request` (HOT-30) | `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state; `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close |
 | `github.list_pull_requests` | `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header) |
 | `github.request_connection` | no GitHub call: `{login}` of the acting user's credential |
+| `github.get_job_logs` (ADR-552) | the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`: GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"` |
+| `github.rerun` (ADR-552) | pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's; the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied` |
 | `subagent.request` | hub returns `child_session_id`; runner starts the child (§13) |
 | `task.set_title` | device-authored `task.meta` event |
 
@@ -2597,7 +2665,8 @@ reaches GitHub this holds the operation for a new connection, §12 step 3); `404
 that an organisation requires SSO authorisation of the token (the URL of the header is never kept); other `403` →
 `upstream_error`. Every executor works with both kinds of connection (device flow and existing token, §11.4).
 Every GitHub request carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, timeout
-30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL).
+30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL) and job logs (to the
+`https` storage URL GitHub names, without the token; ADR-552).
 
 ### 12.2 Operations without a VM; `mail.find` (KOR-74, ADR-099)
 

@@ -205,6 +205,12 @@ describe('merge', () => {
     expect(view({ githubOrg: '', githubRepo: '' })).toEqual(['t1', 't2', 't3']);
     expect(clientFiltered(query(t, []))).toBe(false);
     expect(clientFiltered(query(t, [], { githubOrg: ' ' }))).toBe(false);
+    // the agent tool's strip(): U+0085 is white space, U+FEFF is not (JavaScript's trim() does the opposite)
+    expect(clientFiltered(query(t, [], { githubOrg: '\u0085', githubRepo: '\u0085', search: '\u0085' }))).toBe(false);
+    expect(clientFiltered(query(t, [], { githubOrg: '\uFEFF' }))).toBe(true);
+    expect(clientFiltered(query(t, [], { githubRepo: '\uFEFF' }))).toBe(true);
+    expect(clientFiltered(query(t, [], { search: '\uFEFF' }))).toBe(true);
+    expect(view({ githubOrg: '\u0085dfxswiss\u0085' })).toEqual(['t1']);
     expect(clientFiltered(query(t, [], { githubOrg: 'a' }))).toBe(true);
     expect(clientFiltered(query(t, [], { githubRepo: 'a/b' }))).toBe(true);
     expect(clientFiltered(query(t, [], { search: 'a' }))).toBe(true);

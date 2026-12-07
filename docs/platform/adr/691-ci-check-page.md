@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-06)
 
-- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57)
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: Every check of `.agent/ci.json` that the platform's own CI runs is reported on agent.dfx.swiss as the encrypted event `ci.check` (new kind, right `device_ci_run`), written by the CI area of the device that runs it; the task's tab "CI" shows the heads of its pull requests with each check's state, start, duration and log, and `<task_url>?tab=ci&run=<run>` is the stable address of one head, meant as the target of the aggregated commit status `agent/ci`. The hub binds a run to the device and task of its first event; the log of a check is stored under the job ID of its command, which the log format accepts.
 
