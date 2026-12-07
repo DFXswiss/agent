@@ -210,8 +210,8 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   parameters, a row) is therefore retired on its return and replaced by a fresh one (`agent_runner.store.pool`, metric
   `agent_runner_store_connections_retired_total`); above 4 GiB the daemon restarts itself (§1.1). Not counted, and not
   reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
-  the statement text, values that are neither text nor bytes (numbers, arrays of numbers), and the JSON of a named
-  cursor's page beyond its first row.
+  the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
+  cursor's page counts toward the page's first row only, not toward the row that carries it.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
