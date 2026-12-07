@@ -23,6 +23,7 @@ from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.desired import Desired
 from agent_runner.subagents import consumers, instructions, remote, store, turns
+from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
 from agent_runner.sync.outbox import event_draft
 
 from ..operations.kit import pull
@@ -93,6 +94,17 @@ def test_a_child_of_a_local_parent_and_a_prompt_that_is_no_instruction_get_no_ma
         assert await marks(found, placed_child) == []
 
     run(rig, body)
+
+
+async def settle_remote(found: SKit) -> None:
+    """The ends of remote turns settle (`remote.Remote._settled`): the tick's first sight, `settle_s` later the inbox's
+    pull count, then a pull that drains the workgroup's scope."""
+    remote_ = found.controller.remote
+    await remote_.tick()
+    found.env.clock.now += remote_.settle_s
+    await remote_.tick()
+    await pull(found.env)
+    await remote_.tick()
 
 
 async def routed(found: SKit) -> list[dict[str, Any]]:
@@ -351,7 +363,7 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         await found.tick()
         assert found.pinged == []  # no end of a turn yet
         await events.hook(child, "Stop")
-        await found.tick()
+        await settle_remote(found)
         await found.tick()
         assert [(p.parent_session_id, p.child_session_id, p.ping_id) for p in found.pinged] == [
             (parent, child, turns.ping_id(child, request))
@@ -394,6 +406,109 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
     run(rig, body)
 
 
+def test_a_remote_turn_closes_once_its_end_settled_with_the_turns_last_message(rig: Rig) -> None:
+    """Review 2 of #675: the `Stop` arrives before the turn's last message. The turn runs on - `get_subagent_result`
+    answers it as working, nothing is pinged - until its end settled (`settle_s` after the first sight and a pull begun
+    after that drained the workgroup's scope); then the final text is the turn's last message and the ping is sent
+    once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await events.output(child, "Part one.", "msg_a")
+        await events.hook(child, "Stop")
+        await remote_.tick()
+        found.env.clock.now += remote_.settle_s - 0.5
+        await remote_.tick()
+        found.env.clock.now += 0.5
+        await remote_.tick()
+        assert found.pinged == []
+        assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
+        await events.output(child, "The change looks good.", "msg_b")
+        await remote_.tick()
+        assert found.pinged == []  # no pull begun after the settling time has drained the scope yet
+        await pull(env)
+        await remote_.tick()
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        assert remote_.ends == {}
+        answer = await view()
+        assert (answer["state"], answer["final_text"], answer["instruction_id"]) == (
+            "idle",
+            "The change looks good.",
+            request,
+        )
+
+    run(rig, body)
+
+
+def test_the_outer_bound_closes_a_remote_turn_whose_scope_never_drains(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #675: a workgroup scope that never drains, or a device without an inbox, never holds a turn open for
+    good: `settle_max_s` after the first sight of its end the turn is closed and pinged, once."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.inbox import pull as inbox_pull  # noqa: PLC0415
+
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await events.mark(child, request)
+        await events.output(child, "First answer.", "msg_a")
+        await events.hook(child, "Stop")
+        await remote_.tick()
+        found.env.clock.now += remote_.settle_max_s - 1
+        await remote_.tick()  # the pull count is taken, no pull drains the scope afterwards
+        await remote_.tick()
+        assert found.pinged == []
+        found.env.clock.now += 1
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("idle", "First answer.")
+        # a device without an inbox (not enrolled): only the outer bound settles the end
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        await events.mark(child, op_id)
+        await events.hook(child, "Stop")
+        monkeypatch.setattr(inbox_pull, "inbox_for", lambda _context: None)
+        await remote_.tick()
+        found.env.clock.now += remote_.settle_s
+        await remote_.tick()
+        assert len(found.pinged) == 1
+        found.env.clock.now += remote_.settle_max_s
+        await remote_.tick()
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
+        # the turn ends of a child that ended long ago are dropped with its ping keys
+        remote_.ends[f"{child}:{uuid7()}"] = (0.0, None)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        assert remote_.ends != {}
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '2 days'")
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        assert remote_.ends == {}
+        assert (remote_.settle_s, remote_.settle_max_s) == (SETTLE_S, SETTLE_MAX_S)
+
+    run(rig, body)
+
+
 def test_a_remote_child_without_an_instruction_pings_its_end_with_the_id_per_child(rig: Rig) -> None:
     async def body(env: Any) -> None:
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415
@@ -420,7 +535,7 @@ def test_a_ping_goes_to_no_ended_parent_and_a_failing_notifier_is_logged(rig: Ri
         found.controller.notify = failing
         await events.mark(child, request)
         await events.hook(child, "Stop")
-        await found.tick()
+        await settle_remote(found)
         assert any(f"remote notify_failed child_session_id={child}" in line for line in found.lines)
         # the instruction's turn ended once; a second tick pings nothing more
         async with env.pool.connection() as conn:
@@ -774,7 +889,7 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
         # the request's turn: its end above its mark
         await events.mark(child, request, seq=10)
         await events.hook(child, "Stop", seq=11)
-        await found.controller.remote.tick()
+        await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
         # an instruction accepted here (the hub's listing) before anything of its turn arrived
         op_id, task = await _instruct(found, parent, child)
@@ -787,13 +902,13 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
         # the mark arrives, above that `Stop`; then a late `Stop` of the previous turn (below the mark)
         await events.mark(child, op_id, seq=14)
         await events.hook(child, "Stop", seq=13)
-        await found.controller.remote.tick()
+        await settle_remote(found)
         assert len(found.pinged) == 1
         async with env.pool.connection() as conn:
             assert (await instructions.get(conn, op_id)).ended_at is None  # type: ignore[union-attr]
         # the instruction's own end
         await events.hook(child, "Stop", seq=15)
-        await found.controller.remote.tick()
+        await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
 
     run(rig, body)
@@ -820,7 +935,7 @@ def test_the_tick_closes_every_open_turn_oldest_first_when_the_channels_arrive_o
         await events.mark(child, op_id, seq=12)
         await events.mark(child, request, seq=10)
         await events.hook(child, "Stop", seq=11)
-        await found.controller.remote.tick()
+        await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
         async with env.pool.connection() as conn:
             first, second = await instructions.get(conn, request), await instructions.get(conn, op_id)
@@ -845,7 +960,7 @@ def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_
         await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
         await events.mark(child, request)
         await events.hook(child, "Stop")
-        await found.controller.remote.tick()  # the request's turn ends
+        await settle_remote(found)  # the request's turn ends
         await found.controller.remote.tick()  # the instruction waits
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
         # an older hub lists the child without its state: it keeps the one it had

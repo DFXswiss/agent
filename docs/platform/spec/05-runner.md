@@ -2725,10 +2725,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
   device while it is not short and has room for the child, else a device with room, else the parent's device as
   before; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631 addendum
-  5) always stays with its parent. A child placed on another device is
-  reached through the hub (a child on another device, below). Its sandbox is new and its own
-  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
-  child on another device through the hub and the inbox, below), so
+  5) always stays with its parent. A child placed on another device is reached through the hub (a child on another
+  device, below). Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
+  pings and reads go through the runner - for a child on another device through the hub and the inbox, below), so
   nothing ties it to its parent's VM. A resumed child stays on its own VM (it has no context checkpoint). New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
@@ -2789,8 +2788,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   succeeds once the hub lists the child `stopping` or ended. The child's `session.output`, `session.hook` and
   `session.status` events come through the inbox: the child's device marks the start of each instruction's turn with a
   `session.status` event (`working`, reason `instruction_accepted`, its `instruction_id`), and the first
-  `Stop`/`StopFailure` after that mark in the child's event order ends that instruction's turn, pings the parent and
-  answers `get_subagent_result` as above; a child that ends before pings the parent for its open instruction. The
+  `Stop`/`StopFailure` after that mark in the child's event order ends that instruction's turn. The turn is closed,
+  the parent pinged and `get_subagent_result` answered as above only once that end settled, since the outputs of the
+  turn's last message may follow its `Stop`: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
+  begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
+  sight (the bounds of a local child's end); until then the turn counts as running. A child that ends before pings
+  the parent for its open instruction. The
   child's device starts a child listed with `parent_elsewhere` from its listed request and hands over its listed
   instructions one per turn with the parent's sender line, each read from the parent's `operation.params` and answered
   with step `accepted`; an instruction it can never hand over - the hand-over fails for good, for example the child
@@ -2799,7 +2802,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   code (the first answer counts) and goes on with the next one; a retryable failure is tried again at the next
   reconcile. A kept `operation.params` event is dropped a day after it arrived, never while the hub lists its
   instruction; the parent's device drops the kept events of a remote child a day after the child ended and keeps its
-row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
   start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
   ends.
 
