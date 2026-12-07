@@ -88,7 +88,10 @@ def test_two_devices_bringing_the_first_event_of_one_run_at_once_bind_it_once(sc
     _link(scene, task, session)
     run = new_id()
     hub = scene.world.hub
-    first, second = _check(scene, scene.device, task, session, run), _check(scene, scene.other_device, task, session, run)
+    first, second = (
+        _check(scene, scene.device, task, session, run),
+        _check(scene, scene.other_device, task, session, run),
+    )
     entered = threading.Event()
     outcome: dict[str, str] = {}
 
