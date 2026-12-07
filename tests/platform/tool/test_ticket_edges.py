@@ -545,6 +545,47 @@ def test_a_locked_meta_is_never_merged_over(monkeypatch: pytest.MonkeyPatch) -> 
     assert posted == [{"title": "New", "description": "Kept"}]
 
 
+def test_an_unverified_newest_meta_locks_an_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read for one task, a newest `task.meta` that does not verify (None) locks it (`meta_locked`, as the web's
+    `readMeta`): `task edit` and the update of `task import` never build on the older readable one; a list of the
+    workgroup stays lenient and shows the older fields."""
+    events: list[dict[str, Any] | None] = [
+        {"task": T1, "body": {"title": "Old", "description": "Kept"}},
+        {"task": T2, "body": {"title": "B"}},
+        None,  # T1's newest: it did not verify
+    ]
+    posted = _meta_events(monkeypatch, events)
+    # the hub's filter `task=`: only T1's own events (the unverified one among them)
+    monkeypatch.setattr(
+        tickets,
+        "scope_events",
+        lambda _account, _scope, query: (
+            [events[0], events[2]] if query.get("task") == T1 else [events[1]] if query.get("task") == T2 else events
+        ),
+    )
+    account = Hub(lambda *_args: {})
+    assert tickets.meta_state(account, ORG, WG) == (  # type: ignore[arg-type]
+        {T1: {"title": "Old", "description": "Kept"}, T2: {"title": "B"}},
+        set(),
+    )
+    assert tickets.meta_state(account, ORG, WG, T1)[1] == {T1}  # type: ignore[arg-type]
+    with pytest.raises(PlatformError) as error:
+        tickets.editable_meta(account, ORG, WG, T1)  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    assert tickets.editable_meta(account, ORG, WG, T2) == {"title": "B"}  # type: ignore[arg-type]
+    monkeypatch.setattr(tickets, "_task_row", lambda _account, task: {"task_id": task, "wg_id": WG})
+    monkeypatch.setattr(tickets, "find_org", lambda *_args: ORG)
+    with pytest.raises(PlatformError) as error:
+        tickets.task_edit(account, T1, tickets.Ticket(title="New"))  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    known = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.EMPTY)])
+    item = taskimport.Planned(1, meta={"title": "New"}, task_id=T1, changes=["title"], meta_changes=["title"])
+    with pytest.raises(PlatformError) as error:
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    assert posted == []
+
+
 def _plan(known: Known, rows: list[dict[str, str]]) -> list[taskimport.Planned]:
     mapped = {"ID": f"field:{F1}", "Code": f"field:{F2}", "title": "title"}
     return taskimport.plan(known, rows, mapped, taskimport.Options(), F1)  # type: ignore[arg-type]

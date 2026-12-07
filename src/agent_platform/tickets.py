@@ -197,7 +197,9 @@ def meta_state(
     account: Account, org: str, wg: str, task: str | None = None
 ) -> tuple[dict[str, dict[str, str]], set[str]]:
     """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`, and the tasks
-    whose newest opened `task.meta` is locked (this user lacks its key: a new one would drop what it holds)."""
+    whose newest opened `task.meta` is locked (this user lacks its key: a new one would drop what it holds). Read for
+    one task (`task`), its newest event that does not verify (None) locks it as well, as the web's `readMeta`: what it
+    holds is unknown, so an edit never builds on an older one; a list of the workgroup stays lenient and skips it."""
     query = {"kinds": "task.meta", **({"task": task} if task is not None else {})}
     ring = account.keys(org)
     opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in scope_events(account, wg, query)]
@@ -205,6 +207,8 @@ def meta_state(
     for event in opened:
         if event is not None:
             newest[str(event["task"])] = event.get("locked") is True
+    if task is not None and opened and opened[-1] is None:
+        newest[task] = True
     return newest_meta(opened), {found for found, locked in newest.items() if locked}
 
 
