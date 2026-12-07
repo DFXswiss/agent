@@ -982,6 +982,104 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(4));
   });
 
+  it('lists the subscriptions of other owners apart, counts them in the total and shows the own use (ADR-703)', async () => {
+    const t = await world();
+    const mineOf = (tokens: number, estimated: number | null) => ({
+      since: FRESH,
+      until: iso(NOW),
+      measured: null,
+      requests: tokens > 0 ? 3 : 0,
+      tokens,
+      sessions: tokens > 0 ? 2 : 0,
+      token_share: tokens > 0 ? 0.25 : 0,
+      estimated_percent: estimated,
+    });
+    const task = id(80);
+    const shared = (n: number, tasks: unknown[]) => ({
+      id: id(n),
+      via: n === 70 ? POOL : { pool: false, orgs: [t.org] },
+      reading: { fetched_at: FRESH, unreadable: false, windows: [win('five_hour', 50, NOW + 3600_000)] },
+      state: state(true, 'five_hour'),
+      fable_state: state(true, 'five_hour'),
+      mine: { five_hour: mineOf(4000, 12.5), week: mineOf(0, null) },
+      tasks,
+    });
+    const both = {
+      subscriptions: [item(1, { reading: measured([win('five_hour', 0, NOW + 3600_000)]), state: state(true, null) })],
+      shared: [
+        {
+          ...shared(70, [{ task_id: task, org_id: t.org, sessions: [id(81), id(82)], last_used_at: FRESH }]),
+          tasks_truncated: true,
+        },
+        shared(71, []),
+      ],
+    };
+    t.client.on(LIST, () => both);
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    const workspace = category('workspace');
+    // the total counts the own and the shared ones: (100 + 50 + 50) / 3
+    expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('3 subscriptions');
+    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 3');
+    expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 66.7% free');
+    toggle(workspace, true);
+    // the own one first, then apart the shared ones, named by their ID only
+    const apart = screen.getByTestId('subscriptions.shared');
+    expect(within(apart).getByTestId('subscriptions.shared.title')).toHaveTextContent(
+      'Used by your tasks, owned by others',
+    );
+    expect(within(apart).getByRole('list')).toHaveAccessibleName('Used by your tasks, owned by others');
+    expect(within(apart).queryByText(/Team/)).toBeNull();
+    expect(
+      within(apart)
+        .getAllByTestId('subscriptions.account')
+        .map((found) => found.dataset.key),
+    ).toEqual([id(70), id(71)]);
+    expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
+    const pooled = within(account(id(70)));
+    // a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
+    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
+    // the bar (and the (i) of the total) name it with its whole ID, so several shared ones stay apart
+    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
+    expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
+    toggle(account(id(70)), true);
+    expect(fact(id(70), 'use')).toBe('pool');
+    expect(fact(id(70), 'listed')).toBe('shared with you');
+    expect(pooled.queryByTestId('subscriptions.account.manage')).toBeNull();
+    expect(pooled.getAllByTestId('subscriptions.account.mine.window').map((found) => found.textContent)).toEqual([
+      '5h: 4000 tokens · sessions: 2 · 25% of the tokens · ≈ 12.5% of the quota (estimated)',
+      'Week: 0 tokens · sessions: 0 · 0% of the tokens',
+    ]);
+    const line = pooled.getByTestId('subscriptions.account.mine.task');
+    // the task link of the pull requests: its title once the task is read
+    expect(line).toHaveTextContent('Task: Loading the task… · sessions: 2');
+    expect(within(line).getByRole('link')).toHaveAttribute('href', `/o/${t.org}/t/${task}`);
+    // the hub's bound of sessions cut its tasks: said below them
+    expect(pooled.getByTestId('subscriptions.account.mine.truncated')).toHaveTextContent(
+      'Only your newest 100 sessions on it are listed.',
+    );
+    toggle(account(id(71)), true);
+    expect(fact(id(71), 'use')).toBe('1 org(s)');
+    expect(within(account(id(71))).getByTestId('subscriptions.account.mine.none')).toHaveTextContent(
+      'Not used by any of your tasks you can open in the running week.',
+    );
+    expect(within(account(id(71))).queryByTestId('subscriptions.account.mine.truncated')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
+    cleanup();
+    // only shared ones: no own list above them; the hub's bound left some out, and the page says so
+    t.client.on(LIST, () => ({ subscriptions: [], shared: both.shared, shared_truncated: true }));
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    toggle(category('workspace'), true);
+    const details = screen.getByTestId('subscriptions.section.details');
+    expect(within(details).getAllByRole('list')).toHaveLength(1);
+    expect(screen.getByTestId('subscriptions.shared.truncated')).toHaveTextContent(
+      'Only the 100 most recently changed are listed and counted',
+    );
+    expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
+  });
+
   it('shows the page in German', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));

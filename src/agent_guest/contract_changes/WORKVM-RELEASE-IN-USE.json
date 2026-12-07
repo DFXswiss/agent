@@ -1,0 +1,6 @@
+{
+  "summary": "workvm.release answers in_use when another session still holds the task VM.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_workvm_release"
+  ]
+}
