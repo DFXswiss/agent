@@ -815,6 +815,86 @@ def test_a_tree_too_large_to_list_is_told_without_its_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_the_keeper_hands_an_idle_session_the_notice_of_a_tree_too_large_to_list(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 round 24: the watch leaves an idle session's notice to the keeper, whose late hand-over read the trees
+    for the migration note and failed on the same truncated listing every tick - the session was never told. The note
+    of a conflict is left out then (`keeper.recall`); a `findings` notice and any other failure still wait."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    tree_files = merge_base.tree_files
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        monkeypatch.setattr(merge_base, "tree_files", _raises(OperationFailed("size_exceeded")))
+        await watch.run_once(deliverer)
+        assert files.prompts == []  # idle: the keeper's round tells it
+        await keeper.run_once(deliverer)
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
+        found = keeper.Candidate(sid, REPO, 1)
+        pull = keeper.Pull("feature", "a" * 40, "main", "b" * 40, "c" * 40)
+        stamp = datetime.now(UTC)
+        with pytest.raises(OperationFailed):  # an empty note would count as fixed findings
+            await keeper.recall(cast(Any, None), found, pull, keeper.Row(keeper.FINDINGS, None, [], stamp, False))
+        monkeypatch.setattr(merge_base, "tree_files", _raises(OperationFailed("upstream_error")))
+        with pytest.raises(OperationFailed):  # another failure may pass: the notice waits for a later round
+            await keeper.recall(cast(Any, None), found, pull, keeper.Row(keeper.CONFLICT, None, [], stamp, False))
+        monkeypatch.setattr(merge_base, "tree_files", tree_files)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_sealed_notice_of_an_ended_session_is_built_once(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 round 24: while the hub starts no session for an ended session's conflict, the device reports its
+    sealed notice every tick - the same one, without building its text from GitHub again; a new conflict state builds
+    a new one, and the kept notice goes with its link."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    built: list[str] = []
+    notice = watch._notice
+
+    async def counted(*args: Any, **kwargs: Any) -> tuple[str, list[str]]:
+        built.append(kwargs["base_sha"])
+        return await notice(*args, **kwargs)
+
+    monkeypatch.setattr(watch, "_notice", counted)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "failed")
+        await assign(r, hub, sid, state_name="failed")
+        for _ in range(3):
+            await watch.run_once(deliverer)
+        assert len(built) == 1
+        first = hub.reports[0]["notice"]
+        assert first is not None
+        assert [report["notice"] for report in hub.reports] == [first] * 3
+        advance(github, "feature", {"docs/b.md": "b\n"})  # a new head: another conflict state, another notice
+        await watch.run_once(deliverer)
+        assert len(built) == 2
+        assert hub.reports[-1]["notice"] not in (None, first)
+        kept = watch.memory(r.ok.kit.session_env.context)
+        assert len(kept.sealed) == 1
+        hub.items = []
+        await watch.run_once(deliverer)
+        assert kept.sealed == {}
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_conflict_the_merge_does_not_see_is_told_when_github_reports_it_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

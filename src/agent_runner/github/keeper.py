@@ -183,7 +183,7 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations import settings as workgroup_settings
-from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
+from agent_runner.operations.extensions import CheckFailed, OperationFailed, PrecheckRequest
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.prompts import queue, speaker
@@ -863,13 +863,20 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     `keeper_migrations.rivals` (its docstring lists them) when they fail, so a conflict or behind notice that waits is
     still handed over (it renames nothing). A `findings`
     notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
-    notice waits for a later round."""
+    notice waits for a later round. A tree GitHub lists only truncated (`size_exceeded` of `merge_base.tree_files`)
+    never lists whole in a later round: a conflict or behind notice goes without the note then (the conflict watch
+    writes such a conflict's row without its files, ADR-608, and an idle session gets its notice here)."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
     fmt = gitobj.object_format(pull.head_sha)
-    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
-    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
+    try:
+        o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+        head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+        base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
+    except OperationFailed as failed:
+        if failed.code != "size_exceeded" or row.outcome == FINDINGS:
+            raise
+        return ""
     series = await keeper_migrations.declared(client, item.repo, base)
     try:
         rivals = await keeper_migrations.rivals(

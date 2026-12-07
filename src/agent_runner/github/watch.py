@@ -207,6 +207,9 @@ class Memory:
     own_forks: dict[tuple[str, str, int], str] = field(default_factory=dict)
     """Candidate key -> the fork of a pull request the task opened from its identity's fork, as the keeper names it
     (`keeper.FORK_CANDIDATES`): the notices of the watch and the keeper name one fork, so one prompt ID has one text."""
+    sealed: dict[tuple[str, str, int], tuple[tuple[str, str | None, datetime], str]] = field(default_factory=dict)
+    """Candidate key -> ((conflict key, acting person, time of the conflict row), the sealed notice) of an ended
+    session's conflict (`_deliver`): built once per conflict, row and person, reported again as it is."""
     clean_at: dict[tuple[str, str, int], datetime] = field(default_factory=dict)
     """Candidate key -> when a round last read the pull request `clean` (`_clean_since`): a keeper row of a conflict
     made before that is one the session fixed, so a conflict now is new, also on a base tip and with files the session
@@ -647,18 +650,49 @@ async def _notice(
     """The text of the notice of the conflict row as the keeper hands it (`keeper.notice_of` with the migration note
     of `keeper.recall`, as the keeper's late hand-over of a row) and the earlier merges it names: the guest refuses one
     prompt ID with two texts (`id_conflict`), and the keeper or the watch may hand a row's notice again (`_lost`). A
-    pull request from a fork, or trees the note cannot be read from, give the note none, as the keeper's."""
+    pull request from a fork, or a tree GitHub lists only truncated, gives the note none, as the keeper's
+    (`keeper.recall`); any other failure of the note's reads ends the link's round, which tries again with the next
+    tick, as the keeper's round does - never a notice without a note the keeper would hand with one."""
     conflict = keeper.Row(keeper.CONFLICT, None, row[2], row[3], False)
     read = None if item.fork else await keeper.read(client, item.repo, item.number)
     pull = keeper.Pull(branch, "", base_ref, base_sha, base_sha)
     migrations = ""
     if read is not None:
         pull = keeper.Pull(read.branch, read.head_sha, base_ref, base_sha, read.merge_base_sha)
-        try:
-            migrations = await keeper.recall(client, item, pull, conflict)
-        except (GitHubError, OperationFailed):
-            migrations = ""
+        migrations = await keeper.recall(client, item, pull, conflict)
     return await keeper.notice_of(env, client, item, pull, conflict, migrations=migrations)
+
+
+async def _sealed(
+    env: SessionEnv,
+    client: GitHubClient,
+    link: Link,
+    item: keeper.Candidate,
+    *,
+    actor: str | None,
+    conflict: str,
+    branch: str,
+    base_ref: str,
+    base_sha: str,
+    row: tuple[str, str, list[str], datetime, datetime | None],
+) -> str:
+    """The sealed notice of an ended session's conflict row (`_notice`, `_seal`), built and sealed once per conflict,
+    row and person: while the hub starts no session for it (a person's stop, a task HOT-51 gave up on) every tick
+    reports the same sealed notice again, without the GitHub reads of its text (`Memory.sealed`)."""
+    sealed = memory(env.context).sealed
+    kept = sealed.get(link.candidate_key)
+    state = (conflict, actor, row[3])
+    if kept is None or kept[0] != state:
+        text, _untold = await _notice(env, client, item, branch=branch, base_ref=base_ref, base_sha=base_sha, row=row)
+        # the short form names no files and no notes: the device of the next session hands the row's full text
+        short = keeper.notice_text(
+            keeper.Row(keeper.CONFLICT, None, [UNNAMED], row[3], False),
+            item,
+            keeper.Pull(branch, "", base_ref, base_sha, base_sha),
+        )
+        kept = (state, _seal(link, actor=actor, conflict=conflict, text=text, short=short))
+        sealed[link.candidate_key] = kept
+    return kept[1]
 
 
 def _seal(link: Link, *, actor: str | None, conflict: str, text: str, short: str) -> str:
@@ -861,16 +895,18 @@ async def _deliver(
         return
     if session.state in ENDED:
         if not link.local:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
-            text, _untold = await _notice(
-                env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
-            )
-            # the short form names no files and no notes: the device of the next session hands the row's full text
-            short = keeper.notice_text(
-                keeper.Row(keeper.CONFLICT, None, [UNNAMED], row[3], False),
+            found.notice = await _sealed(
+                env,
+                client,
+                link,
                 item,
-                keeper.Pull(head["ref"], "", base_ref, base_sha, base_sha),
+                actor=acts,
+                conflict=found.conflict_key,
+                branch=head["ref"],
+                base_ref=base_ref,
+                base_sha=base_sha,
+                row=row,
             )
-            found.notice = _seal(link, actor=acts, conflict=found.conflict_key, text=text, short=short)
         return
     if session.state in HELD and await _knows(env, item, base_sha, head["sha"], paths, clean_since=clean_since):
         # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
@@ -1143,7 +1179,7 @@ async def run_once(deliverer: Any) -> int:
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held
     current = {link.candidate_key for link in links}
-    for kept_map in (kept.forks, kept.clean_at, _unconfirmed(env.context)):
+    for kept_map in (kept.forks, kept.clean_at, kept.sealed, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
     kept.links = links
