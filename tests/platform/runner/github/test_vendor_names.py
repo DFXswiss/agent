@@ -90,6 +90,8 @@ def test_other_text_passes(text: str) -> None:
     [
         C[:2] + chr(0x200B) + C[2:],  # zero-width space
         C[:3] + chr(0xAD) + C[3:],  # soft hyphen
+        C[:2] + chr(0xFE0F) + C[2:],  # a variation selector
+        C[:2] + chr(0x034F) + C[2:],  # the combining grapheme joiner
         C[:2] + chr(0x430) + C[3:],  # Cyrillic a
         "".join(chr(ord(char) + 0xFEE0) for char in C),  # full-width letters
         OP[0] + chr(0x3C1) + OP[2:],  # Greek rho
@@ -279,6 +281,37 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
         and not any(pattern.fullmatch(item[2]) for pattern in NO_TEXT)
     ]
     assert unjudged == []
+
+
+GITHUB_WRITERS = (SOURCES / "github", SOURCES / "ci")
+"""The packages of `agent_runner` that write to GitHub."""
+_NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
+VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
+    ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
+    ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
+    ("rebase.py", "path"): None,  # the ref of the rebased branch
+    ("keeper.py", "ref"): None,  # the ref of the kept branch
+    ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
+    ("revoke.py", "PATH"): None,  # the revocation of a token
+    ("client.py", "url"): None,  # a Git fetch (upload-pack)
+}
+"""Every write request of the GitHub writers whose path is held in a name, and the request it stands for: judged by
+`OUTGOING`, or None for one that carries no text."""
+
+
+def test_every_write_request_with_a_named_path_is_known() -> None:
+    """ADR-657: a write request whose path is held in a variable is listed in `VARIABLE_WRITES`; the listed ones with a
+    text are judged by `vendor_names.OUTGOING`. A new one fails this test until it is listed."""
+    found = {
+        (source.name, name)
+        for package in GITHUB_WRITERS
+        for source in sorted(package.rglob("*.py"))
+        for _verb, name in _NAMED_WRITE.findall(source.read_text(encoding="utf-8"))
+    }
+    assert found == set(VARIABLE_WRITES)
+    for request in filter(None, VARIABLE_WRITES.values()):
+        verb, path = request
+        assert any(verb == method and pattern.fullmatch(path) for method, pattern, _ in vendor_names.OUTGOING)
 
 
 def _client(seen: list[httpx.Request], api_url: str = "https://api.mock") -> GitHubClient:

@@ -15,8 +15,8 @@ at the start of a word, whatever follows (a product name glued to it, a model na
 are also words of English (`WORD_TERMS`) count as whole words, a version number may follow. The three letters of the
 chat model family count with a version only: the bare letters also name a partition table. Case does not matter.
 Before matching, the text is normalised (`normalised`): compatibility forms (NFKC: full-width letters), invisible
-format characters (zero-width space, joiners, soft hyphen) are removed, and the Cyrillic and Greek letters that look
-like Latin ones are read as Latin, so a disguised name still counts.
+characters (`INVISIBLE`: format characters, variation selectors, combining marks) are removed, and the Cyrillic and
+Greek letters that look like Latin ones are read as Latin, so a disguised name still counts.
 
 **Footers and trailers.** A line that starts (after marks such as an emoji or `-`) with `Generated with`, `Generated
 by` or `Generated using` is a footer (`generated_footer`), whatever it names. A `Co-authored-by:` trailer that names
@@ -150,14 +150,20 @@ class Finding:
     found: str
 
 
+INVISIBLE = frozenset({"Cf", "Mn", "Me"})
+"""Unicode categories dropped before matching: format characters (zero-width space, joiners, soft hyphen) and the
+marks that print nothing of their own or only over the letter before them (variation selectors, the combining grapheme
+joiner, accents, enclosing marks)."""
+
+
 def normalised(text: str) -> tuple[str, list[int]]:
     """`text` as it is matched (module docstring) and, for every character of it, the index of the original character
     it comes from."""
     out: list[str] = []
     origin: list[int] = []
     for index, char in enumerate(text):
-        if unicodedata.category(char) == "Cf":
-            continue  # zero-width space, joiners, soft hyphen, direction marks
+        if unicodedata.category(char) in INVISIBLE:
+            continue  # zero-width space, joiners, soft hyphen, direction marks, variation selectors, combining marks
         for piece in unicodedata.normalize("NFKC", char).translate(_LOOKALIKE):
             out.append(piece)
             origin.append(index)
