@@ -53,9 +53,29 @@ last instruction, not on whose task it is.
   `for_user`).
 - Operations held before the update carry pre-check data resolved for the instructing person; their executor opens
   only the owner's records, so such data no longer opens and the step fails instead of acting.
-- A task or child-session choice stored before the update that names the own account of a person who is not the task
-  owner stays stored: every GitHub step of that task is refused with `FORBIDDEN` and raises the alarm until the owner
-  chooses another identity or Automatic on the task page (`test_owner_identity.py`, the task choice case).
+- A task choice stored before the update that names the own account of a person who is not the task owner stays
+  stored: every GitHub step of that task is refused with `FORBIDDEN` and raises the alarm until a writer of the task
+  chooses another identity or Automatic on the task page (`test_owner_identity.py`, the task choice case; any writer
+  may clear the choice, `tests/platform/hub/github/test_tasks.py`).
+- A child session's choice of that kind is not repaired on the task page: the session's choice comes before the
+  task's (`identity.resolve`), no endpoint changes it, and children inherit it
+  (`agent_hub.operations.children`). Such a child and its descendants stay refused and alarmed until they end; until
+  then a step of theirs acts only with an explicit `github_identity` of the operation that the task owner may use.
+- The pre-checks of a registered operation read GitHub with the owner's identity before the registration (the
+  repository, the account, a pull request, a tree; `operations.pipeline` step 1), so H2 does not back them either.
+  They only read; every write happens in an executor after H2. Unlike the rounds of decision 4 they do not check
+  again that the owner still writes in the workgroup: the owner is checked when the session starts.
+- A pull request that another person's account opened before the update is kept and read with the owner's identity
+  from now on (`github.keeper`, `contexts.outcomes`). While the owner has no connection or no access to that
+  repository, its outcome read stays unread (`identity_github_not_connected`, `github_not_found`) and is tried again;
+  the repair is that the owner connects GitHub or gets access to the repository.
+- **Open, a decision of the owner:** the device takes the session's owner from the hub's device state
+  (`sessions.desired`, `runner.session.credential_owner`) and checks that this person has explicit access to the
+  workgroup, not that this person is the signed author of the task. A hub that names another such member as the owner
+  makes a writer's instruction act with that member's GitHub identity; before this decision a personal record opened
+  only for the verified author of the turn's signed prompt. The same owner already decides the model credentials of
+  the session. The repair would be to verify the owner on the device against the signed `task.meta` author, as the
+  agent tool derives it (`agent_platform.waiting`); `spec/04-crypto.md` names this in the row "Active hub".
 - Tests: `tests/platform/runner/github/test_owner_identity.py`, `tests/platform/hub/operations/test_github_identity.py`,
   `tests/platform/hub/github/test_tasks.py`; the alert rule's promtool test in
   `deploy/monitoring/alerting/agent-platform.test.yaml`.
