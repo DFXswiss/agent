@@ -16,9 +16,9 @@ import {
   type FieldError,
   KIND,
   parseSettings,
+  orderOf,
   saveSettings,
   selectCurrent,
-  seqOf,
   SettingsError,
   type SettingsInput,
   settingsOf,
@@ -38,8 +38,8 @@ import '../../../core/i18n/lazy/wg-settings';
 
 interface Draft {
   readonly input: SettingsInput;
-  /** The `scope_seq` of the settings the draft started from (or that saving it produced). */
-  readonly from: number;
+  /** The signed order (`orderOf`) of the settings the draft started from (or that saving it produced). */
+  readonly from: string;
   readonly edited: boolean;
 }
 
@@ -101,7 +101,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
   // arrived) the form shows the newest settings – an edited draft warns instead (module comment)
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
-  const latest = seqOf(current);
+  const latest = orderOf(current);
   const own = draft !== null && (draft.edited || draft.from >= latest);
   const input = own ? draft.input : toInput(settingsOf(current));
   const from = own ? draft.from : latest;
@@ -121,8 +121,8 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
     }
     setStatus({ kind: 'saving' });
     try {
-      const seq = await saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite });
-      setDraft({ input: toInput(parsed.settings), from: seq, edited: false });
+      const saved = await saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite });
+      setDraft({ input: toInput(parsed.settings), from: saved, edited: false });
       setStatus({ kind: 'saved' });
     } catch (caught) {
       if (caught instanceof SettingsError && caught.code === 'settings_conflict') setStatus({ kind: 'conflict' });

@@ -47,6 +47,7 @@ async function world() {
       },
     ],
     defaults: [],
+    choices: [],
   }));
   t.client.on(`GET /v1/github-identities/${ID}`, () => ({
     owner_id: t.me.id,

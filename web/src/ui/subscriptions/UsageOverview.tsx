@@ -5,15 +5,21 @@
 // span the user chooses. The share of the quota is always marked as estimated (the provider measures per
 // subscription only). The owner sees every person on their subscriptions; on another person's subscription the user
 // sees their own row only. People are named by the names of the active organization (an agent as "Agent of …"),
-// oneself as "you". Below, the usage through DFX access per person is taken from the organization's billing (ADR-083)
-// with a link to the settings section "Credit and usage". Numbers only, no content. The tables scroll sideways on a
-// phone; the page itself never does.
-import { useCallback, useEffect, useState } from 'react';
+// oneself as "you". Below, what the usage through DFX access is, with the link to the page "Credit and usage" of the
+// organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no content. The tables scroll sideways on
+// a phone; the page itself never does. Below each person the table lists the person's latest sessions on the
+// subscription (ADR-103 section 5; at most `SESSIONS_SHOWN`, a line names how many more the agent tool lists): session,
+// first and last use, the task's title where the user reads its workgroup (selected and loaded once for the whole
+// list), tokens and requests.
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { loadOrgBilling, type OrgBilling } from '../../core/billing/billing';
+import '../../core/i18n/lazy/pulls';
 import { requestErrorCode } from '../../core/requests/client';
+import type { Selector } from '../../core/store';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
-import { selectDirectory } from '../../core/tasks/directory';
+import { selectDirectory, selectTitle, type Title } from '../../core/tasks/directory';
+import { titles as titlesOfTasks, type TitleTarget } from '../../core/tasks/list';
+import { cachedSelector } from '../hooks/cachedSelector';
 import {
   dayOf,
   formatTokens,
@@ -22,6 +28,7 @@ import {
   PERIODS,
   rangeOf,
   type PersonUsage,
+  type SessionUse,
   type SubscriptionUsage,
   type UsageAnswer,
   type UsageFigures,
@@ -31,7 +38,6 @@ import { useStore } from '../hooks/useStore';
 import { personName } from '../names/names';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
-import { PeopleUsage } from '../task-tabs/people';
 import { percent, useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 import '../../core/i18n/lazy/subusage';
@@ -114,14 +120,109 @@ function PersonRow({ person, name }: { readonly person: PersonUsage; readonly na
   );
 }
 
+/** The sessions shown below one person: a fixed small bound, the latest uses (the agent tool lists every session of
+ * the span, `subscriptions usage`). */
+export const SESSIONS_SHOWN = 10;
+
+/** Task ID → the title of every readable task of the shown session rows (`titlesOf`). */
+type Titles = ReadonlyMap<string, Title>;
+const MISSING: Title = { status: 'missing' };
+
+/** The tasks of the shown session rows the user reads, each once (their titles are selected and loaded per list). */
+export function titlesOf(answer: UsageAnswer | null): TitleTarget[] {
+  const found = new Map<string, TitleTarget>();
+  for (const usage of answer?.subscriptions ?? []) {
+    for (const person of usage.people) {
+      for (const use of person.bySession.slice(0, SESSIONS_SHOWN)) {
+        if (use.readable && use.taskId !== null && use.wgId !== null && use.orgId !== null)
+          found.set(use.taskId, { org_id: use.orgId, wg_id: use.wgId, task_id: use.taskId, title_event_id: null });
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/** Task ID → title of the given tasks (by the title event a known task row names, else the newest verified one);
+ * recomputed only when the task rows or one of their workgroup scopes changed (one store subscription per list, ADR-086
+ * section 1). */
+function titlesSelector(targets: readonly TitleTarget[]): Selector<Titles> {
+  return cachedSelector(
+    (state) => [state.tasks.tasks, ...targets.map((target) => state.events[target.wg_id])],
+    (state) =>
+      new Map(
+        targets.map((target) => {
+          const named = state.tasks.tasks[target.task_id]?.title_event_id ?? null;
+          return [target.task_id, selectTitle(target.wg_id, target.task_id, named)(state)];
+        }),
+      ),
+  );
+}
+
+/** The task of a session row: its title where the user reads the workgroup, else what the user may know of it. */
+function taskText(t: ReturnType<typeof useTexts>['t'], use: SessionUse, titles: Titles): string {
+  if (use.taskId === null) return t('subusage.session.gone');
+  if (!use.readable) return t('subusage.session.unreadable');
+  const title = titles.get(use.taskId) ?? MISSING;
+  if (title.status === 'verified') return title.text;
+  return title.status === 'missing' ? t('pulls.task.loading') : t('pulls.task.unverifiable', { code: title.code });
+}
+
+/** The rows of a person's latest sessions below the person (ADR-103 section 5), the latest use first. */
+function SessionRows({ person, titles }: { readonly person: PersonUsage; readonly titles: Titles }) {
+  const { t, locale } = useTexts();
+  const when = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+  const more = person.bySession.length - SESSIONS_SHOWN;
+  return (
+    <>
+      {person.bySession.slice(0, SESSIONS_SHOWN).map((use) => (
+        <tr
+          key={use.sessionId}
+          className="text-gray-700"
+          data-testid="subusage.session"
+          data-session={use.sessionId}
+          data-user={person.userId}
+        >
+          <th scope="row" className="py-1 pr-2 pl-6 text-left font-normal">
+            {t('subusage.session', {
+              session: use.sessionId.slice(0, 8),
+              first: when(use.firstAt),
+              last: when(use.lastAt),
+            })}{' '}
+            <span data-testid="subusage.session.task">{taskText(t, use, titles)}</span>
+          </th>
+          <td className={CELL}>{formatTokens(use.inputTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.outputTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.cacheReadTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.cacheWriteTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.tokens, locale)}</td>
+          <td className={CELL} colSpan={3}>
+            {t('subusage.session.requests', { requests: use.requests })}
+          </td>
+        </tr>
+      ))}
+      {/* the hub cuts after 500 sessions, far more than are shown here: a cut list always has more */}
+      {more > 0 && (
+        <tr data-testid="subusage.session.more" data-cut={person.bySessionTruncated ? 'yes' : 'no'}>
+          <td colSpan={COLUMNS.length + 1} className="py-1 pr-2 pl-6 text-sm text-gray-700">
+            {t('subusage.session.more', { count: more })}
+            {person.bySessionTruncated && ` ${t('subusage.session.cut')}`}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 function UsageTable({
   usage,
   title,
   name,
+  titles,
 }: {
   readonly usage: SubscriptionUsage;
   readonly title: string;
   readonly name: (id: string) => string;
+  readonly titles: Titles;
 }) {
   const { t, locale } = useTexts();
   return (
@@ -148,7 +249,10 @@ function UsageTable({
         </thead>
         <tbody>
           {usage.people.map((person) => (
-            <PersonRow key={person.userId} person={person} name={name(person.userId)} />
+            <Fragment key={person.userId}>
+              <PersonRow person={person} name={name(person.userId)} />
+              <SessionRows person={person} titles={titles} />
+            </Fragment>
           ))}
         </tbody>
         {usage.total !== null && usage.people.length > 1 && (
@@ -177,11 +281,13 @@ function SubscriptionBlock({
   title,
   name,
   now,
+  titles,
 }: {
   readonly usage: SubscriptionUsage;
   readonly title: string;
   readonly name: (id: string) => string;
   readonly now: number;
+  readonly titles: Titles;
 }) {
   const { t, locale, age } = useTexts();
   const when = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
@@ -210,42 +316,31 @@ function SubscriptionBlock({
           {t('subusage.none')}
         </p>
       ) : (
-        <UsageTable usage={usage} title={title} name={name} />
+        <UsageTable usage={usage} title={title} name={name} titles={titles} />
       )}
     </section>
   );
 }
 
+/** The usage through DFX access: one place only, "Credit and usage" of the organization (rule E-61, ADR-642) – here
+ *  the sentence what it is and the link to it (until ADR-642 its table per person was repeated here). */
 function DfxAccess({ org }: { readonly org: string | null }) {
-  const { app } = useAppEnv();
   const { t } = useTexts();
-  const [billing, setBilling] = useState<{ org: string; value: OrgBilling } | null>(null);
-  useEffect(() => {
-    if (org === null) return;
-    let live = true;
-    // the billing of an older hub or a refused read leaves the link only
-    loadOrgBilling(app.tasks, org).then(
-      (value) => live && setBilling({ org, value }),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org]);
-  const people = billing !== null && billing.org === org ? billing.value.people : null;
   return (
     <section className="flex flex-col gap-1" data-testid="subusage.dfx">
       <h2 className="font-semibold">{t('subusage.dfx.title')}</h2>
       <p className="text-sm text-gray-700">{t('subusage.dfx.intro')}</p>
-      {org === null && <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>}
-      {org !== null && people !== null && <PeopleUsage org={org} rows={people} testId="subusage.dfx.people" />}
-      <Link
-        className="flex min-h-11 items-center self-start underline"
-        to="/settings#billing"
-        data-testid="subusage.dfx.link"
-      >
-        {t('subusage.dfx.link')}
-      </Link>
+      {org === null ? (
+        <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>
+      ) : (
+        <Link
+          className="flex min-h-11 items-center self-start underline"
+          to={`/o/${encodeURIComponent(org)}/billing`}
+          data-testid="subusage.dfx.link"
+        >
+          {t('subusage.dfx.link')}
+        </Link>
+      )}
     </section>
   );
 }
@@ -276,6 +371,15 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
   const [period, setPeriod] = useState<UsagePeriod>('five_hour');
   const [range, setRange] = useState<Range>(() => ({ from: dayOf(Date.now() - 6 * DAY_MS), to: dayOf(Date.now()) }));
   const { answer, error, invalid, reload } = useUsage(period, range);
+  // the titles of the shown sessions' tasks: one store subscription and one load for the whole list (ADR-086 section 1)
+  const targets = useMemo(() => titlesOf(answer), [answer]);
+  const titles = useStore(
+    useMemo(() => titlesSelector(targets), [targets]),
+    app.store,
+  );
+  useEffect(() => {
+    if (targets.length > 0) void titlesOfTasks(app.tasks, targets);
+  }, [app, targets]);
   const name = (id: string) => (id === me ? t('subusage.you') : personName(t, directory, id));
   const byKey = new Map(rows.map((row) => [row.key, row]));
   const title = (usage: SubscriptionUsage) => {
@@ -353,7 +457,14 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
       {!invalid &&
         answer !== null &&
         answer.subscriptions.map((usage) => (
-          <SubscriptionBlock key={usage.subscriptionId} usage={usage} title={title(usage)} name={name} now={now} />
+          <SubscriptionBlock
+            key={usage.subscriptionId}
+            usage={usage}
+            title={title(usage)}
+            name={name}
+            now={now}
+            titles={titles}
+          />
         ))}
       <DfxAccess org={org} />
     </section>

@@ -63,8 +63,32 @@ def test_settings(home: Path) -> None:
     assert not tasks.gated(home, "example-org/other")
 
 
+def test_the_login_the_gate_counts_is_the_one_the_controller_named() -> None:
+    """No device setting names the app: the gate counts `<slug>[bot]` of the running area (`Area.app_login`), none
+    while no area runs or the controller has named none."""
+    assert tasks.checks_login(SimpleNamespace()) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=None)) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=SimpleNamespace(app_login=None))) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=SimpleNamespace(app_login="ex-ci[bot]"))) == "ex-ci[bot]"
+
+
 def _context(home: Path) -> Any:
     return SimpleNamespace(config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event())
+
+
+def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.contexts import env as contexts_env  # noqa: PLC0415
+
+    context = _context(home)
+    session_env = SimpleNamespace(db="db", storage_key=b"k" * 32, book="book")
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: None)
+    assert tasks.pulls_for(context, session_env) is None
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: SimpleNamespace(hub="hub"))
+    pulls: Any = tasks.pulls_for(context, session_env)
+    assert pulls is not None
+    assert (pulls.hub, pulls.db, pulls.storage_key, pulls.book) == ("hub", "db", b"k" * 32, "book")
+    pulls.log("runner.ci pull_found source=hub")
+    assert context.log.getvalue() == "runner.ci pull_found source=hub\n"
 
 
 def test_the_task_ends_without_settings_or_work_vms(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,6 +103,15 @@ def test_the_task_ends_without_settings_or_work_vms(home: Path, monkeypatch: pyt
 
     monkeypatch.setattr(service, "service_for", lambda _context: None)
     asyncio.run(tasks.run_ci(context))
+
+
+OWNER = {
+    "org_id": "0193000c-0000-7000-8000-0000000000c1",
+    "wg_id": "0193000c-0000-7000-8000-0000000000c2",
+    "task_id": "0193000c-0000-7000-8000-0000000000d3",
+    "session_id": "0193000c-0000-7000-8000-0000000000d4",
+}
+RUN = "0193000c-0000-7000-8000-0000000000aa"
 
 
 def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,10 +131,17 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         async def transaction(self) -> Any:
             yield None
 
+        def wall(self) -> float:
+            return 1_000_000.0
+
+        def at(self) -> str:
+            return "2026-12-06T12:00:01.000Z"
+
     monkeypatch.setattr(
         tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
     )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
+    monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
     monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=Env()))
@@ -128,14 +168,41 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
             result="denied",
             detail=detail,
         )
+        await link.call(  # a report of the page of a head (ADR-691) becomes an event of the owner's session
+            "report",
+            owner=OWNER,
+            run=RUN,
+            head={"repo": "example-org/example-repo", "number": 7, "sha": "a" * 40},
+            check="unit",
+            state="held",
+            reason=None,
+            check_id=None,
+            queued_at="2026-12-06T12:00:00.000Z",
+        )
         with pytest.raises(LinkRefused, match="internal"):  # the stand-in work VMs cannot answer
             await link.call("capacity", size="standard")
+        await link.call("app", slug="ex-ci")
+        assert tasks.checks_login(context) == "ex-ci[bot]"  # the merge gate reads the running area
         context.stopping.set()
         await running
+        assert tasks.checks_login(context) is None
 
     asyncio.run(main())
-    assert enqueued
-    assert enqueued[0][0] == "audit"
+    assert [kind for kind, _body in enqueued] == ["audit", "event"]
+    header = enqueued[1][1]["header"]
+    assert (header["kind"], header["ref"], header["task"], header["session"]) == (
+        "ci.check",
+        RUN,
+        OWNER["task_id"],
+        OWNER["session_id"],
+    )
+    assert (header["scope"], header["scope_id"], header["wg"], header["ts"]) == (
+        "wg",
+        OWNER["wg_id"],
+        OWNER["wg_id"],
+        "2026-12-06T12:00:01.000Z",
+    )
+    assert enqueued[1][1]["body"]["state"] == "held"
     log = context.log.getvalue()
     assert "runner.ci listening" in log
     assert "runner.ci request_failed op=capacity error=AttributeError" in log

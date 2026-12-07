@@ -1,13 +1,13 @@
-// Model access, credentials, quotas and the CK rotation in /settings (06-web.md sections 8.2 and 11 job 5, 03-api.md
+// Model access, credentials and the CK rotation on the page "Model access" (ADR-642; 06-web.md sections 8.2 and 11 job 5, 03-api.md
 // sections 4.1, 4.8 and 4.10, ADR-010, ADR-011) against the real hub and the device double: the preference and model
 // from the hub's model catalog, the API key stored CK-encrypted and checked by the device, the Claude subscription by
 // the relay (the authorization code as a follow-up request; the device stores the token) and by the mailbox automation
-// with its fallback, failures and cancelling, the quota bars the polling device reports, deleting, and the rotation of
+// with its fallback, failures and cancelling, deleting, and the rotation of
 // CK when the device loses access. No token, key or password ever reaches the DOM; the CSP listener of the fixture
 // fails on any violation.
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
-import { answer, reportQuotas, unassign } from '../helpers/credentials.ts';
+import { answer, unassign } from '../helpers/credentials.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -21,7 +21,8 @@ async function expectNoSecrets(page: Page): Promise<void> {
 }
 
 async function settings(page: Page): Promise<void> {
-  await page.goto('/settings');
+  // the page "Model access" of the category "AI subscriptions" (ADR-642)
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('credentials.section')).toBeVisible();
 }
@@ -89,14 +90,13 @@ test('stores, checks and deletes the API key encrypted @R-4.2 @R-5.1', async ({ 
   expect(((await api.request('GET', '/v1/me/credentials')) as { credentials: unknown[] }).credentials).toEqual([]);
 });
 
-test('connects the subscription by the relay, shows the quotas and rotates CK when the device leaves @R-4.3 @R-6.4 @R-6.5', async ({
+test('connects the subscription by the relay and rotates CK when the device leaves @R-4.3 @R-6.4 @R-6.5', async ({
   page,
   baseURL,
 }) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   await settings(page);
-  await expect(page.getByTestId('quotas.unavailable')).toBeVisible();
   await connectRelay(page, user.device);
   expect(
     await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]),
@@ -124,18 +124,6 @@ test('connects the subscription by the relay, shows the quotas and rotates CK wh
   await expectNoSecrets(page);
   const stored = await api.request('GET', '/v1/me/credentials/claude_subscription');
   expect(JSON.stringify(stored)).not.toContain(TOKEN);
-  // the device polls the quota of the owner of a subscription
-  await reportQuotas(user.device, api.userId, [
-    { window: 'five_hour', used_percent: 37.5, resets_in_s: 3600 },
-    { window: 'seven_day', used_percent: 81, resets_in_s: null, severity: 'warning' },
-    { window: 'weekly:claude-opus-5-5', used_percent: 12 },
-  ]);
-  await page.getByTestId('quotas.reload').click();
-  // what is left, as on the page "My subscriptions"
-  await expect(page.getByTestId('quotas.bar.five_hour.free')).toHaveText('62.5% free');
-  await expect(page.getByTestId('quotas.bar.five_hour.reset')).toContainText('Resets');
-  await expect(page.getByTestId('quotas.bar.seven_day.reset')).toHaveText('Reset time unknown');
-  await expect(page.getByTestId('quotas.bar.weekly:claude-opus-5-5')).toContainText('Week, claude-opus-5-5');
   // the API key is the user's own record; the subscription token was stored by the platform device
   await page.getByTestId('api-key.input').fill(API_KEY);
   await page.getByTestId('api-key.save').click();
@@ -222,10 +210,10 @@ test.describe('on a phone', () => {
     await freshUser(page, baseURL!);
     await settings(page);
     await expect(page.getByTestId('settings.model')).toBeVisible();
-    await expect(page.getByTestId('settings.quotas')).toBeVisible();
+    await expect(page.getByTestId('settings.model-quotas')).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    for (const id of ['model.save', 'api-key.save', 'claude.connect', 'mailbox.save', 'quotas.reload']) {
+    for (const id of ['model.save', 'api-key.save', 'claude.connect', 'mailbox.save', 'model-quotas.reload']) {
       const box = (await page.getByTestId(id).boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
     }

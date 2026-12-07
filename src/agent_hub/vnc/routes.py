@@ -6,9 +6,10 @@
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the device of an active `vnc.open` root |
 
 The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
-of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user is closed with
-a policy violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work
-happens in `agent_hub.vnc.relay`.
+of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
+end whose key does not act with the user's own identity (an agent with its own identity, also the hosted
+orchestrator's, `agent_hub.agents.identity.actor`) are closed with a policy violation before anything is relayed: only
+the person takes over a screen, never an agent (E-39). The work happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket
 
+from agent_hub.agents.identity import actor
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.db.pool import transaction
@@ -37,36 +39,46 @@ router = HubRouter()
 KIND = "vnc.open"
 
 
-def _context(websocket: WebSocket) -> HubContext:
+def hub_context(websocket: WebSocket) -> HubContext:
     return cast(HubContext, websocket.app.state.hub)
 
 
-def _open_root(connection: Any, request_id: UUID | None, now: datetime) -> store.RequestRow:
+def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str = KIND) -> store.RequestRow:
+    """The active root request `request_id` of `kind` (`not_found` for anything else; also for the terminal tunnels of
+    `agent_hub.terminal.routes`)."""
     row = None if request_id is None else store.load(connection, request_id)
-    if row is None or row.kind != KIND or row.follows or not row.active(now):
+    if row is None or row.kind != kind or row.follows or not row.active(now):
         raise HubError("not_found")
     return row
 
 
-def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime) -> store.RequestRow:
-    """The request of the client end (module docstring)."""
-    row = _open_root(connection, request_id, now)
+def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, own: bool) -> store.RequestRow:
+    """The request of the client end (module docstring); `own`: the connecting key acts with the user's own identity."""
+    row = open_root(connection, request_id, now)
     if row.user_id != user:
         raise HubError("not_found")
-    if json.loads(row.envelope)["header"]["user"] != str(row.user_id):
+    if not own or json.loads(row.envelope)["header"]["user"] != str(row.user_id):
         raise HubError("forbidden")
     return row
 
 
 def device_row(connection: Any, device: UUID, request_id: UUID | None, now: datetime) -> store.RequestRow:
     """The request of the device end (module docstring)."""
-    row = _open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now)
+    return addressed(connection, device, row)
+
+
+def addressed(connection: Any, device: UUID, row: store.RequestRow) -> store.RequestRow:
+    """`row` when it is addressed to `device` and the device still serves its user, else `not_found`."""
     if row.device_id != device or not is_eligible(connection, device, row.user_id):
         raise HubError("not_found")
     return row
 
 
-def _auditor(context: HubContext, row: store.RequestRow) -> relay.Audit:
+def auditor(context: HubContext, row: store.RequestRow) -> relay.Audit:
+    """The audit rows of a tunnel (metadata only): the request's user as actor, the device and the request as
+    target."""
+
     async def audit(action: str, detail: Mapping[str, int | str]) -> None:
         entry = AuditRow(
             at=context.clock(),
@@ -92,7 +104,7 @@ def _auditor(context: HubContext, row: store.RequestRow) -> relay.Audit:
 async def _tunnel(
     websocket: WebSocket, side: str, request: str, find: Callable[[Any, UUID | None, datetime], store.RequestRow]
 ) -> None:
-    context = _context(websocket)
+    context = hub_context(websocket)
     now = context.clock()
 
     def load() -> store.RequestRow:
@@ -105,14 +117,14 @@ async def _tunnel(
         await websocket.close(relay.POLICY_VIOLATION)
         return
     seconds = (row.expires_at - now).total_seconds()
-    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=_auditor(context, row))
+    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=auditor(context, row))
 
 
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")
 async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, request: str) -> None:
     """The owner's end of a VNC tunnel."""
-    user = user_id(principal)
-    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now))
+    user, own = user_id(principal), actor(principal).kind == "user"
+    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now, own=own))
 
 
 @router.hub_websocket("/v1/device/vnc/{request}", auth="device", right="device_addressed")

@@ -20,6 +20,7 @@ from .model_slots import (
 )
 from .pr_guard_config import one_review_for
 from .small_change import VERDICT_SMALL, is_small_change_evidence
+from . import object_ids
 
 ACTIONS = ("claim-done", "pr-ready", "pr-create", "task-done")
 # Ready may arrive before the last gate (draft CI); gate-blocked is not enough.
@@ -82,8 +83,8 @@ N_A_ALLOWED = frozenset(
 SECOND_REVIEW_KEYS = frozenset({"review_2_quality", "review_2_logic"})
 SECOND_REVIEW_NOT_POSTED = "second review not posted"
 EXTERNAL_SECOND_REVIEW_PREFIX = "external second review by "
-_EXTERNAL_SECOND_REVIEW_HEAD = re.compile(r"\bat ([0-9a-f]{40})\b")
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_EXTERNAL_SECOND_REVIEW_HEAD = re.compile(rf"\bat ({object_ids.FULL})\b")
+_FULL_SHA = object_ids.FULL_RE
 
 # (stage, dimension, model slot). The provider comes from the device's
 # ``models`` configuration (see model_slots).

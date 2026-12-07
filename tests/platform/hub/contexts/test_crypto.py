@@ -165,13 +165,19 @@ def test_the_sealed_link_body_vectors_open_and_are_reproduced() -> None:
     for body in data["bodies"]:
         binding = {key: body[key] for key in ("wg_id", "epoch", "tag", "task_id", "origin")}
         assert context.pr_link_body_aad(**binding).decode("ascii") == body["aad"]
-        assert context.pr_link_body_text(body["repo"], body["number"]).decode("ascii") == body["plaintext"]
+        adopted = body.get("adopted", False)
+        assert context.pr_link_body_text(body["repo"], body["number"], adopted).decode("ascii") == body["plaintext"]
         nonce = b64u_decode(body["nonce"])
-        sealed = context.seal_pr_link(body_key, **binding, repo=body["repo"], number=body["number"], nonce=nonce)
+        sealed = context.seal_pr_link(
+            body_key, **binding, repo=body["repo"], number=body["number"], adopted=adopted, nonce=nonce
+        )
         assert sealed == body["sealed"]
         assert len(b64u_decode(sealed)) == context.PR_LINK_SEALED_BYTES
         opened = context.open_pr_link(body_key, link_key, **binding, sealed=sealed)
         assert opened == (body["repo"], body["number"])
+        full = context.open_pr_link_body(body_key, link_key, **binding, sealed=sealed)
+        assert full == (body["repo"], body["number"], adopted)
+    assert [body.get("adopted", False) for body in data["bodies"]] == [False, False, True]
 
 
 def test_a_sealed_link_body_round_trips_with_a_random_nonce_and_keeps_the_spelling() -> None:

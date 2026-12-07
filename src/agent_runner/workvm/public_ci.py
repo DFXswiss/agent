@@ -35,7 +35,8 @@ from typing import Any
 MESSAGE = (
     "{repo} is public: its tests and checks run on GitHub Actions, never in a work VM of the platform. Push the head,"
     " wait for the checks of the pull request with github.get_checks and name that result as evidence (a review"
-    " verdict takes the check run's URL); A38 needs no local CI report for a public repository."
+    " verdict takes the check run's URL); read the logs of failed jobs with github.get_job_logs and re-run a run of"
+    " your pull request with github.rerun. A38 needs no local CI report for a public repository."
 )
 """The sentence of every refusal (printable ASCII, at most 1024 characters with any repository name)."""
 MESSAGE_LIMIT = 1024
@@ -113,30 +114,44 @@ def _unwrapped(words: list[str]) -> list[str]:
     return words
 
 
-def _runs_a38(words: list[str], depth: int) -> bool:
-    """Whether one command runs `agent a38 run`, `python -m agent_cli.a38 run`, `python -m agent_cli[.main] a38 run` or
-    `python .../a38.py run` (any path of the program), or a shell or `eval` whose command line does."""
+RUN = frozenset({"run"})
+"""The A38 subcommand of the local CI report; `full_suite` also counts `job`."""
+
+
+def _runs_a38(words: list[str], depth: int, subcommands: frozenset[str] = RUN) -> bool:
+    """Whether one command runs `agent a38 <sub>`, `python -m agent_cli.a38 <sub>`, `python -m agent_cli[.main] a38
+    <sub>` or `python .../a38.py <sub>` (any path of the program) for a `<sub>` of `subcommands` (`run` unless named),
+    or a shell or `eval` whose command line does."""
     words = _unwrapped(words)
     if not words:
         return False
     program = words[0].rsplit("/", 1)[-1]
     rest = words[1:]
     if program == "agent":
-        return rest[:2] == ["a38", "run"]
+        return rest[:1] == ["a38"] and rest[1:2] != [] and rest[1] in subcommands
     if _PYTHON_RE.fullmatch(program):
-        return _python_a38(rest)
+        return _python_a38(rest, subcommands)
     line = _shell_line(program, rest)
-    return line is not None and depth < _DEPTH and is_a38_run(line, depth + 1)
+    return line is not None and depth < _DEPTH and is_a38_run(line, depth + 1, subcommands=subcommands)
 
 
-def _python_a38(rest: list[str]) -> bool:
-    """Whether the arguments of a Python interpreter run the A38 report (`_runs_a38`)."""
+def _python_a38(rest: list[str], subcommands: frozenset[str] = RUN) -> bool:
+    """Whether the arguments of a Python interpreter run an A38 subcommand of `subcommands` (`_runs_a38`)."""
     while rest and rest[0].startswith("-") and rest[0] != "-m":
         rest = rest[1:]
+
+    def sub(word: list[str]) -> bool:
+        return bool(word) and word[0] in subcommands
+
     return (
-        rest[:3] == ["-m", "agent_cli.a38", "run"]
-        or (rest[:1] == ["-m"] and rest[1:2] in (["agent_cli"], ["agent_cli.main"]) and rest[2:4] == ["a38", "run"])
-        or (bool(rest) and rest[0].endswith("a38.py") and rest[1:2] == ["run"])
+        (rest[:2] == ["-m", "agent_cli.a38"] and sub(rest[2:3]))
+        or (
+            rest[:1] == ["-m"]
+            and rest[1:2] in (["agent_cli"], ["agent_cli.main"])
+            and rest[2:3] == ["a38"]
+            and sub(rest[3:4])
+        )
+        or (bool(rest) and rest[0].endswith("a38.py") and sub(rest[1:2]))
     )
 
 
@@ -165,17 +180,17 @@ def a38_target(command: str) -> str | None:
     return None if found is None else f"{found.group(1)}/{found.group(2)}".lower().removesuffix(".git")
 
 
-def is_a38_run(command: str, depth: int = 0) -> bool:
-    """Whether a command of the shell line runs the A38 local CI report (`_runs_a38`): the line is read like a shell
-    reads it (quotes, `;`, `&&`, `||`, `|`, `&`, subshells, redirections, newlines), each command counts with the
-    assignments and wrappers in front of it removed (`PYTHONPATH=src timeout 1800 agent a38 run`), and the command line
-    of `bash -c`, `su -c` or `eval` counts as well. A quoted argument of any other command is no command
-    (`grep -rn "agent a38 run" docs`), but a command substitution inside a double-quoted word is
-    (`echo "$(agent a38 run)"`)."""
-    if any(_runs_a38(found, depth) for found in _commands(_words(command))):
+def is_a38_run(command: str, depth: int = 0, *, subcommands: frozenset[str] = RUN) -> bool:
+    """Whether a command of the shell line runs the A38 local CI report (`_runs_a38`; with `subcommands` another A38
+    subcommand as well): the line is read like a shell reads it (quotes, `;`, `&&`, `||`, `|`, `&`, subshells,
+    redirections, newlines), each command counts with the assignments and wrappers in front of it removed
+    (`PYTHONPATH=src timeout 1800 agent a38 run`), and the command line of `bash -c`, `su -c` or `eval` counts as well.
+    A quoted argument of any other command is no command (`grep -rn "agent a38 run" docs`), but a command substitution
+    inside a double-quoted word is (`echo "$(agent a38 run)"`)."""
+    if any(_runs_a38(found, depth, subcommands) for found in _commands(_words(command))):
         return True
     inner = [part for found in _SUBSTITUTION_RE.findall(_without_single_quotes(command)) for part in found if part]
-    return depth < _DEPTH and any(is_a38_run(part, depth + 1) for part in inner)
+    return depth < _DEPTH and any(is_a38_run(part, depth + 1, subcommands=subcommands) for part in inner)
 
 
 def _without_single_quotes(line: str) -> str:

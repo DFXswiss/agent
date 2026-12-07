@@ -36,6 +36,7 @@ RULE_UIDS = (
     "agent-runner-workvm-steps-failing",
     "agent-runner-self-check-failed",
     "agent-runner-agent-start-timeout",
+    "agent-runner-admission-wait",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
@@ -46,6 +47,8 @@ RULE_UIDS = (
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",
     "agent-runner-threads-high",
+    "agent-runner-memory-high",
+    "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

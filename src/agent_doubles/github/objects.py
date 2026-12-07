@@ -1,8 +1,11 @@
-"""Git objects as GitHub stores them: blobs, trees and commits in the git object format with real SHA-1 values.
+"""Git objects as GitHub stores them: blobs, trees and commits in the git object format with real object ids.
 
 The double computes every object id exactly like git (``sha1(b"<kind> <length>\\0" + payload)``), so a tree SHA the
 runner computes locally (05-runner.md §12.1, ``tree_mismatch``) can be compared with what the double returns, and the
-tests check the values against ``git hash-object`` and ``git mktree``.
+tests check the values against ``git hash-object`` and ``git mktree``. A store of a SHA-256 repository
+(``ObjectStore("sha256")``, ``git init --object-format=sha256``) hashes with SHA-256 and has 64-digit ids, as GitHub
+answers for such a repository; a signed commit there carries its signature in the ``gpgsig-sha256`` header, as git
+writes it.
 
 Modes: ``100644`` (file), ``100755`` (executable), ``120000`` (symbolic link, the blob holds the target) and
 ``40000`` (tree; the REST API shows it as ``040000``). Submodules (``160000``) are not modelled.
@@ -13,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 FILE_MODE = "100644"
 EXEC_MODE = "100755"
@@ -22,15 +25,22 @@ TREE_MODE = "40000"
 API_TREE_MODE = "040000"
 BLOB_MODES = frozenset({FILE_MODE, EXEC_MODE, LINK_MODE})
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+SHA1 = "sha1"
+SHA256 = "sha256"
+OBJECT_FORMATS = frozenset({SHA1, SHA256})
+SIGNATURE_HEADERS = {SHA1: "gpgsig", SHA256: "gpgsig-sha256"}
 
 
 class ObjectError(ValueError):
     """An object reference or entry the store cannot accept."""
 
 
-def object_id(kind: str, payload: bytes) -> str:
-    """The git object id of `payload` of `kind` (``blob``, ``tree`` or ``commit``)."""
-    return hashlib.sha1(f"{kind} {len(payload)}\0".encode() + payload, usedforsecurity=False).hexdigest()
+def object_id(kind: str, payload: bytes, object_format: str = SHA1) -> str:
+    """The git object id of `payload` of `kind` (``blob``, ``tree`` or ``commit``) in `object_format`."""
+    data = f"{kind} {len(payload)}\0".encode() + payload
+    if object_format == SHA256:
+        return hashlib.sha256(data).hexdigest()
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest()
 
 
 def api_mode(mode: str) -> str:
@@ -96,6 +106,7 @@ class Commit:
     committer: Signature
     message: str
     signature: str | None = None
+    object_format: str = SHA1
 
     def _header(self) -> list[str]:
         lines = [f"tree {self.tree}", *(f"parent {parent}" for parent in self.parents)]
@@ -109,7 +120,8 @@ class Commit:
         """The commit object as stored (its id is the git object id of these bytes)."""
         lines = self._header()
         if self.signature is not None:
-            lines.append("gpgsig " + "\n ".join(self.signature.rstrip("\n").split("\n")))
+            header = SIGNATURE_HEADERS[self.object_format]
+            lines.append(f"{header} " + "\n ".join(self.signature.rstrip("\n").split("\n")))
         return ("\n".join(lines) + "\n\n" + self.message).encode()
 
 
@@ -125,16 +137,19 @@ class FileEntry:
 class ObjectStore:
     """The objects of one repository, by id. Thread-safe; objects are immutable once stored."""
 
-    def __init__(self) -> None:
+    def __init__(self, object_format: str = SHA1) -> None:
+        if object_format not in OBJECT_FORMATS:
+            raise ObjectError(f"unknown object format {object_format!r}")
+        self.object_format = object_format
         self._lock = threading.Lock()
         self._blobs: dict[str, bytes] = {}
-        self._trees: dict[str, tuple[TreeEntry, ...]] = {object_id("tree", b""): ()}
+        self._trees: dict[str, tuple[TreeEntry, ...]] = {object_id("tree", b"", object_format): ()}
         self._commits: dict[str, Commit] = {}
 
     # --- writing --------------------------------------------------------------------------------
 
     def put_blob(self, data: bytes) -> str:
-        sha = object_id("blob", data)
+        sha = object_id("blob", data, self.object_format)
         with self._lock:
             self._blobs[sha] = data
         return sha
@@ -154,17 +169,19 @@ class ObjectStore:
                 self.blob(entry.sha)
             else:
                 raise ObjectError(f"unsupported mode {entry.mode}")
-        sha = object_id("tree", tree_payload(listed))
+        sha = object_id("tree", tree_payload(listed), self.object_format)
         with self._lock:
             self._trees[sha] = listed
         return sha
 
     def put_commit(self, commit: Commit) -> str:
-        """Store a commit; its tree and parents must be stored."""
+        """Store a commit; its tree and parents must be stored. The commit takes the store's object format."""
         self.tree(commit.tree)
         for parent in commit.parents:
             self.commit(parent)
-        sha = object_id("commit", commit.payload())
+        if commit.object_format != self.object_format:
+            commit = replace(commit, object_format=self.object_format)
+        sha = object_id("commit", commit.payload(), self.object_format)
         with self._lock:
             self._commits[sha] = commit
         return sha

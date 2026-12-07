@@ -1,6 +1,7 @@
 # ADR-325: Dedicated Mac – a session orders a whole physical Mac mini like a work VM; erased and set up again before the next task
 
 Status: Accepted (2026-11-26) · Decision of the client · Specification: `docs/platform/spec/17-dedicated-mac.md`
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §6a: the operator's MDM connector (`MAC_MDM_COMMAND`) runs in the central executor, not on the Mac controller of the platform; the controller asks it for the erase of its box and keeps the DFU restore (§2, P4).
 
 - [KONZEPT](../KONZEPT.md): [E-08](../KONZEPT.md#e-08), [E-05](../KONZEPT.md#e-05), [A5](../KONZEPT.md#a-5), [Idee 35](../KONZEPT.md#k-idee-35), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no
@@ -55,7 +56,8 @@ Built and reused (nothing of it is built twice):
 - Without a free box the request **waits** FIFO (the operation stays `executing`, the MCP call answers `pending`, the
   session gets the `operation.finished` ping) and the task shows a `mac.state` `waiting` entry with the place in the
   queue and the reason (`all_assigned`, `erasing`, `no_stock`). There is no fixed cap per task, owner or organization
-  (A5); only the stock limits. After `MAC_QUEUE_SECONDS` (default 3600 s: one erase cycle fits) the operation fails
+  (A5); only the stock limits. After `MAC_QUEUE_SECONDS` (default 3600 s: one erase cycle fits, including the
+  operator's confirmation of the new host key, §7, when the operator answers within it) the operation fails
   `timeout` (retryable) with the message "No dedicated Mac became free in time …". A device without a stock answers
   `workvm_unavailable` at once (the code of a machine this device cannot offer, with its own message), a used-up
   organization credit `credit_exhausted`.
@@ -118,7 +120,7 @@ expected at **15–30 minutes** per box (to be measured in the live test; `mac e
 
 **Way 2 – without MDM, and the emergency path**: **DFU restore from the controller** (§6b). Duration: restore 20–40
 minutes; without an MDM the operator then finishes Setup Assistant (about 5 minutes) and runs
-`agent-runner mac ready <box>`, with an MDM the box enrolls by ADE and continues like way 1.
+`agent-runner mac ready <box> --host-key SHA256:...` (§7), with an MDM the box enrolls by ADE and continues like way 1.
 
 ### 6a. The platform's MDM interface (addendum of the client, 2026-11-26)
 DFX has neither ABM nor an MDM today; only Apple Configurator (`cfgutil`) is in use (dfx256 was set up again by DFU on
@@ -175,7 +177,8 @@ re-enrolls during Setup Assistant and advances through it – the ADE profile of
 the platform offers the box's screen to the owner of the stock over the VNC block (`Deps.offer_screen`, ADR-106). The
 box's own Screen Sharing does not run during Setup Assistant, so that screen needs a KVM over IP on the box's HDMI
 port (e.g. PiKVM) – named in the hardware list; until the KVM is there the operator clicks locally and runs
-`agent-runner mac ready`.
+`agent-runner mac ready <box> --host-key SHA256:...`. Even a set-up without any click ends with that one operator step:
+the confirmation of the box's new host key (§7).
 
 ### 6b. Emergency path: DFU restore from the controller
 For a box that no longer starts or whose MDM erase failed, the controller – an Apple-silicon Mac with a USB-C cable to
@@ -190,18 +193,25 @@ works whatever an administrator did on the box. The way exists without MDM (Appl
 - **Automatic**: a failed MDM erase of a box cabled for DFU (`agent-runner mac add --ecid`) falls back to the restore
   by itself.
 - After the restore, with an MDM the box enrolls by ADE and continues like way 1; without one the operator finishes
-  Setup Assistant and runs `agent-runner mac ready`. Either way the verification of §7 decides.
+  Setup Assistant; either way the operator then runs `agent-runner mac ready <box> --host-key SHA256:...` and the
+  verification of §7 decides.
 
 Rejected as erase: a fresh account per allocation alone (an administrator can leave launch daemons, profiles,
 keychain items and files outside its home), deleting the account, a "reset script" on the box (runs under the control
 of what it should remove).
 
 ### 7. Verification before the next allocation
-The box becomes `free` only when all of these hold, else it stays `failed` with the reason for the operator:
+The box becomes `free` only when all of these hold, else it stays `failed` with the reason for the operator (or
+`setup` while its new host key waits for the operator's confirmation, below):
 - the erase was confirmed by its source: the MDM's command status `Acknowledged` and a new enrollment after it (way 1),
   or the runner's own restore exit status (way 2);
-- the box's SSH host key differs from the one before the erase (an erase creates new host keys; the runner pins the
-  new key);
+- the box's SSH host key differs from the one before the erase (an erase creates new host keys), and the operator
+  confirmed the new key: the runner pins it only when its fingerprint matches the one the operator read on the box
+  itself (`agent-runner mac ready <box> --host-key SHA256:...`, from `ssh-keygen -lf
+  /etc/ssh/ssh_host_ed25519_key.pub` on the box's screen). The answer of `ssh-keyscan` on the box's address alone is
+  never pinned; until the confirmation the box waits in `setup` with its screen offered over the KVM as in §6a (until
+  the KVM is there the operator reads the fingerprint locally), and a key that does not
+  match the confirmed fingerprint leaves the box `failed`;
 - the box's **generation** (`/var/db/agent-mac/generation`, a random value the bootstrap package writes once at the
   first boot) is new;
 - no account but `agentctl` and Apple's own exists, `/workspace` does not exist, and the helper answers its
@@ -242,6 +252,8 @@ Web (operation cards, chat items, device overview), `agent-platform` (`session m
 - Real Apple hardware for a session without a credential in the session and without a device key on the box.
 - Every allocation costs one erase cycle (15–30 minutes with MDM); a stock of `n` boxes serves at most `n` tasks at
   once, more wait.
+- Every erase also needs one operator step: the confirmation of the box's new host key read on the box itself (§7),
+  through its screen (KVM) or locally; until then the box waits in `setup`.
 - Hardware and Apple services needed for production (also in the specification §10): the Mac minis, cabling to the
   controller (a free Thunderbolt/USB-C port per box, plus a DFU cable for way 2), Apple Business Manager with the
   boxes assigned, an MDM server (self-hosted open source such as NanoMDM with an APNs MDM certificate from Apple, or a

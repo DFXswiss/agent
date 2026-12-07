@@ -5,22 +5,31 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
 from agent_runner.operations.settings import DEFAULTS, UNREADABLE, SettingsInvalid, WorkgroupSettings
 from agent_runner.operations.stored import open_stored
+from agent_runner.queries import device_api
 from agent_runner.sessions.journal import JournalRecordInvalid
 
 from ..reconcile.rig import Rig, seal
-from ..sessions.kit import ORG, TASK, WG, session_id
+from ..sessions.kit import ORG, TASK, WG, WG_OTHER, session_id
+from ..sync.fakehub import CONTRACTS
 from .kit import REQUESTED_AT, OKit, pull, run, setup
 
 REPO = "example-org/example-repo"
+TAG = "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ"
+"""A dedupe tag (b64u of 32 bytes) of a request."""
+OTHER_TAG = "A" * 43
 
 
 async def count(env: Any) -> int:
@@ -174,6 +183,157 @@ def test_the_latest_verified_settings_event_wins(rig: Rig) -> None:
     run(rig, body)
 
 
+OPEN = {"repositories": [], "protected_branches": [], "pr_draft_default": True, "unsigned_commits": True}
+STRICT = {
+    "repositories": [REPO],
+    "protected_branches": ["main"],
+    "pr_draft_default": True,
+    "unsigned_commits": False,
+    "merge_criteria": {"passed_verdicts": 1},
+}
+SIG = vectors.sig_pk("alice")
+STRICT_SETTINGS = WorkgroupSettings(
+    frozenset({REPO}), ("main",), True, merge_criteria=settings.MergeCriteria(passed_verdicts=1)
+)
+
+
+def settings_event(env: Any, label: str, ts: str, body: dict[str, Any]) -> dict[str, Any]:
+    return seal(env.world.orgs[ORG], "alice", "settings.workgroup", label=label, body=body, ts=ts)
+
+
+async def stored_settings(env: Any) -> tuple[WorkgroupSettings, list[Any]]:
+    async with env.pool.connection() as conn:
+        found = await settings.load(conn, env.sync.storage_key, WG)
+    return found, await env.rows("SELECT event_id::text, scope_seq FROM runner.workgroup_settings")
+
+
+def test_the_signed_time_orders_settings_events_not_their_scope_position(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, later)
+        env.world.add_event(WG, 2, earlier)
+        assert await pull(env) == 2
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_an_earlier_settings_event_served_again_after_a_restart_changes_nothing(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, earlier)
+        env.world.add_event(WG, 2, later)
+        await pull(env)
+        assert (await stored_settings(env))[0] == STRICT_SETTINGS
+        env.context.inbox = None  # a new daemon: a new inbox that has handled no event yet
+        env.world.add_event(WG, 3, earlier)
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # the device handled `handled` (signed 12:30) at position 1, then the scope order kept `kept` (position 2),
+        # although a writer whose clock was behind signed it at 12:20
+        handled = settings_event(env, "handled", "2026-11-21T12:30:00.000Z", STRICT)
+        env.world.add_event(WG, 1, handled)
+        await pull(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", OPEN)
+        env.world.add_event(WG, 2, kept)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.workgroup_settings")
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=2, author_sig=SIG, sealed=kept
+            )
+        assert stored is True
+        assert await pull(env) == 1  # position 2 is handled again: the row stays as it is
+        found, rows = await stored_settings(env)
+        assert found.repositories == frozenset()
+        assert rows == [(kept["header"]["id"], 2)]
+        # the next save of any writer is signed after the newest event it shows (`handled`) and replaces the row
+        later = settings_event(env, "after", "2026-11-21T12:30:00.001Z", STRICT)
+        env.world.add_event(WG, 3, later)
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 3)]
+
+    run(rig, body)
+
+
+def test_settings_events_signed_at_the_same_time_are_ordered_by_event_id(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        ts = "2026-11-21T12:40:00.000Z"
+        one, two = settings_event(env, "same-a", ts, OPEN), settings_event(env, "same-b", ts, STRICT)
+        low, high = sorted((one, two), key=lambda sealed: uuid.UUID(sealed["header"]["id"]))
+        env.world.add_event(WG, 1, high)
+        env.world.add_event(WG, 2, low)
+        await pull(env)
+        assert (await stored_settings(env))[1] == [(high["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_a_settings_event_signed_ahead_of_its_receipt_is_refused_and_audited(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", STRICT)
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        env.world.add_event(WG, 1, kept, received_at="2026-11-21T12:20:00.000Z")
+        env.world.add_event(WG, 2, ahead, received_at="2026-11-21T12:21:00.000Z")
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(kept["header"]["id"], 1)]
+        (audit,) = await env.audits()
+        assert audit["detail"] == {"source": "setting", "code": "time_skew"}
+
+    run(rig, body)
+
+
+def test_a_row_kept_before_the_window_and_signed_far_ahead_gives_way_to_the_next_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # a row the scope order kept before the window applied, signed far ahead of every clock
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        async with env.pool.connection() as conn:
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=ahead["header"]["id"], scope_seq=1, author_sig=SIG, sealed=ahead
+            )
+        assert stored is True
+        env.world.add_event(WG, 1, ahead, received_at="2026-11-21T12:10:00.000Z")
+        assert await pull(env) == 1  # position 1 is refused now (`time_skew`); the row stays until the next event
+        assert (await stored_settings(env))[1] == [(ahead["header"]["id"], 1)]
+        later = settings_event(env, "later", "2026-11-21T12:20:00.000Z", STRICT)
+        env.world.add_event(WG, 2, later, received_at="2026-11-21T12:20:00.000Z")
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_the_signed_time_may_be_up_to_two_minutes_after_the_receipt() -> None:
+    received = "2026-11-21T12:20:00.000Z"
+    assert settings.signed_in_time("2026-11-21T12:22:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:22:00.001Z", received)
+    assert settings.signed_in_time("2026-11-21T12:00:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:00:00.000Z", "yesterday")
+
+
 def test_invalid_settings_events_are_refused_and_audited(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -240,11 +400,15 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
-        result_event(kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "result": {"a": 1}}, op)
-        result_event(kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "result": {"a": 2}}, op)
+        result_event(
+            kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 1}}, op
+        )
+        result_event(
+            kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 2}}, op
+        )
         await pull(env)
         async with env.pool.connection() as conn:
-            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, op_type="github.comment")
+            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, tag=TAG)
         assert found == results.Outcome("succeeded", result={"a": 1})
         assert len(await env.rows("SELECT * FROM runner.operation_result")) == 1
 
@@ -260,6 +424,8 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
         ({"status": "failed", "error": {"code": "Bad"}}, True),
         ({"status": "failed", "error": {"code": "timeout"}, "result": {}}, True),
         ({"status": "pending"}, True),
+        ({"status": "succeeded", "result": {}, "dedupe_tag": "not a tag"}, True),
+        ({"status": "failed", "error": {"code": "timeout"}, "dedupe_tag": 7}, True),
     ],
 )
 def test_invalid_result_events_are_refused_and_audited(rig: Rig, result_body: dict[str, Any], ref_same: bool) -> None:
@@ -284,6 +450,14 @@ def test_result_bodies_and_outcomes() -> None:
         results.Outcome("denied", error={"code": "rights_denied"})
     )
     assert results.outcome_of({"operation_id": op, "status": "failed", "error": "timeout"}) is None
+    # the dedupe tag is optional and, when present, exactly the b64u text of 32 bytes
+    tagged = {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"x": 1}}
+    assert results.valid({"ref": op}, tagged)
+    assert results.outcome_of(tagged) == results.Outcome("succeeded", result={"x": 1})
+    failed = {"operation_id": op, "status": "failed", "dedupe_tag": TAG, "error": {"code": "timeout"}}
+    assert results.outcome_of(failed) == results.Outcome("failed", error={"code": "timeout"})
+    for bad in (None, 7, TAG[:-1], TAG + "A", TAG[:-1] + "B", TAG[:-1] + "="):
+        assert results.outcome_of({**tagged, "dedupe_tag": bad}) is None
 
 
 def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
@@ -292,11 +466,10 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
         sid = await kit_.session()
         op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
         key = env.sync.storage_key
-        scope: dict[str, Any] = {"wg_id": WG, "op_type": "task.set_title"}
+        scope: dict[str, Any] = {"wg_id": WG, "tag": TAG}
         async with env.pool.connection() as conn:
+            await records.update(conn, op_id, dedupe_tag=TAG)
             assert await results.original_outcome(conn, key, op_id, **scope) is None  # received, nothing stored
-            # another type or another workgroup named by the hub: never used
-            assert await results.original_outcome(conn, key, op_id, wg_id=WG, op_type="github.comment") is None
             await records.update(conn, op_id, state="failed", error_code="timeout", retryable=True)
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "failed", error={"code": "timeout", "retryable": True}
@@ -305,9 +478,15 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "succeeded", result={"x": 1}
             )
+            # another request's tag, another workgroup, or a request without a tag: the hub's original is never used
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=OTHER_TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=uuid7(), tag=TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=None) is None
             await records.update(conn, op_id, state="executing")
         # an executing local row falls back to a stored result event (another device finished it)
-        result_event(kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "result": {"y": 2}}, op_id)
+        result_event(
+            kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "dedupe_tag": TAG, "result": {"y": 2}}, op_id
+        )
         await pull(env)
         async with env.pool.connection() as conn:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
@@ -315,6 +494,29 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             )
             await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
             assert await results.original_outcome(conn, key, op_id, **scope) is None
+
+    run(rig, body)
+
+
+def test_a_stored_result_counts_only_with_the_requests_tag(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        key = env.sync.storage_key
+        tagged, other, untagged = uuid7(), uuid7(), uuid7()
+        result_event(
+            kit_, 1, "t1", {"operation_id": tagged, "status": "succeeded", "dedupe_tag": TAG, "result": {}}, tagged
+        )
+        result_event(
+            kit_, 2, "t2", {"operation_id": other, "status": "succeeded", "dedupe_tag": OTHER_TAG, "result": {}}, other
+        )
+        result_event(kit_, 3, "t3", {"operation_id": untagged, "status": "succeeded", "result": {}}, untagged)
+        await pull(env)
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 3  # all kept: valid results
+        async with env.pool.connection() as conn:
+            found = [
+                await results.original_outcome(conn, key, op, wg_id=WG, tag=TAG) for op in (tagged, other, untagged)
+            ]
+        assert found == [results.Outcome("succeeded", result={}), None, None]
 
     run(rig, body)
 
@@ -351,17 +553,361 @@ def test_pending_work_lists_open_and_unanswered_operations(rig: Rig) -> None:
     run(rig, body)
 
 
+def commit_result(sha: str, **extra: Any) -> dict[str, Any]:
+    """A `github.commit` result of the contract's shape (`result_github_commit`)."""
+    return {"commit_sha": sha, "parent_sha": "0" * 40, "tree_sha": "1" * 40, "files_changed": 1, **extra}
+
+
+def rebase_result(sha: str, commits: Any, **extra: Any) -> dict[str, Any]:
+    """A `github.rebase` result of the contract's shape (`result_github_rebase`)."""
+    return {
+        "branch": "feat",
+        "onto": "develop",
+        "upstream": "example-org/example-repo",
+        "old_sha": "2" * 40,
+        "new_sha": sha,
+        "base_sha": "3" * 40,
+        "commits": commits,
+        "up_to_date": commits == 0,
+        "url": "https://github.example/example-user/example-repo/tree/feat",
+        **extra,
+    }
+
+
+def checkout_result(sha: str) -> dict[str, Any]:
+    """A `github.checkout` result: it names the commit it downloaded, which the task did not create."""
+    return {"bytes": 10, "commit_sha": sha, "dir": "repos/example-org/example-repo", "files": 3, "repo": REPO}
+
+
 def test_task_commits(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         sid = await kit_.session()
         op_id = await kit_.request(sid, "github.commit", {})
+        rebased = await kit_.request(sid, "github.rebase", {})
+        idle = await kit_.request(sid, "github.rebase", {})
+        checkout = await kit_.request(sid, "github.checkout", {})
         async with env.pool.connection() as conn:
             assert await records.task_commits(conn, TASK) == set()
-            await records.update(conn, op_id, state="succeeded", result={"commit_sha": "f" * 40})
-            assert await records.task_commits(conn, TASK) == {"f" * 40}
+            await records.update(conn, op_id, state="succeeded", result=commit_result("f" * 40))
+            await records.update(conn, rebased, state="succeeded", result=rebase_result("e" * 40, 2))
+            # a rebase that wrote nothing names the old head, never a commit of its own
+            await records.update(conn, idle, state="succeeded", result=rebase_result("d" * 40, 0))
+            # never a commit of the task, also when it succeeded
+            await records.update(conn, checkout, state="succeeded", result=checkout_result("c" * 40))
+            assert await records.task_commits(conn, TASK) == {"f" * 40, "e" * 40}
 
     run(rig, body)
+
+
+def test_created_commit_names_only_commits_the_operation_wrote() -> None:
+    commit = "github.commit"
+    assert records.created_commit(commit, commit_result("a" * 40)) == "a" * 40
+    assert records.created_commit(commit, commit_result("a" * 40, fork="u/r", merge_parent="4" * 40)) == "a" * 40
+    assert records.created_commit(commit, commit_result(5)) is None  # type: ignore[arg-type]
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 1)) == "b" * 40
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 1, written=[])) == "b" * 40
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 0)) is None
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, True)) is None
+    assert records.created_commit("github.rebase", {"new_sha": "b" * 40}) is None
+    # another type never names a commit of the task
+    assert records.created_commit("github.checkout", checkout_result("c" * 40)) is None
+
+
+def test_a_result_shows_its_type_by_its_shape() -> None:
+    commit = "github.commit"
+    assert records.shaped(commit, commit_result("a" * 40))
+    assert records.shaped(commit, commit_result("a" * 40, fork="u/r", merge_parent="4" * 40))
+    assert records.shaped("github.rebase", rebase_result("b" * 40, 1, written=[]))
+    # a checkout called a commit, a key missing or added, another type
+    assert not records.shaped(commit, checkout_result("c" * 40))
+    assert not records.shaped(commit, {"commit_sha": "c" * 40})
+    assert not records.shaped(commit, commit_result("c" * 40, repo=REPO))
+    assert not records.shaped("github.rebase", commit_result("c" * 40))
+    assert not records.shaped("github.checkout", checkout_result("c" * 40))
+
+
+def test_the_result_shapes_are_the_contract_s() -> None:
+    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has any of these shapes."""
+    objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]
+    for op_type, (required, optional) in records.RESULT_KEYS.items():
+        found = objects["result_" + op_type.replace(".", "_")]
+        assert found["additionalProperties"] is False
+        assert set(found["required"]) == set(required)
+        assert set(found["properties"]) - set(found["required"]) == set(optional)
+    for op_type, (required, _optional) in records.RESULT_KEYS.items():
+        own = "result_" + op_type.replace(".", "_")
+        others = [value for name, value in objects.items() if name.startswith("result_") and name != own]
+        assert not any(required <= set(value.get("properties", {})) for value in others), op_type
+
+
+OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
+
+
+def remote_result(kit_: OKit, seq: int, outcome: dict[str, Any], *, task: str = TASK) -> str:
+    """The verified `operation.result` event another device of the workgroup wrote for one of its operations (the
+    signed header names `task`); the operation's ID."""
+    org = kit_.env.world.orgs[ORG]
+    op = uuid7()
+    body = {"operation_id": op, **outcome}
+    kit_.env.world.add_event(
+        WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ref=op, task=task)
+    )
+    return op
+
+
+async def event_of(env: Any, operation_id: str) -> str:
+    rows = await env.rows("SELECT event_id::text FROM runner.operation_result WHERE operation_id = %s", operation_id)
+    return str(rows[0][0])
+
+
+def succeeded(result: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "succeeded", "result": result}
+
+
+def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
+    """A session that moved devices: its commits and rebases ran on the old device, so this device holds no row of
+    them; the hub's registration names them (`attested`) and the kept result events name the commits."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        commit = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        rebase = remote_result(kit_, 2, succeeded(rebase_result("b" * 40, 2)))
+        idle = remote_result(kit_, 3, succeeded(rebase_result("c" * 40, 0)))
+        checkout = remote_result(kit_, 4, succeeded(checkout_result("d" * 40)))
+        failed = remote_result(kit_, 5, {"status": "failed", "error": {"code": "timeout"}})
+        other = remote_result(kit_, 6, succeeded(commit_result("e" * 40)), task=OTHER_TASK)
+        relabelled = remote_result(kit_, 7, succeeded(checkout_result("f" * 40)))
+        await pull(env)
+        key = env.sync.storage_key
+        ops = [
+            (commit, "github.commit"),
+            (rebase, "github.rebase"),
+            (idle, "github.rebase"),
+            (checkout, "github.checkout"),  # a checkout names a commit it did not create
+            (failed, "github.commit"),
+            (other, "github.commit"),  # the hub names it for this task, the signed header for another one
+            (relabelled, "github.commit"),  # a hub that calls a checkout a commit: the signed shape says otherwise
+        ]
+        attested = [records.Attested(op, op_type, await event_of(env, op)) for op, op_type in ops]
+        async with env.pool.connection() as conn:
+            found = await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=attested)
+            assert found == {"a" * 40, "b" * 40}
+            # result events alone attribute nothing: a device of the workgroup cannot make a commit the task's own
+            assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key) == set()
+            # the hub must name exactly the kept event of the operation, in the task's workgroup
+            wrong = [records.Attested(commit, "github.commit", await event_of(env, rebase))]
+            assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=wrong) == set()
+            # two attested operations with each other's events: neither pair is a kept one
+            crossed = [
+                records.Attested(commit, "github.commit", await event_of(env, rebase)),
+                records.Attested(rebase, "github.rebase", await event_of(env, commit)),
+            ]
+            assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=crossed) == set()
+            assert await results.task_commits(conn, TASK, wg_id=WG_OTHER, storage_key=key, attested=attested) == set()
+            # a stored result that no longer opens counts for nothing
+            await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
+            assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=attested) == set()
+
+    run(rig, body)
+
+
+def test_a_stored_result_must_name_its_own_operation(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        first = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        second = remote_result(kit_, 2, succeeded(commit_result("b" * 40)))
+        await pull(env)
+        event = await event_of(env, first)
+        async with env.pool.connection() as conn:
+            # only by tampering with the store: the sealed result of one operation filed under the other
+            await conn.execute("DELETE FROM runner.operation_result WHERE operation_id = %s", (second,))
+            await conn.execute("UPDATE runner.operation_result SET operation_id = %s", (second,))
+            attested = [records.Attested(second, "github.commit", event)]
+            found = await results.task_commits(
+                conn, TASK, wg_id=WG, storage_key=env.sync.storage_key, attested=attested
+            )
+            assert found == set()
+
+    run(rig, body)
+
+
+def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        local = await kit_.request(sid, "github.commit", {})
+        remote = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        await pull(env)
+        asked: list[tuple[str, tuple[str, ...]]] = []
+        answer = [records.Attested(remote, "github.commit", await event_of(env, remote))]
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return answer
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        async with env.pool.connection() as conn:
+            await records.update(conn, local, state="succeeded", result=commit_result("f" * 40))
+        key = env.sync.storage_key
+        mine = await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key, needed="f" * 40)
+        assert (mine, asked) == ({"f" * 40}, [])  # known here: no hub read
+        mine = await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key, needed="a" * 40)
+        assert mine == {"f" * 40, "a" * 40}
+        assert asked == [(TASK, records.TASK_COMMIT_TYPES)]
+        answer.clear()  # the hub answers nothing (unreachable, refused): this device's own commits only
+        assert await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key) == {"f" * 40}
+
+    run(rig, body)
+
+
+def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, Any]:
+    """A `github.create_pull_request` result of the contract's shape (`result_github_create_pull_request`)."""
+    return {
+        "number": number,
+        "url": url or f"https://github.example/{REPO}/pull/{number}",
+        "id": 77,
+        "draft": True,
+        **extra,
+    }
+
+
+def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
+    original with its dedupe tag succeeded - and, with `hub`, those the hub registered for it on another device (the
+    repository from the signed result's URL)."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"repo": "Example-Org/Example-Repo", "head": "feat", "base": "develop", "title": "T"}
+        opened = await kit_.request(sid, "github.create_pull_request", params)
+        found = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/other"})
+        again = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/third"})
+        lost = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fourth"})
+        failed = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fifth"})
+        unknown = uuid7()
+        async with env.pool.connection() as conn:
+            await records.update(conn, opened, state="succeeded", result=pull_result(5))
+            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True), dedupe_tag=TAG)
+            # a duplicate takes its tagged original's pull request; one whose original is not known names none
+            await records.update(conn, again, state="duplicate", duplicate_of=found, dedupe_tag=TAG)
+            await records.update(conn, lost, state="duplicate", duplicate_of=unknown)
+            await records.update(conn, failed, state="failed", error_code="not_found")
+        remote = remote_result(kit_, 1, succeeded(pull_result(8, f"https://github.example/{REPO}/pull/8", fork="u/r")))
+        wrong_number = remote_result(kit_, 2, succeeded(pull_result(9, f"https://github.example/{REPO}/pull/10")))
+        not_a_pull = remote_result(kit_, 3, succeeded(pull_result(11, f"https://github.example/{REPO}/issues/11")))
+        await pull(env)
+        attested = [
+            records.Attested(op, "github.create_pull_request", await event_of(env, op))
+            for op in (remote, wrong_number, not_a_pull)
+        ]
+        asked: list[tuple[str, tuple[str, ...]]] = []
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return attested
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        key = env.sync.storage_key
+        here = {("example-org/example-repo", 5), ("example-org/other", 6), ("example-org/third", 6)}
+        assert await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key) == here
+        assert asked == []
+        every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
+        assert every == here | {(REPO, 8)}
+        assert asked == [(TASK, ("github.create_pull_request",))]
+
+    run(rig, body)
+
+
+def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
+    """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
+    tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"head": "feat", "base": "develop", "title": "T"}
+
+        async def request(repo: str) -> str:
+            return await kit_.request(sid, "github.create_pull_request", {**params, "repo": repo})
+
+        tagged, untagged = await request("example-org/a"), await request("example-org/b")
+        same, other, bare = (
+            await request("example-org/a"),
+            await request("example-org/b"),
+            await request("example-org/a"),
+        )
+        remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
+        stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)
+        stored_other = remote_result(kit_, 2, {**succeeded(pull_result(8)), "dedupe_tag": OTHER_TAG}, task=OTHER_TASK)
+        await pull(env)
+        async with env.pool.connection() as conn:
+            # originals of another task (dedupe spans the workgroup): only the duplicates belong to this task
+            for op, number, tag in ((tagged, 5, TAG), (untagged, 6, OTHER_TAG)):
+                await records.update(conn, op, state="succeeded", result=pull_result(number), dedupe_tag=tag)
+                await conn.execute("UPDATE runner.operation SET task_id = %s WHERE id = %s", (OTHER_TASK, op))
+            # a duplicate whose original carries its tag, one whose original carries another, one without a tag
+            await records.update(conn, same, state="duplicate", duplicate_of=tagged, dedupe_tag=TAG)
+            await records.update(conn, other, state="duplicate", duplicate_of=untagged, dedupe_tag=TAG)
+            await records.update(conn, bare, state="duplicate", duplicate_of=tagged)
+            # the same for an original that ran on another device (its stored `operation.result`)
+            await records.update(conn, remote_same, state="duplicate", duplicate_of=stored_same, dedupe_tag=TAG)
+            await records.update(conn, remote_other, state="duplicate", duplicate_of=stored_other, dedupe_tag=TAG)
+        key = env.sync.storage_key
+        found = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert found == {("example-org/a", 5), ("example-org/c", 7)}
+
+    run(rig, body)
+
+
+def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    event = "01930009-0000-7000-8000-0000000000e1"
+    rows: list[object] = [
+        {"id": OTHER_TASK, "type": "github.commit", "state": "succeeded", "result_event_id": event},
+        {"id": OTHER_TASK, "type": "github.commit", "state": "failed", "result_event_id": event},
+        {"id": OTHER_TASK, "type": "github.checkout", "state": "succeeded", "result_event_id": event},
+        {"id": OTHER_TASK, "type": "github.commit", "state": "succeeded", "result_event_id": None},
+        {"id": "x", "type": "github.commit", "state": "succeeded", "result_event_id": event},
+        "not a row",
+    ]
+    oldest = {"id": TASK, "type": "github.commit", "state": "succeeded", "result_event_id": event}
+    answers: list[Any] = [
+        {"task": {"task_id": TASK}, "operations": rows},
+        None,  # 403/404
+        {"task": {"task_id": OTHER_TASK}, "operations": rows},  # another task than asked for
+        {"task": "x", "operations": rows},
+        {"task": {"task_id": TASK}, "operations": "x"},
+        device_api.HUB_UNAVAILABLE,
+        # more rows than the maximum: the other rows are left out first, so an old commit is still named
+        {"task": {"task_id": TASK}, "operations": [rows[0]] + [rows[1]] * device_api.MAX_OPERATIONS},
+        # more commits than the maximum, oldest first: the newest are kept
+        {"task": {"task_id": TASK}, "operations": [oldest] + [rows[0]] * device_api.MAX_OPERATIONS},
+    ]
+
+    async def get(_context: Any, target: str) -> Any:
+        assert target == f"/v1/device/tasks/{TASK}"
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def main() -> list[list[records.Attested]]:
+        return [await device_api.succeeded_operations(None, TASK, records.TASK_COMMIT_TYPES) for _ in range(8)]
+
+    monkeypatch.setattr(device_api, "_get", get)
+    first, *rest, filtered_first, newest_kept = asyncio.run(main())
+    commit = records.Attested(OTHER_TASK, "github.commit", event)
+    assert first == filtered_first == [commit]
+    assert rest == [[]] * 5
+    assert newest_kept == [commit] * device_api.MAX_OPERATIONS  # the oldest commit is the one cut
+
+
+def test_without_an_enrolled_device_the_hub_names_no_operation() -> None:
+    found = asyncio.run(device_api.succeeded_operations(SimpleNamespace(identity=None), TASK, ("github.commit",)))
+    assert found == []
 
 
 def test_open_stored_refuses_events_it_cannot_open() -> None:

@@ -14,6 +14,8 @@ export interface RowOptions {
   /** The person who linked it; absent: the device's session. */
   readonly linkedBy?: string;
   readonly wg?: string;
+  /** The device's session found the pull request open already (CI-02). */
+  readonly adopted?: boolean;
 }
 
 /** The workgroup key of epoch 1 the world's user holds. */
@@ -35,6 +37,7 @@ export async function sealedRow(t: TaskWorld, options: RowOptions) {
     origin,
     repo,
     number,
+    adopted: options.adopted === true,
   });
   return {
     epoch: 1,

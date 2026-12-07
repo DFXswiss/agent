@@ -60,7 +60,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
@@ -73,6 +73,9 @@ router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+ROTATION_RECORDS = len(records.KINDS)
+"""The records of one rotation: a rotation holds every primary record of the user, at most one of each kind
+(`records.rotate`; `maxItems` of `contracts/api/me-credentials-rotate.request.json` is the same number)."""
 
 
 class RecordBody(BaseModel):
@@ -107,7 +110,7 @@ class RotateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(max_length=5)
+    records: list[dict[str, Any]] = Field(max_length=ROTATION_RECORDS)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -184,7 +187,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
-    publish_rows(account)
+    await publish_rows_async(context, account)
     effects.flush()
     return {"version": change.version}
 
@@ -202,7 +205,7 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
-    publish_rows(account)
+    await publish_rows_async(context, account)
     return {}
 
 
@@ -301,9 +304,9 @@ async def put_device_credential(
 RULES = records.PERSONAL_RULES
 
 
-def _after_rules(change: records.Change, user: UUID, account: list[Notification]) -> None:
+async def _after_rules(context: HubContext, change: records.Change, user: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, user)
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 @router.get("/v1/me/personal-rules", auth="browser", right="user", read_resource="me.personal_rules")
@@ -339,7 +342,7 @@ async def put_personal_rules(
         return change, account_change(connection, user, "credential_changed", now, target=RULES)
 
     change, account = await _in_transaction(context, work)
-    _after_rules(change, user, account)
+    await _after_rules(context, change, user, account)
     return {"version": change.version}
 
 
@@ -353,7 +356,7 @@ async def delete_personal_rules(context: Context, principal: CurrentPrincipal, i
         return change, account_change(connection, user, "credential_changed", now, target=RULES)
 
     change, account = await _in_transaction(context, work)
-    _after_rules(change, user, account)
+    await _after_rules(context, change, user, account)
     return {}
 
 

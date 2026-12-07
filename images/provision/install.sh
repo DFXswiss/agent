@@ -73,7 +73,9 @@ install -d -m 0755 "$CACHE" /var/lib/agent-golden
 log "packages"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 apt-get -o DPkg::Lock::Timeout=300 update -q
-apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends tmux nftables acl ca-certificates curl xz-utils libatomic1
+# systemd-zram-generator: compressed swap in RAM from etc/systemd/zram-generator.conf at every boot (ADR-364 addendum 1)
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends tmux nftables acl ca-certificates curl xz-utils libatomic1 \
+  systemd-zram-generator
 
 log "node $(version node)"
 node_version=$(version node)

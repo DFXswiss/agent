@@ -5,6 +5,16 @@
   "wg_id": "01930002-0000-7000-8000-000000000002",
   "task_id": "01930003-0000-7000-8000-000000000003",
   "ref": "blocked:device_unreachable:wg",
+  "detail": {
+    "category": "blocked",
+    "reason": "device_unreachable",
+    "occasion": "wg"
+  },
+  "target": {
+    "kind": "org",
+    "org": "01930001-0000-7000-8000-000000000001"
+  },
   "created_at": "2026-11-21T12:00:00.000Z",
-  "read_at": null
+  "read_at": null,
+  "unread": 1
 }
