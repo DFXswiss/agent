@@ -40,7 +40,7 @@ SECRET = TOKEN.split(":", 1)[1]
 NOW = 1_800_000_000.0
 BOT = {"id": 123456789, "is_bot": True, "first_name": "Orchestrator", "username": "example_orchestrator_bot"}
 Answer = httpx.Response | type[httpx.RequestError]
-TRANSPORT_ERRORS = [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError]
+TRANSPORT_ERRORS: list[type[httpx.RequestError]] = [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError]
 
 
 class Telegram:
@@ -335,7 +335,7 @@ def test_a_body_above_the_bound_is_invalid(monkeypatch: pytest.MonkeyPatch) -> N
 @pytest.mark.parametrize("error", TRANSPORT_ERRORS)
 @pytest.mark.parametrize("action", [get_me, poll, send])
 def test_transport_failures_are_unreachable_without_the_httpx_exception(
-    error: type[httpx.HTTPError], action: Callable[[TelegramClient], Awaitable[object]]
+    error: type[httpx.RequestError], action: Callable[[TelegramClient], Awaitable[object]]
 ) -> None:
     caught = failure(Telegram(error), action)
     assert (caught.kind, caught.retry_after, caught.description) == ("unreachable", None, None)
