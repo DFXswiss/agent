@@ -3,20 +3,20 @@
 // named region that keyboard users reach. With a preview (`ChartPreview`) the time of a foreseen point carries the
 // preview's mark and the time of now its label (`pointTime`), so the table says which values are foreseen.
 //
-// Bounded (ADR-086 section 1): every range asks for at most `TABLE_ROWS` buckets (its length divided by its step,
-// `core/monitoring/series.ts`), so the table stays a real table; points beyond that (a hub answering with more, up to
-// its 20 000) are not rendered and the table says how many it shows. The points of a preview come on top of that bound
-// (ADR-091 section 3d: now and at most one per reset or release within the preview's length, the chart's range), and
-// on a centred axis (`ChartPreview.span`) the one step before it that holds its left end.
+// Bounded (ADR-086 section 1): every range of a chart has at most `TABLE_ROWS` buckets (its length divided by its
+// step: the hub's ranges of the monitoring, `agent_hub.monitoring.read.RANGES`, and `HISTORY_RANGES` of "My
+// subscriptions"), so the table stays a real table; points beyond that (a hub answering with more, up to its 20 000)
+// are not rendered and the table says how many it shows. The points of a preview come on top of that bound (ADR-091
+// section 3d: now and at most one per reset or release within the preview's length, the chart's range), and on a
+// centred axis (`ChartPreview.span`) the one step before it that holds its left end.
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
-import { RANGES } from '../../core/monitoring/series';
 import { useI18n } from '../i18n';
 import { pointKind, pointTime } from './preview';
 import type { ChartProps } from './types';
 
-/** The most buckets a range asks for. */
-export const TABLE_ROWS = Math.max(...RANGES.map((range) => Math.ceil(range.seconds / range.step)));
+/** The most buckets of a chart range (30 and 90 days: 360). */
+export const TABLE_ROWS = 360;
 
 export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
   const { t, locale } = useI18n();

@@ -3,15 +3,21 @@ validation and the rights of the overview per entity (03-api.md section 4.11; R-
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.errors import HubError
+from agent_hub.monitoring import read
 from agent_hub.monitoring.rollup import RAW_RETENTION, roll_up
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.orgs.support import new_id
+
+RANGE = Path(__file__).parents[4] / "contracts/fixtures/api/monitoring-series.response/valid/range.json"
 
 
 def params(kind: str, entity: str, metric: str, *, start: datetime, end: datetime, step: int) -> dict[str, str]:
@@ -143,16 +149,60 @@ def test_step_and_range_rules(watch: Watch) -> None:
     assert status(now - timedelta(days=90), now, 3600) == 200
 
 
-def test_the_web_6h_window_is_accepted_when_it_arrives_late(watch: Watch) -> None:
-    """Review HOT-37 part 2 no. 1: the web's 6 h range (raw, step 60) ends at the end of the browser's current minute;
-    a browser clock up to half an hour behind the hub, or a slow request, still gets raw samples, not `400 /step`."""
+@pytest.mark.parametrize(("range_id", "rollup"), [(key, key not in ("15m", "1h", "6h")) for key in read.RANGES])
+def test_a_range_is_answered_with_its_window(watch: Watch, range_id: str, rollup: bool) -> None:
+    """M6: with `range=` the hub answers the window of the range that ends with the bucket holding its clock (aligned
+    to the step), its step and whether it read the rollups - the ranges up to 6 h start within the raw retention."""
+    seconds, step = read.RANGES[range_id]
+    query = {"entity_kind": "device", "entity_id": watch.own.id, "metric": "cpu_ratio", "range": range_id}
+    response = watch.member.browser.get("/v1/monitoring/series", params=query)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    start, end = parse_time(body["from"]), parse_time(body["to"])
     now = watch.now()
-    for behind in (timedelta(0), timedelta(seconds=59), timedelta(minutes=30)):
-        browser = now - behind
-        end = datetime.fromtimestamp((int(browser.timestamp()) // 60 + 1) * 60, tz=browser.tzinfo)
-        query = params("device", watch.own.id, "cpu_ratio", start=end - timedelta(hours=6), end=end, step=60)
-        response = watch.admin.browser.get("/v1/monitoring/series", params=query, extensions={"contract": False})
-        assert response.status_code == 200, behind
+    assert (body["step"], body["rollup"]) == (step, rollup)
+    assert (end - start).total_seconds() == seconds
+    assert end.timestamp() % step == 0
+    assert end - timedelta(seconds=step) <= now < end
+    assert len(body["points"]) == seconds // step
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [({"range": "2h"}, "/range"), ({"from": "2026-11-21T12:00:00.000Z"}, "/from"), ({"step": "60"}, "/step")],
+)
+def test_a_range_comes_alone(watch: Watch, change: dict[str, str], pointer: str) -> None:
+    query = {"entity_kind": "device", "entity_id": watch.own.id, "metric": "cpu_ratio", "range": "1h", **change}
+    response = watch.admin.browser.get("/v1/monitoring/series", params=query, extensions={"contract": False})
+    refused = {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, refused)
+
+
+def test_the_rate_of_a_counter_as_in_the_shared_fixture(watch: Watch) -> None:
+    """M6 (`contracts/fixtures/api/monitoring-series.response/valid/range.json`, which the web client renders and the
+    agent tool prints as well): `net_rx_rate` is the bytes per second between a bucket's newest counter value and the
+    one of the bucket with a value before it - none for the first value, a gap averages, a reset gives none."""
+    fixture = json.loads(RANGE.read_text())
+    start = base(watch)
+    device = watch.own.id
+    for offset, rx in ((0, 1000), (15, 16000), (45, 31000), (60, 5)):
+        insert_sample(watch.hub, "device", device, start + timedelta(seconds=offset), device, net_rx_bytes=rx)
+    query = params("device", watch.own.id, "net_rx_rate", start=start, end=start + timedelta(seconds=75), step=15)
+    response = watch.member.browser.get("/v1/monitoring/series", params=query)
+    body = response.json()
+    assert [value for _, value in body["points"]] == [value for _, value in fixture["points"]]
+    assert (body["step"], body["rollup"]) == (fixture["step"], fixture["rollup"])
+    assert (parse_time(body["to"]) - parse_time(body["from"])) == (
+        parse_time(fixture["to"]) - parse_time(fixture["from"])
+    )
+
+
+def test_the_rates_are_metrics_of_the_monitoring_series_only(watch: Watch) -> None:
+    """The analysis reads (`agent_hub.analysis.reads.metrics`) keep the stored metrics: a rate is refused there."""
+    query = params("device", watch.own.id, "net_rx_rate", start=base(watch), end=watch.now(), step=60)
+    with pytest.raises(HubError) as raised:
+        read.parse_series(query, watch.now())
+    assert raised.value.detail == {"pointers": ["/metric"]}
 
 
 def test_series_rights_follow_the_overview(watch: Watch) -> None:

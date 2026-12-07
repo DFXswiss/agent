@@ -10,7 +10,7 @@
 // every level with its own samples (R-13.4) - in the hub API, under its VM on the screen and in Prometheus.
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
-import { formatBytes, formatCores, formatDuration, formatPercent, share } from '../../../web/src/core/monitoring/units';
+import { formatBytes, formatCores, formatDuration, formatPercent } from '../../../web/src/core/monitoring/units';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
@@ -61,6 +61,8 @@ interface Sample {
   readonly mem_limit_bytes: number | null;
   readonly disk_used_bytes: number | null;
   readonly disk_limit_bytes: number | null;
+  readonly mem_share: number | null;
+  readonly disk_share: number | null;
   readonly uptime_seconds: number | null;
   readonly reachable: boolean;
   readonly state: string;
@@ -99,10 +101,9 @@ interface Series {
 const prometheus = <T>(orchestrator: Orchestrator, path: string, query: Record<string, string>) =>
   orchestrator.call<T>('POST', '/monitoring/stack/prometheus', { path, query });
 
-/** The text the screen shows for a used/limit pair (MonitoringScreen `pair`). */
-function pair(used: number | null, limit: number | null): string {
+/** The text the screen shows for a used/limit pair with the hub's share of it (MonitoringScreen `pair`). */
+function pair(used: number | null, limit: number | null, part: number | null): string {
   const text = `${used === null ? '–' : formatBytes(used, LOCALE)} / ${limit === null ? '–' : formatBytes(limit, LOCALE)}`;
-  const part = share(used, limit);
   return part === null ? text : `${text} (${formatPercent(part, LOCALE)})`;
 }
 
@@ -224,11 +225,11 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await agrees(deviceItem, 'monitoring.device.state', async () => (await deviceOf()).latest!.state);
     await agrees(deviceItem, 'monitoring.device.memory', async () => {
       const latest = (await deviceOf()).latest!;
-      return pair(latest.mem_used_bytes, latest.mem_limit_bytes);
+      return pair(latest.mem_used_bytes, latest.mem_limit_bytes, latest.mem_share);
     });
     await agrees(deviceItem, 'monitoring.device.disk', async () => {
       const latest = (await deviceOf()).latest!;
-      return pair(latest.disk_used_bytes, latest.disk_limit_bytes);
+      return pair(latest.disk_used_bytes, latest.disk_limit_bytes, latest.disk_share);
     });
     await agrees(deviceItem, 'monitoring.device.uptime', async () =>
       formatDuration((await deviceOf()).latest!.uptime_seconds!),
@@ -248,11 +249,11 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await expect(vmItem.getByTestId('monitoring.vm.cpu')).toContainText(/\d\.\d{2} cores/);
     await agrees(vmItem, 'monitoring.vm.memory', async () => {
       const latest = (await vmOf()).latest!;
-      return pair(latest.mem_used_bytes, latest.mem_limit_bytes);
+      return pair(latest.mem_used_bytes, latest.mem_limit_bytes, latest.mem_share);
     });
     await agrees(vmItem, 'monitoring.vm.disk', async () => {
       const latest = (await vmOf()).latest!;
-      return pair(latest.disk_used_bytes, latest.disk_limit_bytes);
+      return pair(latest.disk_used_bytes, latest.disk_limit_bytes, latest.disk_share);
     });
     await agrees(vmItem, 'monitoring.vm.uptime', async () => formatDuration((await vmOf()).latest!.uptime_seconds!));
     await expect(vmItem.getByTestId('monitoring.vm.network')).not.toContainText('–');
@@ -268,11 +269,11 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await agrees(sessionItem, 'monitoring.session.cpu', async () => cores((await sessionOf()).latest!.cpu_ratio!));
     await agrees(sessionItem, 'monitoring.session.memory', async () => {
       const latest = (await sessionOf()).latest!;
-      return pair(latest.mem_used_bytes, latest.mem_limit_bytes);
+      return pair(latest.mem_used_bytes, latest.mem_limit_bytes, latest.mem_share);
     });
     await agrees(sessionItem, 'monitoring.session.disk', async () => {
       const latest = (await sessionOf()).latest!;
-      return pair(latest.disk_used_bytes, latest.disk_limit_bytes);
+      return pair(latest.disk_used_bytes, latest.disk_limit_bytes, latest.disk_share);
     });
     await expect(sessionItem.getByTestId('monitoring.session.task')).toHaveAttribute('href', `/o/${org}/t/${task}`);
     await history(page, sessionItem, 'session');
