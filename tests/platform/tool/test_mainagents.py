@@ -56,7 +56,7 @@ def test_shown_texts_and_handles() -> None:
     assert agentnames.shown(agentnames.AgentName(None, "unverifiable"), 42) == "#42"
     assert (agentnames.handle(True), agentnames.handle("1"), agentnames.handle(4, "1.2")) == (None, None, "#4.1.2")
     assert (agentnames.labeled(given, "#7"), agentnames.labeled(given, None)) == ("Login doctor #7", "Login doctor")
-    # the audit's actor texts take the handles the hub sent (rule E-57), not the number and path
+    # the audit's actor texts take the handles the hub sent (rule E-58), not the number and path
     sub = {"number": 1, "agent_path": "9", "handle": "#42.1", "main_handle": "#42"}
     assert agentnames.actor_text("subagent", sub, None, "Wendy") == "Subagent #42.1 of #42 on behalf of Wendy"
     assert agentnames.actor_text("main_agent", sub, "Doc #42", None) == "Main agent Doc #42 (no single person)"
@@ -78,7 +78,7 @@ def test_audit_prints_the_handles_of_the_shared_fixture(
         "Subagent #42.1 of #42 (no single person)",
         "Subagent #42.1.2 of #42 (no single person)",
     ]
-    # an entry without the hub's handles (the form before rule E-57) or with a malformed one names no agent
+    # an entry without the hub's handles (the form before rule E-58) or with a malformed one names no agent
     for broken in ({"handle": None}, {"main_handle": "#42.1"}, {"handle": "42"}, {"task_id": "x"}):
         page["actors"] = {key: {**value, **broken} for key, value in page["actors"].items()}
         assert [row.get("actor_text") for row in tool.run("audit", "--org", org)[1]["rows"]] == [None] * 3, broken

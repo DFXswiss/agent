@@ -340,7 +340,7 @@ describe('audit slice', () => {
     expect(t.client.calls).toHaveLength(2);
   });
 
-  it('sends the time window to the hub and shows the rows it answers, one page per load (rule E-57)', async () => {
+  it('sends the time window to the hub and shows the rows it answers, one page per load (rule E-58)', async () => {
     const t = setup();
     const filters = { ...NO_FILTERS, from: T0, to: T0 + 999 };
     t.client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) =>

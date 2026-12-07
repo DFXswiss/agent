@@ -9,7 +9,7 @@ or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf
 ADR-095 section 4), and the time window `from`/`to` (header times, 03-api.md section 1; each optional, both bounds
 inclusive to the millisecond the row's `at` is shown with: the half-open period `from <= at < to + 1 ms` of
 `agent_hub.audit.period`, the rule of the process analysis' audit reads, served by the indexes on `at`; `from` after
-`to` is an empty page answered without a query; rule E-57: the hub applies it, the clients only send it). Rows are
+`to` is an empty page answered without a query; rule E-58: the hub applies it, the clients only send it). Rows are
 returned as the hash covers them (`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its
 `prev_hash` taken from the verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent`
 actor of the page with its handles (`agent_hub.audit.agents.actors`).

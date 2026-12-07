@@ -70,7 +70,7 @@ describe('filter state', () => {
     expect(filterQuery(NO_FILTERS)).toBe('');
   });
 
-  it('builds the page requests with every filter: the hub applies the time window (rule E-57)', () => {
+  it('builds the page requests with every filter: the hub applies the time window (rule E-58)', () => {
     expect(auditTarget(ORG, NO_FILTERS, null)).toBe(`/v1/orgs/${ORG}/audit?limit=${AUDIT_PAGE}`);
     expect(auditTarget(ORG, { ...NO_FILTERS, wg: WG }, 'cursor')).toBe(
       `/v1/orgs/${ORG}/audit?wg=${WG}&limit=${AUDIT_PAGE}&before=cursor`,

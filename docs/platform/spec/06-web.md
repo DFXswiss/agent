@@ -629,7 +629,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   controls ≥ 44 px).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
   "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
-  computed, `handle` and `main_handle`, rule E-57; the name when the task's name is in the store, else the handle);
+  computed, `handle` and `main_handle`, rule E-58; the name when the task's name is in the store, else the handle);
   the filter "On behalf of" (`on_behalf_of`).
 
 ### 4.0b "Prozesse optimieren" (KOR-53, [ADR-097](../adr/097-process-analysis.md))
@@ -1652,7 +1652,7 @@ stored credentials (§8.2) shows the record with its length.
 ### 9.2 Audit
 
 - `/o/:org/audit`: filters action, actor, workgroup, task, session, time; the hub applies every filter, the time
-  window too (`from`/`to`, both inclusive; rule E-57 – the client computes no filter of its own and shows the rows the
+  window too (`from`/`to`, both inclusive; rule E-58 – the client computes no filter of its own and shows the rows the
   hub sends); newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.

@@ -6,7 +6,7 @@ reported the row. The closed rule of the rows written this way (operation steps,
 items that name a session) lives with their writers; this module only names the kind, reads a session's actor and
 answers the `actors` map of an audit page: for every `main_agent`/`subagent` actor its task, the task's number, its
 `agent_path`, its parent session, its `handle` and its main agent's `main_handle`
-(`contracts/api/objects.json#/$defs/audit_agent`), read in one query. The handles are computed here once (rule E-57):
+(`contracts/api/objects.json#/$defs/audit_agent`), read in one query. The handles are computed here once (rule E-58):
 the main agent is `#<number>`, a subagent `#<number>.<agent_path>`; the web client and the agent tool show them as
 sent.
 """

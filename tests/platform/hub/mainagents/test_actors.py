@@ -129,7 +129,7 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
     page = _page(ops, actor=main)
     assert {row["actor_id"] for row in page["rows"]} == {main}
     assert {row["actor_kind"] for row in page["rows"]} == {"main_agent"}
-    # the hub computes the handles (rule E-57): `#<number>` and `#<number>.<agent_path>`
+    # the hub computes the handles (rule E-58): `#<number>` and `#<number>.<agent_path>`
     main_handle = f"#{number}"
     assert page["actors"] == {
         main: {

@@ -210,7 +210,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
 | monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
-| audit | screens/audit (filters, the time window applied by the hub, rule E-57) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
+| audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
 | platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them) | `platform fleet` | done |

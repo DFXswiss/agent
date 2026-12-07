@@ -1,5 +1,5 @@
 // KOR-52 (ADR-095 section 4): the agent actors of the audit – the page's `actors` as sent (keyed by session IDs), each
-// entry checked against `audit_agent` when a row names it, and the actor's kind, the hub's handles (rule E-57: shown as
+// entry checked against `audit_agent` when a row names it, and the actor's kind, the hub's handles (rule E-58: shown as
 // sent, never built here), its task and person.
 import { describe, expect, it } from 'vitest';
 import { agentActor, isAuditAgent } from '../../../src/core/monitoring/actors';

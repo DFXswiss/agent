@@ -1,7 +1,7 @@
 // The audit view (06-web.md section 9.2), used by the audit screen and the task tab "Audit" (task filter fixed).
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
-// applies every one of them, the time window too (rule E-57). Rows are newest
+// applies every one of them, the time window too (rule E-58). Rows are newest
 // first with the time as `HH:MM:SS.mmm` (section 12.4), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,

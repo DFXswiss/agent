@@ -1,6 +1,6 @@
 // Slice `audit` (06-web.md section 9.2): one view per org and filter set (rows newest first, the cursor of the next
 // page) and the newest chain verification per org. Every filter, the time window too, is the hub's
-// (core/monitoring/audit.ts, rule E-57): a view shows the rows the hub sent. The agents named as actors (`actors` of
+// (core/monitoring/audit.ts, rule E-58): a view shows the rows the hub sent. The agents named as actors (`actors` of
 // each page, ADR-095 section 4) are kept with the view's rows.
 import {
   type AuditActors,

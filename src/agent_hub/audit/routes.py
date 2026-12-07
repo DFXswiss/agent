@@ -4,7 +4,7 @@
 read log (`read.org.audit`, `read.org.audit.verify`) is written by the pipeline, after the response - a verification
 does not see its own read row. Verifications run one at a time per process (they recompute the whole chain).
 `GET /v1/me/audit` (`user`, KOR-24): the caller's account audit (`read.me.audit`). Both lists take the time window
-`from`/`to` (`agent_hub.audit.query.parse_window`, rule E-57).
+`from`/`to` (`agent_hub.audit.query.parse_window`, rule E-58).
 """
 
 from __future__ import annotations

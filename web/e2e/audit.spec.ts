@@ -1,6 +1,6 @@
 // The audit screen (06-web.md section 9.2, 03-api.md section 4.11) against the real hub: the admin of a private org
 // sees the org's rows newest first with times as HH:MM:SS.mmm and the actor's display name, filters by action group,
-// actor and time (the hub applies the time window `from`/`to`, rule E-57) and verifies the audit chain.
+// actor and time (the hub applies the time window `from`/`to`, rule E-58) and verifies the audit chain.
 // Paging is covered by the task tab (e2e/devices/audit.spec.ts), where the device double writes many rows.
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';

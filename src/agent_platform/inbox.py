@@ -18,7 +18,7 @@
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
-  zone, both inclusive) is the hub's time window of either audit (rule E-57: the hub applies it, as for the web).
+  zone, both inclusive) is the hub's time window of either audit (rule E-58: the hub applies it, as for the web).
   KOR-52 (ADR-095 section 4): `--on-behalf-of USER` filters the org audit by the person an agent acted for, and every
   row whose actor is a main agent or a subagent gets `actor_text` ("Main agent <name> #42 on behalf of <person>",
   "Subagent #42.1 of <name> #42 on behalf of <person>", `agentnames.actor_text`) from the page's `actors`, with the

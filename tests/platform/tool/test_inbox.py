@@ -229,7 +229,7 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
 
 
 def test_audit_time_window(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    """`--from`/`--to` go to the hub as header times; the hub applies them (rule E-57), the tool filters nothing."""
+    """`--from`/`--to` go to the hub as header times; the hub applies them (rule E-58), the tool filters nothing."""
     _other, _bob, org, _wg = reader(tool, hub, tmp_path)
     views(hub).audit += [
         audit_row(org, account.id, action="a.early", at="2026-11-21T11:59:59.999Z"),

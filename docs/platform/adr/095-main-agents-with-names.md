@@ -104,7 +104,7 @@ contracts bundled with it, and an older one refuses an answer with fields they d
 - **Audit API.** `GET /v1/orgs/{org}/audit` adds, outside the hashed rows, `actors`: for every `main_agent`/`subagent`
   actor of the page `{task_id, number, agent_path, parent_session_id, handle, main_handle}`. Filters: `actor` may name
   a session; new `on_behalf_of=<user>`. Visibility is unchanged (a member sees rows of readable workgroups and their
-  own actions). Change of 2026-12-04 (rule E-57: the hub computes, the clients show): `handle` (`#<number>` or
+  own actions). Change of 2026-12-04 (rule E-58: the hub computes, the clients show): `handle` (`#<number>` or
   `#<number>.<agent_path>`) and `main_handle` (`#<number>`) are computed by the hub; the web client and the agent tool
   print them as sent and build no handle of an audit actor themselves.
 - **Display.** "Main agent `<name> #42` on behalf of `<person>`", "Subagent `#42.1` of `<name> #42` on behalf of

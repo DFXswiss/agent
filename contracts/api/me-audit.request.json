@@ -13,7 +13,7 @@
     },
     "from": {
       "$ref": "../common.json#/$defs/time",
-      "description": "only rows at or after this time (inclusive; the hub applies it, rule E-57)"
+      "description": "only rows at or after this time (inclusive; the hub applies it, rule E-58)"
     },
     "to": {
       "$ref": "../common.json#/$defs/time",

@@ -8,7 +8,7 @@ section 4):
 - `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29),
   `GET /v1/monitoring/series` (every parameter required, `step` at least 15);
 - `GET /v1/orgs/{org}/audit` (member: own rows and rows of readable workgroups; admin: all) with the filters (also
-  `on_behalf_of`, KOR-52, and the time window `from`/`to`, both inclusive, rule E-57) and the page's `actors`
+  `on_behalf_of`, KOR-52, and the time window `from`/`to`, both inclusive, rule E-58) and the page's `actors`
   (`agent_actors`: session -> `audit_agent` with the handles of `agent_hub.audit.agents.handles`, for the actors
   `main_agent`/`subagent`), `GET /v1/orgs/{org}/audit/verify` (admins, else `404`), `GET /v1/me/audit` (with the time
   window);

@@ -1,7 +1,7 @@
 // The audit view (03-api.md section 4.11, 06-web.md section 9.2): filters, pages and the chain verification. The hub
 // filters by `action` (an action or a dotted group: `operation` matches `operation.*`), `actor`, `task`, `session`,
 // `wg`, `on_behalf_of` (the person whose instruction an agent followed, ADR-095 section 4) and the time window
-// `from`/`to` (both inclusive; rule E-57: the hub applies it, this client only sends it), and pages newest first with
+// `from`/`to` (both inclusive; rule E-58: the hub applies it, this client only sends it), and pages newest first with
 // the opaque cursor `before`.
 //
 // Filters live in the URL query of the screen (`?action=log&wg=…&from=…`), so a filtered view can be linked; values

@@ -1,6 +1,6 @@
 // The agent actors of the audit (ADR-095 section 4, 06-web.md section 4.0a): a `main_agent` / `subagent` actor is a
 // session, and the page's `actors` map (`parseAuditPage`, as sent) names its task and the handles the hub computed
-// (`handle`, `main_handle`; rule E-57: the client shows them, it builds none). Checked here, when a row names it: an
+// (`handle`, `main_handle`; rule E-58: the client shows them, it builds none). Checked here, when a row names it: an
 // entry that breaks `audit_agent` names no agent, and the view shows the actor by its kind. Only the audit view loads
 // this module (it stays out of the first load).
 import { isRecord } from '../registry';

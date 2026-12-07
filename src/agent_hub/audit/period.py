@@ -1,4 +1,4 @@
-"""The time bounds of the audit reads, one rule for every route that reads `hub.audit` by time (rule E-57):
+"""The time bounds of the audit reads, one rule for every route that reads `hub.audit` by time (rule E-58):
 
 - `query_time`: a query parameter that is a header time (03-api.md section 1), None when absent, else
   `400 request_invalid` with the pointer of the parameter;
@@ -7,7 +7,7 @@
   view (`agent_hub.audit.query.parse_window`, `GET /v1/orgs/{org}/audit`, `GET /v1/me/audit`) passes `from` and the
   end of the millisecond `to` names, because the view's `to` includes the rows shown with that millisecond.
 
-The indexes `audit_org_at`, `audit_actor_at` and `audit_agent_at` (hub migration `0078_audit_time_window`) serve the
+The indexes `audit_org_at`, `audit_actor_at` and `audit_agent_at` (hub migration `0080_audit_time_window`) serve the
 periods of the org audit and the account audit.
 """
 

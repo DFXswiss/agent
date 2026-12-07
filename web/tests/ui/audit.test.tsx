@@ -163,7 +163,7 @@ describe('audit view', () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
     const { router } = mountScreen(w, `?from=${encodeURIComponent(iso(T0 + 6500))}`);
-    // the hub applies the time window (rule E-57): the view sends it and shows the rows the hub answers
+    // the hub applies the time window (rule E-58): the view sends it and shows the rows the hub answers
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(5);
     const sent = new URL(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target, 'http://x').searchParams;
     expect(sent.get('from')).toBe(iso(T0 + 6500));
@@ -395,7 +395,7 @@ describe('agent actors (ADR-095 section 4)', () => {
   const TASK3 = '01930000-0000-7000-8000-00000000c003';
   const handles = (main: string, handle = main) => ({ handle, main_handle: main });
 
-  it('shows the handles of the shared fixture as the agent tool prints them (rule E-57)', async () => {
+  it('shows the handles of the shared fixture as the agent tool prints them (rule E-58)', async () => {
     // contracts/fixtures/api/org-audit.response/valid/agent-handles.json: the hub test checks that the hub produces
     // it, tests/platform/tool/test_mainagents.py prints the same texts from it
     const file = join(
