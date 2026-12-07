@@ -1117,7 +1117,7 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   newest ones read on save (`mergeDefs`) – a field, option or property someone else saved meanwhile stays. Labels of
   the organization (sealed `label.profile`) as chips, "Edit labels" for writers (at most 20; only the labels added and
   removed are applied to the task's fresh set; a refusal names its cause: more than 20 labels, a stored text value of
-  several lines or over 1000 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
+  several lines or over 500 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
   label has already, in any case, is refused);
   the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" are the
