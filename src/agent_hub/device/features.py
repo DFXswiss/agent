@@ -104,9 +104,10 @@ AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
-MAX_FEATURES = 24
-"""Room for every token a runner announces (about 22 since `terminal` and `task.model`, ADR-544 and ADR-641) and some
-more."""
+MAX_FEATURES = 32
+"""Room for every token a runner announces (at most 24 since `log.agents_alongside` and `task.model`, ADR-432 and
+ADR-641: the 21 of `agent_runner.sync.ws.FEATURES` and the three GitHub ways) and some more; a token cut off here
+would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
