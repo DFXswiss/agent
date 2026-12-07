@@ -235,7 +235,10 @@ The seven columns of the list above are the table with a topic "Security" whose 
 `Dringlichkeit` (integer 1–10) and `Aktiv` (yes/no), and the columns `ID`, repository (shown as "Repo"), title ("Name"),
 `Dringlichkeit`, person ("Zuständig"), status ("Status") and `Aktiv`, saved as a view with those display names. The
 status codes todo/inProgress/completed are shown as Offen/In Arbeit/Erledigt in German (the list's "in progress" is
-imported as `inProgress`); the repository cell shows `owner/name`, as the repository field holds it. A 30-character
+imported as `inProgress`). These are the owner's words for the status of a ticket and replace the earlier German
+"Angefangen"; the earlier rule that the status must never read like a working agent is kept by the separate agent state
+of every row and task page (the attention record: "In progress", "Waiting for a question", "No agent"), which says
+whether an agent works – the status is the person's bookkeeping; the repository cell shows `owner/name`, as the repository field holds it. A 30-character
 limit of a name is a convention of that list; the title allows 120, and `task import --title-max 30` reports every
 longer title as a warning in the dry run, so the migration keeps the convention visible.
 
@@ -280,6 +283,10 @@ key → pixels.
 - **Owned by its author.** The newest verified event of a `ref` by the author of its first event – or by an agent
   account of that same person, which acts with its user's rights (ADR-082) – wins; an event of another member on that
   `ref` is ignored. `deleted: true` removes it from the lists.
+- **Day ranges are local.** A range of `created` or `activity` (and of a date field) names calendar days, and a day is
+  the reader's local day, as everywhere else in the dashboard; a shared view with a day range therefore selects by
+  each reader's own calendar, so two readers in different time zones can see a task near midnight on different sides
+  of a bound. Both clients apply the same rule (the agent tool in the time zone of the machine it runs on).
 - **Private or shared.** `shared: false` lists the view only for its author; `shared: true` for every member of the
   organization, who may apply it or save it as their own. Private means "not listed for others": the body is sealed
   under the organization key, so it is hidden from the hub, not from a member who reads the raw events. A personal
