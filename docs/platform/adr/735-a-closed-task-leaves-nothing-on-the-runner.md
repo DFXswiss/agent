@@ -28,7 +28,7 @@ Status: Accepted (2026-12-07)
 
 - The desired state names a task closed with `task_closed: true` on its sessions (the flag of ADR-080 §5). The
   reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations;
-  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0075_task_wipe`) and drops the record
+  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0076_task_wipe`) and drops the record
   when the desired state lists the task open again (reopened).
 - The desired state lists only sessions that have not ended, in workgroups the device serves. So the device also asks
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
@@ -75,7 +75,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link. Then the repository caches only this task used: each kept GitHub
    archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
-   `runner.github_archive_use` or `runner.context_blob_use` (migration `0075_task_wipe`) names for this task and for
+   `runner.github_archive_use` or `runner.context_blob_use` (migration `0076_task_wipe`) names for this task and for
    no other task of the device. `github.archives.plain` records the task before it takes an archive (a wipe that
    removes it meanwhile leaves the hard link in the operation's scratch); a checkpoint records every blob of its bases
    before its reduction. The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
@@ -94,7 +94,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    whiteboard; `read_event`) and its `task.meta` and `task.agent_name` (`profile_event`) go too, yet other sessions -
    and the task's own once it is reopened - still read them (`get_task_messages`, `get_whiteboard` level `task`, the
    titles of `list_tasks`, `get_task` and `get_context`, the agent name of `get_context`). So before they go, each
-   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0076_read_refetch`): the scope, a SHA-256
+   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0077_read_refetch`): the scope, a SHA-256
    of a fixed prefix and the task ID (never the ID) and the range of scope sequence numbers up to the scope's inbox
    cursor. A read of a marked task asks the hub for that range again (`queries.refetch`: the existing `GET
    /v1/device/pull` with a cursor and the read's `kinds`, which the hub never records as a drain), keeps only the

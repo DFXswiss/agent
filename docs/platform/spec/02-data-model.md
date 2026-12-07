@@ -396,13 +396,13 @@ reason (the ID of its last assistant message), whether that check is final, the 
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
-the build artefacts the remembered tree tracks; ADR-735 (migration `0075_task_wipe`): `task_wipe` – one row per task
+the build artefacts the remembered tree tracks; ADR-735 (migration `0076_task_wipe`): `task_wipe` – one row per task
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
 `waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`, `learned` `closed`/`gone`), deleted in the transaction that deletes every row
 of the schema owned by the task's IDs (`05-runner.md` §6.8), `github_archive_use` (`name` of a kept GitHub archive,
 `task_id`, PK both) and `context_blob_use` (`sha` of a blob of the encrypted blob store, `task_id`, PK both) – the tasks
 that used each archive and blob; the wipe of a task removes those no other task used and deletes the task's rows;
-ADR-735 (migration `0076_read_refetch`): `read_refetch` –
+ADR-735 (migration `0077_read_refetch`): `read_refetch` –
 one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
 fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`; `title_seq`, `agent_name_seq` the scope
 positions of the task's kept `task.meta` and `task.agent_name`, NULL none kept, 0 kept without a position): a later

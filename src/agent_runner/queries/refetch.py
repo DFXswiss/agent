@@ -5,7 +5,7 @@ outputs and task whiteboard) and its `task.meta` and `task.agent_name` (`runner.
 them, and a session of another task - or of the task once it is reopened - may read them (`get_task_messages`,
 `get_whiteboard` level `task`, the titles of `list_tasks`, `get_task` and `get_context`, the agent name of
 `get_context`). So the wipe leaves a mark per workgroup scope (`mark`, table `runner.read_refetch`, migration
-`0076_read_refetch`): the range of scope sequence numbers to ask again (`from_seq` exclusive, `upto_seq` the scope's
+`0077_read_refetch`): the range of scope sequence numbers to ask again (`from_seq` exclusive, `upto_seq` the scope's
 inbox cursor at the wipe), named by a digest of the task ID (`tag`), never the ID - nothing in the store names the
 wiped task.
 

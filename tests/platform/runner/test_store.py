@@ -550,12 +550,12 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
-    # 0075_task_wipe (ADR-735): the closed tasks whose traces the device has not wiped yet
+    # 0076_task_wipe (ADR-735): the closed tasks whose traces the device has not wiped yet
     "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
     # and the tasks that used each kept GitHub archive and blob (the wipe removes the ones only its task used)
     "github_archive_use": ["name", "task_id"],
     "context_blob_use": ["sha", "task_id"],
-    # 0076_read_refetch (ADR-735): the scopes a wiped task's reads ask the hub for again
+    # 0077_read_refetch (ADR-735): the scopes a wiped task's reads ask the hub for again
     "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
     "read_refetch_withdrawn": ["event_tag"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
