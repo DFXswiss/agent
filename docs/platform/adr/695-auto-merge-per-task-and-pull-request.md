@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-07; concept only – nothing is built until the owner takes the decisions of §9)
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
-- Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.5, §25.18)
+- Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
 - Summary: A person switches auto-merge on for a task (working mode `auto_merge`) or for one pull request (on, off or as the task; the pull request wins). A platform driver, not a model, then merges such a pull request with `github.merge` at exactly its current head once every condition of §3 holds on that head, and only into an allowed base such as `develop`. It never merges into a release branch (`staging`, `main`) and never a change of the merge gate itself: people watch the releases and merge the release pull requests by hand.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
@@ -174,11 +174,12 @@ client never merges. A human merges."), §16 (`task close-from-pr … # verified
 delegates merge to no one"), §19.1 ("Merge | Human | Never a client command"), §19.5 ("The terminal `merged` state
 records a verified human merge"), §19.6 ("A human merges; claim completion only after that merge is verified."), §19.7
 step 7 ("The human reviews and merges on GitHub"), §20 ("Autonomous merge | Already forbidden. Stays forbidden."),
-§21.5 step 5 ("A human merges. `pr.merged` knocks as today.", the pull request of the error-fix skill) and §25.18
-("Autonomous merge. A human merges."). A person still merges the release pull requests and every pull request of §4.
+and for the pull request of the error-fix skill §21.1 ("Merge | A human"), §21.5 step 5 ("A human merges. `pr.merged`
+knocks as today.") and §21.6 ("A second hub state machine, leases, or autonomous merge" are not in that revision),
+and §25.18 ("Autonomous merge. A human merges."). A person still merges the release pull requests and every pull request of §4.
 
 As for the earlier deviations of the platform ([ADR-001](001-platform-packages-and-coexistence.md),
 [ADR-002](002-hub-as-coordinator.md)), DESIGN.md stays unchanged on `develop`: the deviation is recorded in this ADR
 and, once the owner accepts it with decisions D5 and D6, as a row of the table in `docs/platform/PLATFORM-DESIGN.md`
-§5 ("§2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.5, §25.18 | ADR-695"). Until then those sections and the
+§5 ("§2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 | ADR-695"). Until then those sections and the
 rules of §8 point 4 stand unchanged.
