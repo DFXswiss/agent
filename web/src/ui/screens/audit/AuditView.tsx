@@ -1,6 +1,7 @@
 // The audit view (06-web.md section 9.2), used by the audit screen and the task tab "Audit" (task filter fixed).
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
-// an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply". Rows are newest
+// an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
+// applies every one of them, the time window too (rule E-58). Rows are newest
 // first with the time as `HH:MM:SS.mmm` (section 12.4), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
@@ -33,15 +34,7 @@ import {
 } from '../../../core/monitoring/audit';
 import { DEVICE, USER } from '../../../core/log/state';
 import { DEVICE_PROFILE, selectDeviceLabels } from '../../../core/org/devices';
-import {
-  auditView,
-  canLoadMore,
-  loadAudit,
-  verifyAudit,
-  verifyState,
-  viewKey,
-  visibleRows,
-} from '../../../core/store/slices/audit';
+import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../core/store/slices/audit';
 import { TITLE_KIND } from '../../../core/tasks/directory';
 import { titles as pullTitles } from '../../../core/tasks/list';
 import { pullOnce } from '../../../core/tasks/pull';
@@ -524,14 +517,6 @@ function AuditRows(props: {
       hasMore={paging.hasMore}
       loading={paging.loading}
       onLoadMore={paging.loadMore}
-      empty={
-        // a time filter can leave every loaded row out while older pages may still hold some
-        paging.hasMore && !paging.loading ? (
-          <button type="button" className={BUTTON} onClick={paging.loadMore} data-testid="audit.more">
-            {t('audit.more')}
-          </button>
-        ) : null
-      }
     />
   );
 }
@@ -608,7 +593,7 @@ export function AuditView({
     .map((p) => ({ id: p.id, name: personName(t, directory, p.id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const admin = state !== null && userId !== null && state.isAdmin(userId);
-  const rows = useMemo(() => visibleRows(view, filters), [view, query]); // eslint-disable-line react-hooks/exhaustive-deps -- `query` names the filters
+  const rows = view.rows;
   useEffect(() => {
     const people = rows.flatMap((row) =>
       row.actor_kind === 'user' && row.actor_id !== null && authorsOf(platform?.state ?? null).has(row.actor_id)
@@ -621,7 +606,7 @@ export function AuditView({
   }, [app, org, rows, platform]);
   const loading = view.status === 'loading';
   const paging: ListPaging = {
-    hasMore: canLoadMore(view, filters),
+    hasMore: view.next !== null,
     loading,
     loadMore: () => void loadAudit(app.tasks, org, filters, true),
   };

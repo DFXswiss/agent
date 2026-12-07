@@ -4,12 +4,14 @@ task lists (`tickets.sort_key`)."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.consumption.read import SIZES
 from agent_platform import consumption as usage
 from agent_platform import machines, tickets, workvm
 from agent_runner.crypto.encoding import format_time
@@ -23,6 +25,7 @@ from .seeding import assign_device, new_task, reader
 
 NOW = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
 NOW_MS = int(NOW.timestamp() * 1000)
+SHOWN = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/task-consumption.response/valid/shown.json"
 
 
 def at(seconds: float) -> str:
@@ -118,7 +121,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
         "ok": True,
         **empty(task) | {"at": shown["at"]},
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
-        "machines": machines.machines([], [], [], NOW_MS),
+        "machines": machines.machines([], [], [], NOW_MS, sizes=SIZES),
         "locked": 0,
         "invalid": 0,
         "unverified": 0,
@@ -202,9 +205,30 @@ def test_task_usage_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: 
         {**answer, "total": {"tokens": 1}},
         without_equivalent,
         no_total,
+        {key: value for key, value in answer.items() if key != "sizes"},
     ):
         consumption(hub).answers[task] = broken
         assert tool.run("task", "usage", "--task", task)[1]["reason"] == "response_invalid"
+
+
+@pytest.mark.usefixtures("fixed_now")
+def test_task_usage_prints_the_hub_figures_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """The same data as the hub test and the web test (`contracts/fixtures/api/task-consumption.response/valid/
+    shown.json`): the tool prints the usage strip's figures and the reserved capacity as the hub sends them, and the
+    size of a test run with the cores and memory of the hub's `sizes`."""
+    _org, wg, device = assign_device(tool, hub, account)
+    task = new_task(tool, wg)
+    shared = json.loads(SHOWN.read_text())
+    consumption(hub).answers[task] = {**shared, "task_id": task}
+    session = add_session(hub, task, device=device)
+    device_event(hub, account, device, "test.run", run_body("tr-000000000001"), wg=wg, task=task, session=session)
+    shown = tool.run("task", "usage", "--task", task)[1]
+    for name in ("input_tokens", "output_tokens", "cache_tokens", "context_share", "value_micro_usd", "value_bases"):
+        assert shown["total"][name] == shared["total"][name], name
+    assert shown["total"]["equivalent"]["resources"] == shared["total"]["equivalent"]["resources"]
+    [run] = shown["machines"]["test_runs"]
+    assert (run["size"], run["cpus"], run["memory_mib"]) == ("standard", 4, 8192)
+    assert "reserved_core_hours" not in shown["machines"]["summary"]
 
 
 def test_the_market_prices(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

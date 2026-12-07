@@ -7,6 +7,10 @@
   "properties": {
     "invite_id": {
       "$ref": "../common.json#/$defs/invite_id"
+    },
+    "lookup_sig": {
+      "$ref": "../common.json#/$defs/b64u_64",
+      "description": "Ed25519 of sk_inv over P||'invite-lookup\\0'||invite_id: proof of holding the invitation code; required for an org invitation, checked when sent for a platform invitation"
     }
   },
   "required": [

@@ -534,6 +534,24 @@ def test_invite_secrets_and_package() -> None:
         invite.package_aad("short")
 
 
+def test_lookup_proof_binds_the_invite_id_to_the_code() -> None:
+    secrets = invite.invite_secrets(invite.generate_code())
+    other = invite.invite_secrets(invite.generate_code())
+    assert invite.lookup_text(secrets.invite_id) == P + b"invite-lookup\x00" + secrets.invite_id.encode()
+    proof = invite.sign_lookup(secrets)
+    invite.verify_lookup(b64u_decode(secrets.pk_inv), secrets.invite_id, proof)
+    for pk_inv, invite_id, signature in (
+        (other.pk_inv, secrets.invite_id, proof),
+        (secrets.pk_inv, other.invite_id, proof),
+        (secrets.pk_inv, secrets.invite_id, invite.sign_lookup(other)),
+        (secrets.pk_inv, secrets.invite_id, None),
+    ):
+        with refused("signature_invalid"):
+            invite.verify_lookup(b64u_decode(pk_inv), invite_id, signature)
+    with refused("header_invalid"):
+        invite.lookup_text("short")
+
+
 def test_package_rules() -> None:
     wg_key = {"scope": "wg", "scope_id": WG, "epoch": 2, "key": b64u_encode(bytes(32))}
     invite.check_package(_package(keys=[wg_key], wg_names={}))
@@ -724,6 +742,15 @@ def test_dedupe_fields_normalisation() -> None:
         "number": 4,
         "head_sha": "abc",
     }
+    rerun = {"repo": "A/B", "run_id": 9001, "run_attempt": 2}
+    assert dedupe.dedupe_fields("github.rerun", rerun) == {
+        "repo": "a/b",
+        "run_id": 9001,
+        "run_attempt": 2,
+        "jobs": "failed",
+    }
+    assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": True})["jobs"] == "failed"
+    assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": False})["jobs"] == "all"
     assert {
         "github.checkout",
         "github.create_branch",
@@ -735,6 +762,7 @@ def test_dedupe_fields_normalisation() -> None:
         "subagent.request",
         "review.verdict",
         "github.merge",
+        "github.rerun",
     } == dedupe.DEDUPE_TYPES
 
 
@@ -750,6 +778,8 @@ def test_dedupe_refusals() -> None:
         ("github.comment", {"repo": "a/b", "number": 1, "body": "\ud800"}),
         ("github.push", None),
         ("github.push", ["repo"]),
+        ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 1, "failed_only": "no"}),
+        ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 0}),
     ]
     for op_type, params in refusals:
         with refused("header_invalid"):

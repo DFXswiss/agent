@@ -29,8 +29,11 @@ REGISTER = """import sys
 from datetime import UTC, datetime
 from pathlib import Path
 import psycopg
-port = (Path(sys.argv[1]).expanduser() / "pg" / "port").read_text(encoding="utf-8").strip()
-with psycopg.connect(f"host=127.0.0.1 port={port} user=agent dbname=agent_runner", autocommit=True) as conn:
+pg = Path(sys.argv[1]).expanduser() / "pg"
+port = (pg / "port").read_text(encoding="utf-8").strip()
+with psycopg.connect(
+    host="127.0.0.1", port=port, user="agent", dbname="agent_runner", passfile=str(pg / "pgpass"), autocommit=True
+) as conn:
     conn.execute(
         "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'ready', %s)"
         " ON CONFLICT (name) DO UPDATE SET state = 'ready'",

@@ -102,7 +102,7 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Die Sitzung des Orchestrators wird verfolgt');
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Eine virtuelle Maschine wird zugeteilt');
     // the error catalog's words, as the session and countdown views say them
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Geräte ausgelastet: Kein Ausführungsgerät');
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf ein freies Gerät: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
     await waitFor(() => expect(screen.getByTestId('task.page')).toBeVisible());

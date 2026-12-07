@@ -6,7 +6,8 @@ workgroup `one`, `bob` (write on `one`) and a device invitation of `odev` for `o
 of `odev` and pins the log head right after the `invite` entry. Everything is built with the reference builders of the
 crypto copy (`crypto.log.vectors`), independently of the runner code under test.
 
-`OrgHub` answers `POST /v1/invites/lookup` without signatures and `POST /v1/device/enroll` signed with the key in the
+`OrgHub` answers `POST /v1/invites/lookup` without signatures (only with the proof of the code `lookup_sig`, else
+`404 invite_unknown`) and `POST /v1/device/enroll` signed with the key in the
 body (it applies the `accept` to the org log like the hub's append); afterwards it authenticates the enrolled device
 like `PlatformHub`. Every request and answer is validated against `contracts/`.
 """
@@ -25,7 +26,8 @@ from typing import Any
 
 import httpx
 
-from agent_runner.crypto.invite import format_code, seal_package
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.invite import format_code, seal_package, verify_lookup
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.entries import entry_hash
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -103,6 +105,8 @@ class OrgWorld(World):
     lookup_body: object = None
     """None: the real answer; bytes: sent as is; otherwise JSON."""
     lookup_changes: Json = field(default_factory=dict)
+    lookup_codes: tuple[str, ...] = (ODEV, "other")
+    """The labels of the codes whose invitations the hub answers (with their proof)."""
     sealed: str | None = None
     enroll_answer: tuple[int, Json] | None = None
     accepted: list[Json] = field(default_factory=list)
@@ -141,6 +145,19 @@ class OrgHub(PlatformHub):
             self.check("api/invites-lookup.response.json", answer)
         return world.lookup_status, answer
 
+    def proven(self, body: Json) -> bool:
+        """Like the hub's lookup: an org invitation is answered only with `lookup_sig` of its code (the codes of
+        `world.lookup_codes`)."""
+        for label in self.world.lookup_codes:
+            found = v.secrets(label)
+            if found.invite_id == body.get("invite_id"):
+                try:
+                    verify_lookup(b64u_decode(found.pk_inv), found.invite_id, body.get("lookup_sig"))
+                except CryptoError:
+                    return False
+                return True
+        return False
+
     def seal(self, spec: OrgSpec | None = None, label: str = ODEV, **changes: Any) -> str:
         return seal_package(v.secrets(label), package(spec or self.world.spec, hub_public=self.public, **changes))
 
@@ -150,7 +167,7 @@ class OrgHub(PlatformHub):
             body = json.loads(message.get("body", b"") or b"null")
             self.requests.append(Received("POST", "/v1/invites/lookup", body))
             self.check("api/invites-lookup.request.json", body)
-            status, answer = self.lookup_answer()
+            status, answer = self.lookup_answer() if self.proven(body) else (404, {"error": "invite_unknown"})
             raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             await send({"type": "http.response.start", "status": status, "headers": []})
             await send({"type": "http.response.body", "body": raw})

@@ -309,10 +309,8 @@ def test_an_invitation_carries_the_inviters_message(tool: Tool, hub: HubFake, ac
     assert joined["message"] == text
 
 
-def test_org_show_lists_the_invitation_states(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """KOR-36: the inviter sees per invitation whether it is open, opened, registered or accepted."""
+def test_org_show_lists_the_invitation_states(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """KOR-36: the inviter sees per invitation the hub's status: open, opened, registered or accepted."""
     org = team(tool)
     links = [tool.run("org", "invite", "--org", org)[1] for _ in range(4)]
     untouched, opened, registered, accepted = (str(item["invite_id"]) for item in links)
@@ -322,11 +320,11 @@ def test_org_show_lists_the_invitation_states(
     bob = hub.add_user(display_name="Bob")
     pair_user(other_tool, hub, bob)
     assert other_tool.run("org", "join", stdin=links[3]["invite_link"])[1]["org_id"] == org
-    # an open invitation the hub does not list, or lists as used, is not shown (as in the web client)
+    # an open invitation the hub does not list, or lists as accepted while the log has no accept, is not shown
     gone = str(tool.run("org", "invite", "--org", org)[1]["invite_id"])
     del hub.invites[gone]
     used = str(tool.run("org", "invite", "--org", org)[1]["invite_id"])
-    hub.invites[used]["state"] = "used"
+    hub.invites[used] |= {"used": True, "used_by": bob.id}
     shown = tool.run("org", "show", "--org", org)[1]
     states = {item["invite_id"]: item for item in shown["invites"]}
     assert [item["invite_id"] for item in shown["invites"]] == [accepted, registered, opened, untouched]
@@ -345,11 +343,6 @@ def test_org_show_lists_the_invitation_states(
     assert {item["invite_id"] for item in shown["open_invites"]} == {untouched, opened, registered, gone, used}
     # a member who is not an admin gets no invitation states (the hub list is for admins)
     assert "invites" not in other_tool.run("org", "show", "--org", org)[1]
-    # expired invitations (accepted ones too) leave the list
-    later = datetime.now(UTC) + timedelta(days=60)
-    monkeypatch.setattr(orgs, "datetime", type("Later", (), {"now": staticmethod(lambda tz: later)}))
-    assert tool.run("org", "show", "--org", org)[1]["invites"] == []
-    monkeypatch.undo()
     # the hub list fails: the command reports it like every other call
     hub.hooks[("GET", f"/v1/orgs/{org}/invites")] = lambda b, r: (503, {"error": "unavailable"})
     assert tool.run("org", "show", "--org", org)[1]["hub_error"] == "unavailable"
@@ -1020,7 +1013,11 @@ def test_join_a_device_invitation_is_refused(tool: Tool, hub: HubFake, account: 
         "hub_key": hub.r_config(None, None)[1]["hub_key"],  # type: ignore[arg-type]
         "v": 1,
     }
-    hub.invites[secrets_of.invite_id] = {"org": org, "package_ct": invite_format.seal_package(secrets_of, package)}
+    hub.invites[secrets_of.invite_id] = {
+        "org": org,
+        "package_ct": invite_format.seal_package(secrets_of, package),
+        "pk_inv": secrets_of.pk_inv,
+    }
     other_tool = make_tool(tmp_path / "other")
     pair_user(other_tool, hub, hub.add_user(display_name="Bob"))
     link = f"{hub.origin}/invite#{invite_format.format_code(code)}"
