@@ -27,11 +27,23 @@ package as the only key of the controller account `agentctl`.
 ```
 agent-runner mac add --name mini-01 --host 192.0.2.2 --serial <serial> --model "Mac mini (M6)" --chip "Apple M6" \
   --cpus 10 --memory-gib 32 --disk-gib 1024 --erase mdm --ecid 0x1A2B3C4D5E6F
-agent-runner mac ready mini-01      # checks host key, generation, accounts, /workspace, helper; free when it holds
+agent-runner mac ready mini-01 --host-key SHA256:...   # checks host key, generation, accounts, /workspace, helper
 agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```
 `--ecid` (the box's ECID as `cfgutil --format JSON list` shows it in DFU mode) cables the box for the emergency path.
+
+`--host-key` is the fingerprint of the box's SSH host key, read on the box itself (its screen, locally or through the
+KVM): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:... (ED25519)`. Never take it from
+`ssh-keyscan` or another network answer. The runner pins the key only when it matches; a box whose key does not match
+goes to `failed`.
+
+## 4a. After every erase
+An erase creates a new host key. The erase pass does not pin it: the box goes to `setup` with the problem "set the box
+up, read its host key's fingerprint on the box …", and its screen is offered over the KVM (ADR-325 §6a; the box's own
+Screen Sharing needs SSH and is not used before the confirmation). Until the KVM is there, read the fingerprint
+locally at the box as above, then run `agent-runner mac ready <box> --host-key SHA256:...`; the box becomes `free`
+when the whole check holds.
 
 ## 5. MDM connector
 `AGENT_RUNNER_MAC_MDM_COMMAND` names the connector to the MDM (one small program per product; the verbs `devices`,
@@ -47,11 +59,12 @@ On the controller: Apple Configurator's `cfgutil` (`/usr/local/bin/cfgutil`) and
 - `agent-runner mac restore <box>`, or from any machine of a user in `AGENT_RUNNER_MAC_OPERATORS`:
   `agent-platform mac restore --device <device> --box <box> --wait`.
 - A failed MDM erase of a box with an ECID is restored automatically.
-- After the restore: with an MDM the box enrolls by ADE and continues by itself. Without one, set it up in Setup
-  Assistant (no Apple ID, no Wi-Fi), create `agentctl`, install the bootstrap package, then `agent-runner mac ready
-  <box>`. A box that fails the check stays `failed` with the reason (`agent-runner mac list`).
+- After the restore: with an MDM the box enrolls by ADE and continues by itself up to the confirmation of its new host
+  key (section 4a). Without one, set it up in Setup Assistant (no Apple ID, no Wi-Fi), create `agentctl`, install the
+  bootstrap package, then `agent-runner mac ready <box> --host-key SHA256:...` (section 4). A box that fails the check
+  stays `failed` with the reason (`agent-runner mac list`).
 - A box that waits on a Setup Assistant pane after an MDM erase is `setup` with the pane's name: click it (locally or
-  through the KVM), then `agent-runner mac ready <box>`.
+  through the KVM), read the host key's fingerprint there, then `agent-runner mac ready <box> --host-key SHA256:...`.
 
 ## 7. Taking a box out
 `agent-runner mac retire <box>` (only while no task holds it). `agent-runner mac erase <box>` erases a free or failed

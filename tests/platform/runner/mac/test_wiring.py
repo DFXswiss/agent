@@ -218,9 +218,8 @@ class Recorder:
         self.calls.append("idle")
         return []
 
-    async def erase_pass(self) -> list[str]:
+    async def erase_pass(self) -> None:
         self.calls.append("erase")
-        return []
 
     async def session_ended(self, local: Any, *, reason: str) -> None:
         self.calls.append(("ended", local.id, reason))
