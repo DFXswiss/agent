@@ -49,8 +49,9 @@ the principal is the **user** (an account), whoever or whatever operates it, wit
 registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
 and "Agent of the user" means only the delegated agent.
 
-A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device, same rights,
-no keys. A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
+A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (with
+`AGENT_HUB_CAPACITY_MOVE`, a device with room when the parent's device is short of room,
+[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7), same rights, no keys. A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
 
