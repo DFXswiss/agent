@@ -7,7 +7,7 @@ import { openEvent } from '../../src/core/crypto/event';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n, formatNumber } from '../../src/core/i18n';
-import { epochKey, ORG } from '../../src/core/log/state';
+import { epochKey, ORG, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -799,6 +799,13 @@ describe('the custom fields and labels of a task', () => {
     return mounted;
   }
 
+  /** The opened body of the last sealed event the panel wrote (the workgroup's key). */
+  async function lastWritten(t: TaskWorld): Promise<unknown> {
+    const sealed = (t.client.of('POST /v1/events').at(-1)!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, t.world.state.epoch(WG, t.wg)))!;
+    return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+  }
+
   const line = (id: string) =>
     screen.getAllByTestId('task.custom.field').find((node) => node.getAttribute('data-field') === id)!;
   const hints = (id: string) =>
@@ -939,6 +946,15 @@ describe('the custom fields and labels of a task', () => {
       expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).queryByTestId('task.custom.input')).toBeNull(),
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    const LABELS = ['2804bad6-fe94-7a55-8f18-b2b37e300919', '0190f000-0000-7000-8000-0000000000e8'];
+    expect(await lastWritten(t)).toEqual({
+      values: {
+        '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 5,
+        '013e576c-e83c-79d3-8023-324353a3fc2c': 'a882be0a-8fea-7a98-8a05-67a10edd13a1',
+        '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1',
+      },
+      labels: LABELS,
+    });
 
     // a value out of range is refused before anything is sent; cancel leaves the form
     edit('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
@@ -983,6 +999,16 @@ describe('the custom fields and labels of a task', () => {
       expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).queryByTestId('task.custom.input')).toBeNull(),
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
+    // built on the task's set read again from the hub (this test's hub never stored the first write: Points is 2
+    // there), only the edited value changed
+    expect(await lastWritten(t)).toEqual({
+      values: {
+        '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2,
+        '013e576c-e83c-79d3-8023-324353a3fc2c': 'a882be0a-8fea-7a98-8a05-67a10edd13a1',
+        '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-2',
+      },
+      labels: LABELS,
+    });
 
     // clearing a unique text needs no check; a refused write keeps the form with the reason
     refuse = true;
@@ -1141,6 +1167,11 @@ describe('the custom fields and labels of a task', () => {
     fireEvent.click(screen.getByTestId('task.labels.save'));
     await waitFor(() => expect(screen.queryByTestId('task.labels.picker')).toBeNull());
     expect(screen.queryByTestId('task.labels.error')).toBeNull();
+    // "Bug" added, the archived "Old" removed; the value of Points kept
+    expect(await lastWritten(t)).toEqual({
+      values: { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     fireEvent.click(screen.getByTestId('task.labels.cancel'));
     expect(screen.queryByTestId('task.labels.picker')).toBeNull();

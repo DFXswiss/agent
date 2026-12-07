@@ -171,6 +171,13 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
   return { t, rowA, rowB, pages: () => page };
 }
 
+/** The opened body of the `index`th sealed event the table wrote (the workgroup's key). */
+async function writtenBody(t: TaskWorld, index: number): Promise<unknown> {
+  const sealed = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+  const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, t.world.state.epoch(WG, t.wg)))!;
+  return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+}
+
 const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high: 2, urgent: 3 };
 
 /** `rows` in the hub's order of a list target (`order=`): most urgent, newest or latest activity first. */
@@ -903,6 +910,15 @@ describe('inline edit', () => {
     });
     fireEvent.click(within(cell(B, 'github_repo')).getByTestId('table.edit.save'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(2));
+    // each new task.meta is the full set: the edited field changed, every other one of the task kept
+    const [titled, repo] = await Promise.all([0, 1].map((index) => writtenBody(t, index)));
+    expect(titled).toEqual({
+      title: 'Rotate all keys',
+      description: '',
+      github_org: 'acme',
+      github_repo: 'acme/vault',
+    });
+    expect(repo).toEqual({ title: 'Audit logs', description: '', github_org: '', github_repo: 'acme/logs' });
     // a repository whose owner is not the organisation is refused
     fireEvent.click(within(cell(A, 'github_repo')).getByTestId('table.edit.open'));
     fireEvent.change(within(cell(A, 'github_repo')).getByTestId('table.edit.input'), { target: { value: 'other/x' } });
@@ -1345,7 +1361,7 @@ describe('inline edit', () => {
   });
 
   it('clears a unique text without a check, and closes an editor whose column or row leaves', async () => {
-    const { t } = await world();
+    const { t, rowA, rowB } = await world();
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 903 }] }));
     const seen = mount(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
@@ -1354,10 +1370,26 @@ describe('inline edit', () => {
     const id = fieldColumn(F.id);
     fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
     const reads = topicReads().length;
+    // the topic's tasks cannot be read now: an empty value needs no check, so it is written all the same
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (target.includes(`topic=${TOPIC}`)) throw new HubError('unavailable', 503);
+      return { tasks: [rowA, rowB], next_before: null };
+    });
     fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: '' } });
     fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
     await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // no `unique_unchecked`: the key is gone, every other value and label of A kept
+    expect(await writtenBody(t, 0)).toEqual({
+      values: {
+        [F.severity]: 12,
+        [F.active]: true,
+        [F.phase]: '0190f000-0000-7000-8000-0000000001a2',
+        [F.tags]: ['0190f000-0000-7000-8000-0000000001b1', '0190f000-0000-7000-8000-0000000001b2'],
+        [F.due]: '2026-12-01',
+      },
+      labels: [L1, L2, '0190f000-0000-7000-8000-0000000000e9'],
+    });
     // an empty value holds no key: nothing was looked for beyond the scan of the editor
     expect(topicReads().length).toBeLessThanOrEqual(reads + 1);
     // an editor whose column is hidden is closed, and stays closed when the column comes back
