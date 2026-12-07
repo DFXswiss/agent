@@ -8,7 +8,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 | Data | Bound | Where |
 |---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) |
+| Context checkpoints | the transcript, a git reference and only what git does not hold, never `bundles/`; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (7) days, its logs after 30 days | the runner before sealing; the chunk upload; the commit; job `storage.context_retention` (hourly) |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
@@ -24,7 +24,8 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
    names both (neither NULL).
 2. Update the runners (the caps of tool, file and run outputs; runner migration `0043_git_tree` came with part 1).
 3. Run the cleanup (section 3) and give the space back (section 4).
-4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5).
+4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5) and
+   `AGENT_HUB_DATA_VOLUME_DIR` to a directory on the database's file system (section 6).
 
 ## 3. One-time cleanup of the backlog
 
@@ -83,3 +84,19 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   needs write access to that directory.
 - Alert `agent-hub-database-per-task` (warning, 30 min): above 50 MiB per active task. Look at `agent_hub_table_bytes`:
   the table that grew has lost its bound (`agent_hub.storage.bounds`). Run the cleanup for its phase.
+
+## 6. The data volume
+
+- `AGENT_HUB_DATA_VOLUME_DIR=<a directory on the file system of the database>`: the job `storage.textfile` adds
+  `agent_hub_data_volume_size_bytes`, `…_free_bytes` and `…_used_ratio` to `agent_hub.prom`. The hub runs beside
+  PostgreSQL, not in it: mount any directory of the database's file system read-only into the hub's container (for
+  example the parent of the data directory) and name that mount. Without the setting the three lines are left out.
+- Alert `agent-hub-data-volume-warning` (warning, 10 min): above 80 % used. Look at `agent_hub_table_bytes`; the usual
+  cause is `context_chunk`. The job `storage.context_retention` removes the checkpoints of tasks closed 7 days ago;
+  `agent-hub storage-cleanup --phase contexts --closed-days 1` frees sooner (section 3).
+- Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used. PostgreSQL stops at 100 %. Free space now:
+  the cleanup above, docker build caches of the host, or grow the volume. Deleted rows are reused by the tables, the
+  files do not shrink: `storage-reclaim --plain` (section 4) needs no extra room; `VACUUM FULL` needs room for the copy.
+- The checkpoint tables are vacuumed early (migration `0085_context_chunk_autovacuum`). Whether autovacuum keeps up:
+  `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
+  (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
