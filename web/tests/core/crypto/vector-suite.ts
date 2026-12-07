@@ -11,6 +11,7 @@ import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson, canonical, canonicalText, parseJson } from '../../../src/core/encoding/json';
 import { formatTime, parseTime } from '../../../src/core/encoding/time';
 import { aesKey, seal as aeadSeal } from '../../../src/core/crypto/aead';
+import * as accesskey from '../../../src/core/crypto/accesskey';
 import * as agent from '../../../src/core/crypto/agent';
 import * as attachment from '../../../src/core/crypto/attachment';
 import * as browserframe from '../../../src/core/crypto/browserframe';
@@ -20,7 +21,7 @@ import * as runlog from '../../../src/core/crypto/runlog';
 import * as credential from '../../../src/core/crypto/credential';
 import * as dedupe from '../../../src/core/crypto/dedupe';
 import * as enroll from '../../../src/core/crypto/enroll';
-import { CryptoError } from '../../../src/core/crypto/errors';
+import { CryptoError, fail } from '../../../src/core/crypto/errors';
 import * as event from '../../../src/core/crypto/event';
 import * as hpke from '../../../src/core/crypto/hpke';
 import * as identityProof from '../../../src/core/crypto/identity';
@@ -28,6 +29,8 @@ import * as invite from '../../../src/core/crypto/invite';
 import * as kdf from '../../../src/core/crypto/kdf';
 import * as keys from '../../../src/core/crypto/keys';
 import { PREFIX } from '../../../src/core/crypto/labels';
+import * as method from '../../../src/core/crypto/method';
+import * as opaque from '../../../src/core/crypto/opaque';
 import * as recovery from '../../../src/core/crypto/recovery';
 import * as request from '../../../src/core/crypto/request';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -68,6 +71,7 @@ export const TITLE_CASES: Any = parseJson(
 
 /** The vector files this package consumes (04-crypto.md sections 1-4); the title cases come on top. */
 export const CONSUMED = [
+  'access-key',
   'agent',
   'attachment',
   'browserframe',
@@ -82,6 +86,8 @@ export const CONSUMED = [
   'invite',
   'kdf',
   'keys',
+  'method',
+  'opaque',
   'recovery',
   'request',
   'runlog',
@@ -223,7 +229,12 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_account: async (a) => agent.verifyText(b(a.signer), a.signature, agent.accountText(accountFields(a))),
   verify_recover: async (a) => agent.verifyText(b(a.signer), a.signature, agent.recoverText(recoverFields(a))),
   verify_cert: async (a) =>
-    agent.verifyCert(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
+    agent.verifyCert(
+      b(a.signer),
+      a.cert,
+      { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen },
+      a.versions ?? agent.CERT_VERSIONS,
+    ),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -252,7 +263,117 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   check_frame: async (a) => browserframe.checkFrame(a.frame),
   open_frame: async (a) =>
     browserframe.openFrame(Secret.of(b(a.workgroup_key)), a.frame, { session: a.session, wg: a.wg }),
+  // the sign-in methods (ADR-563): opaque.json, access-key.json, method.json
+  normalize_handle: async (a) => opaque.normalizeHandle(a.text),
+  opaque_message: async (a) => opaque.message(a.kind, a.text),
+  client_registration_start: async (a) => opaque.startRegistration(password(a)),
+  client_registration_finish: async (a) =>
+    opaque.finishRegistration(a.state, password(a), b(a.response), fromUtf8(b(a.client_identity))),
+  client_login_start: async (a) => opaque.startLogin(password(a)),
+  client_login_finish: async (a) => opaque.finishLogin(a.state, password(a), b(a.ke2), fromUtf8(b(a.client_identity))),
+  verify_bind: async (a) => {
+    // the hub verifies `bind` (agent_hub.crypto.opaque.verify_bind); the browser only computes it
+    const value = await opaque.bind(Secret.of(b(a.session_key)), a.ceremony_id, b(a.session_pub));
+    if (value !== a.bind) fail('signature_invalid');
+  },
+  kek_password: async (a) => kdf.kekPassword(Secret.of(b(a.export_key)), a.user_id),
+  kek_passphrase: async (a) => kdf.kekPassphrase(Secret.of(b(a.export_key)), a.user_id, b(a.credential_id)),
+  parse_key_file: async (a) => accesskey.parseKeyFile(utf8(a.text)),
+  open_key_slot: async (a) => accesskey.openSlot(await kem(a.kem_sk), a.user_id, a.key_id, a.sealed),
+  verify_key_register: async (a) =>
+    accesskey.verifyText(
+      b(a.signer),
+      a.signature,
+      accesskey.registerText({
+        inviteId: a.invite_id,
+        keyId: a.key.id,
+        keyKem: b(a.key.kem),
+        keySig: b(a.key.sig),
+        userId: a.user_id,
+        userKem: b(a.pub.kem),
+        userSig: b(a.pub.sig),
+      }),
+    ),
+  verify_key_login: async (a) => accesskey.verifyText(b(a.signer), a.signature, accesskey.loginText(loginFields(a))),
+  material_hash: async (a) => method.materialHash(a.kind, b(a.material)),
+  verify_method: async (a) => method.verifyMethod(b(a.signer), a.signature, method.methodText(methodFields(a))),
+  verify_method_proof: async (a) =>
+    accesskey.verifyText(
+      b(a.signer),
+      a.signature,
+      method.proofText({ ceremonyId: a.ceremony_id, challenge: b(a.challenge), keyId: a.key_id, userId: a.user_id }),
+    ),
 };
+
+/** The password of an `opaque.json` vector: `password`, or `password_utf16` (UTF-16 code units) for a text without a
+ * UTF-8 form, such as one with a lone surrogate, which the UTF-8 vector file cannot hold. */
+function password(a: Any): Any {
+  return Array.isArray(a.password_utf16) ? String.fromCharCode(...(a.password_utf16 as number[])) : a.password;
+}
+
+/** The fields of an access-key login text from its snake_case vector fields. */
+function loginFields(a: Any): accesskey.LoginFields {
+  return {
+    ceremonyId: a.ceremony_id,
+    challenge: b(a.challenge),
+    keyId: a.key_id,
+    sessionPub: b(a.session_pub),
+    userId: a.user_id,
+  };
+}
+
+/** The fields of a method-add text from its snake_case vector fields. */
+function methodFields(a: Any): method.MethodFields {
+  return {
+    kind: a.kind,
+    methodId: a.method_id,
+    materialHash: a.material_hash,
+    slot: a.slot,
+    bundleHash: a.bundle_hash,
+    userId: a.user_id,
+  };
+}
+
+/** The OPAQUE login of `opaque.json` (`password` or `passphrase`) reproduced by the browser library. */
+async function opaqueLogin(data: Any, which: 'password' | 'passphrase'): Promise<void> {
+  const part = data[which];
+  const secret: string = part[which];
+  const clientIdentity =
+    which === 'password' ? opaque.passwordIdentity(part.handle_text) : opaque.passphraseIdentity(b(part.credential_id));
+  same(utf8(clientIdentity), part.client_identity, `${which} client identity`);
+  const lib = await opaque.library();
+  const response = lib.server.createRegistrationResponse({
+    serverSetup: data.setup.setup,
+    userIdentifier: fromUtf8(b(part.registration.record_identifier)),
+    registrationRequest: part.registration.request,
+  }).registrationResponse;
+  same(response, part.registration.response, `${which} registration response`);
+  same(opaque.recordIdentifier(part.registration.record_id), fromUtf8(b(part.registration.record_identifier)), 'rid');
+  const login = part.login;
+  const done = await opaque.finishLogin(login.state, secret, b(login.ke2), clientIdentity);
+  same(done.ke3, login.ke3, `${which} KE3`);
+  same(
+    done.sessionKey.reveal((raw) => raw),
+    login.session_key,
+    `${which} session key`,
+  );
+  same(
+    done.exportKey.reveal((raw) => raw),
+    part.registration.export_key,
+    `${which} export key`,
+  );
+  same(login.export_key, part.registration.export_key, `${which} export key of the login`);
+  const slot = part.bundle;
+  const kek =
+    which === 'password'
+      ? await kdf.kekPassword(done.exportKey, part.user_id)
+      : await kdf.kekPassphrase(done.exportKey, part.user_id, b(part.credential_id));
+  await sameAesKey(kek, part.kek, `${which} KEK`);
+  same(slot.kek, part.kek, `${which} slot KEK`);
+  const alice = await identity('alice');
+  same(await bundle.sealBundle(kek, part.user_id, slot.slot, alice, b(slot.nonce)), slot.sealed, `${which} slot`);
+  same((await bundle.openBundle(kek, part.user_id, slot.slot, slot.sealed)).public(), alice.public(), `${which} open`);
+}
 
 /** Operations whose name one vector file uses for its own function (`agent.json` `parse_code`: the agent and return
  * codes of ADR-067, not the invitation code); the Python generator keeps one `OPS` per area. */
@@ -379,6 +500,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(agent.certText(certified), cert.text, 'cert text');
     same(await agent.signCert(alice.sig.privateKey, certified), cert.cert, 'cert');
     await agent.verifyCert(b(user.sig), cert.cert, certified);
+    same(cert.v, agent.CERT_VERSION, 'cert version');
+    same(await agent.certVersion(b(user.sig), cert.cert, certified), agent.CERT_VERSION, 'current form');
+    // ADR-432: the form of ADR-082 is still verified
+    const old = data.own_identity.cert_replacing;
+    same(agent.certText(certified, old.v), old.text, 'replacing cert text');
+    same(await agent.signCert(alice.sig.privateKey, certified, old.v), old.cert, 'replacing cert');
+    same(await agent.certVersion(b(user.sig), old.cert, certified), agent.CERT_VERSION_REPLACING, 'replacing form');
     const anchorVector = data.own_identity.user_anchor;
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
@@ -794,6 +922,127 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
   },
   title: async (data) => {
     for (const item of data.cases) same(deriveTitle(item.prompt), item.title, `title ${item.name}`);
+  },
+  opaque: async (data) => {
+    same(data.profile.server_identity, opaque.SERVER_IDENTITY, 'server identity');
+    same(data.profile.wire_bytes, opaque.WIRE_BYTES, 'wire lengths');
+    same(data.profile.ksf, opaque.KSF, 'KSF parameters');
+    same(data.profile.context, '', 'context');
+    same((await opaque.library()).server.getPublicKey(data.setup.setup), data.setup.public_key, 'setup public key');
+    for (const item of data.handles) same(opaque.normalizeHandle(item.text), item.handle, `handle ${item.text}`);
+    same(opaque.normalizeHandle(data.password.handle_text), data.password.handle, 'password handle');
+    await opaqueLogin(data, 'password');
+    await opaqueLogin(data, 'passphrase');
+    // the decomposed spelling of the password finishes the recorded login alike: the password enters as its NFC form
+    // (the registration side of `nfd` needs the seeded finish of the binding; the browser library takes no seed)
+    const nfd = data.password.nfd;
+    same(nfd.password === data.password.password, false, 'nfd password differs');
+    same(nfd.password.normalize('NFC'), data.password.password, 'nfd password is the same text');
+    const login = data.password.login;
+    const decomposed = await opaque.finishLogin(
+      login.state,
+      nfd.password,
+      b(login.ke2),
+      fromUtf8(b(data.password.client_identity)),
+    );
+    same(
+      {
+        ke3: b64uEncode(decomposed.ke3),
+        session_key: decomposed.sessionKey.reveal(b64uEncode),
+        export_key: decomposed.exportKey.reveal(b64uEncode),
+      },
+      nfd.login,
+      'nfd login',
+    );
+    const fake = data.fake;
+    same(
+      await refusal('client_login_finish', {
+        state: fake.state,
+        ke2: fake.ke2,
+        client_identity: fake.client_identity,
+        password: data.password.password,
+      }),
+      'decrypt_failed',
+      'fake answer',
+    );
+    const bound = data.bind;
+    const sessionKey = Secret.of(b(bound.session_key));
+    await sameHmacKey(await kdf.bindKey(sessionKey, bound.ceremony_id), bound.bind_key, 'bind_key');
+    same(opaque.bindText(bound.ceremony_id, b(bound.session_pub)), bound.text, 'bind text');
+    same(await opaque.bind(sessionKey, bound.ceremony_id, b(bound.session_pub)), bound.bind, 'bind');
+  },
+  'access-key': async (data) => {
+    const key = data.key;
+    const keys2 = await keys.Identity.fromRaw(b(key.kem_sk), b(key.sig_sk));
+    same(keys2.public(), { kem: key.kem, sig: key.sig }, 'access key');
+    same(await accesskey.fingerprint(b(key.kem), b(key.sig)), data.fingerprint, 'fingerprint');
+    same(accesskey.requestKeyId(key.id), data.request_key_id, 'request key ID');
+    same(fromUtf8(accesskey.keyFile(key.id, data.user.id, keys2)), data.key_file, 'key file');
+    const parsed = await accesskey.parseKeyFile(utf8(data.key_file));
+    same([parsed.keyId, parsed.userId, parsed.keys.public()], [key.id, data.user.id, keys2.public()], 'parsed file');
+    const slot = data.slot;
+    const alice = await identity('alice');
+    same(bundle.keySlot(key.id), slot.slot, 'slot name');
+    same(accesskey.slotInfo(data.user.id, key.id), slot.info, 'slot info');
+    same(bundle.bundleAad(data.user.id, slot.slot), slot.aad, 'slot AAD');
+    same(fromUtf8(bundle.bundlePlaintext(alice)), slot.plaintext, 'slot plaintext');
+    same(await accesskey.sealSlot(b(key.kem), data.user.id, key.id, alice, b(slot.ephemeral_sk)), slot.sealed, 'slot');
+    same((await accesskey.openSlot(keys2.kem, data.user.id, key.id, slot.sealed)).public(), alice.public(), 'opened');
+    const reg = data.register;
+    const secrets = await invite.inviteSecrets(b(reg.invite_code));
+    same([secrets.inviteId, secrets.pkInv], [reg.invite_id, reg.pk_inv], 'register invitation');
+    const registerText = accesskey.registerText({
+      inviteId: reg.invite_id,
+      keyId: reg.key.id,
+      keyKem: b(reg.key.kem),
+      keySig: b(reg.key.sig),
+      userId: reg.user_id,
+      userKem: b(reg.pub.kem),
+      userSig: b(reg.pub.sig),
+    });
+    same(registerText, reg.text, 'register text');
+    same(b64uEncode(await keys.ed25519Sign(secrets.signing.privateKey, registerText)), reg.inv_sig, 'inv_sig');
+    same(await accesskey.signText(alice, registerText), reg.id_sig, 'id_sig');
+    same(await accesskey.signText(keys2, registerText), reg.key_sig, 'key_sig');
+    await accesskey.verifyText(b(reg.pk_inv), reg.inv_sig, registerText);
+    const login = data.login;
+    const loginText = accesskey.loginText(loginFields(login));
+    same(loginText, login.text, 'login text');
+    same(await accesskey.signText(keys2, loginText), login.sig, 'login signature');
+    await accesskey.verifyText(b(key.sig), login.sig, loginText);
+  },
+  method: async (data) => {
+    const alice = await identity('alice');
+    same(alice.public(), { kem: data.identity.kem, sig: data.identity.sig }, 'identity');
+    same(method.MATERIAL_BYTES, data.material_bytes, 'material lengths');
+    same(await recovery.recoveryId(b(data.recovery_code)), data.recovery_id, 'recovery_id');
+    for (const entry of data.methods) {
+      same(await method.materialHash(entry.kind, b(entry.material)), entry.material_hash, `material ${entry.kind}`);
+      same(await method.bundleHash(entry.bundle_ct), entry.bundle_hash, `bundle ${entry.kind}`);
+      const text = method.methodText(methodFields(entry));
+      same(text, entry.text, `method text ${entry.kind}`);
+      const full = await method.methodAddText({
+        kind: entry.kind,
+        methodId: entry.method_id,
+        material: b(entry.material),
+        slot: entry.slot,
+        bundleCt: entry.bundle_ct,
+        userId: entry.user_id,
+      });
+      same(full, entry.text, `method-add text ${entry.kind}`);
+      same(await method.signMethod(alice.sig.privateKey, text), entry.method_sig, `method_sig ${entry.kind}`);
+      await method.verifyMethod(alice.sigPublic(), entry.method_sig, text);
+      if (entry.kind === 'key') await accesskey.verifyText(b(data.access_key.sig), entry.pop, text);
+    }
+    const proof = data.proof;
+    const proofText = method.proofText({
+      ceremonyId: proof.ceremony_id,
+      challenge: b(proof.challenge),
+      keyId: proof.key_id,
+      userId: proof.user_id,
+    });
+    same(proofText, proof.text, 'proof text');
+    await accesskey.verifyText(b(data.access_key.sig), proof.sig, proofText);
   },
 };
 

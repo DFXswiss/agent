@@ -78,7 +78,9 @@ Small decisions of the package that runs every `request_operation` through "regi
 23. A result with `existing:true` (open PR found by the executor) is answered `status:"duplicate"` without
     `duplicate_of` (03 §9).
 24. An operation found `executing` when the pipeline (re)starts ends `failed` `timeout` `retryable:true` and is never
-    executed again.
+    executed again. Amended by ADR-524 §6 (2026-12-07): a type of `pipeline.INTERRUPTED_ACTIONS`
+    (`cloudflare.pages_deploy`, `cloudflare.pages_rollback`) ends `timeout` without `retryable`, with the advice to check
+    the project's deployments first.
 25. `task.set_title`: device-authored `task.meta {title}` (header `session=""`, `ref=""`) through the outbox, result
     `{}`.
 

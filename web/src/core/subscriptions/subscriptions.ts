@@ -4,7 +4,7 @@
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
 //   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`; again only when its listed
 //   version changed, `keptAnswers`) and opened here like every own
-//   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
+//   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
 //   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need – it is
@@ -15,6 +15,10 @@
 //   A token file named like an own record (ignoring case) is that subscription: only the record's row is listed, with
 //   the file's reading when the record has none.
 //   The hub gives only their binding window.
+// - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
+//   use (the operator's pool, an organization's share), never named by its owner, with its reading and the hub's
+//   states (the user's own use and tasks on it are on "Who used how much", rule E-61). They count in "DFX Workspace" like the own ones (the headline,
+//   "usable now"); the page lists them apart ("Used by your tasks, owned by others").
 // - Whether a subscription is usable now and the release of an exhausted one are never computed here: they are the
 //   hub's, by the rule of ADR-081 section 6 (`agent_hub.models.quotas`) – `state` (with the switch "Fable"
 //   `fable_state`) of each record in `GET /v1/me/subscriptions`, the state and release (`until`, `fable.release`) of a
@@ -129,11 +133,20 @@ export interface Usage {
   readonly release: number | null;
 }
 
+/** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
+ *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
+export interface SharedUse {
+  /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
+   *  user's sessions may use more than the page counts. */
+  readonly truncated: boolean;
+}
+
 export interface SubscriptionRow {
   /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
   readonly key: string;
   readonly provider: string;
-  readonly source: 'record' | 'operator';
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703). */
+  readonly source: 'record' | 'operator' | 'shared';
   /** The record that serves the user's own sessions. */
   readonly primary: boolean;
   readonly name: string | null;
@@ -161,6 +174,8 @@ export interface SubscriptionRow {
   readonly need: Need | null;
   /** The record holds its own mailbox: its login runs automatically, with the check for humans shown here. */
   readonly mailbox: boolean;
+  /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
+  readonly shared?: SharedUse;
 }
 
 const time = (value: unknown): number | null => {
@@ -259,6 +274,48 @@ const text = (value: unknown, most: number): string | null =>
 function parseUse(value: unknown): Use | null {
   if (!isRecord(value) || typeof value.pool !== 'boolean' || !Array.isArray(value.orgs)) return null;
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
+}
+
+/**
+ * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
+ * sessions may use – the operator's pool, an organization's share. No name, address or owner: the page names them by a
+ * sentence with their ID beside it (ADR-073); their use is `via` (so they count in "DFX Workspace", never "view only"); the reading
+ * (without its device) and the hub's states as for an own record; `shared` whether the hub's bound left some out. The
+ * hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61). An older
+ * hub sends none; a malformed item and a repeated ID are left out.
+ */
+export function sharedRows(body: unknown): SubscriptionRow[] {
+  if (!isRecord(body) || !Array.isArray(body.shared)) return [];
+  const truncated = body.shared_truncated === true;
+  const seen = new Set<string>();
+  return body.shared.flatMap((item): SubscriptionRow[] => {
+    const use = isRecord(item) ? parseUse(item.via) : null;
+    if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
+    seen.add(item.id);
+    return [
+      {
+        key: item.id,
+        provider: 'claude',
+        source: 'shared',
+        primary: false,
+        name: null,
+        note: null,
+        email: null,
+        status: 'measured',
+        code: null,
+        use,
+        state: null,
+        reading: reading(item.reading),
+        usage: usage(item.state),
+        fableUsage: usage(item.fable_state, true),
+        fableWindows: null,
+        changedAt: null,
+        need: null,
+        mailbox: false,
+        shared: { truncated },
+      },
+    ];
+  });
 }
 
 /** What the opened body says: name, note, address, token or none, use (lenient: a field it cannot read is null). */
@@ -534,7 +591,8 @@ async function recordAnswer(
   return answer;
 }
 
-/** Every subscription of the user (module comment): the records first (primary, then by name), then the operator's. */
+/** Every subscription of the user (module comment): the records first (primary, then by name), then the operator's,
+ *  then those of other owners the user's sessions may use (`sharedRows`, ADR-703). */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
   const body = await context.client.request('GET', '/v1/me/subscriptions');
   const listed = listedItems(body);
@@ -611,7 +669,7 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
         fableWindows: file.fableWindows,
       };
   }
-  return [...rows, ...files];
+  return [...rows, ...files, ...sharedRows(body)];
 }
 
 // --- providers ---

@@ -1,9 +1,9 @@
 """U-HUB-operations (ADR-078 sections 2, 3 and 6): the GitHub identity of a registration (check H2a).
 
 `github_identity` and `triggered_by` are stored on the operation, written into every `operation.*` audit detail and
-returned in the operation row. A registration names only an identity the acting human may use (a member registering
-an operation with another person's personal identity is denied: the forged-identity attack) and a `triggered_by` of
-the task's org. The backstop for older runners denies a `github.*` registration without `github_identity` while a
+returned in the operation row. A registration names only an identity the task owner may use (ADR-628; another
+person's personal identity is denied, also when that person triggered the operation) and a `triggered_by` of the
+task's org. The backstop for older runners denies a `github.*` registration without `github_identity` while a
 choice or default applies. A `subagent.request` passes its identity (or its parent's) to the child session."""
 
 from __future__ import annotations
@@ -66,11 +66,14 @@ def test_the_identity_and_the_trigger_are_stored_and_audited(ops: Ops) -> None:
     details = {item[0]: item[4] for item in ops.audit(operation) if item[0].startswith("operation.")}
     assert sorted(details) == ["operation.accepted", "operation.executing", "operation.succeeded"]
     assert {(item["github_identity"], item["triggered_by"]) for item in details.values()} == {(own, writer.id)}
-    # the human who triggered it may use a company record of the task's org; the reader's own record as well
+    # another member's instruction acts with a company record of the task's org or the task owner's own record, never
+    # with that member's own record (ADR-628)
     company = _identity(ops, ops.desk.org, "org")
     assert _register(ops, session, github_identity=company, triggered_by=reader.id)[1] == {"state": "accepted"}
+    assert _register(ops, session, github_identity=own, triggered_by=reader.id)[1] == {"state": "accepted"}
     assert _register(ops, session, github_identity=_identity(ops, reader.id), triggered_by=reader.id)[1] == {
-        "state": "accepted"
+        "state": "denied",
+        "error_code": "rights_denied",
     }
     # a registration that repeats the operation ID with another identity is another operation
     body = ops.request(session, "github.comment")
@@ -86,7 +89,7 @@ def test_a_forged_identity_is_denied(ops: Ops) -> None:
     for fields in (
         {"github_identity": _identity(ops, reader.id)},  # another person's personal identity
         {"github_identity": _identity(ops, reader.id), "triggered_by": writer.id},
-        {"github_identity": _identity(ops, writer.id), "triggered_by": reader.id},
+        {"github_identity": _identity(ops, reader.id), "triggered_by": reader.id},  # ADR-628: not the task owner's
         {"github_identity": _identity(ops, stranger.id, "org")},  # a company record of another org
         {"github_identity": uuid7()},  # no such record
         {"triggered_by": stranger.id},  # nobody of the task's org

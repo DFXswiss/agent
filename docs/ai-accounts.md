@@ -949,9 +949,10 @@ The optional mailbox file is
 }
 ```
 
-`imap_port` is optional (default 993). The file must have mode `0600` (no
-group or other permission) and must never be committed to a repository; a
-file with other keys, empty values or a wider mode is refused. The connection
+`imap_port` is optional (default 993). The file must be a regular file of the
+current user with mode `0600` (no group or other permission) and must never be
+committed to a repository; a file of another user, with other keys, empty
+values or a wider mode is refused. The connection
 uses IMAPS with certificate verification and a 30 second socket timeout (a
 timeout is a failed check that is retried), opens `INBOX` and then the spam
 folder read-only and reads in each at most the newest 10 messages whose sender
@@ -1353,7 +1354,7 @@ or `_`, has at most 32 characters and is neither `first` nor `second`.
 
 | Key | Meaning |
 |---|---|
-| `display_name` | Provider name in A38 review records. Required for a driver with a `lane` section. |
+| `display_name` | Name of the driver in the coordinator's own records; an A38 review record publishes the provider `agent` and the review session instead (ADR-657). Required for a driver with a `lane` section. |
 | `home_env` | Environment variable that selects the account's `config_dir`. Required for a driver that an account names. |
 | `home_default_dir` | Optional `~/...` or absolute path of the CLI's own default profile; for that `config_dir` the role prefix leaves `home_env` unset. |
 | `credential_env` | Optional list of credential variables that every lane, pane and role prefix clears. It must not name any driver's `home_env`. |

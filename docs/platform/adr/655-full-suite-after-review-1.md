@@ -1,6 +1,7 @@
 # ADR-655: The full test suite of a pull request runs only after its defect-free Review 1
 
 Status: Accepted (2026-12-04)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes the hold of §3 for `workvm_exec` and `test.run` and hands the runner the refusal code; the runner no longer reads the command, and for the CI controller's hold of §4 the central executor gives the `review` answer (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

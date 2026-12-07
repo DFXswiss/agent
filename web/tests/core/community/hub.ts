@@ -1,7 +1,8 @@
 // A simulated community hub for the engine tests (14-community.md section 4): the routes of `/v1/community*` in
 // memory, with the hub's signature checks (self-wraps, request wraps, messages) done by the web twin of the format, and
-// per-user clients (`Pick<SignedClient, 'request'>`). `fail` replaces the answer of a route (`METHOD /path` without the
-// query) once or always; `answer` replaces a body; `calls` records every request.
+// per-user clients (`Pick<SignedClient, 'request'>`). Pages, the read position and a deletion answer with the reader's
+// figures and every row with the reader's actions, as the hub computes them. `fail` replaces the answer of a route
+// (`METHOD /path` without the query) once or always; `answer` replaces a body; `calls` records every request.
 import * as C from '../../../src/core/crypto/community';
 import { Identity } from '../../../src/core/crypto/keys';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -9,6 +10,7 @@ import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError, type SignedClient } from '../../../src/core/net/signedFetch';
+import { isRecord } from '../../../src/core/registry';
 import { createStore, type Store } from '../../../src/core/store';
 import { setIdentity, setSession } from '../../../src/core/store/slices/me';
 
@@ -144,6 +146,44 @@ export class CommunityHub {
     if (!this.moderators.has(user)) throw new HubError('forbidden', 403);
   }
 
+  /** The reader's figures as the hub counts them (`agent_hub.community.store.reader`). */
+  figures(user: string) {
+    const lastRead = this.members.get(user)?.last_read ?? 0;
+    return {
+      unread: this.rows.filter((row) => row.seq > lastRead && row.author !== user && row.deleted === null).length,
+      head_seq: this.head(),
+      last_read_seq: lastRead,
+      posted: this.rows.some((row) => row.author === user),
+    };
+  }
+
+  /** The user an author acts for: the user of an own-identity agent (ADR-082), else the author. */
+  #owner(author: string): string {
+    const agent = this.agents.get(author);
+    return isRecord(agent) && typeof agent.user === 'string' ? agent.user : author;
+  }
+
+  /** The member rows of the person `user` acts for: the user's own and those of its agents (`store.PERSON_ROWS`). */
+  #person(user: string) {
+    const person = this.#owner(user);
+    return [...this.members].filter(([id]) => this.#owner(id) === person).map(([, member]) => member);
+  }
+
+  /** The person `user` acts for is muted, on any of its rows; a moderator never is (`store.is_muted`). */
+  #muted(user: string): boolean {
+    if (this.moderators.has(this.#owner(user))) return false;
+    return this.#person(user).some((member) => member.muted !== null);
+  }
+
+  /** The reader's actions on a row as the hub names them (`agent_hub.community.store.actions`). */
+  actions(user: string, row: Row): string[] {
+    if (row.deleted !== null) return [];
+    if (this.#owner(row.author) === this.#owner(user)) return ['delete'];
+    // moderation is the user's: an agent has its user's role, as a reader and as an author (ADR-082)
+    if (!this.moderators.has(this.#owner(user))) return [];
+    return this.moderators.has(this.#owner(row.author)) ? ['remove'] : ['remove', 'mute'];
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies of the engine, untyped JSON
   async #route(user: string, method: string, path: string, query: URLSearchParams, body: any): Promise<unknown> {
     const sigPub = b64uDecode(this.keys.get(user)!);
@@ -154,20 +194,20 @@ export class CommunityHub {
     if (method === 'GET' && path === '/v1/community') {
       const member = this.members.get(user);
       const request = this.requests.get(user);
-      const lastRead = member?.last_read ?? 0;
+      const figures = this.figures(user);
       return {
         epoch: this.epoch,
         wrap: this.epoch === null ? null : (this.wraps.get(user) ?? null),
         request: request === undefined ? null : { id: request.id, wrapped: request.wrapped },
         member: {
           joined: member !== undefined,
-          muted: member?.muted != null,
-          posted: this.rows.some((row) => row.author === user),
-          last_read_seq: lastRead,
+          muted: member !== undefined && this.#muted(user),
+          posted: figures.posted,
+          last_read_seq: figures.last_read_seq,
         },
-        moderator: this.moderators.has(user),
-        unread: this.rows.filter((row) => row.seq > lastRead && row.author !== user && row.deleted === null).length,
-        head_seq: this.head(),
+        moderator: this.moderators.has(this.#owner(user)),
+        unread: figures.unread,
+        head_seq: figures.head_seq,
         limits: { text_chars: 2000, name_chars: 64, burst: 5, refill_seconds: 6 },
       };
     }
@@ -248,14 +288,20 @@ export class CommunityHub {
         const served = this.servedKeys.has(row.author) ? this.servedKeys.get(row.author)! : this.keys.get(row.author)!;
         const agent = this.agents.has(row.author) ? { agent: this.agents.get(row.author) } : {};
         if (served !== null) {
-          authors[row.author] = { sig_pub: served, moderator: this.moderators.has(row.author), ...agent };
+          const moderator = this.moderators.has(this.#owner(row.author));
+          authors[row.author] = { sig_pub: served, moderator, ...agent };
         }
       }
-      return { messages: rows.map((row) => ({ ...row })), authors, next_before: nextBefore };
+      return {
+        messages: rows.map((row) => ({ ...row, actions: this.actions(user, row) })),
+        authors,
+        next_before: nextBefore,
+        ...this.figures(user),
+      };
     }
     if (method === 'POST' && path === '/v1/community/messages') {
-      const member = this.#member(user);
-      if (member.muted !== null) throw new HubError('community_muted', 403);
+      this.#member(user);
+      if (this.#muted(user)) throw new HubError('community_muted', 403);
       const epoch = this.#holder(user);
       const header = await C.verifyMessage(body.message, sigPub);
       if (header.author !== user) throw new HubError('forbidden', 403);
@@ -271,27 +317,42 @@ export class CommunityHub {
       const id = decodeURIComponent(path.slice('/v1/community/messages/'.length));
       const row = this.rows.find((r) => r.id === id);
       if (row === undefined) throw new HubError('not_found', 404);
-      const role = row.author === user ? 'author' : 'moderator';
-      if (role === 'moderator') this.#moderator(user);
-      row.deleted ??= role;
-      row.message = null;
-      return { deleted: row.deleted };
+      if (row.deleted === null) {
+        // as `store.delete`: an agent and its user delete each other's messages as their author (ADR-082), and
+        // moderation is the user's right
+        const role = this.#owner(row.author) === this.#owner(user) ? 'author' : 'moderator';
+        if (role === 'moderator') this.#moderator(this.#owner(user));
+        row.deleted = role;
+        row.message = null;
+      }
+      return { deleted: row.deleted, ...this.figures(user) };
     }
     if (method === 'PUT' && path === '/v1/community/read') {
       const member = this.#member(user);
       member.last_read = Math.max(member.last_read, Math.min(body.seq, this.head()));
-      return { last_read_seq: member.last_read };
+      return this.figures(user);
     }
     if (method === 'GET' && path === '/v1/community/mutes') {
-      this.#moderator(user);
-      const mutes = [...this.members].filter(([, m]) => m.muted !== null);
+      this.#moderator(this.#owner(user));
+      // as `store.mutes`: the stored mutes that bind, so not the one of a moderator's person
+      const mutes = [...this.members].filter(([id, m]) => m.muted !== null && !this.moderators.has(this.#owner(id)));
       return { mutes: mutes.map(([id, m]) => ({ user: id, muted_at: m.muted })) };
     }
     if (path.startsWith('/v1/community/mutes/')) {
-      this.#moderator(user);
-      const target = this.#member(decodeURIComponent(path.slice('/v1/community/mutes/'.length)));
-      target.muted = method === 'PUT' ? formatTime(this.now) : null;
-      return { muted: method === 'PUT' };
+      // as `store.set_mute`: a mute binds the person the target acts for, a moderator (or its agent) is not muted,
+      // an unmute through any of the person's IDs frees them all (ADR-082), and the person is a member when any of
+      // its IDs joined: a mute named through an ID that did not join is stored on its member row with the lowest ID
+      this.#moderator(this.#owner(user));
+      const id = decodeURIComponent(path.slice('/v1/community/mutes/'.length));
+      const muted = method === 'PUT';
+      if (muted && this.moderators.has(this.#owner(id))) throw new HubError('forbidden', 403);
+      const rows = [...this.members].filter(([row]) => this.#owner(row) === this.#owner(id));
+      const lowest = rows.sort(([left], [right]) => (left < right ? -1 : 1))[0];
+      if (lowest === undefined) throw new HubError('not_found', 404);
+      const target = this.members.get(id) ?? lowest[1];
+      if (!muted) for (const member of this.#person(id)) member.muted = null;
+      else if (!this.#muted(id)) target.muted = formatTime(this.now);
+      return { muted };
     }
     throw new HubError('not_found', 404);
   }

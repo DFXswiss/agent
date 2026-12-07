@@ -1,0 +1,70 @@
+{
+  "total": {
+    "needs_decision": 2,
+    "needs_decision_mine": 2,
+    "blocked": 1,
+    "working": 1,
+    "done_since": 1,
+    "closed_since": 1,
+    "open_answer": 2,
+    "open_person": 0,
+    "open_merge": 0,
+    "open_decision": 0,
+    "open_stuck": 1,
+    "open_paused": 0,
+    "open_result": 0,
+    "open_todo": 1,
+    "open_working": 1,
+    "open_waiting": 2,
+    "open_no_agent": 2,
+    "open_total": 5
+  },
+  "orgs": [
+    {
+      "org_id": "01a24300-0000-7000-8000-0000000000a2",
+      "summary": {
+        "needs_decision": 2,
+        "needs_decision_mine": 2,
+        "blocked": 0,
+        "working": 1,
+        "done_since": 1,
+        "closed_since": 1,
+        "open_answer": 2,
+        "open_person": 0,
+        "open_merge": 0,
+        "open_decision": 0,
+        "open_stuck": 0,
+        "open_paused": 0,
+        "open_result": 0,
+        "open_todo": 0,
+        "open_working": 1,
+        "open_waiting": 2,
+        "open_no_agent": 0,
+        "open_total": 3
+      }
+    },
+    {
+      "org_id": "01a24300-0000-7000-8000-0000000000b1",
+      "summary": {
+        "needs_decision": 0,
+        "needs_decision_mine": 0,
+        "blocked": 1,
+        "working": 0,
+        "done_since": 0,
+        "closed_since": 0,
+        "open_answer": 0,
+        "open_person": 0,
+        "open_merge": 0,
+        "open_decision": 0,
+        "open_stuck": 1,
+        "open_paused": 0,
+        "open_result": 0,
+        "open_todo": 1,
+        "open_working": 0,
+        "open_waiting": 0,
+        "open_no_agent": 2,
+        "open_total": 2
+      }
+    }
+  ]
+}

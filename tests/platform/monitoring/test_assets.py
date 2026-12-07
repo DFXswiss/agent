@@ -173,12 +173,14 @@ SPEC_RULES = {
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
+    "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
+    "agent-runner-workvm-volume": "2m",  # HOT-25: the runner tries to mount it back every 10 s first
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
@@ -347,6 +349,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"
+    assert evaluator("agent-runner-workvm-volume") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-guest-memory-high") == "sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)"
     assert evaluator("agent-runner-guest-memory-high") == {"type": "gt", "params": [300000000]}
     assert "[1h:1m] offset 2h" in expr("agent-runner-guest-memory-growing")
@@ -442,6 +446,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-workvm-unresponsive",
         "agent-runner-workvm-boundary",
         "agent-runner-github-quota-low",
+        "agent-runner-github-identity-foreign",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

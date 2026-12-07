@@ -789,7 +789,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "workvm.release": ("scope", "released workvm_id", "", None),
+    "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds size",
@@ -875,6 +875,20 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo run_id run_attempt jobs",
         86400,
     ),
+    # contracts/changes/CFP-01.md (ADR-524): deployments to Cloudflare Pages by the device
+    "cloudflare.pages_deploy": (
+        "project branch commit_hash commit_message dir functions digest smoke_path",
+        "project branch environment deployment_id url address previous_deployment_id files uploaded bytes digest"
+        " functions smoke",
+        "",
+        None,
+    ),
+    "cloudflare.pages_rollback": (
+        "project deployment_id",
+        "project deployment_id previous_deployment_id url address smoke",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -895,6 +909,7 @@ SPEC_TEXT_LIMITS = [
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),
+    ("cloudflare.pages_deploy", "commit_message", 2000),
 ]
 SPEC_PROTECTED_DEFAULT: list[str] = []
 

@@ -17,7 +17,9 @@
   pinned only once the operator confirmed its fingerprint, read on the box itself (`agent-runner mac ready NAME
   --host-key SHA256:...`); until then the box waits in `setup` with its screen offered. A box that waits for a
   click in Setup Assistant goes to `setup` and its screen is offered (`Deps.offer_screen`) until `agent-runner mac
-  ready`. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
+  ready`. An answer that the erase's source confirmed the erase (`erase.Status.confirmed`) is recorded with it
+  (`runner.mac_erase.confirmed_at`); `ready` verifies a box that a task used only after such a confirmed erase since
+  that use. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
   also requested by `restore(name)`: the device request `mac.restore` and `agent-runner mac restore`).
 - **calls** of the work VM tools with `target: "mac"` (`journal.py` of the work VM area): resolved from the session
   that carried the call (a subagent only its own session Mac, a main session its own, else the task's), never from
@@ -347,7 +349,8 @@ class Macs:
         can book a free box meanwhile. A box that left `expect` raises `mac_box_busy` before any erase is recorded
         or started, so a held box is never wiped (ADR-325 section 6). An erase still open for the box (a box in
         `setup` waits for its host key's confirmation or a click) continues under the new method, its commands of the
-        old one dropped, as the restore of an `erasing` box does."""
+        old one and its source's confirmation dropped (`records.set_erase_method`), as the restore of an `erasing` box
+        does: only the source of the erase that starts now confirms it."""
         way = method or box.erase_method
         now = self.deps.now()
         marked = await records.set_box(
@@ -401,6 +404,8 @@ class Macs:
             except Exception as error:  # a status that cannot be read is asked again next round
                 self.deps.log(f"runner.mac erase_status_failed box={box.name} error={type(error).__name__}")
                 continue
+            if status.confirmed:
+                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
             if status.state == "failed":
                 if not await self._fall_back(box, way, status.detail or "erase failed"):
                     await self._fail(box, status.detail or "erase failed")
@@ -475,6 +480,8 @@ class Macs:
             problems.append("/workspace left")
         if not probe.helper:
             problems.append("helper missing")
+        if not probe.screen_local:
+            problems.append("screen sharing not on loopback only")
         if problems:
             await self._fail(box, "; ".join(problems))
             return False
@@ -501,15 +508,49 @@ class Macs:
         self.deps.log(f"runner.mac host_key_unconfirmed box={box.name}")
         await self._offer_screen(box, problem)
 
+    async def _ask_mdm(self, box: Box) -> Status | None:
+        """An MDM erase that waited for a click in Setup Assistant: the MDM confirms the erase only once it sees the
+        box enroll again, which the click allows. Ask it again and record its confirmation; None when the box has no
+        such erase (none open, already confirmed, or a DFU restore, which confirmed its erase when it ended). A status
+        that cannot be read fails the caller."""
+        row = await records.open_erase(self.deps.db, box.id)
+        if row is None or row["confirmed_at"] is not None or row["method"] != "mdm":
+            return None
+        status = await self.deps.erasers["mdm"].status(box)
+        if status.confirmed:
+            await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
+        return status
+
     async def ready(self, name: str, confirmed: str) -> Box:
         """The operator finished the set-up of a box (a new box, a restore, a failed one checked) and read the
-        fingerprint of its host key on the box itself (`confirmed`): verify it."""
+        fingerprint of its host key on the box itself (`confirmed`): verify it. A box that a task used is verified
+        only after an erase its source confirmed since that use (ADR-325 section 7); the box's own answers never stand
+        in for it, so without one it keeps its state with the reason. A box in `setup` on an MDM erase: what the MDM
+        answers now decides - not confirmed yet (its answer becomes the problem), confirmed with any other answer than
+        `done` (back to `erasing`: the erase pass takes that answer as from any erase - a pending agent package is
+        finished and the new host key waits in `setup` again for the operator's confirmation, a failed one falls back
+        to the DFU restore or fails the box), or confirmed and done."""
         box = await records.box_named(self.deps.db, name)
         if box is None:
             raise RunnerError("mac_box_unknown", name)
         if box.state not in ("setup", "failed"):
             raise RunnerError("mac_box_busy", box.state)
-        await self.verify(box, confirmed)
+        asked = await self._ask_mdm(box) if box.state == "setup" else None
+        if asked is not None and not asked.confirmed:
+            problem = f"the MDM has not confirmed the erase yet: {asked.detail or asked.state}"
+            await records.set_box(self.deps.db, box.id, expect=("setup",), problem=problem[:500])
+            self.deps.log(f"runner.mac ready_refused box={name}")
+        elif asked is not None and asked.state != "done":
+            await records.set_box(
+                self.deps.db, box.id, expect=("setup",), state="erasing", state_since=self.deps.now(), problem=None
+            )
+            self.deps.log(f"runner.mac erase_continued box={name}")
+        elif await records.erased_since_use(self.deps.db, box.id):
+            await self.verify(box, confirmed)
+        else:
+            problem = f"no erase confirmed by its source since the last task: run agent-runner mac erase {name}"
+            await records.set_box(self.deps.db, box.id, expect=(box.state,), problem=problem)
+            self.deps.log(f"runner.mac ready_refused box={name}")
         found = await records.box(self.deps.db, box.id)
         assert found is not None
         return found
