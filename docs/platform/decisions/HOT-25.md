@@ -66,21 +66,28 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      mount -mountPoint /var/agent-workvm <UUID>` of this one volume (`volume.daemon_commands`, through `sudo -n`; every
      word is checked to be a plain path or name, so the rule cannot widen). This is the one new sudo right; it
      replaces the earlier statement that the daemon gets no new sudo right, for these two commands, and goes beyond
-     E-25 by the owner's order. The daemon takes a fresh look every round (`volume_pass`, never the cached answer),
-     mounts back, alerts (`runner.alert workvm_volume`, the gauge `agent_runner_workvm_volume_ok` and the rule
-     `agent-runner-workvm-volume`), and while the volume is away every pass that stops or deletes VMs is held (Lima
-     lists no instance, a job list fails and a deletion counts as done then): the slot pass, the start reconciliation
-     of the work VMs and of the test runs, the idle pass, the idle pass of the platform browser sessions with its sweep
-     of browser VMs, the pressure pass, the sweep, the warm pool refill, the pool part of giving way to a workgroup VM
-     and the credit passes of the reconcile step. These holds read the answer of the round's look; every deletion a
-     pass decides because something is absent takes a fresh look first and is held when the volume is away
-     (`WorkVms.volume_gone`, log `deletion_held`): an instance the slot pass does not find, a leftover of the start
-     reconciliation, a row the sweep finds `deleting`, the orphans of the sweep and the reconciliation, and a VM the
-     idle pass would stop because its job list cannot be read. The one exception is the boundary guard
-     (`guard_pass`): a boundary that no longer holds tears every VM down at once, whatever the volume. The teardowns
-     of one VM that its own event decides (a release, a pause or the end of its session, the end of its task, test
-     run, login or CI job, a failed start or resize, a start that makes room) are no passes and go on; an instance a
-     deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point 4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6).
+     E-25 by the owner's order. The daemon takes a fresh look first in every round (`volume_pass`, never the cached
+     answer, before the retried reconciliations too), mounts back, alerts (`runner.alert workvm_volume`, the gauge
+     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away every
+     pass that stops or deletes VMs is held (Lima lists no instance, a job list fails and a deletion counts as done
+     then): the slot pass, the start reconciliation of the work VMs and of the test runs, the idle pass, the idle pass
+     of the platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool
+     refill, the pool part of giving way to a workgroup VM and the credit passes of the reconcile step. These holds
+     read the answer of the round's look. Every deletion a pass decides because something is absent waits for a fresh
+     look (`WorkVms.volume_gone`, log `deletion_held`): an instance the slot pass does not find, a leftover of the
+     start reconciliation, a row the sweep finds `deleting`, the orphans of the sweep and the reconciliation, a VM the
+     idle pass would stop and the VM of a test run the test runs' reconciliation would delete because its job list
+     cannot be read. It is held when that look does not find the volume in place (`cause=volume_not_in_place`) and
+     also when any look found the volume away since the pass began to gather that evidence (`cause=volume_was_away`,
+     the away-since rule): a look that mounted the volume back answers "in place", while the listing taken before it
+     lacked every instance. The pass decides again in the next round on a new listing. A pass whose evidence is
+     complete before its first deletion (the slot pass, the start reconciliation, the sweep) looks once, not once per
+     VM; the sweep looks outside the VM locks. The one exception is the boundary guard (`guard_pass`): a boundary that
+     no longer holds tears every VM down at once, whatever the volume. The teardowns of one VM that its own event
+     decides (a release, a pause or the end of its session, the end of its task, test run, login or CI job, a failed
+     start or resize, a start that makes room) are no passes and go on; an instance a deletion leaves on the volume is
+     deleted by the sweep as an orphan once it is back (point 4). A start waits up to 90 s for the volume, a tool call
+     not (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

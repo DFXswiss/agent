@@ -2190,7 +2190,7 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
         fresh = WorkVms(vms.deps)
         plain = fresh._take_up
 
-        async def broken(_vm: Any, _statuses: Any, _held: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fresh._take_up = broken  # type: ignore[method-assign,assignment]

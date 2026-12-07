@@ -316,12 +316,13 @@ state file while it waits and asks systemd once, for its answer.
   daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
   once a minute while it is in place, every 10 s while it is away) does not hang at `/var/agent-workvm` and logs
   `runner.workvm volume_missing` at the start.
-  Every round of its task it takes a fresh look at the volume (never the cached answer, which serves the starts and
-  may be up to a minute old) and mounts it back itself when it was unmounted while the device runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
-  `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log `runner.workvm volume_remounted` /
-  `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
-  problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
-  `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
+  First in every round of its task, before every other pass and the retried reconciliations, it takes a fresh look
+  at the volume (never the cached answer, which serves the starts and may be up to a minute old) and mounts it back
+  itself when it was unmounted while the device runs: the sudoers rule of `install` lets the runner account run as
+  root exactly `diskutil unmount <UUID>` and `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log
+  `runner.workvm volume_remounted` / `volume_remount_failed`); while it stays away the alarm goes up once
+  (`runner.alert workvm_volume problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind
+  `workvm_volume`) and `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
   `agent-runner-workvm-volume` fires after 2 minutes. Without the slot homes every VM would look gone, a job list
   fails and a deletion counts as done, so every pass that stops or deletes VMs is held meanwhile: the slot pass, the
   start reconciliation of the work VMs and of the test runs (`slot_pass_held` / `reconcile_held
@@ -330,17 +331,24 @@ state file while it waits and asks systemd once, for its answer.
   platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
   image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
   credit passes of the reconcile step (work VMs stop, browser sessions close). These holds read the answer of the
-  round's look; every deletion a pass decides because something is absent takes a fresh look first and is held while
-  the volume is away (log `runner.workvm deletion_held step=<pass> ... cause=volume_not_in_place`): an instance the
-  slot pass does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
-  `deleting`, the orphans of the sweep and the reconciliation, and a VM the idle pass would stop because its job list
-  cannot be read. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no longer holds tears
-  every VM down at once, whatever the volume. Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
-  session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
-  instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back. One
-  look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged once
-  per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that names
-  the volume (log `runner.workvm unavailable cause=volume`).
+  round's look. Every deletion a pass decides because something is absent waits for a fresh look (log
+  `runner.workvm deletion_held step=<pass> ... cause=volume_not_in_place|volume_was_away`): an instance the slot pass
+  does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
+  `deleting`, the orphans of the sweep and the reconciliation, a VM the idle pass would stop and the VM of a test run
+  the test runs' reconciliation would delete because its job list cannot be read (the run stays `running`). It is
+  held when that look does not find the volume in place (`volume_not_in_place`) and also when any look found the
+  volume away since the pass began to gather that evidence (`volume_was_away`; the look records when it found the
+  volume away, also when it then mounted it back): a look that mounted the volume back answers "in place", while
+  the listing taken before it lacked every instance. The pass decides again in the next round. A pass whose evidence
+  is complete before its first deletion (the slot pass, the start reconciliation, the sweep) looks once per pass,
+  the sweep outside the VM locks. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no
+  longer holds tears every VM down at once, whatever the volume. Not passes, and not held: the teardowns of one VM
+  that its own event decides (a release, a pause or the end of its session, the end of its task, test run, login or
+  CI job, a failed start or resize, a start that makes room). An instance a deletion leaves on the volume meanwhile
+  is deleted by the sweep as an orphan once the volume is back. One look at a time mounts (a lock: waiting starts and
+  the daemon round never mount twice); a failed mount is logged once per absence, and a start waits up to 90 s for it
+  before it answers `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable
+  cause=volume`).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.

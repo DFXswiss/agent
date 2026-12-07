@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import pwd
 import subprocess
 import time
@@ -550,7 +551,10 @@ class VolumeCheck:
     The cached answer (`__call__`, at most `ttl` old) serves the starts and the holds of the passes; `fresh` always
     looks (a look begun before the call does not count): the daemon round (`WorkVms.volume_pass`) and every deletion
     decided because an instance or a job list is absent (`WorkVms.volume_gone`) - a cached "in place" may be up to
-    `ttl` old, and in that time Lima lists no instance and every VM would look gone (review of HOT-25)."""
+    `ttl` old, and in that time Lima lists no instance and every VM would look gone (review of HOT-25). A look that
+    finds the volume away, also one that then mounts it back, records when (`away_at`): a fresh look that mounted it
+    back answers "in place", yet a listing taken before it lacked every instance, so `WorkVms.volume_gone` holds every
+    deletion whose evidence was gathered since then."""
 
     def __init__(
         self,
@@ -571,6 +575,8 @@ class VolumeCheck:
         self.checked_at = -ttl
         self.looked_from = -ttl
         """When the last look began: a fresh look counts only when it began after the caller asked."""
+        self.away_at = -math.inf
+        """When a look last found the volume away (`time.monotonic` at its end), also one that mounted it back."""
         self.ok = False
         self.alerted = False
         self.lock = asyncio.Lock()
@@ -587,6 +593,10 @@ class VolumeCheck:
         """A look begun after this call: never the cached answer."""
         return await self._answer(asked=time.monotonic())
 
+    def last_away(self) -> float:
+        """When a look last found the volume away (`away_at`; `Deps.volume_away_at`)."""
+        return self.away_at
+
     def _stale(self, asked: float | None) -> bool:
         return self._due() if asked is None else self.looked_from < asked
 
@@ -599,6 +609,8 @@ class VolumeCheck:
                     self.looked_from = time.monotonic()
                     placed = await asyncio.to_thread(volume.keep_in_place, self.run)
                     self.checked_at = time.monotonic()
+                    if not placed.ok or placed.remount is not None:  # away during the look, mounted back or not
+                        self.away_at = self.checked_at
                     self.ok = placed.ok
                     await self._report(placed)
         return self.ok
@@ -731,6 +743,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
+        volume_away_at=volume_check.last_away,
         alert=Alarm(context),
         slow_start=SlowStartAlarm(context),
     )

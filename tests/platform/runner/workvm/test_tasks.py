@@ -226,7 +226,8 @@ def test_a_reconciliation_left_unfinished_is_tried_again_each_round(monkeypatch:
     calls = asyncio.run(run())
     assert calls.count("reconcile") == 3
     tries = [index for index, call in enumerate(calls) if call == "reconcile"]
-    assert calls.index("volume_pass") == tries[1] + 1  # the retry comes first in its round
+    # the round's look at the volume comes first, then the retry (it reads that look)
+    assert calls[tries[1] - 2 : tries[1] + 2] == ["volume_pass", "left_over", "reconcile", "guard_pass"]
     assert calls.count("guard_pass") == 2
 
 
@@ -252,16 +253,19 @@ def test_the_test_runs_wait_for_the_volume_and_the_vm_reconciliation_waits_for_t
         await asyncio.wait_for(tasks.run_workvm(SimpleNamespace(stopping=stopping)), 5)
         return workvms.calls
 
+    # the look at the volume comes first in every round: the retries read it (review 1 of HOT-25)
     assert asyncio.run(run()) == [
         "check_volume",
         "left_over",
         "runs",
+        "volume_pass",
         "runs",
-        *ROUND,
+        *ROUND[1:],
+        "volume_pass",
         "runs",
         "left_over",
         "reconcile",
-        *ROUND,
+        *ROUND[1:],
         *ROUND,
     ]
 

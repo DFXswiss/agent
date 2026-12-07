@@ -808,6 +808,35 @@ def test_after_a_restart_the_runs_wait_for_the_volume_and_keep_their_log(world: 
     assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
 
 
+@pytest.mark.parametrize(("remounts", "cause"), [(True, "volume_was_away"), (False, "volume_not_in_place")])
+def test_after_a_restart_a_run_whose_job_list_fails_without_the_volume_keeps_its_vm_and_log(
+    world: World, remounts: bool, cause: str
+) -> None:
+    """Review 1 of HOT-25: the volume went after a look said "in place", the run's job list failed, and the run ended
+    without its log while its VM was deleted with the disk still on the volume. Now the run is held with its VM - also
+    when the fresh look mounted the volume back - and keeps its log in the next round."""
+    world.scripts["forever"] = (PYTEST_FAIL, "running", None)
+
+    async def body(vms: WorkVms) -> tuple[int | None, tuple[str, str], int | None]:
+        vm = await left_running(vms)
+        runs = runs_for(vms)
+        world.unmount(remounts=remounts)
+        held = await runs.reconcile()
+        current = await records.get(vms.deps.db, vm.id)
+        assert current is not None
+        kept = (current.state, run_rows(world)[0]["state"])
+        world.mount()
+        return held, kept, await runs.reconcile()
+
+    held, kept, done = world.run(body)
+    assert (held, kept, done) == (None, ("running", "running"), 1)
+    assert f"runner.workvm deletion_held step=runs_reconcile run_id={RUN_ID} cause={cause}" in world.logs
+    (row,) = run_rows(world)
+    assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)  # kept once the volume was back
+    (vm,) = vm_rows(world)
+    assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
+
+
 # -- output ----------------------------------------------------------------------------------------------------------
 
 

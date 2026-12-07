@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import time
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -216,6 +217,7 @@ def test_a_stopped_task_vm_is_released_without_a_look_at_jobs(world: World) -> N
 def test_the_default_volume_check_counts_the_volume_in_place() -> None:
     """`Deps.volume_ok` without the service's `VolumeCheck` (a device in self mode, the tests of other areas)."""
     assert asyncio.run(manager_module._in_place()) is True
+    assert manager_module._never_away() == float("-inf")  # and never found away
 
 
 def test_the_idle_pressure_and_sweep_passes_change_nothing_while_the_volume_is_away(world: World) -> None:
@@ -462,24 +464,26 @@ def test_the_start_reconciliation_deletes_no_leftover_on_a_stale_look_at_the_vol
 
 def test_the_sweep_deletes_nothing_on_a_stale_look_at_the_volume(world: World) -> None:
     """A row left `deleting` would be marked deleted while its disk stays, and an instance without a row would be
-    taken for an orphan: both wait for a fresh look that finds the volume, then go."""
+    taken for an orphan: both wait for a fresh look that finds the volume, then go. A held row holds the rest of the
+    pass, its orphans too."""
     orphan = "wp-t-wvm-00000000"
 
-    async def body(vms: WorkVms) -> tuple[int, int]:
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
         task_vm = await vms.request(session(), {})
-        with psycopg.connect(world.dsn, autocommit=True) as conn:
-            conn.execute("UPDATE runner.workvm SET state = 'deleting' WHERE id = %s", (task_vm["workvm_id"],))
         world.instances[orphan] = "Stopped"
         world.slot_of[orphan] = 0
         stale(world)
+        alone = await vms.sweep()  # only the orphan
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.workvm SET state = 'deleting' WHERE id = %s", (task_vm["workvm_id"],))
         held = await vms.sweep()
         world.volume, world.cached_volume = True, None
-        return held, await vms.sweep()
+        return alone, held, await vms.sweep()
 
-    held, swept = world.run(body)
-    assert held == 0
+    alone, held, swept = world.run(body)
+    assert (alone, held) == (0, 0)
     assert swept == 2  # the row and the orphan, once the volume is seen in place
-    assert "runner.workvm deletion_held step=sweep orphans=1 cause=volume_not_in_place" in world.logs
+    assert world.logs.count("runner.workvm deletion_held step=sweep orphans=1 cause=volume_not_in_place") == 1
     assert any(line.startswith("runner.workvm deletion_held step=sweep workvm_id=") for line in world.logs)
     assert orphan not in world.instances
 
@@ -510,6 +514,127 @@ def test_the_daemon_round_looks_at_the_volume_afresh(world: World) -> None:
 
     assert world.run(body) is False
     assert world.volume_looks == 1
+
+
+def held_lines(world: World, step: str) -> list[str]:
+    return [line for line in world.logs if line.startswith(f"runner.workvm deletion_held step={step} ")]
+
+
+def test_the_slot_pass_deletes_nothing_when_its_look_mounts_the_volume_back(world: World) -> None:
+    """Review 1 of HOT-25: with the volume unmounted the listing came back empty, the fresh look mounted the volume back
+    and answered "in place", and every VM was deleted as `instance_missing` while its instance was back. Now a look
+    that found the volume away since the listing began holds the pass for the round - one look for all its VMs - and
+    the next round settles as usual."""
+    child = session(CHILD, parent_id=SESSION)
+    live_session(world, SESSION)
+    live_session(world, CHILD)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        world.unmount()
+        held = await vms.slot_pass()
+        looks, kept = world.volume_looks, states(world)
+        again = await vms.slot_pass()
+        world.instances.clear()  # now really gone
+        return held, looks, kept, again, await vms.slot_pass()
+
+    held, looks, kept, again, gone = world.run(body)
+    assert (held, looks, kept, again) == ([], 1, {"task": "running", "session": "running"}, [])
+    assert len(gone) == 2
+    assert states(world) == {"task": "deleted", "session": "deleted"}
+    lines = held_lines(world, "slot_pass")
+    assert len(lines) == 2
+    assert all(line.endswith(" cause=volume_was_away") for line in lines)
+    assert world.volume_looks == 2  # the round after the hold needs no look: nothing is missing
+
+
+def test_the_start_reconciliation_deletes_nothing_when_its_look_mounts_the_volume_back(world: World) -> None:
+    child = session(CHILD, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        left = await records.live(vms.deps.db)
+        world.unmount()
+        await vms.reconcile(left)
+        held = (vms.reconciled, len(await vms.left_over()), world.volume_looks, states(world))
+        await vms.reconcile(await vms.left_over())
+        return held, vms.reconciled
+
+    held, done = world.run(body)
+    assert held == (False, 2, 1, {"task": "running", "session": "running"})  # one look for both leftovers
+    assert done is True
+    assert states(world) == {"task": "running", "session": "running"}  # taken up again, not deleted
+    assert len(held_lines(world, "reconcile")) == 2
+    assert not any("reason=restart" in line for line in world.logs)
+
+
+def test_the_idle_pass_stops_nothing_when_its_look_mounts_the_volume_back(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], dict[str, str], list[str]]:
+        await vms.request(session(), {})
+        world.now = START + timedelta(hours=1)  # idle long enough
+        world.unmount()
+        held = await vms.idle_pass()
+        return held, states(world), await vms.idle_pass()
+
+    held, kept, stopped = world.run(body)
+    assert (held, kept, len(stopped)) == ([], {"task": "running"}, 1)
+    (line,) = held_lines(world, "idle_pass")
+    assert line.endswith(" cause=volume_was_away")
+    assert states(world) == {"task": "stopped"}
+
+
+def test_the_sweep_looks_once_outside_the_locks_and_deletes_nothing_when_its_look_mounts_the_volume_back(
+    world: World,
+) -> None:
+    child = session(CHILD, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.workvm SET state = 'deleting'")
+        world.unmount()
+        held = await vms.sweep()
+        return held, world.volume_looks, await vms.sweep()
+
+    assert world.run(body) == (0, 1, 2)
+    (line,) = held_lines(world, "sweep")  # the first row holds the rest of the pass
+    assert line.endswith(" cause=volume_was_away")
+    assert states(world) == {"task": "deleted", "session": "deleted"}
+
+
+def test_a_row_of_the_sweep_is_held_when_a_look_found_the_volume_away_after_the_pass_looked(world: World) -> None:
+    """Under the row's lock no look is taken (the pass looked before it); a look meanwhile - a start waiting for the
+    volume - that found the volume away still holds the row."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], int]:
+        task_vm = await vms.request(session(), {})
+        await records.update(vms.deps.db, task_vm["workvm_id"], state="deleting")
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
+        assert vm is not None
+        evidence = manager_module.Evidence(looked=True)  # the pass's look found the volume in place
+        world.away_at = time.monotonic()  # then a start's look found it away and mounted it back
+        swept: list[str] = []
+        await vms._sweep_one(vm, swept, evidence)
+        return swept, world.volume_looks
+
+    assert world.run(body) == ([], 0)
+    assert states(world) == {"task": "deleting"}
+    (line,) = held_lines(world, "sweep")
+    assert line.endswith(" cause=volume_was_away")
+
+
+def test_without_slots_no_deletion_is_held_and_no_look_taken(world: World) -> None:
+    world.settings = dataclasses.replace(world.settings, slots=0)
+    world.volume = False
+
+    async def body(vms: WorkVms) -> bool:
+        return await vms.volume_gone("sweep", "workvm_id=x", manager_module.Evidence())
+
+    assert world.run(body) is False
+    assert world.volume_looks == 0
 
 
 def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_it_ended(world: World) -> None:

@@ -41,7 +41,9 @@ job (the newest of the VM's jobs with the run's command) is killed and its outpu
 counts and the log of kind `log` with the run ID as `ref`, within `CAPTURE_TIMEOUT`), and the result and the final
 event carry `log`, `tail` and `summary`; only then is the VM deleted (`restart`). When the VM is gone, does not answer
 or the capture fails, the run ends as before without log. While the volume of the slot homes is away this waits
-(`reconcile` answers None, HOT-25) and the daemon task asks again every round.
+(`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run whose job list cannot be
+read while a fresh look does not find the volume in place or a look found it away since the list was asked for
+(`WorkVms.volume_gone`): the run stays `running` with its VM.
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
@@ -75,6 +77,7 @@ from agent_runner.workvm.manager import (
     SIZE_ORDER,
     WORKSPACE,
     CallFailed,
+    Evidence,
     Identity,
     WorkVms,
     export_workspace,
@@ -581,7 +584,10 @@ class TestRuns:
         While the volume of the slot homes is away (`WorkVms.volume_away`, HOT-25) nothing is judged and None comes
         back (`runner.testrun reconcile_held cause=volume_not_in_place`, once): a job list fails then and the deletion
         of the run's VM counts as done while its disk stays, so its log would be lost. The rows stay `running`; the
-        daemon task asks again every round (`tasks.run_workvm`) and the work VM reconciliation waits for it."""
+        daemon task asks again every round (`tasks.run_workvm`) and the work VM reconciliation waits for it. A run whose
+        job list cannot be read is held the same way when the volume is not in place or was away since the list was
+        asked for (`_salvage`, `WorkVms.volume_gone`, logged `deletion_held step=runs_reconcile run_id=<id>`): the
+        other runs end, the held one stays `running` with its VM, and None comes back."""
         if await self.workvms.volume_away():
             if not self.reconcile_held:
                 self.reconcile_held = True
@@ -595,6 +601,7 @@ class TestRuns:
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
+        held = 0
         for row in rows:
             run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
             kind, command, cwd, size, timeout, at, vm = row[6:13]
@@ -612,7 +619,11 @@ class TestRuns:
                 resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
             outcome = Outcome()
-            tail, log = await self._salvage(vm, run, outcome)
+            salvaged = await self._salvage(vm, run, outcome)
+            if salvaged is None:  # held: the run stays `running` with its VM for the next round
+                held += 1
+                continue
+            tail, log = salvaged
             run.result = {
                 "run_id": run_id,
                 "state": "error",
@@ -630,15 +641,27 @@ class TestRuns:
             self.store.log(
                 f"runner.testrun ended run_id={run_id} state=error reason=restart logged={int(log is not None)}"
             )
-        return len(rows)
+        return None if held else len(rows)
 
-    async def _salvage(self, workvm_id: str | None, run: Run, outcome: Outcome) -> tuple[str, dict[str, Any] | None]:
-        """The output of a run whose VM outlived the restart, then that VM goes (module docstring)."""
+    async def _salvage(
+        self, workvm_id: str | None, run: Run, outcome: Outcome
+    ) -> tuple[str, dict[str, Any] | None] | None:
+        """The output of a run whose VM outlived the restart, then that VM goes (module docstring). None (held, the
+        run and its VM stay): its job list could not be read and a fresh look does not find the volume of the slot
+        homes in place, or a look found it away since the list was asked for (`WorkVms.volume_gone`, HOT-25) - without
+        the slot homes the list fails, the run's log would be lost and the deletion of its VM count as done while its
+        disk stays."""
         vm = None if workvm_id is None else await records.get(self.store.db, workvm_id)
         if vm is None or vm.state != "running":
             return "", None
+        evidence = Evidence()
         try:
             job_id = await self._job_of(vm, run)
+        except WorkVmError:
+            if await self.workvms.volume_gone("runs_reconcile", f"run_id={run.run_id}", evidence):
+                return None
+            job_id = None  # the VM does not answer: no output to keep
+        try:
             if job_id is None:
                 return "", None
             with contextlib.suppress(WorkVmError):
@@ -650,13 +673,10 @@ class TestRuns:
             await self.workvms.delete(vm, reason="restart")
 
     async def _job_of(self, vm: WorkVm, run: Run) -> str | None:
-        """The run's job in its VM: the newest job with the run's command; None when there is none or the VM does not
-        answer."""
+        """The run's job in its VM: the newest job with the run's command; None when there is none. `WorkVmError` when
+        the job list cannot be read (the VM does not answer, or the volume of the slot homes is away)."""
         shell = self.workvms.deps.shell_for(vm)
-        try:
-            listed = jobs.parse_list(await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
-        except WorkVmError:
-            return None
+        listed = jobs.parse_list(await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
         label = jobs.command_label(run.command)
         found = [job for job in listed if job["command"] == label]
         return str(max(found, key=lambda job: job["started_at"])["job_id"]) if found else None

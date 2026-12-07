@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import math
 import os
 import plistlib
 import subprocess
@@ -639,6 +640,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert isinstance(deps.volume_ok, service.VolumeCheck)
     assert deps.volume_ok.self_mode is False
     assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
+    assert deps.volume_away_at == deps.volume_ok.last_away  # and records when it found the volume away
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -807,6 +809,27 @@ def test_a_fresh_look_never_answers_from_the_cache() -> None:
     assert asyncio.run(check.fresh()) is False
     assert asyncio.run(check()) is False  # the fresh look updated the cache
     assert asyncio.run(service.VolumeCheck(True, disk).fresh()) is True
+
+
+def test_a_look_that_finds_the_volume_away_records_when_also_when_it_mounts_it_back() -> None:
+    """Review 1 of HOT-25: a fresh look that mounted the volume back answered "in place" and nothing told the deletions
+    that their listing was taken while it was away. Every look that finds it away - mounted back or not - records
+    when (`last_away`); a look that finds it in place leaves that time as it is."""
+    disk = Disk(accounts.HOME_ROOT)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+    assert check.last_away() == -math.inf
+    assert asyncio.run(check.fresh()) is True
+    assert check.last_away() == -math.inf  # in place: never away
+    disk.mountpoint = ""  # unmounted
+    before = time.monotonic()
+    assert asyncio.run(check.fresh()) is True  # mounted back: "in place"
+    remounted = check.last_away()
+    assert before <= remounted <= time.monotonic()
+    assert asyncio.run(check.fresh()) is True
+    assert check.last_away() == remounted  # in place again: unchanged
+    disk.mountpoint, disk.refuse = "", True
+    assert asyncio.run(check.fresh()) is False  # stays away
+    assert check.last_away() > remounted
 
 
 def test_concurrent_fresh_looks_share_a_look_begun_after_they_asked() -> None:

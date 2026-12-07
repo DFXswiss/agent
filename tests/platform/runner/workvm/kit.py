@@ -7,7 +7,9 @@ import base64
 import hashlib
 import io
 import json
+import math
 import tarfile
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -492,6 +494,12 @@ class World:
     """`Deps.volume_ok` answers this when set: the cached answer of an earlier look (`service.VolumeCheck`)."""
     volume_looks: int = 0
     """The fresh looks taken (`Deps.volume_look`)."""
+    remounts: bool = False
+    """A fresh look that finds the volume away mounts it back (`volume.keep_in_place`): `mount` and "in place"."""
+    away_at: float = -math.inf
+    """When a fresh look last found the volume away, also one that mounted it back (`Deps.volume_away_at`)."""
+    hidden: dict[str, str] = field(default_factory=dict)
+    """The instances out of sight while the volume is unmounted (`unmount`)."""
     holds: bool | None = None
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
@@ -525,6 +533,21 @@ class World:
 
     def guest(self) -> FakeGuest:
         return FakeGuest(self)
+
+    def unmount(self, *, remounts: bool = True) -> None:
+        """The volume of the slot homes goes away after a look said "in place" (the cached answer still says so): Lima
+        lists none of the instances and a job list fails; with `remounts` the next fresh look mounts it back."""
+        self.hidden.update(self.instances)
+        self.instances.clear()
+        self.helper_fail["list"] = ShellResult(255, b"", False)
+        self.volume, self.cached_volume, self.remounts = False, True, remounts
+
+    def mount(self) -> None:
+        """The volume hangs at its mount point again: every instance is back and the job lists answer."""
+        self.instances.update(self.hidden)
+        self.hidden.clear()
+        self.helper_fail.pop("list", None)
+        self.volume, self.cached_volume = True, None
 
     def run[T](self, body: Callable[[WorkVms], Coroutine[Any, Any, T]]) -> T:
         async def main() -> T:
@@ -560,6 +583,10 @@ class World:
 
         async def volume_look() -> bool:
             world.volume_looks += 1
+            if not world.volume:
+                world.away_at = time.monotonic()
+                if world.remounts:
+                    world.mount()
             return world.volume
 
         async def free_memory_mib() -> int:
@@ -594,6 +621,7 @@ class World:
             boundary_holds=None if self.holds is None else boundary_holds,
             volume_ok=volume_ok,
             volume_look=volume_look,
+            volume_away_at=lambda: world.away_at,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,
