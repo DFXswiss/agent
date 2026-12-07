@@ -27,11 +27,17 @@ DECLARATION = ".agent/migrations.json"
 
 
 def problems(root: Path) -> tuple[int, list[str]]:
-    """The number of declared series and one line per series that breaks a rule (or for a broken declaration)."""
+    """The number of declared series and one line per series that breaks a rule (or for a broken declaration).
+
+    A declaration without a series is malformed: the check would pass without checking anything. A file of a series
+    that cannot be read (a directory named `*.sql`, missing rights) is the rule `unreadable` of its series directory.
+    """
     try:
         document = json.loads((root / DECLARATION).read_text(encoding="utf-8"))
         series = [(str(item["name"]), str(item["dir"])) for item in document["series"]]
     except (OSError, ValueError, KeyError, TypeError):
+        series = []
+    if not series:
         return 0, [f"{DECLARATION} is missing or malformed"]
     found = []
     for name, directory in series:
@@ -42,6 +48,8 @@ def problems(root: Path) -> tuple[int, list[str]]:
             load(root / directory)
         except MigrationFileError as error:
             found.append(f"{name}: {error.rule}: {error.name}")
+        except OSError:
+            found.append(f"{name}: unreadable: {directory}")
     return len(series), found
 
 

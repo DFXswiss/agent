@@ -92,7 +92,16 @@ def test_a_missing_directory_fails(tmp_path: Path) -> None:
     assert TOOL.problems(root) == (1, ["hub: directory m/hub is missing"])
 
 
-@pytest.mark.parametrize("text", [None, "not json", "{}", '{"series": [{"dir": "m"}]}', '{"series": 3}'])
+def test_an_unreadable_file_fails(tmp_path: Path) -> None:
+    """A directory named like a migration cannot be read: one line for its series, no traceback."""
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_r.sql"]})
+    (root / "m" / "hub" / "0002_b.sql").mkdir()
+    assert TOOL.problems(root) == (2, ["hub: unreadable: m/hub"])
+
+
+@pytest.mark.parametrize(
+    "text", [None, "not json", "{}", '{"series": [{"dir": "m"}]}', '{"series": 3}', '{"series": []}']
+)
 def test_a_missing_or_malformed_declaration_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str | None
 ) -> None:
@@ -135,10 +144,12 @@ def test_the_duplicate_of_develop_is_found(tmp_path: Path) -> None:
 def test_a_duplicate_of_the_newest_number_is_found_in_each_series(tmp_path: Path, series: str) -> None:
     """A second migration with the newest number of the series, as two pull requests merged one after the other."""
     directory = _copy_of_this_repository(tmp_path)[series]
-    newest = max(path.name for path in directory.glob("[0-9][0-9][0-9][0-9]_*.sql"))
-    number = newest[:4]
-    (directory / f"{number}_zz_parallel_branch.sql").write_text("SELECT 1;\n", encoding="utf-8")
-    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {number}_zz_parallel_branch"])
+    newest = max(path.stem for path in directory.glob("[0-9][0-9][0-9][0-9]_*.sql"))
+    added = f"{newest[:4]}_parallel_branch"
+    (directory / f"{added}.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    # the loader names the second of the pair in (version, name) order
+    second = sorted([newest, added])[1]
+    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {second}"])
 
 
 def test_this_repository_passes() -> None:
