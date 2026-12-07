@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import threading
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -17,8 +19,13 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import Identity
 from agent_hub.stream.publish import ALL, MemoryPublisher
-from tests.platform.hub.community.conftest import Community, frames, unchecked
+from tests.platform.hub.agents.own import own_agent
+from tests.platform.hub.community.conftest import Community, Member, frames, unchecked
 from tests.platform.hub.conftest import FixedClock
+
+READER_FIXTURE = (
+    Path(__file__).resolve().parents[4] / "contracts/fixtures/api/community-messages-list.response/valid/reader.json"
+)
 
 
 def query(community: Community, sql: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -65,7 +72,15 @@ def test_paging_newest_first_and_catch_up_after(community: Community) -> None:
     both = founder.client.get("/v1/community/messages", params={"after": "3", "before": "4"})
     assert both.json() == {"error": "request_invalid"}
     empty = founder.client.get("/v1/community/messages", params={"after": "9"}).json()
-    assert empty == {"messages": [], "authors": {}, "next_before": None}
+    assert empty == {
+        "messages": [],
+        "authors": {},
+        "next_before": None,
+        "unread": 0,
+        "head_seq": 5,
+        "last_read_seq": 0,
+        "posted": True,
+    }
 
 
 def test_an_identical_repeat_is_replayed_and_another_body_conflicts(community: Community) -> None:
@@ -131,16 +146,20 @@ def test_delete_by_author_and_by_moderator(community: Community, published: Memo
     second.post(other)
     assert second.client.delete(f"/v1/community/messages/{first['header']['id']}").json() == {"error": "forbidden"}
     published.clear()
-    assert founder.client.delete(f"/v1/community/messages/{first['header']['id']}").json() == {"deleted": "author"}
+    # the answer carries the deleting reader's figures after the deletion
+    figures = {"unread": 1, "head_seq": 2, "last_read_seq": 0, "posted": True}
+    deleted = founder.client.delete(f"/v1/community/messages/{first['header']['id']}").json()
+    assert deleted == {"deleted": "author", **figures}
     assert frames(published) == [("all", str(ALL), {"change": "delete", "seq": 1})]
     again = founder.client.delete(f"/v1/community/messages/{first['header']['id']}")
-    assert again.json() == {"deleted": "author"}
+    assert again.json() == {"deleted": "author", **figures}
     community.moderator(founder)
-    assert founder.client.delete(f"/v1/community/messages/{other['header']['id']}").json() == {"deleted": "moderator"}
+    removed = founder.client.delete(f"/v1/community/messages/{other['header']['id']}").json()
+    assert removed == {"deleted": "moderator", **figures, "unread": 0}
     page = second.client.get("/v1/community/messages").json()
-    assert [(row["seq"], row["deleted"], row["message"]) for row in page["messages"]] == [
-        (2, "moderator", None),
-        (1, "author", None),
+    assert [(row["seq"], row["deleted"], row["message"], row["actions"]) for row in page["messages"]] == [
+        (2, "moderator", None, []),
+        (1, "author", None, []),
     ]
     assert page["authors"] == {}
     stored = query(community, "SELECT header, ct, sig, deleted_as FROM hub.community_message ORDER BY seq")
@@ -157,6 +176,50 @@ def test_delete_by_author_and_by_moderator(community: Community, published: Memo
     assert founder.client.delete(f"/v1/community/messages/{unknown}").json() == {"error": "not_found"}
 
 
+def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> None:
+    """The scene of the shared fixture `reader.json`, which the web renders (`community.test.tsx`) and the agent tool
+    prints (`tests/platform/tool/test_community.py`): the hub's answer to the moderator R matches it in every figure
+    and action; IDs, times and sealed bytes are the scene's own and are mapped onto the fixture's. The message of R's
+    own-identity agent is R's own (`delete`, as `delete` decides the author role, ADR-082)."""
+    reader = community.founder()
+    other = community.holder(reader)
+    moderator = community.holder(reader)
+    agent = Member(community.hub, own_agent(community.hub, reader.actor, []).actor)
+    agent.join()
+    assert agent.request().status_code == 200
+    assert reader.serve().status_code == 200
+    agent.open_request()
+    community.moderator(reader)
+    community.moderator(moderator)
+    for author in (reader, other, moderator, other):
+        community.hub.clock.advance(7)
+        assert author.post().status_code == 200
+    removed = other.sent[-1]["header"]["id"]
+    assert reader.client.delete(f"/v1/community/messages/{removed}").json()["deleted"] == "moderator"
+    community.hub.clock.advance(7)
+    assert agent.post().status_code == 200
+    assert reader.client.put("/v1/community/read", json={"seq": 1}).json()["unread"] == 3
+    answer = reader.client.get("/v1/community/messages").json()
+    expected = json.loads(READER_FIXTURE.read_text(encoding="utf-8"))
+    users = dict(zip((reader.id, other.id, moderator.id, agent.id), sorted(expected["authors"]), strict=True))
+    figures = ("next_before", "unread", "head_seq", "last_read_seq", "posted")
+    assert [(row["seq"], users[row["author"]], row["deleted"], row["actions"]) for row in answer["messages"]] == [
+        (row["seq"], row["author"], row["deleted"], row["actions"]) for row in expected["messages"]
+    ]
+    assert {users[user]: entry["moderator"] for user, entry in answer["authors"].items()} == {
+        user: entry["moderator"] for user, entry in expected["authors"].items()
+    }
+    assert {name: answer[name] for name in figures} == {name: expected[name] for name in figures}
+
+
+def test_actions_of_a_message() -> None:
+    assert store.actions("author", own=True, moderator=True, author_moderator=False) == []
+    assert store.actions(None, own=True, moderator=True, author_moderator=True) == ["delete"]
+    assert store.actions(None, own=False, moderator=False, author_moderator=False) == []
+    assert store.actions(None, own=False, moderator=True, author_moderator=True) == ["remove"]
+    assert store.actions(None, own=False, moderator=True, author_moderator=False) == ["remove", "mute"]
+
+
 def test_read_position_moves_forward_only_and_needs_membership(community: Community) -> None:
     founder = community.founder()
     reader = community.holder(founder)
@@ -164,10 +227,12 @@ def test_read_position_moves_forward_only_and_needs_membership(community: Commun
         community.hub.clock.advance(7)
         founder.post()
     assert reader.state()["unread"] == 3
-    assert reader.client.put("/v1/community/read", json={"seq": 2}).json() == {"last_read_seq": 2}
+    after = {"unread": 1, "head_seq": 3, "last_read_seq": 2, "posted": False}
+    assert reader.client.put("/v1/community/read", json={"seq": 2}).json() == after
     assert reader.state()["unread"] == 1
-    assert reader.client.put("/v1/community/read", json={"seq": 1}).json() == {"last_read_seq": 2}
-    assert reader.client.put("/v1/community/read", json={"seq": 99}).json() == {"last_read_seq": 3}
+    assert reader.client.put("/v1/community/read", json={"seq": 1}).json() == after
+    moved = reader.client.put("/v1/community/read", json={"seq": 99}).json()
+    assert moved == {**after, "unread": 0, "last_read_seq": 3}
     outsider = community.member(join=False)
     assert outsider.client.put("/v1/community/read", json={"seq": 1}).json() == {"error": "community_not_member"}
 

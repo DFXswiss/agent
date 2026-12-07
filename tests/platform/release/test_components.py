@@ -21,9 +21,9 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `src/agent_platform/` (the operator's `agent-platform`) | operator CLI, golden (orchestrator tool), own-device |
 | JSON contract the guest validates (not `tools/`, `changes/`, fixtures) | golden, own-device package |
 | model catalog | hub, model catalog, golden (a JSON contract), own-device package |
-| `images/workvm/`, `images/workvm.yaml` | work image (the template also the runner), own-device package |
+| `images/workvm/`, `images/workvm.yaml`, the update check | work image, runner (its source tag), own-device |
 | `images/provision/`, `images/golden.yaml` and the rest the golden's provisioning reads | golden, own-device |
-| `images/versions.json` (the pins) | golden, work image, own-device package (the daemon does not read them) |
+| `images/versions.json` (the pins) | golden, work image, own-device; the runner only for the work image's pins |
 | `images/README.md`, `images/mac/` | own-device package |
 | hidden files and caches | nothing |
 | `pyproject.toml` `hub` extra | hub |
@@ -127,6 +127,7 @@ BASE_FILES = {
     "images/golden.yaml": "golden\n",
     "images/workvm.yaml": "workvm\n",
     "images/workvm/provision.sh": "echo\n",
+    "images/versions.json": '{"node": "22.1.0", "claude_code": "2.1.0"}\n',
     "scripts/macos-package/build.sh": "echo\n",
 }
 
@@ -242,14 +243,22 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             {"contracts/model-catalog.example.json": "[]\n"},
             expect("hub", "model_catalog", "golden", "own_device"),
         ),
-        ({"images/workvm/provision.sh": "echo 2\n"}, expect("workvm", "own_device")),  # no golden
+        # the work image sources: the daemon's work VM service computes its source tag from them - no golden
+        ({"images/workvm/provision.sh": "echo 2\n"}, expect("runner", "workvm", "own_device")),
+        ({"images/workvm/.cache": "x\n"}, expect()),  # hidden: no part of the bundle or the tag
         ({"images/provision/install.sh": "echo 2\n"}, expect("golden", "own_device")),  # no work image
         ({"images/README.md": "doc\n", "images/mac/files/x": "x\n"}, expect("own_device")),
-        # the daemon reads these of its own tree while it runs: the slot template and the doctor's pins
+        # the daemon reads this of its own tree while it runs: the slot template
         ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "workvm", "own_device")),
-        # the pins: the images (and the doctor command) read them, the daemon does not - no runner restart
-        ({"images/versions.json": "{}\n"}, expect("golden", "workvm", "own_device")),
-        ({"images/no-auto-updates-check.sh": "exit 0\n"}, expect("golden", "workvm", "own_device")),
+        # the pins: the images (and the doctor command) read them; the daemon only the work image's own
+        # (`RUNNER_PINS`) - another pin restarts no runner, an unreadable file counts
+        (
+            {"images/versions.json": '{"node": "22.1.0", "claude_code": "2"}\n'},
+            expect("golden", "workvm", "own_device"),
+        ),
+        ({"images/versions.json": '{"node": "22.2.0"}\n'}, expect("runner", "golden", "workvm", "own_device")),
+        ({"images/versions.json": "[]\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"images/no-auto-updates-check.sh": "exit 0\n"}, expect("runner", "golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
         ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
@@ -534,9 +543,16 @@ def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
         for match in reads.findall(path.read_text(encoding="utf-8"))
     }
     assert "images/workvm.yaml" in found
-    assert found == set(comp.RUNNER_TREE_FILES)
-    # the daemon never loads the pins: only the commands (`doctor`, `image build`) and the installer go through
-    # `golden.load_source`
+    assert found <= set(comp.RUNNER_TREE_FILES)
+    # the rest is what its work VM service takes into the source tag it compares with the ready image
+    # (`workvm/image.py` `own_tag`): the sources and, of the pins, only the work image's own
+    from agent_runner.workvm import image  # noqa: PLC0415
+
+    assert set(comp.RUNNER_TREE_FILES) == {*image.SOURCE_FILES, image.SOURCE_DIR.rstrip("/")}
+    assert image.SOURCE_PINS == comp.RUNNER_PINS
+    assert all(comp.in_workvm(name) for name in (*comp.RUNNER_TREE_FILES, comp.RUNNER_PINS_FILE))
+    # the daemon never loads the other pins: only the commands (`doctor`, `image build`) and the installer go
+    # through `golden.load_source`
     loaders = {
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "src" / "agent_runner").rglob("*.py")

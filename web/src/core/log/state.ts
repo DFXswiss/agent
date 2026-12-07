@@ -306,8 +306,13 @@ export interface Invite {
   readonly wgs: Readonly<Record<string, string>>;
   readonly expires: string;
   readonly seq: number;
+  /** The `invite_revoke`, or the `remove`/demotion that ended its creator's admin right. */
   readonly revokedSeq: number | null;
   readonly acceptedSeq: number | null;
+  /** The user that created it: `acting(by)` of the `invite` (an agent's user). */
+  readonly createdBy: string;
+  /** `revokedSeq` is the `remove`/demotion of its creator and no `invite_revoke` of it followed (`verify.ts`). */
+  readonly creatorEnded: boolean;
 }
 
 /** A workgroup of the org. */

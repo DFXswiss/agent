@@ -4,5 +4,7 @@
   "linked_by": null,
   "sealed": null,
   "created_at": "2026-11-24T12:00:00.000Z",
-  "epoch": 1
+  "epoch": 1,
+  "outcome": null,
+  "outcome_at": null
 }

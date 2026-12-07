@@ -44,10 +44,32 @@ is done, however long the person takes to type (`starting`).
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
+
+Work VM queue (until ADR-631): a device whose newest VM start queue (VM-QUEUE, the table `hub.device_vm_queue` every
+hub process reads alike) is fresh and holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the
+device sampled it counts with `Candidate.work_waits`. Fresh means that the sample's `ts` lies within the monitoring's
+stale bound (`agent_hub.monitoring.read.STALE_SECONDS`, the bound of `is_stale`) of the hub's clock, behind or ahead;
+the database compares the stored `ts` (`fresh_queues`), so no device-supplied time is formatted, parsed or shifted on
+the placement path and the read of one device's row never raises or affects another device's row. The age takes both
+times from the device (the sample's `ts` and the entry's `since`), so no clock difference decides the age. Nothing on
+this path raises for stored data. The rule fails open - the device is then not passed over - wherever the hub cannot
+see a wait:
+
+- a device that never reported a queue, or whose queue is not fresh: a device clock more than the bound behind or
+  ahead of the hub's, or samples that arrive later than the bound, switch the rule off for that device. A sample with
+  a `ts` far in the future (the outbox accepts any `ts` up to the year 9999) is never fresh, but the store replaces a
+  row only with a newer `ts`, so that row stays and the rule stays off for the device until the hub's clock reaches
+  that `ts` or the row is deleted - it never passes the device over for ever;
+- between two requests of the same task: after a time-out the runner keeps the request's place without an admission
+  ticket (`agent_runner.workvm.manager` `Place.kept_until`), so the queue reports no work entry until the next request
+  waits, and a placement in that gap goes to the device;
+- an entry whose shape or `since` cannot be read (the outbox checks only the pattern of `since`, so a day such as
+  02-31 is stored): that entry proves no wait, and the other entries are still judged.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -56,6 +78,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.billing import credit
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
@@ -63,6 +87,7 @@ from agent_hub.scheduler.core import (
     PLATFORM_ACCESS_REQUIRED,
     RUNNING,
     STOPPED,
+    WORK_WAIT_SECONDS,
     Candidate,
     Capacity,
     Decision,
@@ -202,11 +227,55 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
     ).fetchall()
 
 
+def _readable_time(text: object) -> datetime | None:
+    """A stored contract time, or None when it cannot be read (an impossible date, another type)."""
+    try:
+        return parse_time(text)
+    except CryptoError:
+        return None
+
+
+def _waited_long(sampled: datetime, entry: object) -> bool:
+    """Whether one entry of a queue is a work start that had waited longer than `WORK_WAIT_SECONDS` at `sampled`; an
+    entry of another kind, of an unexpected shape or with an unreadable `since` proves no wait."""
+    if not isinstance(entry, Mapping) or entry.get("kind") != "work":
+        return False
+    since = _readable_time(entry.get("since"))
+    return since is not None and (sampled - since).total_seconds() > WORK_WAIT_SECONDS
+
+
+def work_waits(sampled: datetime, entries: object) -> bool:
+    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a work start that had waited longer
+    than `WORK_WAIT_SECONDS` then (module docstring). Never raises for stored entries: an entry list of another type
+    proves no wait, an unreadable entry is passed over and the others are still judged."""
+    if not isinstance(entries, list):
+        return False
+    return any(_waited_long(sampled, entry) for entry in entries)
+
+
+def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:
+    """The sample time and the entries of the newest VM start queue of each of `device_ids` whose `ts` lies within the
+    monitoring's stale bound of the hub's clock, behind or ahead (module docstring). The database judges the stored
+    `ts`, so no device-supplied time is formatted, parsed or shifted here: a row out of range is simply not returned
+    and never affects the row of another device."""
+    # the monitoring reads import this module (`agent_hub.workgroups.read`): imported here, not at the top
+    from agent_hub.monitoring.read import STALE_SECONDS  # noqa: PLC0415
+
+    bound = timedelta(seconds=STALE_SECONDS)
+    rows = connection.execute(
+        "SELECT device_id, ts, entries FROM hub.device_vm_queue WHERE device_id = ANY(%s) AND ts BETWEEN %s AND %s",
+        (device_ids, now - bound, now + bound),
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
 def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
-    """The active devices assigned to the workgroup with presence, capacity, VMs and pending sessions."""
+    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions and whether their
+    work starts wait (`work_waits`)."""
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
+    waiting = fresh_queues(connection, [row[0] for row in found], now)
     starts = starting(connection, [str(row[0]) for row in found])
     return [
         Candidate(
@@ -220,6 +289,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             catching_up=not row[10],
+            work_waits=row[0] in waiting and work_waits(*waiting[row[0]]),
             starting=starts.get(str(row[0]), 0),
         )
         for row in found

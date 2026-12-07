@@ -2,9 +2,13 @@
 //
 // - `loadLinks`: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (newest first, `LIST_LIMIT` per page, the
 //   next page with the answer's `next_cursor`) into the `pulls` slice; failures are recorded in the list, never
-//   thrown. `ensureLinks` loads every page of a workgroup (at most `MAX_PAGES`) once per store generation: the
-//   situation view needs to know which of its tasks have links. A hub must not slip another task's link into a task's
-//   list: rows of other tasks are left out.
+//   thrown. Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
+//   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links and never
+//   reads the links of the whole workgroup to filter them per task. A hub must not slip another task's link into a
+//   task's list: rows of other tasks are left out.
+// - Every row carries the hub's `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time), both null while the
+//   pull request is open or nothing was reported; a row without them (an older hub) is refused as the old form. A link
+//   with an outcome is shown as it is and no device is asked for its state (`core/pulls/view.ts` `displayOf`).
 // - `openLink`: a row as the browser shows it. The sealed body is opened with the workgroup key of the row's epoch,
 //   bound to the row's workgroup, epoch, tag, task and origin (`device:<session_id>` or `user:<linked_by>`) and its
 //   tag recomputed (`openPrLinkBody`, which also says whether the session adopted the pull request, CI-02): a hub can
@@ -27,7 +31,8 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
-import { addLink, linkList, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
+import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
+import type { PullOutcome } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -35,10 +40,6 @@ import type { PullRef } from './address';
 
 /** Links per page of a list (the hub's default; at most 200). */
 export const LIST_LIMIT = 100;
-/** `ensureLinks` reads pages of this size … */
-export const ALL_LIMIT = 200;
-/** … and at most this many of them. */
-export const MAX_PAGES = 10;
 
 /** A refused link step with a catalog code. */
 export class LinkError extends Error {
@@ -64,11 +65,18 @@ interface LinkRow {
   readonly session_id: string | null;
   readonly linked_by: string | null;
   readonly created_at: string;
+  readonly outcome: PullOutcome | null;
+  readonly outcome_at: string | null;
 }
 
 const nullableUuid = (value: unknown): boolean => value === null || value === undefined || isUuid7(value);
 
-/** A row of the contracts: exactly one of `session_id` and `linked_by` (an older hub's row has no `linked_by`). */
+/** The outcome of a row: both null, or `merged`/`closed` with its time (`pr_link_row`). */
+const isOutcome = (outcome: unknown, at: unknown): boolean =>
+  (outcome === null && at === null) || ((outcome === 'merged' || outcome === 'closed') && typeof at === 'string');
+
+/** A row of the contracts: exactly one of `session_id` and `linked_by` (an older hub's row has no `linked_by`), and
+ *  the outcome the hub serves (module comment). */
 export function isLinkRow(value: unknown): value is LinkRow {
   return (
     isRecord(value) &&
@@ -79,7 +87,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     nullableUuid(value.session_id) &&
     nullableUuid(value.linked_by) &&
     ((value.session_id ?? null) !== null) !== ((value.linked_by ?? null) !== null) &&
-    typeof value.created_at === 'string'
+    typeof value.created_at === 'string' &&
+    isOutcome(value.outcome, value.outcome_at)
   );
 }
 
@@ -103,7 +112,17 @@ export async function openLink(
 ): Promise<PullLink> {
   const sessionId = row.session_id ?? null;
   const linkedBy = row.linked_by ?? null;
-  const base = { wg, epoch, tag, taskId: row.task_id, sessionId, linkedBy, createdAt: row.created_at };
+  const base = {
+    wg,
+    epoch,
+    tag,
+    taskId: row.task_id,
+    sessionId,
+    linkedBy,
+    createdAt: row.created_at,
+    outcome: row.outcome,
+    outcomeAt: row.outcome_at,
+  };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
   const key = keyOf(store, org, wg, epoch);
@@ -187,46 +206,6 @@ export async function loadLinks(
   } catch (error) {
     if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
   }
-}
-
-const shared = new WeakMap<object, Map<string, Promise<void>>>();
-
-/** Every page of the links of `wg` once per store generation (module comment); a failure is forgotten. */
-export function ensureLinks(context: TasksContext, org: string, wg: string): Promise<void> {
-  const { store } = context;
-  const loads = shared.get(store) ?? new Map<string, Promise<void>>();
-  shared.set(store, loads);
-  const id = `${store.generation} ${wg}`;
-  const known = loads.get(id);
-  if (known !== undefined) return known;
-  const key = listKey(wg, null);
-  const generation = store.generation;
-  const load = (async () => {
-    listLoading(store, key);
-    try {
-      let cursor: string | null = null;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const read = await readPage(context, org, wg, null, cursor, ALL_LIMIT);
-        if (store.generation !== generation) return;
-        listPage(store, key, read.items, read.nextCursor, page === 0);
-        cursor = read.nextCursor;
-        if (cursor === null) return;
-      }
-    } catch (error) {
-      loads.delete(id);
-      if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
-    }
-  })();
-  loads.set(id, load);
-  return load;
-}
-
-/** The links of `task` among the loaded links of its workgroup. */
-export function taskLinks(store: Store, wg: string, task: string): PullLink[] {
-  const state = store.getState().pulls;
-  return linkList(state, listKey(wg, null))
-    .ids.map((id) => state.links[id]!)
-    .filter((link) => link.taskId === task);
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */

@@ -197,17 +197,19 @@ describe('waiting card', () => {
     expect(screen.getByTestId('waiting.other')).toHaveTextContent('Waiting for Ada to connect GitHub.');
   });
 
-  it('asks only the person who gave the instruction, never the owner for someone else (HOT-14)', async () => {
+  it('asks only the addressee the runner named (for_user), never another reader of the task', async () => {
     const t = await page({ member: true, owner: 'me' });
-    // my task, but Ada asked for the operation: the card asks Ada, I only see whom it waits for
+    // a card addressed to Ada (an older runner's addressee; ADR-628 runners always name the task owner): only Ada is
+    // asked, I only see whom it waits for, and an addressee whose name is unknown and who is not the task owner (I
+    // am) reads as another person, never as the task owner
     put(t, entry(t, 'session.status', waiting({ for_user: t.ada.id })));
     const card = await screen.findByTestId('waiting.card');
     expect(card).toHaveAttribute('data-owner', 'false');
     expect(within(card).queryByTestId('github.ways')).toBeNull();
     expect(within(card).getByTestId('waiting.other')).toHaveTextContent(
-      'Waiting for the person who gave the instruction to connect GitHub.',
+      'Waiting for another person to connect GitHub.',
     );
-    // my own connection does not end it: the operation will run with Ada's, not mine
+    // my own connection does not end it: the card is not addressed to me
     connected(t, ago(0));
     expect(screen.getByTestId('waiting.card')).toHaveAttribute('data-status', 'open');
     // a second item of another addressee is a card of its own, addressed to me: my connection settles it
@@ -219,7 +221,7 @@ describe('waiting card', () => {
     ]);
   });
 
-  it('asks me in a task of someone else when my instruction asked for it (HOT-14)', async () => {
+  it('asks me in a task of someone else when the card is addressed to me', async () => {
     const t = await page({ member: true, owner: 'ada' });
     put(t, entry(t, 'session.status', waiting({ for_user: t.me.id })));
     const card = await screen.findByTestId('waiting.card');

@@ -479,7 +479,9 @@ def test_commit_executor_without_entries_keeps_the_head_tree(store_dsn: str, sta
         assert found is not None
         ctx = OperationContext(
             context=r.ok.env.context,
-            operation=SimpleNamespace(id=uuid7(), type="github.commit", actor_id=found.owner_id),  # type: ignore[arg-type]
+            operation=SimpleNamespace(  # type: ignore[arg-type]
+                id=uuid7(), type="github.commit", actor_id=found.owner_id, owner_id=found.owner_id
+            ),
             session=found,
             params={"repo": REPO, "branch": "feature", "message": "M."},
             data={
@@ -517,7 +519,9 @@ def test_a_merge_commit_without_change_keeps_the_head_tree(store_dsn: str, start
         identity = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
         ctx = OperationContext(
             context=r.ok.env.context,
-            operation=SimpleNamespace(id=uuid7(), type="github.commit", actor_id=found.owner_id),  # type: ignore[arg-type]
+            operation=SimpleNamespace(  # type: ignore[arg-type]
+                id=uuid7(), type="github.commit", actor_id=found.owner_id, owner_id=found.owner_id
+            ),
             session=found,
             params={"repo": REPO, "branch": "feature", "message": "Merge."},
             data={

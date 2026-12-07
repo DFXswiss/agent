@@ -377,3 +377,12 @@ accepted this reading with the addendum; one setting turns it (point 3).
   `task_view_assignee` and `task_view_wgs` of a person (a code and workgroup IDs), and `for` on the device's task list
   (the user ID a session acts for). Title, draft, branch and head SHA stay sealed (`facts`). The implementing pull
   request adds these rows to the list of what the hub sees in plaintext (04-crypto.md section 7, ADR-046).
+
+### Change note (PR-LINKS, 2026-12-07)
+Point 4 names the start page's read of every link of a workgroup without `task` (`ensureLinks`) as the source of its
+pull-request lines. That read and its per-task filter are removed by rule E-58 ([KONZEPT](../KONZEPT.md), 2026-12-04):
+the hub serves on every task row the number of the task's links and of those without an outcome (`pr_links`,
+`pr_open`), and a start-page entry whose row names links reads only its task's own list
+(`GET /v1/workgroups/{wg}/pr-links?task=`, which applies no `assignee` default), so it needs no store list of its own;
+every link row carries `outcome` and `outcome_at` (contracts/changes/PR-LINKS.md, ADR-084 addendum of the same date).
+The rest of point 4 and point 9 are unchanged.
