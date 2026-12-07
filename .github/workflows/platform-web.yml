@@ -6,8 +6,9 @@
 # job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free Review 1 comment
 # of the head exists; platform-review-hold re-runs a held run then. A pull request runs the job `web` only when it
 # changes what the web client's tests read (`plan`, scripts/ci_plan.py: web/, contracts/, tests/vectors/, the agent
-# guide, this workflow) and skips it otherwise; `plan` starts with the same step `review 1`, so a held run fails both
-# jobs. A push always runs `web`, and so does a run whose `plan` failed (then its own step `review 1` decides).
+# guide, this workflow) or something the selection cannot classify, and skips it otherwise; `plan` starts with the same
+# step `review 1`, so a held run fails both jobs. A push always runs `web`, and so does a run whose `plan` failed (then
+# its own step `review 1` decides).
 name: platform-web
 
 on:

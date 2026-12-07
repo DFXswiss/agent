@@ -454,7 +454,8 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     guest_linux = any(path.startswith(GUEST_LINUX) for path in [*paths, *used]) or any(
         item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets
     )
-    web = any(path.startswith(WEB) for path in paths)
+    # the web client for what its tests read, and, failing closed, whenever the selection cannot narrow the change
+    web = targets == [TESTS] or any(path.startswith(WEB) for path in paths)
     return {
         "targets": targets,
         "shards": shards,

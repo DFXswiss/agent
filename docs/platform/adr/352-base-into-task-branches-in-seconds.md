@@ -119,9 +119,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 ### 5. The merge lane
 
-After a merge of the base into a branch the lane runs `make platform-test-affected` (the tests of the areas the merge
-changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
-`tests/platform`); the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+After a merge of the base into a branch the lane runs `make platform-test-affected` (`scripts/affected_tests.py`: the
+tests of every package the merge changed and every test that uses a changed module directly or through other modules,
+read from the imports, plus the top-level tests; anything it cannot place selects all of `tests/platform`; since #621
+the same selection as the CI of a pull request, 07-testing.md section 8, so it is wider than the areas it named before);
+the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
 moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences

@@ -434,7 +434,8 @@ changed tests import, and each of them must be in the coverage data of the run (
 changed module is never left out of the gate (coverage a test change lowers elsewhere shows on the push to `develop`,
 owner's decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and
 are skipped otherwise; the web client when what its tests read changed (`web/`, `contracts/`, `tests/vectors/`, the
-agent guide). Anything the selection does not know (build files, configuration, workflows) runs everything. A push to
+agent guide). Anything the selection does not know (build files, configuration, workflows) runs everything, the web
+client included. A push to
 `develop` runs every suite in full, and `test.yml`, a legacy file (ADR-001), runs in full on every pull request.
 
 | Workflow | Trigger | Jobs |
