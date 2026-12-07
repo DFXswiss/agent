@@ -284,7 +284,8 @@ function useStarts(org: string) {
 /**
  * Reads the tree again `RELOAD_MS` after a session of a task the read did not list arrived, at most once every
  * `RELOAD_EVERY_MS` (an organization with more tasks than the read lists starts sessions in unlisted tasks all the
- * time); each read moves `generated_at`, so a session that is still unlisted afterwards does not ask again. The timer
+ * time); each read takes in the sessions the store held when it was sent, so a session that is still unlisted
+ * afterwards does not ask again. The timer
  * is set again after every read that ended (`settled`): a session that arrived while a read ran, or a read that failed,
  * asks again, never more often than that.
  */

@@ -40,8 +40,9 @@ shows where sessions run (devices, VMs). None of them shows the start relation a
    pinned task comes first also below an orchestrator. A task's main session is labelled with the task's title.
    Every session shows its short ID, its model (colour and name), its start time and how many it started.
 4. **Live.** The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
-   slice), also a changed model of a session it has; a session of a task the read did not list reads the tree again after two seconds, at most once every 30
-   seconds – one request, never one per session.
+   slice), also a changed model of a session it has; a session of a task the read did not list that arrives after
+   the read was sent (what the browser held then, not a time, decides) reads the tree again after two seconds, at
+   most once every 30 seconds, also after a failed read – one request, never one per session.
 5. **Pin.** `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0088_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.

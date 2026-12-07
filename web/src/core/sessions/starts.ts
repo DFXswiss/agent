@@ -8,11 +8,12 @@
 //   for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50).
 // - `liveSessions`: the sessions the live channel brought (`session` frames into the `tasks` slice) of the tasks the
 //   read listed that the read did not have yet - a session started since - and those whose model changed since (the
-//   badge and the totals follow it); `unknownTask` tells a session of a task the read did not list (a task created
-//   since: the view reads again).
+//   badge and the totals follow it); `unknownTask` tells a session of a task the read did not list that reached the
+//   store after the read was sent (a task created since: the view reads again). It compares what the store held, not
+//   times: a session committed just after the read's snapshot but started before its `generated_at` counts as well.
 // - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the session the hub named (the
-//   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a node of its own at the top), else the agent
-//   or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
+//   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a
+//   node of its own at the top), else the agent or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
 //   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
 //   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
 //   first for the windowed list; `startTotals` counts the sessions shown and the sessions per model.
@@ -61,6 +62,8 @@ export interface Starts {
   readonly sessions: readonly StartSession[];
   /** The read cut the sessions at `SESSIONS_MAX`. */
   readonly sessionsCut: boolean;
+  /** The sessions the store held when the read was sent (`unknownTask`). */
+  readonly seen: ReadonlySet<string>;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -105,6 +108,7 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
  * task it did not list: such rows are left out.
  */
 export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
+  const seen = new Set(Object.values(context.store.getState().tasks.sessions).map((entry) => entry.row.session_id));
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
   const valid =
     isRecord(body) &&
@@ -128,6 +132,7 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
     more: body.more as number,
     sessions: (body.sessions as StartSession[]).filter((item) => listed.has(item.task_id)),
     sessionsCut: body.sessions_cut as boolean,
+    seen,
   };
 }
 
@@ -166,16 +171,15 @@ export function liveSessions(starts: Starts, sessions: TasksState['sessions']): 
     .filter(isStartSession);
 }
 
-/** Whether the store holds a session of `org` that started after the read in a task the read did not list. */
+/**
+ * Whether the store holds a session of `org` in a task the read did not list that reached the store after the read was
+ * sent (module comment); one that was there already is in a task the read left out on purpose (closed long ago, or
+ * beyond its limit).
+ */
 export function unknownTask(starts: Starts, org: string, sessions: TasksState['sessions']): boolean {
   const listed = new Set(starts.tasks.map((item) => item.task.task_id));
-  const since = parseTime(starts.generatedAt);
   return Object.values(sessions).some(
-    (entry) =>
-      entry.row.org_id === org &&
-      !listed.has(entry.row.task_id) &&
-      isTime(entry.row.created_at) &&
-      parseTime(entry.row.created_at) > since,
+    (entry) => entry.row.org_id === org && !listed.has(entry.row.task_id) && !starts.seen.has(entry.row.session_id),
   );
 }
 

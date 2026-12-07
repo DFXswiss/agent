@@ -21,7 +21,7 @@ import {
   startTree,
   unknownTask,
 } from '../../../src/core/sessions/starts';
-import type { SessionEntry, TaskRow } from '../../../src/core/store/slices/tasks';
+import { putSession, type SessionEntry, type SessionRow, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { sessionRow, taskRow, taskWorld } from '../tasks/world';
 
 const ORG = '0190f000-0000-7000-8000-00000000000a';
@@ -63,6 +63,8 @@ function starts(overrides: Partial<Starts> = {}): Starts {
     more: 0,
     sessions: [session(1, T1, null, FABLE), session(2, T1, 1), session(3, T1, 2), session(4, T1, 3), session(5, T1, 1)],
     sessionsCut: false,
+    // the session of T2 was in the store when the read was sent
+    seen: new Set([id(11)]),
     ...overrides,
   };
 }
@@ -260,12 +262,19 @@ describe('the live channel', () => {
       { model: OPUS, count: 3 },
     ]);
     expect(fromEntry(entry({ session_id: id(12), parent_session_id: 5 }))).toMatchObject({ parent_session_id: null });
-    // T2's session started before the read: it was not listed on purpose (closed long ago, or not readable)
+    // T2's session was in the store when the read was sent: it was not listed on purpose (closed long ago, or beyond
+    // the limit), whatever its time says
     expect(unknownTask(read, ORG, sessions)).toBe(false);
+    const late = { other: entry({ session_id: id(11), task_id: T2, created_at: at(140) }) };
+    expect(unknownTask(read, ORG, late)).toBe(false);
     const fresh = { ...sessions, fresh: entry({ session_id: id(13), task_id: T2, created_at: at(140) }) };
     expect(unknownTask(read, ORG, fresh)).toBe(true);
     expect(unknownTask(read, WG, fresh)).toBe(false); // another organization
-    expect(unknownTask(read, ORG, { broken: entry({ session_id: id(14), task_id: T2, created_at: 'x' }) })).toBe(false);
+    // a session that reached the store after the read was sent counts also when it started before `generated_at`
+    // (committed just after the read's snapshot)
+    expect(unknownTask(read, ORG, { racing: entry({ session_id: id(14), task_id: T2, created_at: at(99) }) })).toBe(
+      true,
+    );
   });
 });
 
@@ -284,7 +293,12 @@ describe('the read', () => {
       sessions: [session(1, T1, null), session(2, T2, null)],
       sessions_cut: true,
     };
-    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
+    // a session in the store before the read is sent, and one that arrives while it runs
+    putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1 }) as SessionRow, [], t.clock.now);
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => {
+      putSession(t.store, sessionRow(t, { session_id: id(8), task_id: T1 }) as SessionRow, [], t.clock.now);
+      return body;
+    });
     const read = await loadStarts(t.context, t.org);
     expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/session-starts`]);
     expect(read).toEqual({
@@ -293,6 +307,7 @@ describe('the read', () => {
       more: 3,
       sessions: [session(1, T1, null)],
       sessionsCut: true,
+      seen: new Set([id(7)]),
     });
     expect(t.store.getState().tasks.tasks[T1]).toBeDefined();
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();

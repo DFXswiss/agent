@@ -63,12 +63,17 @@ class Hub {
   clock = 200;
   /** How far the browser's clock moves while a read runs (milliseconds). */
   tick = 0;
+  /** What happens in the browser while the next read runs (once). */
+  during: (() => void) | null = null;
 
   constructor(readonly t: TaskWorld) {}
 
   serve(client: FakeClient): void {
     client.on(`GET /v1/orgs/${this.t.org}/session-starts`, (_body, target) => {
       this.t.clock.now += this.tick;
+      const during = this.during;
+      this.during = null;
+      during?.();
       if (this.failure !== null) throw this.failure;
       const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
       const tasks = this.tasks
@@ -335,24 +340,27 @@ describe('who started whom', () => {
     const { t, hub } = await setup();
     mount(t);
     await waitFor(() => expect(nodes()).toHaveLength(9));
-    // a session of an unlisted task newer than every answer (the hub's time stays at 300 s), and 30 s pass per read
-    hub.clock = 300;
+    // 30 s pass per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
     hub.tick = 30_000;
     hub.failure = new HubError('unavailable', 503);
-    const row = sessionRow(t, {
-      session_id: sid(450),
-      task_id: '0190f000-0000-7000-8000-000000000105',
-      created_at: at(450),
-    });
-    act(() => putSession(t.store, row as unknown as SessionRow, [], t.clock.now));
+    const unlisted = (n: number, second: number) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: `0190f000-0000-7000-8000-${(0x200 + n).toString(16).padStart(12, '0')}`,
+        created_at: at(second),
+      }) as unknown as SessionRow;
+    act(() => putSession(t.store, unlisted(450, 150), [], t.clock.now));
     // the read fails: the page says so and asks again by itself
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
     await waitFor(() => expect(screen.getByTestId('starts.error')).toBeTruthy());
     hub.failure = null;
+    // while that read runs, a session of a new task arrives that started before the answer's time (it committed just
+    // after the hub's snapshot): it asks again, as 30 s passed since the last read
+    hub.during = () => act(() => putSession(t.store, unlisted(460, 100), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
-    // the answer does not list the task yet: it asks again, as 30 s passed since the last read
-    hub.tick = 0; // from here no time passes: the read after the next one waits for the 30 seconds
+    hub.tick = 0; // from here no time passes
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(4), { timeout: 4000 });
+    // every session was in the store when the last read was sent: nothing asks any more
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(starts(t.client, t)).toHaveLength(4);
   }, 20_000);
