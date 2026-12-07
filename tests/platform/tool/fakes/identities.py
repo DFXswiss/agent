@@ -12,7 +12,9 @@
   epoch_stale` otherwise), or a company record by an admin (`403 forbidden` otherwise) with `key {epoch, wraps}`
   (`400 request_invalid` without), the epoch the org's current one + 1 (`409 version_conflict`, `detail.expected`),
   every wrap passing W3 for the org's `cred` scope and covering every reader device; the version must be the stored
-  one (`409 version_conflict`, `detail.expected`); a first own record becomes primary;
+  one (`409 version_conflict`, `detail.expected`); a first own record becomes primary; `app {app_id, slug}` (ADR-681)
+  only with a company record (`403 identity_forbidden` otherwise), `409 peer_outdated` while `app_outdated` names
+  devices, kept with the version (a version without it removes it) and named in the metadata and the record read;
 - `DELETE /v1/github-identities/{id}` (company records by admins only), `PUT …/primary` (own records only),
   `PUT …/workgroups` (company records by admins of their org; the list answers `enablement`, ADR-113);
 - `PUT /v1/github-defaults/{scope}/{scope_id}` (org: admins; wg: admins and writers; a company record of that org
@@ -43,6 +45,8 @@ class Identities:
     enabled: dict[str, list[str]] = field(default_factory=dict)
     """The workgroups each company record is enabled for (ADR-113)."""
     outdated: list[str] = field(default_factory=list)
+    app_outdated: list[str] = field(default_factory=list)
+    """Devices that have not announced `github.app`: a company write with `app` is `409 peer_outdated` (ADR-681)."""
     puts: list[Json] = field(default_factory=list)
 
 
@@ -92,7 +96,7 @@ def add_record(hub: HubFake, owner: str, kind: str, record: Json, *, epoch: int 
 
 def meta(row: Json) -> Json:
     keys = ("id", "owner_id", "owner_kind", "primary", "version", "epoch", "created_at", "updated_at")
-    return {key: row[key] for key in keys}
+    return {**{key: row[key] for key in keys}, "app": row.get("app")}
 
 
 def install(hub: HubFake) -> None:  # noqa: PLR0915
@@ -161,7 +165,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if row is None:
             return 404, {"error": "not_found"}
         keys = ("owner_id", "owner_kind", "primary", "record")
-        return 200, {key: row[key] for key in keys}
+        return 200, {**{key: row[key] for key in keys}, "app": row.get("app")}
 
     def current(identity: str, user: str) -> tuple[int, Json | None]:
         primary = primary_row(hub, user)
@@ -219,15 +223,20 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 return 400, {"error": "request_invalid"}
         if not cred_readers([log.state], org, skip) <= {wrap["recipient_id"] for wrap in key["wraps"]}:
             return 400, {"error": "request_invalid"}
+        if "app" in body and found.app_outdated:
+            return 409, {"error": "peer_outdated", "detail": {"devices": found.app_outdated}}
         found.org_epochs[org] = key["epoch"]
         for wrap in key["wraps"]:
             hub.wraps.append({**wrap, "wrapped_by": user.id, "created_at": now_ms_text()})
         add_record(hub, org, ORG, record)
+        found.records[identity]["app"] = body.get("app")  # a version without `app` removes it (ADR-681)
         return 200, {"version": header["version"]}
 
     def put(request: Request, body: Json, identity: str) -> tuple[int, Any]:
         user = hub.users[cast(str, request.user)]
         found.puts.append(body)
+        if body["owner_id"] == user.id and "app" in body:
+            return 403, {"error": "identity_forbidden"}  # a personal record never holds a GitHub App (ADR-681)
         if body["owner_id"] == user.id:
             return put_own(user, identity, body)
         return put_company(user, identity, body["owner_id"], body)

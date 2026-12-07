@@ -24,6 +24,9 @@
 - **public repositories** (ADR-552, `public_ci`): a `workvm_exec` of the A38 local CI report (`agent a38 run`) for a
   public repository is the tool error `params_invalid` with `public_ci.MESSAGE` before any VM is used or started: its
   checks run on GitHub Actions. Every other command stays allowed.
+- **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
+  tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
+  defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
@@ -113,7 +116,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, jobs, public_ci, records, resources, sync
+from agent_runner.workvm import firewall, full_suite, jobs, public_ci, records, resources, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -2381,14 +2384,23 @@ class WorkVms:
         return await self._for_guest(session, result)
 
     async def _public_a38(self, session: LocalSession, command: str, cwd: str) -> None:
-        """An A38 local CI report of a public repository is refused before any VM is used (`public_ci`, ADR-552)."""
-        if not public_ci.is_a38_run(command):
+        """An A38 local CI report of a public repository is refused before any VM is used (`public_ci`, ADR-552), and
+        a full suite before the defect-free Review 1 comment of its head as well (`full_suite`, ADR-655)."""
+        if not full_suite.is_full_suite(command):
             return
         async with self.deps.db.connection() as conn:
-            refused = await public_ci.refusal(conn, session.task_id, command, cwd, a38=True)
-        if refused is not None:
-            self.deps.log(f"runner.workvm public_ci_refused session_id={session.id} tool=workvm_exec")
-            raise CallFailed("params_invalid", refused)
+            refused = (
+                await public_ci.refusal(conn, session.task_id, command, cwd, a38=True)
+                if public_ci.is_a38_run(command)
+                else None
+            )
+            if refused is not None:
+                self.deps.log(f"runner.workvm public_ci_refused session_id={session.id} tool=workvm_exec")
+                raise CallFailed("params_invalid", refused)
+            held = await full_suite.refusal(conn, session.task_id, command, cwd)
+        if held is not None:
+            self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
+            raise CallFailed("params_invalid", held)
 
     def _claim(self, workvm_id: str) -> str | None:
         """The `enlarged` mark of the VM for the job of this call, unless another call's job claimed it (`claimed`)."""

@@ -106,14 +106,19 @@ section 11; 04-crypto.md section 6.4 E8; 08-monitoring.md section 3).
 
 ## A-26 Usage of a response that is never read
 14. **The relay is an iterator object, not a generator.** `gateway.Relay` streams the upstream response and ends the
-    request exactly once (`Gateway._finish`: close the connection, charge the observed cost, journal `usage`): after
+    request exactly once (`Gateway._finish`: read the rest of a `platform` response left before its end through the
+    meter, close the connection, charge the observed cost, journal `usage`; the rest is read since GST-04 decision
+    13): after
     the last chunk, on a read error or on `close()` (in the iterating thread), or - when the body is dropped without
     being read to its end - through `weakref.finalize`, which hands the finish to a thread of its own (the garbage
     collector may run it in a thread that holds a lock the finish needs). A generator's `finally` never runs when the
     generator was never started (client gone before the status line, handler timeout after the upstream headers),
     which lost the record; this supersedes the accepted gap of GST-04 decision 27. Both cases drop the response the
     same way; the test covers the client that disappears before the status line (`usage` with `response_bytes` 0 and
-    the upstream's status). `routing.py` is unchanged.
+    the upstream's status). `routing.py` was unchanged then; it now closes a response body that has `close()` once
+    its sending ends, also after a failed write, and the late body of a timed-out handler in that handler's thread
+    before it frees its slot. So the relay finishes in a thread that holds a slot (GST-04 decision 13), and the
+    finalizer is only a backstop: it closes the upstream without reading on.
 
 ## B-15 `pending_expired`
 15. **Expiry instead of a contract change.** `Journal.prune_pending` (control process: at start and every

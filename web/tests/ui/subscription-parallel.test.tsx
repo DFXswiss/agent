@@ -135,7 +135,18 @@ describe('adding one subscription on a parallel device', () => {
 });
 
 describe('adding several subscriptions', () => {
-  it('starts every login at once and shows the progress of each', async () => {
+  it('takes at most 200 rows, the subscriptions a user may hold', async () => {
+    await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    const add = screen.getByTestId('subbatch.add-row');
+    for (let rows = 2; rows < 200; rows += 1) fireEvent.click(add);
+    expect(screen.getByTestId('subbatch.entry.199')).toBeVisible();
+    expect(add).toBeDisabled();
+    fireEvent.click(screen.getByTestId('subbatch.entry.199.remove'));
+    expect(add).toBeEnabled();
+  }, 120_000);
+
+  it('starts every login, paced, and shows the progress of each', async () => {
     const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     const start = screen.getByTestId('subbatch.start');
@@ -154,7 +165,13 @@ describe('adding several subscriptions', () => {
     expect(start).toBeEnabled();
     fireEvent.click(start);
     const progress = await screen.findByTestId('subbatch.progress');
-    await waitFor(() => expect(d.sent).toHaveLength(2));
+    // the first row shows its login before the second one starts (the starts are START_SPACING_MS apart)
+    const rows = () => progress.querySelectorAll('[data-testid^="subbatch.row."]').length;
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await waitFor(() => expect(rows()).toBe(1));
+    expect(d.sent).toHaveLength(1);
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 3000 });
+    await waitFor(() => expect(rows()).toBe(2));
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);
@@ -180,6 +197,54 @@ describe('adding several subscriptions', () => {
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
   });
 
+  it('starts no further login once the dialog is closed', async () => {
+    const { d } = await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 3000)));
+    expect(d.sent).toHaveLength(1);
+  }, 20_000);
+
+  it('reads the list once for rows that finish together, and at once when the dialog closes', async () => {
+    const { t, d } = await page();
+    const lists = () => t.client.of('GET /v1/me/subscriptions').length;
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
+    const before = lists();
+    await d.respond(0, { step: 'done', email: 'one@example.com' }, true);
+    await d.respond(1, { step: 'done', email: 'two@example.com' }, true);
+    await waitFor(() => expect(screen.getAllByTestId('subbatch.done')).toHaveLength(2));
+    expect(lists()).toBe(before);
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await waitFor(() => expect(lists()).toBe(before + 1));
+  }, 20_000);
+
+  it('reads the list a few seconds after a row finished', async () => {
+    const { t, d } = await page();
+    const lists = () => t.client.of('GET /v1/me/subscriptions').length;
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.remove'));
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    const before = lists();
+    await d.respond(0, { step: 'done', email: 'one@example.com' }, true);
+    await screen.findByTestId('subbatch.done');
+    expect(lists()).toBe(before);
+    await waitFor(() => expect(lists()).toBe(before + 1), { timeout: 8000 });
+    // closed afterwards: nothing is due any more
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(lists()).toBe(before + 1);
+  }, 20_000);
+
   it('shows a refused start per subscription and starts it again', async () => {
     const { d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
@@ -188,9 +253,10 @@ describe('adding several subscriptions', () => {
     fireEvent.click(screen.getByTestId('subbatch.entry.0.account.on'));
     type('subbatch.entry.0.account.name', 'Ada');
     fireEvent.click(screen.getByTestId('subbatch.entry.1.remove'));
-    d.refuse(new HubError('rate_limited', 429));
+    // a refusal that is not for the rate fails the row at once (one for the rate is tried again, core test)
+    d.refuse(new HubError('forbidden', 403));
     fireEvent.click(screen.getByTestId('subbatch.start'));
-    expect(await screen.findByTestId('subbatch.start-failed')).toHaveAttribute('data-code', 'rate_limited');
+    expect(await screen.findByTestId('subbatch.start-failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('subbatch.again'));
     expect(await screen.findByTestId('subbatch.start-failed')).toBeVisible();
     d.refuse(null);

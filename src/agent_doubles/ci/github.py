@@ -12,6 +12,11 @@
   - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
   - `GET /repos/{owner}/{repo}/pulls/{number}/files` (`pull_requests: read`): the files of `pull_files`, as given (one
     page; HOT-54);
+  - `GET /repos/{owner}/{repo}/issues/{number}/comments` (`pull_requests: read`, as GitHub grants it for a pull
+    request): the comments of `comments`, as given (one page; spec 16 section 18.6);
+  - `GET /repos/{owner}/{repo}/pulls/{number}` (`pull_requests: read`) and `GET /repos/{owner}/{repo}/commits/{sha}`
+    (`contents: read`): one pull request of `pull_details` and the committer date of `commits`, else `404` - what the
+    A38 guard's check reads besides the files and `REVIEW.md` (spec 16 section 18.6);
   - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha or branch>` (`contents: read`): a file of `files`
     base64-encoded, else the listing of a directory of `directories` (`[{name, path, type: "file"}]`), else `404`;
   - `GET /repos/{owner}/{repo}/git/blobs/{sha}` (`contents: read`): a blob of `blobs` base64-encoded, else `404`
@@ -19,10 +24,17 @@
   - `GET /repos/{owner}/{repo}/tarball/{sha}` (`contents: read`): `302` to `<origin>/codeload/{owner}/{repo}/
     legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
     one is `400`);
-  - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`.
+  - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`;
+  - `GET /repos/{owner}/{repo}/compare/{base}...{head}` (`contents: read`) of two branches of `branches`: `status`,
+    `ahead_by` (the commits of the head the base lacks) and `behind_by`; `404` when a branch does not exist;
+  - `POST /repos/{owner}/{repo}/pulls` (`pull_requests: write`) with `title`, `head`, `base` and `body`: the pull
+    request from the repository's own branch is added to `pulls` (head label `<owner>:<head>`, both repository IDs
+    `repo_id`, the app's bot as `user`) and answered `201`. As GitHub does, `422 Validation Failed` when a branch does
+    not exist, when an open pull request of the same head label and base exists ("A pull request already exists for
+    <owner>:<head>.") or when the head has no commit the base lacks ("No commits between <base> and <head>").
 
-`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `blobs`, `tarball`, `statuses`, or a
-path):
+`faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `pull`, `commits`, `contents`, `blobs`,
+`tarball`, `statuses`, `compare`, `open`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -41,10 +53,15 @@ TOKEN = re.compile(r"/app/installations/(\d+)/access_tokens")
 REPO = r"/repos/([^/]+/[^/]+)"
 PULLS = re.compile(REPO + r"/pulls")
 PULL_FILES = re.compile(REPO + r"/pulls/(\d+)/files")
+COMMENTS = re.compile(REPO + r"/issues/(\d+)/comments")
+PULL = re.compile(REPO + r"/pulls/(\d+)")
+COMMITS = re.compile(REPO + r"/commits/([0-9a-f]{40}|[0-9a-f]{64})")
 CONTENTS = re.compile(REPO + r"/contents/(.+)")
 TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = re.compile(REPO + r"/git/blobs/([0-9a-f]{40}|[0-9a-f]{64})")
 STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40}|[0-9a-f]{64})")
+COMPARE = re.compile(REPO + r"/compare/(.+?)\.\.\.(.+)")
+BOT = {"login": "agent-ci[bot]", "id": 9000, "type": "Bot"}
 CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40}|[0-9a-f]{64})")
 NOT_ACCESSIBLE = {"message": "Resource not accessible by integration"}
 NOT_FOUND = {"message": "Not Found"}
@@ -73,6 +90,9 @@ class CiGitHub:
     codes: dict[str, dict[str, Any]] = field(default_factory=dict)
     """One-time codes of created apps -> the app (`create_app`)."""
     app: dict[str, Any] | None = None
+    slugs: dict[str, str] = field(default_factory=dict)
+    """The slug GitHub gives an app of this name (GitHub chooses it; without an entry: the name in lower case with
+    hyphens)."""
     origin: str = "https://api.github.test"
     """The double's own origin (API and codeload)."""
     pulls: dict[str, list[Any]] = field(default_factory=dict)
@@ -83,12 +103,24 @@ class CiGitHub:
     """`(repo, ref, path) -> file names` of a directory."""
     pull_files: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
     """`(repo, number) -> [file objects]` of `GET .../pulls/{number}/files`."""
+    comments: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
+    """`(repo, number) -> [issue comment objects]` of `GET .../issues/{number}/comments` (spec 16 section 18.6)."""
+    pull_details: dict[tuple[str, int], Any] = field(default_factory=dict)
+    """`(repo, number) -> pull request object` of `GET .../pulls/{number}` (the A38 guard's read)."""
+    commits: dict[tuple[str, str], str] = field(default_factory=dict)
+    """`(repo, sha) -> committer date` of `GET .../commits/{sha}` (the A38 guard's read)."""
     archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """`(repo, sha) -> tar.gz`."""
     blobs: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """`(repo, blob sha) -> content` of `GET .../git/blobs/{sha}`."""
     statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     """`(repo, sha, body)` of every status posted, in order."""
+    branches: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    """`(repo, branch) -> commit SHAs, oldest first` (compare and the pull requests the app opens)."""
+    repo_id: int = 501
+    """GitHub's numeric ID of every repository of the double (head and base of a pull request the app opens)."""
+    next_number: int = 100
+    """The number of the next pull request the app opens."""
     expires_at: str = "2026-11-27T12:00:00Z"
     faults: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
     journal: list[tuple[str, str]] = field(default_factory=list)
@@ -136,7 +168,8 @@ class CiGitHub:
     def create_app(self, owner: str, manifest: dict[str, Any]) -> str:
         """GitHub creates the app of `manifest` in `owner` and hands out a one-time code."""
         code = f"code{len(self.codes) + 1:04d}x"
-        slug = str(manifest["name"]).lower().replace(" ", "-")
+        name = str(manifest["name"])
+        slug = self.slugs.get(name, name.lower().replace(" ", "-"))
         self.app = {"id": 4242, "slug": slug, "client_id": "Iv23-created", "owner": owner, "manifest": manifest}
         self.codes[code] = self.app
         return code
@@ -203,10 +236,15 @@ class CiGitHub:
         routes: list[tuple[str, re.Pattern[str], str, str, str]] = [
             ("GET", PULLS, "pulls", "pull_requests", "read"),
             ("GET", PULL_FILES, "files", "pull_requests", "read"),
+            ("GET", COMMENTS, "comments", "pull_requests", "read"),
+            ("GET", PULL, "pull", "pull_requests", "read"),
+            ("GET", COMMITS, "commits", "contents", "read"),
             ("GET", CONTENTS, "contents", "contents", "read"),
             ("GET", BLOBS, "blobs", "contents", "read"),
             ("GET", TARBALL, "tarball", "contents", "read"),
             ("POST", STATUSES, "statuses", "statuses", "write"),
+            ("GET", COMPARE, "compare", "contents", "read"),
+            ("POST", PULLS, "open", "pull_requests", "write"),
         ]
         for verb, pattern, key, permission, level in routes:
             match = pattern.fullmatch(path)
@@ -223,6 +261,16 @@ class CiGitHub:
                 return self._json(200, self.pulls.get(repo, []))
             if key == "files":
                 return self._json(200, self.pull_files.get((repo, int(match.group(2))), []))
+            if key == "comments":
+                return self._json(200, self.comments.get((repo, int(match.group(2))), []))
+            if key == "pull":
+                found = self.pull_details.get((repo, int(match.group(2))))
+                return self._json(404, NOT_FOUND) if found is None else self._json(200, found)
+            if key == "commits":
+                date = self.commits.get((repo, match.group(2)))
+                if date is None:
+                    return self._json(404, NOT_FOUND)
+                return self._json(200, {"sha": match.group(2), "commit": {"committer": {"date": date}}})
             if key == "contents":
                 ref = parse_qs(query).get("ref", [""])[0]
                 content = self.files.get((repo, ref, match.group(2)))
@@ -244,9 +292,67 @@ class CiGitHub:
                     return self._json(404, NOT_FOUND)
                 location = f"{self.origin}/codeload/{repo}/legacy.tar.gz/{match.group(2)}"
                 return 302, {"location": location}, b""
+            if key == "compare":
+                return self._compare(repo, match.group(2), match.group(3))
+            if key == "open":
+                return self._open(repo, body)
             self.statuses.append((repo, match.group(2), json.loads(body)))
             return self._json(201, {"state": json.loads(body).get("state")})
         return None
+
+    def _compare(self, repo: str, base: str, head: str) -> Answer:
+        """`GET .../compare/{base}...{head}` of two branches (module docstring)."""
+        base_commits, head_commits = self.branches.get((repo, base)), self.branches.get((repo, head))
+        if base_commits is None or head_commits is None:
+            return self._json(404, NOT_FOUND)
+        ahead = [sha for sha in head_commits if sha not in base_commits]
+        behind = [sha for sha in base_commits if sha not in head_commits]
+        status = {(False, False): "identical", (True, False): "ahead", (False, True): "behind"}.get(
+            (bool(ahead), bool(behind)), "diverged"
+        )
+        return self._json(200, {"status": status, "ahead_by": len(ahead), "behind_by": len(behind), "commits": []})
+
+    @staticmethod
+    def _invalid(**error: str) -> Answer:
+        return CiGitHub._json(422, {"message": "Validation Failed", "errors": [{"resource": "PullRequest", **error}]})
+
+    def _open(self, repo: str, body: bytes) -> Answer:
+        """`POST .../pulls` from a branch of the repository itself (module docstring)."""
+        data = json.loads(body) if body else None
+        if not isinstance(data, dict) or not all(isinstance(data.get(key), str) for key in ("title", "head", "base")):
+            return self._invalid(code="missing_field")
+        head, base = str(data["head"]), str(data["base"])
+        head_commits, base_commits = self.branches.get((repo, head)), self.branches.get((repo, base))
+        if not head_commits:
+            return self._invalid(field="head", code="invalid")
+        if base_commits is None:
+            return self._invalid(field="base", code="invalid")
+        owner = repo.split("/", maxsplit=1)[0]
+        label = f"{owner}:{head}"
+        for item in self.pulls.get(repo, []):
+            parts = (item.get("head"), item.get("base")) if isinstance(item, dict) else (None, None)
+            if (
+                isinstance(parts[0], dict)
+                and isinstance(parts[1], dict)
+                and str(parts[0].get("label", "")).lower() == label
+                and parts[1].get("ref") == base
+            ):
+                return self._invalid(code="custom", message=f"A pull request already exists for {label}.")
+        if all(sha in base_commits for sha in head_commits):
+            return self._invalid(code="custom", message=f"No commits between {base} and {head}")
+        number, self.next_number = self.next_number, self.next_number + 1
+        item = {
+            "number": number,
+            "state": "open",
+            "draft": False,
+            "title": data["title"],
+            "body": data.get("body"),
+            "user": dict(BOT),
+            "head": {"sha": head_commits[-1], "ref": head, "label": label, "repo": {"id": self.repo_id}},
+            "base": {"ref": base, "label": f"{owner}:{base}", "repo": {"id": self.repo_id}},
+        }
+        self.pulls.setdefault(repo, []).append(item)
+        return self._json(201, item)
 
     def handle(  # noqa: PLR0911 - one return per route and answer
         self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b""

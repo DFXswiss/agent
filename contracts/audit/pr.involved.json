@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.involved.json",
+  "title": "audit detail pr.involved",
+  "description": "detail of audit rows with action pr.involved (ADR-650): a device registered that a succeeded operation of a session touched a pull request (actor the device), or a person recorded that they asked a task to work on one (actor the user, role asked); the workgroup epoch of the tag key and the role; the opaque tag is the row's target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "created",
+        "adopted",
+        "pushed",
+        "rebased",
+        "resolved_conflicts",
+        "commented",
+        "reviewed",
+        "updated",
+        "merged",
+        "read",
+        "asked"
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "role"
+  ],
+  "additionalProperties": false
+}

@@ -102,8 +102,10 @@ REFRESH_TRIES = 3
 """Failed log refreshes after which such a request is judged against the device's copy alone."""
 MAX_WAITING = 10_000
 """Bound of the memory of requests waiting for a log refresh (the oldest entry is dropped when reached)."""
-MAX_SLOTS = 40
-"""Flows of one owner and kind at the same time (the number of subscriptions a user may hold, ADR-100 section 2)."""
+MAX_SLOTS = 200
+"""Flows of one owner and kind at the same time: the number of subscriptions a user may hold
+(`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`, ADR-100 section 2), so every subscription of a user can log in at
+once."""
 SLOTS: dict[str, str | tuple[str, ...]] = {
     "claude.login": "subscription_id",
     "vnc.open": "id",
