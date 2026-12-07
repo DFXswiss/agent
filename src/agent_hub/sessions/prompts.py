@@ -76,7 +76,8 @@ DELIVERED_KEEP = 100
 TICK = timedelta(microseconds=1)
 STEP_SKEW = timedelta(seconds=1)
 """How much earlier than a prompt the hub may record the step that delivered it (receive times written by different
-hub processes); a real delivery takes longer than this (hint, pull, registration, typing, hook, journal, outbox)."""
+hub processes); a real delivery takes longer than this (hint, pull, registration, typing, hook, journal, outbox). A
+stray step received in this second before a prompt takes it as well (03-api.md section 4.6.4, "Delivered", Limit)."""
 CARRIED = frozenset({STOPPING, STOPPED})
 """End states whose undelivered prompts go to the next main session."""
 RETRY_REASON = "capacity_exhausted"
