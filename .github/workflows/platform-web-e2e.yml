@@ -2,7 +2,7 @@
 # PostgreSQL, with the merged browser coverage gate and the volume gate of its global teardown (07-testing.md sections
 # 3 and 8). It takes far longer than the ten minutes a pull request or push run may take (ADR-552), so it runs every
 # night on develop and by hand (Actions -> platform-web-e2e -> Run workflow, on any branch), never on a pull request
-# or a push. The quick web checks of every pull request are in platform-web.yml.
+# or a push. The quick web checks of a pull request that touches the web client are in platform-web.yml.
 name: platform-web-e2e
 
 on:
