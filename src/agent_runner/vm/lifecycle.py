@@ -358,9 +358,10 @@ class VmManager:
 
     async def report(self) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
-        section 2 (`cpus` and `disk_free_mib` only when known) and both inputs of the capacity warning, the memory free
-        for a new VM and the CPU load with the admission's bound (contracts/changes/DEVICE-CPU.md); no free slot
-        without a ready golden and a VM."""
+        section 2 (`cpus` and `disk_free_mib` only when known) and every input of the capacity warning - the memory free
+        for a new VM, the really free memory, the promise and its bound, the queue, and the CPU load with the
+        admission's bound (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md); no free slot without a ready golden and
+        a VM."""
         env = self.env
         admission = env.admission
         load = await admission.cpu_load()
@@ -382,8 +383,16 @@ class VmManager:
             "vms_running": vms,
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
-            # the work VMs waiting here will take their RAM: a device with a queue ranks after one without (E-50)
-            "memory_free_mib": max(0, capacity.memory_free_mib - admission.queued_mib()),
+            # every input of the warning on its own, so the hub names what is short (contracts/changes/
+            # CAPACITY-STATE.md): the room `vm_slots_free` comes from, the really free RAM, the promise and its bound,
+            # and the queue - the work VMs waiting here will take their RAM, so the hub ranks a device with a queue
+            # after one without (E-50)
+            "memory_free_mib": capacity.memory_free_mib,
+            "memory_measured_free_mib": capacity.measured_free_mib,
+            "memory_promised_mib": capacity.promised_mib,
+            "memory_promise_max_mib": capacity.promise_max_mib,
+            "memory_queued_mib": admission.queued_mib(),
+            "vms_queued": admission.queued(),
             **cpu_percents(load, admission.cpu_load_max, short=cpu_short),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):

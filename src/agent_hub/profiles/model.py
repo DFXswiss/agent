@@ -43,6 +43,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.list_reviews": READ,
         "github.get_checks": READ,
         "github.list_commits": READ,
+        "github.get_job_logs": READ,
+        "github.rerun": WRITE,
         "github.merge": MERGE,
         "github.list_issues": READ,
         "github.list_pull_requests": READ,

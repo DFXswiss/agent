@@ -867,6 +867,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
     # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
     "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
+    # contracts/changes/ADR-552-actions.md: the logs of failed GitHub Actions jobs, and a re-run
+    "github.get_job_logs": ("repo run_id ref number job github_identity", "head_sha runs jobs truncated", "", None),
+    "github.rerun": (
+        "repo run_id failed_only github_identity",
+        "run_id run_attempt failed_only html_url",
+        "repo run_id run_attempt jobs",
+        86400,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
