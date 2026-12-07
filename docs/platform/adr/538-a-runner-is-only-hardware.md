@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-059, ADR-076 §3, ADR-080 §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-059, ADR-076 §3, ADR-080 §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -200,6 +200,19 @@ sentence names devices of an organization itself, that sentence holds.
   area's reads of those links (spec 16 §18.6) and its `ci.check` events (ADR-691). With option (a) the central
   executor does all of them - it runs the GitHub operations from P4 and holds the workgroup keys. Until that decision
   the runner keeps doing these as today (open deviation in part D).
+- **The attachments of a prompt and the files of the window** are session content the runner opens with the
+  workgroup key today: it fetches every chunk from the hub, decrypts it with `WK`, writes the files as an archive on
+  its host and imports them into the workspace (`prompts/attachments.py`, `prompts/deliver.py` `place_files`,
+  ADR-109 §5), and the follow-up `{session, files}` of `terminal.attach` does the same outside a prompt
+  (`terminal/requests.py`, ADR-544). With P7 the party that seals a prompt to the session key (D-538-3) fetches,
+  checks and opens them and seals the files to the session's guest, which imports them; the runner carries
+  ciphertext and writes no plaintext file on its host.
+- **The list of this section is an inventory, not a definition.** The rule is the first bullet: after P7 the runner
+  process reads or seals no session content. P7 therefore starts with a complete inventory of `src/agent_runner`
+  against that rule; whatever it finds beyond the paths named here takes the place of its kind (content of an
+  operation on a VM: sealed between the guests; an event or a record for readers: the party D-538-3 names; a function
+  of the workgroup key: the central executor; a check on content: the guest), and P7 is done only when the inventory
+  is empty.
 - **Two more groups read session content in the runner process today, and D-538-3 places them as well** (section 9):
   - *The platform read tools* of a session (`get_task`, `get_task_messages`, `get_whiteboard` and the others, also
     across workgroups): the runner opens the events with the scope keys it holds (`queries/projection.py`,
@@ -223,9 +236,12 @@ sentence names devices of an organization itself, that sentence holds.
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
       guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
       ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
-      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: every `test.run`
-      whose command or working directory names one, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run`,
-      `params_invalid`) and the
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: a `test.run`
+      that concerns only public repositories, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run` for one,
+      `params_invalid`), the join of duplicate `test.run` requests by `kind`, `command`, `cwd`, `size`,
+      `timeout_seconds` and the workspace digest (`workvm/testrun.py`; the guest hands a digest over these fields),
+      the formal checks of the sealed parameters of these operations (`operations/pipeline.py` step 1; the guest
+      makes them against the same contracts) and the
       hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
       ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`). The guest hands the runner the outcome as
       metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
@@ -241,8 +257,9 @@ sentence names devices of an organization itself, that sentence holds.
       session's events writes the event. The same holds for the `browser.state` event (device-authored, with the URL)
       and for the **live picture**: the runner reads every JPEG frame of the screencast from the browser VM and seals
       it under `k_frame`, derived from the workgroup key (`workvm/browser_live.py`, ADR-085 §6). From the same step
-      the browser VM's guest hands each frame sealed, and the party D-538-3 names for the session's events seals it
-      under `k_frame` for the viewers; the runner carries ciphertext.
+      the browser VM's guest hands each frame sealed to the central executor, which holds the workgroup key and seals
+      it under `k_frame` for the viewers - with option (a) and with option (b) of D-538-3, as for the logs, because a
+      guest never receives a workgroup key; the runner carries ciphertext.
     - The **screen** of `vnc.open` (ADR-106): only kind `login` moves to the central executor (section 4). For kind
       `session` (the screen of a session's browser VM) the runner draws the tunnel key and splices the RFB stream in
       its own process today (`vnc/requests.py`, `vnc/tunnel.py`), so it sees the screen and every key the person
@@ -514,7 +531,10 @@ path is removed only after every running session moved over by itself.
    metadata); and the text of the task operations and of `review.verdict` and `security.report` on the path of the
    session's events, with the quote check of
    `task.mode` at the party that verifies the prompt.
-   P7 is done only with these steps. The content of `mac.*` on a dedicated Mac is not part of P7 (section 4a).
+   The attachments of a prompt and the files of the window are opened and sealed to the guest by the party that
+   seals the prompt, and the duplicate join of `test.run` and the formal checks of sealed parameters move with the
+   other checks. P7 starts with the complete inventory of section 4a and is done only with these steps and an empty
+   inventory. The content of `mac.*` on a dedicated Mac is not part of P7 (section 4a).
 
 ### 8. Threat model
 
@@ -634,8 +654,10 @@ path is removed only after every running session moved over by itself.
   executes: the parameters and results of `workvm.*`, `test.run`, `browser.*` and `subagent.*`, sealed between the
   session's guest and the executing VM's guest once those VMs have a boot key; the `browser.action` record, built by
   the browser VM's guest and written as an event by the party that writes the session's events (with (a) the central
-  executor, with (b) the guest with its per-boot signing key), like the `browser.state` event and the frames of the
-  live picture under `k_frame`; the screen of `vnc.open` kind `session`, whose tunnel key is sealed to the browser
+  executor, with (b) the guest with its per-boot signing key), like the `browser.state` event; the frames of the
+  live picture, sealed under `k_frame` by the central executor with (a) and with (b); the attachments of a prompt and
+  the files of the window, opened and sealed to the session's guest by the party that seals the prompt to the
+  session key; the screen of `vnc.open` kind `session`, whose tunnel key is sealed to the browser
   VM guest's boot key; the `review` answer for the CI controller, given by the central executor; and the text of the
   task operations and of `review.verdict` and `security.report`, on the same
   path as the session's events, with the quote check of `task.mode` (ADR-098 §3) and of `rules.set` (ADR-478) at the party that checks the
@@ -725,8 +747,8 @@ path is removed only after every running session moved over by itself.
 - [ADR-085](085-browser-as-platform-operation.md) §4 and §6: with the last steps of P7 the browser VM's guest builds
   the `browser.action` record and masks the text of a password field, and the party D-538-3 names for the session's
   events writes the event; its author is no longer the runner device. The `browser.state` event and the frames of
-  the live picture follow the same path: the guest hands them sealed, and that party seals the frames under `k_frame`
-  (section 4a).
+  the live picture follow: the guest hands them sealed, that party writes the event, and the central executor seals
+  the frames under `k_frame` (section 4a).
 - [ADR-106](106-vnc-when-a-human-is-needed.md), further: with the last steps of P7 the tunnel key of `vnc.open` kind
   `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; the screen of kind `mac`
   stays with the residual of the dedicated Macs (section 4a).
@@ -736,6 +758,9 @@ path is removed only after every running session moved over by itself.
 - [ADR-076](076-situation-view-and-attention-categories.md) §3, [ADR-387](387-tasks-the-system-books-as-completed.md)
   (`task.complete`): the text of `human.question`, `human.approval` and `task.complete` is sealed by the guest under
   the session key and written by the party D-538-3 names; the runner no longer checks or reads it (section 4a).
+- [ADR-109](109-prompt-attachments.md) §5, [ADR-544](544-window-ssh-tmux-attach.md) ("Files into the window"): with
+  P7 the attachments of a prompt and the files of the window are fetched, opened and sealed to the session's guest by
+  the party that seals the prompt to the session key; the runner carries ciphertext (section 4a).
 - [ADR-094](094-rights-profiles-and-agent-roles.md) §4: the `summary`, the evidence and the findings of
   `review.verdict` and `security.report` are sealed by the guest and checked and written by the party D-538-3 names,
   with the last steps of P7; the runner keeps its checks on the metadata (section 4a).

@@ -10,8 +10,9 @@
 > downloads, screenshots), the workspace mirror of `workvm_sync` with its manifest, and the logs of jobs and test
 > runs sealed under `k_log` with their signed manifest (§12.3) - is sealed between the session's guest and the
 > executing VM's guest, the logs by the central executor; the `browser.state` event and the frames of the live
-> picture under `k_frame` (§13.5, §13.6) are handed sealed by the browser VM's guest and sealed for the viewers by
-> the party open decision D-538-3 names for the session's events; the runner carries ciphertext and keeps the
+> picture (§13.5, §13.6) are handed sealed by the browser VM's guest - the event is written by the party open
+> decision D-538-3 names for the session's events, the frames are sealed under `k_frame` by the central executor;
+> the runner carries ciphertext and keeps the
 > metadata it needs to act on the VM. Until then this chapter describes today's state. The content of `mac.*` on a dedicated Mac
 > is not part of P7 (ADR-538 §4a).
 
@@ -754,7 +755,10 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
-  `run_id` and result). A finished run is never joined.
+  `run_id` and result). A finished run is never joined. Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
+  session's guest hands the runner a digest over these fields next to the sealed parameters, and the runner joins by
+  that digest.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
