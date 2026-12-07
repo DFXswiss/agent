@@ -11,7 +11,8 @@
 // 3c, 2026-12-02): one line per category and provider, each the total the categories below show, following the switch
 // "Fable", with the preview as long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers
 // without further use, and when it reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are
-// the user's own, `loadSubscriptions`).
+// the user's own and, apart, those of other owners the user's sessions may use without their owner: `loadSubscriptions`,
+// ADR-703).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens

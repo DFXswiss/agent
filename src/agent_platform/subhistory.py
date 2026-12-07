@@ -65,7 +65,8 @@ CATEGORIES = (WORKSPACE, VIEW)
 FIRST = "start"
 """The `cursor` of the first page of the history (`agent_hub.subscriptions.history.FIRST`)."""
 MAX_PAGES = 256
-"""Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions."""
+"""Pages of one read at most: a page of 4 MiB holds at least two records of below 2 MiB but the last, of the user's at
+most 200 own subscriptions and 100 shared ones (ADR-703), so at most 151 pages."""
 
 
 def _ms(value: object) -> int | None:

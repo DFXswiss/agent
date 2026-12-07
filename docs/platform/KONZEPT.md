@@ -808,7 +808,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
   noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). Die Abos fremder
-  Inhaber (2026-12-03): offen in [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von
+  Inhaber (2026-12-03): gebaut – [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von
   `GET /v1/me/subscriptions`, Seite „Meine Abos“, `agent-platform subscriptions list`).
 
 <a id="e-31"></a>

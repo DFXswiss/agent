@@ -195,7 +195,8 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
 /** The `cursor` of the first page of a read (`agent_hub.subscriptions.history.FIRST`). */
 export const FIRST_PAGE = 'start';
 
-/** Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions. */
+/** Pages of one read at most: a page of 4 MiB holds at least two records of below 2 MiB but the last, of the user's at
+ *  most 200 own subscriptions and 100 shared ones (ADR-703), so at most 151 pages. */
 export const MAX_PAGES = 256;
 
 /** The target of the read of `window`, the page after `cursor` (the first page by default). */
@@ -215,8 +216,8 @@ const nextCursor = (page: unknown): unknown => (isRecord(page) ? (page.next_curs
 /**
  * The course of `range` up to `now` (module comment), read page by page (2026-12-04: with up to 200 subscriptions per
  * user one answer would be tens of MiB): the own records and those of `shared` (ADR-703) of every page, the token
- * files of the first. Cursors that do
- * not grow, more than `MAX_PAGES` pages or a malformed page make the read `unavailable`.
+ * files of the first. Cursors that do not grow, more than `MAX_PAGES` pages or a malformed page make the read
+ * `unavailable`.
  */
 export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
   const window = seriesWindow(range, now);
