@@ -19,6 +19,7 @@ import {
   selectTaskFields,
   type TaskFieldSet,
   TEXT_MAX,
+  TOPIC_OPTIONS_MAX,
   valueFits,
 } from '../../../core/tasks/fields';
 import { type Label, loadLabels, selectLabels } from '../../../core/tasks/labels';
@@ -269,6 +270,8 @@ export function valueError(
       return t('ticketing.labels.too-many');
     case 'values_too_many':
       return t('ticketing.value.too-many');
+    case 'options_too_many':
+      return t('ticketing.fields.options-too-many', { max: String(TOPIC_OPTIONS_MAX) });
     case 'text_invalid':
       return t('ticketing.value.text-invalid');
     case 'request_invalid':

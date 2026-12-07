@@ -107,6 +107,7 @@
   "fields.heading": "Felder des Themas {topic}",
   "fields.intro": "Jede Aufgabe des Themas bietet diese Felder. Nichts wird je entfernt: ein archiviertes Feld oder eine archivierte Option behält die Werte der Aufgaben.",
   "fields.empty": "Noch kein Feld.",
+  "fields.options-too-many": "Nichts wurde gespeichert: Die Felder eines Themas haben zusammen höchstens {max} Optionen, archivierte mitgezählt. Entferne Optionen, die du hinzugefügt hast.",
   "fields.name": "Name",
   "fields.type": "Typ",
   "fields.min": "Kleinster Wert",

@@ -54,6 +54,7 @@ import {
   TEXT_MAX,
   TOPIC_OPTIONS_MAX,
   uniqueText,
+  VALUES_MAX,
   valueFits,
   mergeDefs,
   withLabelChanges,
@@ -269,7 +270,9 @@ describe('definitions', () => {
       }));
     const full = choices(TOPIC_OPTIONS_MAX / OPTIONS_MAX);
     expect(checkDefs(full)).toHaveLength(full.length);
-    expect(() => checkDefs([...full, { ...SINGLE, id: id('extra'), name: 'Extra', options: options(1) }])).toThrow();
+    expect(() => checkDefs([...full, { ...SINGLE, id: id('extra'), name: 'Extra', options: options(1) }])).toThrow(
+      'options_too_many',
+    );
     const invalid: (readonly FieldDef[])[] = [
       many(FIELDS_MAX + 1),
       [{ ...BOOL, id: '' }],
@@ -589,6 +592,11 @@ describe('values', () => {
       { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', 2] },
     ];
     for (const body of incomplete) expect([body, setComplete(body)]).toEqual([body, false]);
+    // at most VALUES_MAX values
+    const values = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [id(`n${index}`), index]));
+    expect(setComplete({ values: values(VALUES_MAX), labels: [] })).toBe(true);
+    expect(setComplete({ values: values(VALUES_MAX + 1), labels: [] })).toBe(false);
   });
 
   it('treats a newest task.fields it cannot read completely as locked and never writes over it', async () => {
@@ -664,7 +672,8 @@ describe('values', () => {
       [MULTI, ['q'], false],
       [MULTI, id('a'), false],
       [TEXT, 'Ref 1', true],
-      [TEXT, 'x'.repeat(1001), false],
+      [TEXT, 'x'.repeat(TEXT_MAX), true],
+      [TEXT, 'x'.repeat(TEXT_MAX + 1), false],
       [TEXT, 'a\nb', false],
       [TEXT, 1, false],
       [DATE, '2026-12-01', true],
@@ -687,6 +696,7 @@ describe('values', () => {
     expect(inputValue(MULTI, [id('b'), id('a'), id('b')])).toEqual([id('b'), id('a')]);
     expect(inputValue(MULTI, [])).toBeNull();
     expect(inputValue(TEXT, ' Ref 1 ')).toBe('Ref 1');
+    expect(inputValue(TEXT, 'x'.repeat(TEXT_MAX))).toBe('x'.repeat(TEXT_MAX));
     expect(inputValue(DATE, '2026-12-01')).toBe('2026-12-01');
     expect(inputValue(BOOL, 'true')).toBe(true);
     expect(inputValue(BOOL, 'false')).toBe(false);
@@ -707,7 +717,7 @@ describe('values', () => {
       [MULTI, [id('z')]],
       [MULTI, [id('z')], [id('a')]],
       [{ id: id('m'), name: 'M', type: 'multi' }, [id('a')]],
-      [TEXT, 'x'.repeat(1001)],
+      [TEXT, 'x'.repeat(TEXT_MAX + 1)],
       [DATE, '2026-02-30'],
     ];
     for (const [def, raw, previous] of invalid) {
@@ -819,17 +829,19 @@ describe('writeTaskFields', () => {
     expect(await writeTaskFields(t.context, task, { values: {}, labels })).toBe(1);
     expect(await rejects(writeTaskFields(t.context, row(t, { wg_id: 'unknown' }), EMPTY_SET))).toBe('forbidden');
     // each refusal names its cause
-    const TOO_MANY_VALUES = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [id(`v${index}`), index]));
+    const TOO_MANY_VALUES = Object.fromEntries(
+      Array.from({ length: VALUES_MAX + 1 }, (_, index) => [id(`v${index}`), index]),
+    );
     const invalid: [TaskFieldSet, string][] = [
       [{ values: {}, labels: [...labels, 'one more'] }, 'labels_too_many'],
-      // more than 100 values (also of fields of other topics), as the agent tool refuses them before writing
+      // more than VALUES_MAX values (also of fields of other topics), as the agent tool refuses them before writing
       [{ values: TOO_MANY_VALUES, labels: [] }, 'values_too_many'],
       [
         { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '2804bad6-fe94-7a55-8f18-b2b37e300919'] },
         'request_invalid',
       ],
       [{ values: { [id('a')]: '' }, labels: [] }, 'text_invalid'],
-      [{ values: { [id('a')]: 'x'.repeat(1001) }, labels: [] }, 'text_invalid'],
+      [{ values: { [id('a')]: 'x'.repeat(TEXT_MAX + 1) }, labels: [] }, 'text_invalid'],
       [{ values: { [id('a')]: 'two\nlines' }, labels: [] }, 'text_invalid'],
       // every ID of the contract is a UUIDv7: a field, an option and a label ID
       [{ values: { a: 1 }, labels: [] }, 'request_invalid'],
@@ -837,6 +849,10 @@ describe('writeTaskFields', () => {
       [{ values: {}, labels: ['l1'] }, 'request_invalid'],
     ];
     for (const [set, code] of invalid) expect(await rejects(writeTaskFields(t.context, task, set))).toBe(code);
+    // exactly VALUES_MAX values and a text of exactly TEXT_MAX characters are written
+    const MOST_VALUES = Object.fromEntries(Array.from({ length: VALUES_MAX }, (_, index) => [id(`v${index}`), index]));
+    expect(await writeTaskFields(t.context, task, { values: MOST_VALUES, labels: [] })).toBe(1);
+    expect(await writeTaskFields(t.context, task, { values: { [id('a')]: 'x'.repeat(TEXT_MAX) }, labels: [] })).toBe(1);
     for (const bad of [
       'x',
       { results: 'x' },
@@ -1599,10 +1615,10 @@ describe('limits beyond U+FFFF', () => {
 
   it('counts code points in a field name and an option label (60)', () => {
     expect(checkDefs([{ ...BOOL, name: smile.repeat(60) }])[0]!.name).toBe(smile.repeat(60));
-    expect(() => checkDefs([{ ...BOOL, name: smile.repeat(61) }])).toThrow();
+    expect(() => checkDefs([{ ...BOOL, name: smile.repeat(61) }])).toThrow('request_invalid');
     const label = (text: string) => [{ ...SINGLE, options: [{ id: id('a'), label: text }] }];
     expect(checkDefs(label(smile.repeat(60)))[0]!.options![0]!.label).toBe(smile.repeat(60));
-    expect(() => checkDefs(label(smile.repeat(61)))).toThrow();
+    expect(() => checkDefs(label(smile.repeat(61)))).toThrow('request_invalid');
   });
 
   it('counts code points in a text value (TEXT_MAX)', () => {

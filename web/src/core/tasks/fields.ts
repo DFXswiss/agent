@@ -244,7 +244,9 @@ function checkOption(option: FieldOption): FieldOption {
 export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   if (defs.length > FIELDS_MAX) invalid();
   // the options of all fields together (the agent tool's `options_too_many`): the body stays below `max_ct_bytes`
-  if (defs.reduce((sum, def) => sum + (def.options?.length ?? 0), 0) > TOPIC_OPTIONS_MAX) invalid();
+  if (defs.reduce((sum, def) => sum + (def.options?.length ?? 0), 0) > TOPIC_OPTIONS_MAX) {
+    throw new SendError('options_too_many');
+  }
   const names = new Set<string>();
   const ids = new Set<string>();
   return defs.map((def) => {

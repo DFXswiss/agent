@@ -107,6 +107,7 @@
   "fields.heading": "Fields of the topic {topic}",
   "fields.intro": "Every task of the topic offers these fields. Nothing is ever removed: an archived field or option keeps the values tasks hold.",
   "fields.empty": "No field yet.",
+  "fields.options-too-many": "Nothing was saved: the fields of a topic hold at most {max} options together, archived ones included. Remove options you added.",
   "fields.name": "Name",
   "fields.type": "Type",
   "fields.min": "Lowest",
