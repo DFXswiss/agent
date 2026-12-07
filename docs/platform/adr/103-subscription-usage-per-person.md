@@ -79,7 +79,7 @@ The provider measures the quota per subscription only; nobody measures it per pe
   (ADR-083 §2, the last 30 days) with a link to the settings section "Credit and usage" – reused, not rebuilt.
   2026-12-02: the section moved to the sub-page `/subscriptions/usage` of "My subscriptions" (linked both ways,
   06-web.md §4.0), unchanged; with many subscriptions it made the page too long. 2026-12-04
-  ([ADR-642](642-every-view-in-one-place.md), rule [E-59](../KONZEPT.md#e-59)): the usage through DFX access per person
+  ([ADR-642](642-every-view-in-one-place.md), rule [E-61](../KONZEPT.md#e-61)): the usage through DFX access per person
   is shown on the page "Credit and usage" of the organization (`/o/:org/billing`) only; the sub-page keeps the sentence
   what it is and the link there.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also

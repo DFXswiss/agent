@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-04)
 
-- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
 - Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; nine second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
 
-The owner, 2026-12-04 (quoted in full in [E-59](../KONZEPT.md#e-59)): "grundsätzlich soll eine Sache immer nur einmal
+The owner, 2026-12-04 (quoted in full in [E-61](../KONZEPT.md#e-61)): "grundsätzlich soll eine Sache immer nur einmal
 dargestellt werden … alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen … keine
 Funktion verändern, nur die Darstellung verändern, auch nicht das Design verändern". (Numbered after its pull request,
 `adr/README.md`.)

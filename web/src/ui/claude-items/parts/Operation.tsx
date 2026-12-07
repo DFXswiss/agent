@@ -3,7 +3,7 @@
 // it failed, was rejected or denied, dim while it runs; the head links the operation's details – and below it `⎿` lines
 // in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, listed issues
 // or pull requests, a read issue, the original of a duplicate, the error in red. A test run's summary with its log is
-// the run's own item `test.run` (rule E-59, ADR-642 section 3). The data is the operation card's
+// the run's own item `test.run` (rule E-61, ADR-642 section 3). The data is the operation card's
 // (`chat-items/operation/Card.tsx`, `useOperationView`).
 import { Link } from 'react-router-dom';
 import type { IssueContent, Listing, ListEntry } from '../../../core/operations/view';

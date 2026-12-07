@@ -24,6 +24,8 @@
   "failed": "Speichern fehlgeschlagen: {reason}",
   "usage.label": "Verbrauch dieses Tasks",
   "usage.none": "Noch kein Modellverbrauch.",
+  "usage.loading": "Der Modellverbrauch wird gelesen …",
+  "usage.unreadable": "Der Modellverbrauch konnte nicht gelesen werden.",
   "usage.tokens": "Tokens:",
   "usage.tokens.value": "{input} ein, {output} aus, {cache} Cache",
   "usage.cost": "Kosten:",

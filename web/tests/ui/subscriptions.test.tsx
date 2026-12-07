@@ -1,4 +1,4 @@
-// U-WEB-ui-subscriptions (KOR-68, rule E-30): the page `/subscriptions`, the one place of the subscriptions (rule E-59,
+// U-WEB-ui-subscriptions (KOR-68, rule E-30): the page `/subscriptions`, the one place of the subscriptions (rule E-61,
 // ADR-642: the card of the home page and of the settings is a link now) – loading, failure and reload, empty with "Add
 // subscription" and "Add several", "Fable" and "least free first", the three levels with the one figure of every
 // subscription – usable or not, when, net free – and its counted windows, every subscription once in its category

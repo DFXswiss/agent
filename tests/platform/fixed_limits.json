@@ -415,7 +415,8 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_hub/http/limits.py": {
-   "MAX_BUCKETS": "rate"
+   "MAX_BUCKETS": "rate",
+   "MAX_STREAMS_PER_USER": "open"
   },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"
@@ -493,6 +494,7 @@
    "VMS_MAX": "page"
   },
   "src/agent_hub/platform/invites.py": {
+   "MAX_HOURS": "time",
    "MAX_LISTED": "page"
   },
   "src/agent_hub/platform/log.py": {
@@ -1039,8 +1041,10 @@
   },
   "src/agent_runner/operations/checks.py": {
    "ISSUE_TITLE_MAX": "size",
+   "JOB_FILTER_MAX": "size",
    "MAX_CO_AUTHORS": "answer",
    "MAX_DECISIONS": "answer",
+   "MAX_GITHUB_ID": "integer",
    "MAX_LABELS": "answer",
    "MAX_NUMBER": "integer",
    "MAX_PAGE": "time",
@@ -1739,7 +1743,10 @@
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
-   "/$defs/platform_epoch/maximum": "integer"
+   "/$defs/platform_epoch/maximum": "integer",
+   "/$defs/customer_prices/properties/tokens/maxItems": "answer",
+   "/$defs/customer_prices/properties/hourly/maxItems": "answer",
+   "/$defs/task_usage/properties/value_bases/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -1817,6 +1824,9 @@
    "/properties/devices/maxItems": "page",
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page"
+  },
+  "contracts/api/platform-invites-create.request.json": {
+   "/oneOf/0/properties/hours/maximum": "time"
   },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
@@ -2315,7 +2325,12 @@
    "/$defs/result_test_run/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/result_workvm_request/properties/cpus/maximum": "integer",
    "/$defs/result_workvm_request/properties/disk_gib/maximum": "integer",
-   "/$defs/result_workvm_request/properties/memory_mib/maximum": "size"
+   "/$defs/result_workvm_request/properties/memory_mib/maximum": "size",
+   "/$defs/actions_job/properties/excerpts/items/properties/line/maximum": "integer",
+   "/$defs/actions_job/properties/excerpts/maxItems": "size",
+   "/$defs/actions_job/properties/steps/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/jobs/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/runs/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/metric_sample/properties/cpus/maximum": "integer",

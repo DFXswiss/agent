@@ -2,7 +2,7 @@
 // session's work VM – none, starting (countdown to the 10 s target while its `workvm.request` operation is open or
 // an implicit start wrote `starting`), running, stopped (paused session; it starts again on the next use) or deleted
 // with the reason –, its size and the runtime of this VM (ticking every second while it runs). The runs and test runs
-// of the session are the `workvm.run` and `test.run` items of its chat, their one place on the page (rule E-59,
+// of the session are the `workvm.run` and `test.run` items of its chat, their one place on the page (rule E-61,
 // ADR-642: until then this panel listed them a second time).
 // The panel has no "release" button: only the session can request operations (decision UI-1 of KOR-29); the VM is
 // torn down when the session releases it, after the idle time or when the session ends.

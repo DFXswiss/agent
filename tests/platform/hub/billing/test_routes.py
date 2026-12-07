@@ -4,14 +4,25 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
+from pathlib import Path
 
-from agent_hub.billing import credit
+from agent_hub.billing import credit, prices
 from tests.platform.hub.agents.own import own_agent
-from tests.platform.hub.billing.support import FLASH, Bill
+from tests.platform.hub.billing.support import FLASH, PRICES, Bill, price_list
 from tests.platform.hub.orgs.support import new_id
 
 TOKENS = {"input_tokens": 1_000_000, "output_tokens": 100_000, "cache_read_tokens": 10, "cache_write_tokens": 0}
+TOTALS = {
+    "tokens_micro_usd": 445_200,
+    "runtime_micro_usd": 3000,
+    "total_micro_usd": 448_200,
+    "tokens": 1_100_010,
+    "runtime_ms": 30_000,
+}
+"""The consumption row of `_charged`: its tokens and runtime charges and their total."""
+SHOWN = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/org-billing.response/valid/shown.json"
 
 
 def _charged(bill: Bill) -> tuple[str, str]:
@@ -52,10 +63,48 @@ def test_org_billing_with_charges_and_credits(bill: Bill) -> None:
         ("grant", 2_000_000, "operator"),
         ("start", 5_000_000, "hub"),
     ]
-    totals = {"tokens_micro_usd": 445_200, "runtime_micro_usd": 3000, "tokens": 1_100_010, "runtime_ms": 30_000}
-    assert body["days"] == [{"day": "2026-11-21", **totals}]
-    assert body["workgroups"] == [{"wg_id": bill.meter.desk.wg, **totals}]
-    assert body["people"] == [{"user_id": None, **totals}]
+    assert body["days"] == [{"day": "2026-11-21", **TOTALS}]
+    assert body["workgroups"] == [{"wg_id": bill.meter.desk.wg, **TOTALS}]
+    assert body["people"] == [{"user_id": None, **TOTALS}]
+
+
+def test_org_billing_produces_the_shared_fixture(bill: Bill) -> None:
+    """The customer prices and the row totals are the hub's: for the same data the hub answers the figures of
+    `contracts/fixtures/api/org-billing.response/valid/shown.json`, which the web test renders and the tool test
+    prints. The prices follow the price list's document in the order the store keeps it (as the web showed them)."""
+    _charged(bill)
+    body = bill.scene.admin.browser.get(f"/v1/orgs/{bill.org}/billing").json()
+    shared = json.loads(SHOWN.read_text())
+    assert body["price_list"]["body"] == shared["price_list"]["body"]
+    assert list(body["price_list"]["body"]["tokens"]["models"]) == list(
+        shared["price_list"]["body"]["tokens"]["models"]
+    )
+    assert body["price_list"]["customer"] == shared["price_list"]["customer"]
+    assert (body["balance_micro_usd"], body["days"], body["people"]) == (
+        shared["balance_micro_usd"],
+        shared["days"],
+        shared["people"],
+    )
+    assert [{**row, "wg_id": None} for row in body["workgroups"]] == [
+        {**row, "wg_id": None} for row in shared["workgroups"]
+    ]
+
+
+def test_customer_prices_of_a_list() -> None:
+    """Per model of the document (in its order) the price times the platform factor; every hour but `default`."""
+    listed = prices.parse(price_list(tokens={**PRICES["tokens"], "factors": {"platform": 2, "operator": 1}}))
+    found = prices.customer_prices(listed)
+    assert found["tokens"][0] == {"model": FLASH, "input_usd_per_million": 0.6, "output_usd_per_million": 2.4}
+    assert [row["model"] for row in found["tokens"]] == list(PRICES["tokens"]["models"])
+    assert found["hourly"] == [
+        {"size": "session", "usd_per_hour": 0.36},
+        {"size": "standard", "usd_per_hour": 0.36},
+        {"size": "large", "usd_per_hour": 0.72},
+        {"size": "xlarge", "usd_per_hour": 1.44},
+    ]
+    # a list without models of its own prices every model at its default: no row per model
+    bare = prices.parse(price_list(tokens={key: value for key, value in PRICES["tokens"].items() if key != "models"}))
+    assert prices.customer_prices(bare)["tokens"] == []
 
 
 def test_charges_of_a_workgroup_and_a_task(bill: Bill) -> None:
@@ -64,38 +113,14 @@ def test_charges_of_a_workgroup_and_a_task(bill: Bill) -> None:
     wg = bill.scene.reader.browser.get(f"/v1/workgroups/{bill.meter.desk.wg}/charges")
     assert wg.status_code == 200, wg.text
     assert wg.json() == {
-        "tasks": [
-            {
-                "task_id": task,
-                "tokens_micro_usd": 445_200,
-                "runtime_micro_usd": 3000,
-                "tokens": 1_100_010,
-                "runtime_ms": 30_000,
-            }
-        ],
+        "tasks": [{"task_id": task, **TOTALS}],
         "total_micro_usd": 448_200,
     }
     found = bill.scene.reader.browser.get(f"/v1/tasks/{task}/charges").json()
     assert found == {
-        "sessions": [
-            {
-                "session_id": session,
-                "tokens_micro_usd": 445_200,
-                "runtime_micro_usd": 3000,
-                "tokens": 1_100_010,
-                "runtime_ms": 30_000,
-            }
-        ],
+        "sessions": [{"session_id": session, **TOTALS}],
         "total_micro_usd": 448_200,
-        "people": [
-            {
-                "user_id": None,
-                "tokens_micro_usd": 445_200,
-                "runtime_micro_usd": 3000,
-                "tokens": 1_100_010,
-                "runtime_ms": 30_000,
-            }
-        ],
+        "people": [{"user_id": None, **TOTALS}],
     }
     assert bill.scene.reader.browser.get(f"/v1/tasks/{other}/charges").json() == {
         "sessions": [],
@@ -141,18 +166,31 @@ def test_consumption_per_person(bill: Bill) -> None:
             (writer, "tokens", 445_200, 1_100_010),
         ]
     )
-    tokens = {"tokens_micro_usd": 445_200, "runtime_micro_usd": 0, "tokens": 1_100_010, "runtime_ms": 0}
+    tokens = {
+        "tokens_micro_usd": 445_200,
+        "runtime_micro_usd": 0,
+        "total_micro_usd": 445_200,
+        "tokens": 1_100_010,
+        "runtime_ms": 0,
+    }
     nobody = {"user_id": None, "tokens_micro_usd": 0, "tokens": 0}
-    reading = {"user_id": reader, "tokens_micro_usd": 0, "runtime_micro_usd": 3000, "tokens": 0, "runtime_ms": 30_000}
+    reading = {
+        "user_id": reader,
+        "tokens_micro_usd": 0,
+        "runtime_micro_usd": 3000,
+        "total_micro_usd": 3000,
+        "tokens": 0,
+        "runtime_ms": 30_000,
+    }
     billed = scene.admin.browser.get(f"/v1/orgs/{bill.org}/billing").json()
     assert billed["people"] == [
         {"user_id": writer, **tokens},
-        {**nobody, "runtime_micro_usd": 5000, "runtime_ms": 50_000},
+        {**nobody, "runtime_micro_usd": 5000, "runtime_ms": 50_000, "total_micro_usd": 5000},
         reading,
     ]
     assert scene.reader.browser.get(f"/v1/tasks/{task}/charges").json()["people"] == [
         {"user_id": writer, **tokens},
-        {**nobody, "runtime_micro_usd": 4000, "runtime_ms": 40_000},
+        {**nobody, "runtime_micro_usd": 4000, "runtime_ms": 40_000, "total_micro_usd": 4000},
         reading,
     ]
     assert billed["workgroups"][0]["runtime_micro_usd"] == 8000

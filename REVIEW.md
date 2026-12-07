@@ -36,7 +36,7 @@ A missed reuse is a defect unless the pull request names the element and the dif
 
 ## Every view in one place (web client)
 
-This is a hard rule of the owner ([KONZEPT E-59](docs/platform/KONZEPT.md#e-59)). Every view of a thing in the web
+This is a hard rule of the owner ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61)). Every view of a thing in the web
 client exists in exactly one place of the app. A view is an overview, a list, a figure or a form. Elsewhere the app
 shows at most a link to that place, such as "Go to your AI subscriptions". Each of these is a defect:
 

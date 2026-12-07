@@ -28,6 +28,9 @@ export interface StoredInvite {
   invite_id: string;
   kind: 'user' | 'device';
   state: 'open' | 'used' | 'revoked' | 'expired';
+  /** The hub's status for the inviter (`status_of` of the hub; tests set the situation they need). */
+  status: 'open' | 'opened' | 'registered' | 'settled' | 'accepted' | 'revoked' | 'expired';
+  accepted_by: string | null;
   log_seq: number;
   created_by: string;
   created_at: string;
@@ -104,6 +107,34 @@ export class OrgHub {
     const signer = { id: author.id, key: author.identity.sig.privateKey };
     const entries = await buildEntries({ org: this.org, head: this.world.log!.head }, signer, [fields], formatTime(T0));
     this.world.log = await extendLog(this.world.log!, entries, this.platform?.state ?? null);
+  }
+
+  /**
+   * The rows the hub holds for the invitations the setup accepted straight through the log (the real hub stores a row
+   * for every invitation): used, status `accepted` by the principal the accept admitted.
+   */
+  listAccepted(createdBy: string): void {
+    const state = this.world.log!.state;
+    for (const known of state.invites.values()) {
+      if (known.acceptedSeq === null || this.invites.has(known.inviteId)) continue;
+      const joined = [...state.principals.values()].find((p) => p.joinedSeq === known.acceptedSeq)?.id ?? null;
+      this.invites.set(known.inviteId, {
+        invite_id: known.inviteId,
+        kind: known.kind as 'user' | 'device',
+        state: 'used',
+        status: 'accepted',
+        accepted_by: joined,
+        log_seq: known.seq,
+        created_by: createdBy,
+        created_at: formatTime(this.now),
+        expires_at: known.expires,
+        registered: known.kind === 'user',
+        used_at: null,
+        used_by: null,
+        revoked_at: null,
+        package_ct: '',
+      });
+    }
   }
 }
 
@@ -211,6 +242,8 @@ export async function orgWorld(options: OrgWorldOptions = {}): Promise<OrgWorld>
       invite_id: entry.invite_id as string,
       kind: entry.kind as 'user',
       state: 'open',
+      status: 'open',
+      accepted_by: null,
       log_seq: entry.seq as number,
       created_by: me.id,
       created_at: formatTime(hub.now),

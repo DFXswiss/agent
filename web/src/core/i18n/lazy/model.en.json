@@ -24,6 +24,8 @@
   "failed": "Saving failed: {reason}",
   "usage.label": "Usage of this task",
   "usage.none": "No model usage yet.",
+  "usage.loading": "Reading the model usage …",
+  "usage.unreadable": "The model usage could not be read.",
   "usage.tokens": "Tokens:",
   "usage.tokens.value": "{input} in, {output} out, {cache} cache",
   "usage.cost": "Cost:",

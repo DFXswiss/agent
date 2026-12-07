@@ -1,4 +1,4 @@
-// The sub-navigation of a category (ADR-642, rule E-59): on every page of a category (`NavEntry.category`) a bar with
+// The sub-navigation of a category (ADR-642, rule E-61): on every page of a category (`NavEntry.category`) a bar with
 // its visible pages above the screen, in the look of the light tab bar (`screens/task/Tabs.tsx`); the current page is
 // marked. Nothing on a top-level page, and nothing for a category with a single visible page (the main navigation
 // leads there already). `:org` is filled with the active org; a page that needs one is left out without it.

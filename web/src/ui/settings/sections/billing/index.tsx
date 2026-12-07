@@ -41,7 +41,7 @@ function UsageRows({
         <li key={row.label}>
           {t('billing.usage.row', {
             label: row.label,
-            total: formatUsd(row.tokensMicroUsd + row.runtimeMicroUsd, locale),
+            total: formatUsd(row.totalMicroUsd, locale),
             tokens: formatUsd(row.tokensMicroUsd, locale),
             runtime: formatUsd(row.runtimeMicroUsd, locale),
           })}

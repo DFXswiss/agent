@@ -3,7 +3,7 @@
 // /v1/orgs/{org}/quotas` sends them for the own subscription (`orgQuotas.ts`); they show what is left (`freePercent`,
 // the one figure of the page "My subscriptions", ADR-091 section 3). Several devices may have reported a window over
 // time; the newest `fetched_at` wins. Bars are ordered 5 h, week, then per model by name. Malformed rows are left out.
-// The settings section "My own subscription" that read `GET /v1/me/quotas` into a store slice is gone (rule E-59,
+// The settings section "My own subscription" that read `GET /v1/me/quotas` into a store slice is gone (rule E-61,
 // ADR-642: the own subscription is a row of the overview "My subscriptions").
 import { isRecord } from '../registry';
 

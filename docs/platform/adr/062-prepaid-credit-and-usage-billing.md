@@ -188,6 +188,16 @@ charges are `hub.charge`.
 - Source of the rate: the daily rates of the Federal Office for Customs and Border Security (BAZG), the rates the
   Federal Tax Administration names for VAT; the operator's daily job sets the rate valid on each day (runbook).
 
+## Change (2026-12-04): the hub computes the customer prices and the totals
+
+Owner's decision of 2026-12-04: a business figure is computed once, by the hub. The web and the agent tool used to
+derive the customer prices from the raw document of the price list in force (model price × factor `platform`, the
+hourly prices without `default`) and to add the token and runtime charges of each consumption row. The hub now serves
+both: `price_list.customer` of `GET /v1/orgs/{org}/billing` (`agent_hub.billing.prices.customer_prices`, in the order
+of the list's document) and `total_micro_usd` on every consumption row (day, workgroup, task, session, person). The
+clients show them and compute neither (12-billing.md sections 6 and 9). Neither figure is stored, so no stored value
+keeps an older formula.
+
 ## Consequences
 - Billing is metadata at the hub (amounts, token counts, seconds); no content, so zero knowledge is unchanged.
 - Release order: hub first (accepts the old items, publishes `billing`), then runners, then the credit the operator

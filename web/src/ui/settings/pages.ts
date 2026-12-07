@@ -1,4 +1,4 @@
-// The pages the sections of the settings registry are shown on (ADR-642, rule E-59: every view in one place, a page
+// The pages the sections of the settings registry are shown on (ADR-642, rule E-61: every view in one place, a page
 // holds only what belongs together). The account's own sections are the category "Account" (`/settings` and its
 // pages); the sections about AI subscriptions and model access are pages of the category "AI subscriptions"; the
 // organization's credit is a page of the category "Organization". Each section names its page

@@ -322,7 +322,7 @@ function SubscriptionBlock({
   );
 }
 
-/** The usage through DFX access: one place only, "Credit and usage" of the organization (rule E-59, ADR-642) – here
+/** The usage through DFX access: one place only, "Credit and usage" of the organization (rule E-61, ADR-642) – here
  *  the sentence what it is and the link to it (until ADR-642 its table per person was repeated here). */
 function DfxAccess({ org }: { readonly org: string | null }) {
   const { t } = useTexts();

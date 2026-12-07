@@ -1,4 +1,4 @@
-// The categories of the navigation tree (ADR-642, rule E-59): a page that belongs to a category names it in its
+// The categories of the navigation tree (ADR-642, rule E-61): a page that belongs to a category names it in its
 // navigation entry (`NavEntry.category`, `ui/nav.ts`). The main navigation shows each category of the menu once and
 // leads to its first visible page; on every page of a category its pages are the sub-navigation
 // (`shell/CategoryNav.tsx`). A category outside the menu ("Account") is reached through the header's settings link.

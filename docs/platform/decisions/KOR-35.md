@@ -239,7 +239,9 @@ serves the web build). Each stage is a separate signed commit per repository.
   hub's cap (10 000 / `LIMIT_MAX` pages) is read; a device not found shows no reachability. Invitation statuses: the
   verified log decides which invitations exist and which were accepted, the hub pages are hints (open, opened,
   registered); while older pages are unread the rows stop at the oldest invitation the read pages name, so none
-  appears out of place before "Load more". `OpenInvites` serves device invitations only.
+  appears out of place before "Load more". Changed 2026-12-04 (`contracts/changes/INVITE-STATUS.md`): the hub's
+  `status` and `accepted_by` decide; the verified log only confirms each row (zero trust) and no longer cuts the list,
+  so the rows of unread pages wait for "Load more". `OpenInvites` serves device invitations only.
 - **Usage merge (B):** deltas merge only under the same (session, `model`, `access_origin`); a change writes the
   pending row out first. `at` is the time of the newest merged request (a request without a valid time keeps the one
   before). Pending rows always count in the uncounted budget, independent of `MAX_ITEMS`.

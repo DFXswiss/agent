@@ -413,7 +413,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
-  ([E-59](../KONZEPT.md#e-59), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
+  ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels). The page shows every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again –
   `freePercent` of `core/credentials/quotas.ts`, the same for the operator's subscriptions of "Model access and
@@ -1196,15 +1196,18 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
   section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
   tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
-  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
-  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
-  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
-  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
-  store keeps them before everything else; when the store drops some all the same, a line says so
-  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
-  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
-  right.
+  the summed run time (a running test run or job grows), and "Reserved capacity" (`consumption.reserved`): a note
+  without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
+  GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
+  with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
+  events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
+  name it; "dedicated Mac" only for a job of a Mac). The tab
+  reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
+  the figures of the test runs, the jobs and the work VM and Mac runtime miss them. While it is open the tab shows its task and these events as a paged list (section 2.3), so
+  live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
+  all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload"
+  and a resync read anew. A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1",
+  "error: 2"), so any number reads right.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
@@ -1323,8 +1326,16 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
   not be withdrawn: it had already reached the AI".
 - **Triggered by**: operation cards and the operation drawer, and session rows of the Sessions tab, name the person
   whose instruction they follow from (`triggered_by`), when the hub reports one.
-- Usage strip (per task): tokens, cost with basis label ("provider", "list price", "subscription equivalent"),
-  context-window percentage of the main session.
+- Usage strip (per task): tokens (input, output, cache), cost with basis label ("provider", "list price",
+  "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
+  (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
+  hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
+  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  main session (the context share then becomes unknown until that session's first request). The strip reads nothing itself and
+  never the consumption answer; the newer totals win when an answer and a frame cross. The web sums nothing. Until the
+  totals are known the strip says the usage is being read, or that it could not be read when the chat's read failed
+  or brought none; totals once shown stay after a failed re-read. With totals that name no basis (no counter yet) it
+  says there is no usage yet.
 
 ### 5.3 Sessions tab
 
@@ -1588,8 +1599,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
     sealed in the package, rule E-28). Result screen shows link `<origin>/invite#<code>` and the code, with copy buttons
     and a warning to transmit confidentially; the code is not shown again. The invitations list shows each user
     invitation's state – "Not opened yet", "Link opened – not joined yet", "Account created – not joined yet" (with
-    revoke), and "Accepted – <name> is a member" until it expires; acceptance comes from the verified log, opened and
-    registered from the hub's list (`03-api.md` §4.2, KOR-36).
+    revoke), and "Accepted – <name> is a member" until it expires; the state is the hub's `status` with `accepted_by`
+    (`03-api.md` §4.2, KOR-36), the browser computes none of its own. Its one own check is zero trust against the
+    verified log: a row is shown only when the log knows the invitation with that kind, "accepted" only with the log's
+    `accept` (and the member that accept admitted, where the log names it), an open state only while the log has
+    neither revoked nor accepted it, "settled" only when `accepted_by` is an active user member of the log; any other
+    row is left out.
   - **Add an existing account (ADR-060):** the account code the person sees in its settings (or one of the accounts
     registered through the admin's own platform invitations), role, workgroups, one button. The identity is checked
     against the platform log before the button is enabled (`core/org/admit.ts`); the person does nothing and finds the
@@ -1704,7 +1719,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
 Shown to users with the role `inviter` and, while the root-signed switch `open_platform_invites` is on, to every user
-(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and expiry), show link/code once,
+(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired (windowed, newest first, paged with "Load more", §7.1), revoke.
 
 ### 7.5 Org switcher
@@ -2122,7 +2137,7 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 ### 12.1 Layout
 
 - The navigation is a tree ([ADR-642](../adr/642-every-view-in-one-place.md), rule
-  [E-59](../KONZEPT.md#e-59)): the main navigation shows the top level once – Home, Tasks, Orchestrator, AI
+  [E-61](../KONZEPT.md#e-61)): the main navigation shows the top level once – Home, Tasks, Orchestrator, AI
   subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons) –, a category
   leads to its first page and is the current item on each of its pages, and the pages of a category are a bar above
   each of its pages (in the look of the light tab bar). The settings are the category "Account", reached from the
@@ -2233,7 +2248,7 @@ the level it opens (the total of its items, an item's one figure and when it res
 that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
 second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
 how it is computed, with the numbers it is computed from) is not a second rendering.
-The same holds across pages (rule [E-59](../KONZEPT.md#e-59) of 2026-12-04, [ADR-642](../adr/642-every-view-in-one-place.md)):
+The same holds across pages (rule [E-61](../KONZEPT.md#e-61) of 2026-12-04, [ADR-642](../adr/642-every-view-in-one-place.md)):
 every view of a thing – an overview, a list, a figure, a form – exists in exactly one place of the app; elsewhere at
 most a link to it ("Go to your AI subscriptions"), whose label may be the one figure of the place it leads to (the
 credit in the header). The former exception "another page may show the same information in its own context" is
