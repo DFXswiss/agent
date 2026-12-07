@@ -21,7 +21,7 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
   2. ADR-053 let the operator approve several users for the operator's GitHub token, which stored that token as each
      user's own credential.
 - The runner knows who instructs: every prompt is a signed event whose author the inbox verified (signature,
-  `wg:write` at `lh`); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
+  `wg:write` at `lh` and in its verified head at receipt); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
   `session.state prompt_accepted {prompt_id}` when a prompt starts a turn, then the turn's `operation.request`
   records, then `session.state idle`. Pings never start a turn (they are noticed by hooks during one).
 
