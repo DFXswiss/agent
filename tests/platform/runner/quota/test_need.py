@@ -352,6 +352,27 @@ def test_a_new_version_waits_for_the_end_of_a_rate_limit(store_dsn: str) -> None
     run(store_dsn, body)
 
 
+def test_an_own_login_that_ends_within_a_rate_limit_waits_for_its_end(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW + need.EXPIRING_S - 60, mailbox=MAILBOX), owner=ALICE)
+        logins = Logins(unattended.RENEWED, unattended.RENEWED)
+        logins.gate.clear()
+        polls = poller(env, double, logins)
+        double.queue(USAGE_PATH, 429, {}, {"retry-after": "600"})
+        await polls.tick(DESIRED, NOW)  # ends soon: the own login starts; the reading is rate limited
+        assert (logins.asked, usage_reads(double), polls.limited[record]) == ([record], 1, NOW + 600)
+        logins.gate.set()
+        await settled(polls)
+        await polls.tick(DESIRED, NOW + 30)  # the login ended within the wait: not measured before it ends
+        assert polls.records[record].next_at == NOW + 600
+        assert usage_reads(double) == 1
+        await settled(polls)
+        await polls.tick(DESIRED, NOW + 600)
+        assert usage_reads(double) == 2
+
+    run(store_dsn, body)
+
+
 def test_a_broken_or_cancelled_login_counts_as_failed_and_stops_with_the_daemon(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)

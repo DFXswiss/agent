@@ -36,7 +36,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   (`login.unattended`, in the background, one login per record at a time): at once for a record that is not
   measurable, `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
   record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
-  record is measured again at once, so the hub learns the blocker without waiting for the next poll. `need.Watch`
+  record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
+  waiting for the next poll. `need.Watch`
   keeps since when each record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`).
 """
 
@@ -226,7 +227,8 @@ class FurtherPoller:
 
     def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
-        blocker of the version it started for; either way the record is measured again at once."""
+        blocker of the version it started for; either way the record is measured again at once, or once the wait after
+        its last `429` ended."""
         running = self.logins.get(item.id)
         if running is None or not running[1].done():
             return
@@ -239,7 +241,8 @@ class FurtherPoller:
             self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
             self.line(f"own_login_failed id={item.id} blocker={outcome}")
         state = self.records.setdefault(item.id, OwnerState())
-        state.unavailable_version, state.next_at = None, now
+        # measured again at once, but never within the wait after a `429`
+        state.unavailable_version, state.next_at = None, max(now, self.limited.get(item.id, float("-inf")))
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:
         """The blocker of the platform's last own login of this record version, None without one."""
