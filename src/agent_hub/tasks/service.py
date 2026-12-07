@@ -167,6 +167,18 @@ class Given:
     """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
     model_id: str | None = None
     """The task's model the request named (KONZEPT E-59, ADR-641 section 1): a repetition names the same."""
+    imported: bool = False
+    """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
+
+
+IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
+"""Served by the index `audit_task (task_id, seq DESC)`: only the audit rows of the one task are read."""
+
+
+def _was_imported(connection: Connection, task_id: UUID) -> bool:
+    """The task was created by a bulk import: its audit row `task.create` says `imported` (ADR-455 section 7)."""
+    found = connection.execute(IMPORTED_QUERY, (task_id,)).fetchone()
+    return found is not None
 
 
 def _replayed_create(
@@ -201,6 +213,8 @@ def _replayed_create(
     if given.requested is not None and (found[3], found[4]) != given.requested:
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
+    if _was_imported(connection, task_id) != given.imported:
         raise HubError("id_conflict")
     results = []
     for event in events:
@@ -274,15 +288,23 @@ def _profile_snapshot(
     return None if checked is None else Jsonb(checked.profile().as_json())
 
 
-def _create_detail(checked: analysis_request.Analysis | None, *, captured: bool, orchestrator: bool) -> dict[str, Any]:
+def _create_detail(
+    checked: analysis_request.Analysis | None,
+    ticket: Ticket,
+    *,
+    captured: bool,
+    orchestrator: bool,
+    imported: bool,
+) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured task (ADR-107)."""
+    scope, a captured (ADR-107) or imported task (ADR-455), and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
     if captured:
         detail["captured"] = True
-    return detail
+    detail.update({"imported": True} if imported else {})
+    return {**detail, **fields.initial(*ticket.stored())}
 
 
 def _placed(
@@ -303,6 +325,28 @@ def _placed(
     return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
 
 
+def _captured(
+    events: Sequence[dict[str, Any]],
+    *,
+    start: bool,
+    analysis: Mapping[str, Any] | None,
+    orchestrator: bool,
+    imported: bool,
+) -> bool:
+    """Whether the request captures a task without an agent (only the `task.meta`, no `start`), after the checks of
+    the request's form that need no database: `start` takes only the `task.meta` and never an analysis or the hosted
+    orchestrator, a captured task is no analysis, and only a captured task may be `imported` (`400 request_invalid`
+    with the pointer)."""
+    if start and (len(events) != 1 or analysis is not None or orchestrator):
+        raise HubError("request_invalid", detail={"pointers": ["/start"]})
+    captured = len(events) == 1 and not start
+    if captured and analysis is not None:
+        raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    if imported and not captured:
+        raise HubError("request_invalid", detail={"pointers": ["/imported"]})
+    return captured
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -320,6 +364,7 @@ def create_task(
     orchestrator: bool = False,
     start: bool = False,
     model_id: str | None = None,
+    imported: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
@@ -333,7 +378,9 @@ def create_task(
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-59, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
-    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`)."""
+    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
+    captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
+    for any other task)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -344,13 +391,10 @@ def create_task(
         orchestrator=orchestrator,
         start=start,
         model_id=model_id,
+        imported=imported,
     )
     actor = Actor("user", user)
-    if start and (len(events) != 1 or analysis is not None or orchestrator):
-        raise HubError("request_invalid", detail={"pointers": ["/start"]})
-    captured = len(events) == 1 and not start
-    if captured and analysis is not None:
-        raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -417,7 +461,7 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(checked, captured=captured, orchestrator=orchestrator)
+        detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
@@ -536,8 +580,12 @@ def add_prompt(
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
         if main is None or main.state in ENDING or task.state == "closed":
-            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
-            fields.start_progress(connection, task.id)
+            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
+            # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
+            # a row `task.fields` of the task's history (ADR-455 section 1)
+            reopen = task.state == "closed"
+            if fields.start_progress(connection, task.id) or reopen:
+                audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
             decision = load.decide(
                 connection,
                 task.wg_id,
@@ -555,7 +603,7 @@ def add_prompt(
                 now,
                 actor=actor,
                 effects=outcome.effects,
-                reopen=task.state == "closed",
+                reopen=reopen,
                 triggered_by=user,
             )
             session_id = str(new_id)

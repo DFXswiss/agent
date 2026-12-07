@@ -110,6 +110,45 @@
       ],
       "additionalProperties": false
     },
+    "task_link": {
+      "type": "object",
+      "description": "a link between two tasks of one organization (ADR-455 section 4, hub.task_link): IDs, a code and a time only",
+      "properties": {
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "to_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "../common.json#/$defs/task_link_kind"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user who created the link (an agent's link is its user's, ADR-082)"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "direction": {
+          "$ref": "../common.json#/$defs/task_link_direction",
+          "description": "seen from the task of the route: out = it is from_task_id, in = it is to_task_id"
+        }
+      },
+      "required": [
+        "link_id",
+        "from_task_id",
+        "to_task_id",
+        "kind",
+        "created_by",
+        "created_at",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
     "task_row": {
       "type": "object",
       "description": "task metadata (02-data-model.md section 2.4); the title lives only in task.meta events",
@@ -2156,6 +2195,9 @@
         "capacity_low": {
           "type": "boolean"
         },
+        "capacity_reasons": {
+          "$ref": "../common.json#/$defs/capacity_reasons"
+        },
         "assigned_via": {
           "type": "string",
           "enum": [
@@ -2921,6 +2963,39 @@
       ],
       "additionalProperties": false,
       "description": "a company GitHub account enabled for one workgroup of its organization (ADR-113)"
+    },
+    "github_choice": {
+      "type": "object",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "properties": {
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "usable": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "automatic": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wg_id",
+        "usable",
+        "automatic"
+      ],
+      "additionalProperties": false
     },
     "fallback_settings": {
       "type": "object",
