@@ -32,7 +32,7 @@ from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
-from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, session
+from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, pack_tar, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 OP_B = "0193000a-0000-7000-8000-0000000000f2"
@@ -552,6 +552,27 @@ def test_a_file_that_cannot_come_into_the_workspace_is_ok_false(world: World, ca
         }[case]
     )
     assert answer["url"] == PAGE_URL
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"r.pdf": b"%PDF", "extra.py": b"print()"},
+        {"r.pdf": b"%PDF", "sub/run.sh": b"#!/bin/sh"},
+        {"r.pdf": b"%PDF", "main.py/x": b"x"},
+        {"other.pdf": b"%PDF"},
+        {},
+    ],
+)
+def test_a_pack_with_anything_but_the_requested_file_brings_nothing(world: World, files: dict[str, bytes]) -> None:
+    world.workspace = {".browser/downloads/main.py": b"print('kept')"}
+    world.packfile = pack_tar(files)
+    world.browser.script.append(browser_answer(file=DOWNLOAD))
+    answer = call(world, "browser_download", {"target": "e3"})
+    assert (answer["ok"], answer["file"]) == (False, None)
+    assert answer["error"] == "The file could not be brought into the workspace."
+    assert world.packed == [DOWNLOAD["path"]]
+    assert world.imports == []
 
 
 # -- failure and restart ---------------------------------------------------------------------------------------

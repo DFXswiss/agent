@@ -99,6 +99,8 @@ describe('composer', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
       devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
       placement: null,
+      effective_placement: null,
+      default_stale: false,
     }));
     let posts = 0;
     t.client.on('POST /v1/tasks', (body) => {
@@ -115,17 +117,17 @@ describe('composer', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
     const [first, second] = t.client.of('POST /v1/tasks') as { body: { task_id: string } }[];
-    expect(first!.body).not.toHaveProperty('placement');
+    expect(first!.body).toMatchObject({ placement: 'automatic' });
     expect(second!.body).toMatchObject({ placement: { device_id: d1 } });
     expect(second!.body.task_id).not.toBe(first!.body.task_id);
-    // "Automatic" without a default the hub would apply: the request names no placement and nothing follows it
+    // the shown "Automatic" without a default the hub would apply: named in the one request, nothing follows it
     await act(() => router.navigate('/'));
     await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(3));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    expect(t.client.of('POST /v1/tasks')[2]!.body).not.toHaveProperty('placement');
+    expect(t.client.of('POST /v1/tasks')[2]!.body).toMatchObject({ placement: 'automatic' });
     expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
   });
 

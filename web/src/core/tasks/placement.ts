@@ -53,13 +53,11 @@ export interface WorkgroupDevice {
 
 /** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `effective`: the default as new tasks get it
  * (`effective_placement`, null: automatic); `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its
- * own (ADR-112; false from an older hub); `servesEffective`: the answer carried `effective_placement` (a hub that
- * takes `placement: "automatic"`, KONZEPT E-58; false from an older hub). */
+ * own (ADR-112; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
   readonly effective: Placement | null;
   readonly vmPerTask: boolean;
-  readonly servesEffective: boolean;
 }
 
 /** "Automatic" as `POST /v1/tasks` names it: the scheduler chooses, the workgroup default does not apply. */
@@ -116,7 +114,6 @@ export async function loadWorkgroupDevices(
     devices,
     effective: placementOf(body.effective_placement),
     vmPerTask: body.vm_per_task === true,
-    servesEffective: Object.hasOwn(body, 'effective_placement'),
   };
 }
 

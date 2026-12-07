@@ -143,11 +143,11 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | `effective_placement` |
-| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | `placement: "automatic"` on create |
-| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | `status`, `without_state` |
+| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | done by #659: the hub serves `effective_placement` and `default_stale`; `validChoice` is removed |
+| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | done by #659: `POST /v1/tasks` takes `placement: "automatic"`; `applyAutomatic` and `releaseTaskPlacement` are removed |
+| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | done by #659: the hub serves `upgrade.status` and `upgrade.without_state`; `switchStatus` and `withoutState` are removed |
 | `core/agents/hosted.ts:185` | the hosted orchestrator's next step | `/v1/me/orchestrator` | no | done by #649: the hub serves the orchestrator `status` (ADR-320 §1a) and the page derives nothing |
-| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | `main` flag |
+| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | done by #659: the hub serves `main` on each row; `LIVE_STATES` is removed |
 
 ### M13 Working modes
 
@@ -186,5 +186,5 @@ after M1.
 | M9 Community | #664 | open |
 | M10 Pull-request links | - | planned; #650 (links of a pull request) is merged |
 | M11 Audit filters | #653 | open |
-| M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
+| M12 Placement, VM switch and main agent | #659 | done by #659; the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |

@@ -9,8 +9,9 @@
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
-// "Automatic" goes as `placement: "automatic"` to a hub that serves `effective_placement`, so no workgroup default
-// applies (one request, no follow-up); an older hub gets no field.
+// "Automatic" goes as `placement: "automatic"`, so no workgroup default applies (one request, no follow-up). The hub
+// delivers this client itself (11-agent-access.md section 12), so it serves `effective_placement` and takes that name.
+// Where the choice is not shown (the devices are not read, or the workgroup has none) no field is sent.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
@@ -77,9 +78,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
-  // "Automatic" is named whenever the hub serves `effective_placement` (it takes "automatic"), so no default - also a
-  // stale one that holds again by the time of sending - applies; an older hub gets no field, as before
-  const placement = choice ?? (devices?.servesEffective === true ? AUTOMATIC_PLACEMENT : null);
+  // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
+  // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent
+  const offered = devices !== null && devices.devices.length > 0;
+  const placement = choice ?? (offered ? AUTOMATIC_PLACEMENT : null);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
@@ -201,7 +203,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           data-testid="composer.prompt"
         />
         <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
-        {devices !== null && devices.devices.length > 0 && (
+        {offered && (
           <PlacementSelect
             org={org}
             devices={devices}
