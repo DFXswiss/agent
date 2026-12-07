@@ -271,7 +271,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   `max_connections`, `store.cluster.store_owner`): when a command uses the cluster at that moment it waits for it
   (`runner.store waiting reason=in_use`), and afterwards it holds the shared lock like every user. The daemon task
   `store-watch` asks every 5 s whether its own cluster runs and starts it again when not (`runner.store restarted`),
-  then replaces the pool's broken connections.
+  then replaces the pool's broken connections. A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
+  answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
+  answers again.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
