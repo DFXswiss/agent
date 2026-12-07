@@ -275,6 +275,12 @@ describe('writing the filters', () => {
     expect('search' in filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
     expect(filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX) }).search).toHaveLength(SEARCH_MAX);
     expect('search' in filtersBody({ ...all, search: '   ' })).toBe(false);
+    // the bound counts code points: SEARCH_MAX characters beyond U+FFFF are kept, one more is left out
+    const smile = '\u{1F600}';
+    expect(filtersBody({ ...all, search: smile.repeat(SEARCH_MAX) }).search).toBe(smile.repeat(SEARCH_MAX));
+    expect('search' in filtersBody({ ...all, search: smile.repeat(SEARCH_MAX + 1) })).toBe(false);
+    expect(filtersBody({ ...all, title: smile.repeat(SEARCH_MAX) }).title).toBe(smile.repeat(SEARCH_MAX));
+    expect('title' in filtersBody({ ...all, title: smile.repeat(SEARCH_MAX + 1) })).toBe(false);
     // a range without a well-formed bound, a range of another column or another kind of filter stays out
     const ranges = (...filters: ColumnFilter[]) => filtersBody({ ...NO_VIEW_FILTERS, ranges: filters });
     expect(ranges({ column: 'number', kind: 'range', min: '', max: '7' })).toEqual({ number: { max: 7 } });
@@ -393,6 +399,9 @@ describe('the view body', () => {
     expect(parseView({ ...WRITTEN, titles: 'x' })!.titles).toEqual({});
     expect(columnTitle('x'.repeat(COLUMN_TITLE_MAX))).toHaveLength(COLUMN_TITLE_MAX);
     expect(columnTitle('x'.repeat(COLUMN_TITLE_MAX + 1))).toBeNull();
+    // code points: COLUMN_TITLE_MAX characters beyond U+FFFF are a title, one more is not
+    expect(columnTitle('\u{1F600}'.repeat(COLUMN_TITLE_MAX))).toBe('\u{1F600}'.repeat(COLUMN_TITLE_MAX));
+    expect(columnTitle('\u{1F600}'.repeat(COLUMN_TITLE_MAX + 1))).toBeNull();
     expect(columnTitles({ github_repo: 'Repo' })).toEqual({ github_repo: 'Repo' });
   });
 

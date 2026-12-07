@@ -11,7 +11,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
-import { SendError, sendErrorCode } from '../../../src/core/tasks/send';
+import { sendErrorCode } from '../../../src/core/tasks/send';
 import {
   assignablePeople,
   changedFields,
@@ -150,7 +150,7 @@ describe('the sealed fields', () => {
       { githubRepo: 'no-slash' },
       { githubRepo: 'other/agent' },
     ];
-    for (const change of invalid) expect(() => metaBody({ ...INPUT, ...change })).toThrow(SendError);
+    for (const change of invalid) expect(() => metaBody({ ...INPUT, ...change })).toThrow('request_invalid');
   });
 
   it('trims and counts as the agent tool: strip() and code points', () => {
@@ -160,12 +160,12 @@ describe('the sealed fields', () => {
       description: '\uFEFFText',
     });
     expect(metaBody({ ...INPUT, title: '\uFEFF' }).title).toBe('\uFEFF');
-    expect(() => metaBody({ ...INPUT, title: '\u0085' })).toThrow(SendError);
+    expect(() => metaBody({ ...INPUT, title: '\u0085' })).toThrow('request_invalid');
     // a title of 120 characters beyond U+FFFF (240 UTF-16 code units) is valid, 121 are not
     expect(metaBody({ ...INPUT, title: '😀'.repeat(120) }).title).toBe('😀'.repeat(120));
-    expect(() => metaBody({ ...INPUT, title: '😀'.repeat(121) })).toThrow(SendError);
+    expect(() => metaBody({ ...INPUT, title: '😀'.repeat(121) })).toThrow('request_invalid');
     expect(metaBody({ ...INPUT, description: '😀'.repeat(4096) }).description).toHaveLength(8192);
-    expect(() => metaBody({ ...INPUT, description: '😀'.repeat(4097) })).toThrow(SendError);
+    expect(() => metaBody({ ...INPUT, description: '😀'.repeat(4097) })).toThrow('request_invalid');
     expect(startPrompt({ title: 'Title', description: '\u0085' })).toBe('Title');
     expect(startPrompt({ title: 'Title', description: '\uFEFF' })).toBe('Title\n\n\uFEFF');
   });
