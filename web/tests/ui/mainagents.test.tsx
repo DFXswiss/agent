@@ -287,9 +287,8 @@ describe("a person's agents", () => {
     const second = agentRow(T2);
     expect(within(second).getByTestId('agents.item.name')).toHaveTextContent('Login doctor');
     expect(within(second).getByTestId('agents.item.handle')).toHaveTextContent('#2');
-    // no attention record and no main session: no agent started
-    expect(within(second).getByTestId('agents.item.state')).toHaveTextContent(/^No agent started$/);
-    expect(within(second).getByTestId('agents.item.state')).toHaveAttribute('data-category', '');
+    // no attention record yet (the hub derives one for every task): no word the client would have to guess
+    expect(within(second).queryByTestId('agents.item.state')).toBeNull();
     expect(within(second).queryByTestId('agents.item.reason')).toBeNull();
     expect(within(second).getByTestId('agents.item.identity')).toHaveTextContent('GitHub: another account');
     expect(within(second).queryByTestId('agents.item.subagents')).toBeNull();

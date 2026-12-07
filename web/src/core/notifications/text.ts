@@ -1,54 +1,58 @@
 // Texts and targets of notifications (06-web.md section 6.2). A notification row is content-free (kind, org,
-// workgroup, task, a reference ID); the client builds the sentence from the kind and the names it decrypted itself:
+// workgroup, task and the hub's `detail` and `target`, rule E-58: the hub splits the row's reference once,
+// `agent_hub/notifications/view.py`); the client builds the sentence from the kind, the detail and the names it
+// decrypted itself, and maps the target to its route:
 //
-// | kind | text | target |
+// | kind | text | `detail` |
 // |---|---|---|
-// | `whiteboard.entry` | "New whiteboard entry in organization X" / "… in workgroup X" / "… in task Y" | the board |
-// | `task.idle` | "Task Y is waiting for you" | the task |
-// | `task.failed` | "Task Y failed" | the task |
-// | `task.attention` | "Task Y needs your decision: <reason>" / "Task Y is stuck: <reason>" (`ref` =
-//   `<category>:<reason>:<seq>` or `<category>:<reason>:wg`, KOR-39); `needs_decision:assigned:…`: "Task Y was
-//   assigned to you and waits for your answer" (ADR-351) | the situation view (the org's home); assigned: the task |
-// | `task.reply` | "New message in task Y" (`ref` = a whiteboard entry) / "Task Y was completed" (`ref` =
-//   `completed`), on a task captured for another person (ADR-351) | the task's whiteboard / the task |
-// | `prompt.waiting_for_device` | "Your instruction in task Y waits for the device of its session" (`ref` = the
-//   prompt event, ADR-083 section 3) | the task |
-// | `invite.accepted` | "Z accepted the invitation to X" | the org's members |
-// | `rotation.required` | "Access in X is being updated" (neutral; the hub no longer creates it, ADR-058) | the org's members |
-// | `org.admitted` | "Z admitted you to X" (`ref` = the admitting admin, ADR-060) | the org |
+// | `whiteboard.entry` | "New whiteboard entry in organization X" / "… in workgroup X" / "… in task Y" | `{entry}` |
+// | `task.idle` | "Task Y is waiting for you" | `{}` |
+// | `task.failed` | "Task Y failed" | `{}` |
+// | `task.attention` | "Task Y needs your decision: <reason>" / "Task Y is stuck: <reason>" (KOR-39); reason
+//   `assigned`: "Task Y was assigned to you and waits for your answer" (ADR-351) | `{category, reason, occasion}` |
+// | `task.reply` | "New message in task Y" / "Task Y was completed", on a task captured for another person (ADR-351)
+//   | `{completed, entry?}` |
+// | `prompt.waiting_for_device` | "Your instruction in task Y waits for the device of its session" (ADR-083 section 3)
+//   | `{prompt}` |
+// | `invite.accepted` | "Z accepted the invitation to X" | `{subject}` |
+// | `rotation.required` | "Access in X is being updated" (neutral; the hub no longer creates it, ADR-058) | `{}` |
+// | `org.admitted` | "Z admitted you to X" (ADR-060) | `{admin}` |
 // | `operator.request` | "Organization <id> needs credit" / "… waits for access to the platform's computers" (to
-//   operators, no org, `ref` = `<reason>:<org id>`, ADR-079) | the settings |
-// | `device.needed` | "Workgroup X in Y needs a computer – assign one" (to admins, ADR-079) | the org's devices |
-// | `agent.account_change` | "Agent A removed a passkey" (replaced the recovery code, disconnected an agent, …;
-//   `ref` = `<action>:<acting agent id>:<target>`, no org; `agent_paired_remote` (ADR-067): a pairing from another
-//   computer was confirmed, named by the new agent, the target; `passkey_added`: "A passkey was added to your
-//   account", written for a browser session too, no agent) | the settings |
-// | `model.switched` | "Task Y: model switched from A to B because A is used up until 14:05" (`ref` =
-//   `<from access>:<to access>:<until or empty>`, ADR-081 section 5; a malformed ref: "Task Y: model switched") |
-//   the task |
+//   operators, no org, ADR-079) | `{reason, org}` |
+// | `device.needed` | "Workgroup X in Y needs a computer – assign one" (to admins, ADR-079) | `{wg}` |
+// | `agent.account_change` | "Agent A removed a passkey" (replaced the recovery code, disconnected an agent, …; no org;
+//   `agent_paired_remote` (ADR-067): a pairing from another computer was confirmed, named by the new agent, the
+//   target; `passkey_added`: "A passkey was added to your account", written for a browser session too, no agent) |
+//   `{action, agent, target}` |
+// | `model.switched` | "Task Y: model switched from A to B because A is used up until 14:05" (ADR-081 section 5;
+//   without a detail: "Task Y: model switched") | `{from, to, until}` |
 // | `support.release` | "Workgroup X in Y was released to DFX support (read)" / "… (read and write)" / "The release of
-//   workgroup X in Y to DFX support was revoked" (`ref` = `grant:<access>` or `revoke`, ADR-096) | the workgroup's
-//   settings; for a support person (no member of the org) the support area |
-// | `support.access` | "Support <Name> opened workgroup X in Y for the first time" (`ref` = the person, named from
-//   `GET /v1/orgs/{org}/support`) | the workgroup's settings |
-// | `support.people` | "A person joined DFX support …" / "A person left DFX support …" (`ref` = `joined:<user>` or
-//   `left:<user>`) | the org's workgroups |
+//   workgroup X in Y to DFX support was revoked" (ADR-096) | `{change}` |
+// | `support.access` | "Support <Name> opened workgroup X in Y for the first time" (the person named from
+//   `GET /v1/orgs/{org}/support`) | `{person}` |
+// | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
-//   now" (no org, `ref` = `<blocker>:<subscription id>:<cause>`, 2026-12-01) | its login on "My subscriptions" |
+//   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
 //
-// The level of a whiteboard notification follows from the row: a task → task level, else a workgroup → workgroup
-// level, else the org level. Names that are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of
-// confidential objects; unknown kinds get a generic text. The names come from verified events only
-// (`core/tasks/directory.ts`): `org.profile`, `wg.profile`, `member.profile`, `device.profile` and the task's `task.meta`;
-// an agent's name from the user's own sealed agent labels (`core/agents/list.ts`).
+// A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
+// are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
+// generic text. The names come from verified events only (`core/tasks/directory.ts`): `org.profile`, `wg.profile`,
+// `member.profile`, `device.profile` and the task's `task.meta`; an agent's name from the user's own sealed agent
+// labels (`core/agents/list.ts`).
 import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
-import { ACCOUNT_KIND, OPERATOR_KIND, type NotificationRow, SUBSCRIPTION_KIND } from '../store/slices/notifications';
+import {
+  ACCOUNT_KIND,
+  detailText,
+  OPERATOR_KIND,
+  type NotificationRow,
+  SUBSCRIPTION_KIND,
+} from '../store/slices/notifications';
 import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
-import { boardPath, orgBoard, taskBoard, wgBoard } from '../whiteboards/location';
+import { boardPath } from '../whiteboards/location';
 
 export interface Names {
   readonly org: string | null;
@@ -76,10 +80,9 @@ export const AGENT_ACTIONS = [
   'passkey_added',
 ];
 
-/** Action, acting agent and target of an `agent.account_change` row (`ref` = `<action>:<agent id>:<target>`). */
-export function agentChange(row: Pick<NotificationRow, 'ref'>): { action: string; agent: string; target: string } {
-  const [action = '', agent = '', ...rest] = (row.ref ?? '').split(':');
-  return { action, agent, target: rest.join(':') };
+/** Action, acting agent and target of an `agent.account_change` row (its detail; '' for what the hub did not send). */
+export function agentChange(row: Pick<NotificationRow, 'detail'>): { action: string; agent: string; target: string } {
+  return { action: detailText(row, 'action'), agent: detailText(row, 'agent'), target: detailText(row, 'target') };
 }
 
 export interface Message {
@@ -102,51 +105,39 @@ export interface ModelSwitched {
   readonly until: number | null;
 }
 
-const UNTIL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
-/** From, to and release of a `model.switched` row (`ref` = `<from>:<to>:<until or empty>`); null when malformed. */
-export function switchedOf(row: Pick<NotificationRow, 'ref'>): ModelSwitched | null {
-  const [from = '', to = '', ...rest] = (row.ref ?? '').split(':');
-  const text = rest.join(':');
-  if (!SWITCH_ACCESSES.includes(from) || !SWITCH_ACCESSES.includes(to) || rest.length === 0) return null;
-  if (text === '') return { from, to, until: null };
-  const until = UNTIL_RE.test(text) ? Date.parse(text) : NaN;
-  return Number.isFinite(until) ? { from, to, until } : null;
+/** From, to and release of a `model.switched` row (its detail); null without one. */
+export function switchedOf(row: Pick<NotificationRow, 'detail'>): ModelSwitched | null {
+  const from = detailText(row, 'from');
+  const to = detailText(row, 'to');
+  if (!SWITCH_ACCESSES.includes(from) || !SWITCH_ACCESSES.includes(to)) return null;
+  const until = detailText(row, 'until');
+  if (until === '') return { from, to, until: null };
+  const at = Date.parse(until);
+  return Number.isFinite(at) ? { from, to, until: at } : null;
 }
 
-/** The `ref` of a `support.release` row: `grant:read`, `grant:write` or `revoke` (ADR-096). */
-export const RELEASE_REFS: Readonly<Record<string, string>> = {
-  'grant:read': 'read',
-  'grant:write': 'write',
-  revoke: 'revoke',
-};
+/** The changes of a `support.release` row (ADR-096). */
+export const RELEASE_CHANGES = ['read', 'write', 'revoke'];
 
-/** The change of a `support.people` row (`ref` = `joined:<user>` or `left:<user>`), null when malformed. */
-export function peopleChange(row: Pick<NotificationRow, 'ref'>): 'joined' | 'left' | null {
-  const [change = ''] = (row.ref ?? '').split(':');
+/** The change of a `support.people` row, null without one. */
+export function peopleChange(row: Pick<NotificationRow, 'detail'>): 'joined' | 'left' | null {
+  const change = detailText(row, 'change');
   return change === 'joined' || change === 'left' ? change : null;
 }
 
-/** Blocker and subscription of a `subscription.attention` row (`ref` = `<blocker>:<subscription id>:<cause>`). */
-export function subscriptionNeedOf(row: Pick<NotificationRow, 'ref'>): { blocker: string; subscription: string } {
-  const [blocker = '', subscription = ''] = (row.ref ?? '').split(':');
-  return { blocker, subscription };
-}
-
-/** An answer or follow-up question on a task captured for another person; `ref` = the whiteboard entry, or
- *  `completed` when the task was completed (ADR-351). */
+/** An answer or follow-up question on a task captured for another person, or its completion (ADR-351). */
 export const REPLY_KIND = 'task.reply';
-export const COMPLETED_REF = 'completed';
 
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
-/** Category and reason of a `task.attention` row (`ref` = `<category>:<reason>:<seq|wg>`); null when malformed. */
+/** Category and reason of a `task.attention` row (its detail); null without one. */
 export function attentionOf(
-  row: Pick<NotificationRow, 'ref'>,
+  row: Pick<NotificationRow, 'detail'>,
 ): { category: 'needs_decision' | 'blocked'; reason: string } | null {
-  const [category, reason] = (row.ref ?? '').split(':');
-  if ((category !== 'needs_decision' && category !== 'blocked') || !reason) return null;
+  const category = detailText(row, 'category');
+  const reason = detailText(row, 'reason');
+  if ((category !== 'needs_decision' && category !== 'blocked') || reason === '') return null;
   return { category, reason };
 }
 
@@ -163,10 +154,13 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const known = AGENT_ACTIONS.includes(action) ? action : 'unknown';
       return { key: `notifications.text.agent.${known}`, params: { agent } };
     }
-    case 'whiteboard.entry':
-      if (row.task_id !== null) return { key: 'notifications.text.whiteboard.task', params: { task, org } };
-      if (row.wg_id !== null) return { key: 'notifications.text.whiteboard.workgroup', params: { wg, org } };
+    case 'whiteboard.entry': {
+      // the level is the hub's (its board target, rule E-58); the client derives none from the row's IDs
+      const level = row.target.kind === 'board' ? row.target.level : undefined;
+      if (level === 'task') return { key: 'notifications.text.whiteboard.task', params: { task, org } };
+      if (level === 'workgroup') return { key: 'notifications.text.whiteboard.workgroup', params: { wg, org } };
       return { key: 'notifications.text.whiteboard.org', params: { org } };
+    }
     case 'task.idle':
       return { key: 'notifications.text.task.idle', params: { task, org } };
     case 'task.failed':
@@ -185,7 +179,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
     case REPLY_KIND:
       return {
-        key: row.ref === COMPLETED_REF ? 'notifications.text.task.reply.completed' : 'notifications.text.task.reply',
+        key:
+          row.detail?.completed === true ? 'notifications.text.task.reply.completed' : 'notifications.text.task.reply',
         params: { task, org },
       };
     case 'invite.accepted':
@@ -195,24 +190,25 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     case 'org.admitted':
       return { key: 'notifications.text.org.admitted', params: { subject, org } };
     case OPERATOR_KIND: {
-      // the operator is no member of the organization: it is named by its ID (`ref` = `<reason>:<org id>`)
-      const [reason = '', id = ''] = (row.ref ?? '').split(':');
+      // the operator is no member of the organization: it is named by its ID (the detail's `org`)
+      const reason = detailText(row, 'reason');
       const known = OPERATOR_REASONS.includes(reason) ? reason : 'unknown';
-      return { key: `notifications.text.operator.${known}`, params: { org: id } };
+      return { key: `notifications.text.operator.${known}`, params: { org: detailText(row, 'org') } };
     }
     case 'device.needed':
       return { key: 'notifications.text.device.needed', params: { wg, org } };
     case 'support.release': {
-      const change = RELEASE_REFS[row.ref ?? ''] ?? 'unknown';
-      return { key: `notifications.text.support.release.${change}`, params: { wg, org } };
+      const change = detailText(row, 'change');
+      const known = RELEASE_CHANGES.includes(change) ? change : 'unknown';
+      return { key: `notifications.text.support.release.${known}`, params: { wg, org } };
     }
     case 'support.access':
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
     case SUBSCRIPTION_KIND: {
-      const { blocker } = subscriptionNeedOf(row);
-      return { key: `notifications.text.subscription.${blocker === 'human_check' ? 'check' : 'login'}`, params: {} };
+      const check = detailText(row, 'blocker') === 'human_check';
+      return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
     }
     case 'model.switched': {
       const switched = switchedOf(row);
@@ -227,52 +223,33 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
 }
 
 /**
- * Where a click leads (06-web.md section 6.2: "click marks read and navigates"); `member`: the user is a member of the
- * row's organization (a support person is told of releases of organizations it does not belong to).
+ * Where a click leads (06-web.md section 6.2: "click marks read and navigates"): the route of the hub's `target`.
+ * `member`: the user is a member of the row's organization, as the client verified it from the signed log – a support
+ * person, who is told of releases of organizations it does not belong to, opens the support area instead; this check of
+ * the viewer stays in the client (zero trust, the hub does not take it over).
  */
 export function notificationTarget(row: NotificationRow, member = true): string {
-  if (row.kind === SUBSCRIPTION_KIND) {
-    const { subscription } = subscriptionNeedOf(row);
-    // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
-    return subscription === '' ? '/subscriptions' : `/subscriptions?login=${encodeURIComponent(subscription)}`;
-  }
-  if (row.org_id === null) return '/settings';
-  if (!member && row.kind.startsWith('support.')) return '/support';
-  const org = `/o/${encodeURIComponent(row.org_id)}`;
-  switch (row.kind) {
-    case 'support.release':
-    case 'support.access':
-      return row.wg_id === null ? `${org}/workgroups` : `${org}/w/${encodeURIComponent(row.wg_id)}/settings`;
-    case 'support.people':
-      return `${org}/workgroups`;
-    case 'whiteboard.entry':
-      if (row.task_id !== null && row.wg_id !== null) return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
-      if (row.wg_id !== null) return boardPath(wgBoard(row.org_id, row.wg_id));
-      return boardPath(orgBoard(row.org_id));
-    case REPLY_KIND:
-      // the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
-      if (row.task_id === null) return org;
-      if (row.ref !== COMPLETED_REF && row.wg_id !== null) {
-        return boardPath(taskBoard(row.org_id, row.wg_id, row.task_id));
-      }
-      return `${org}/t/${encodeURIComponent(row.task_id)}`;
-    case 'task.attention':
-      // a task assigned to the user opens at the task, where it is answered; every other occasion at the situation view
-      if (row.task_id !== null && attentionOf(row)?.reason === ASSIGNED)
-        return `${org}/t/${encodeURIComponent(row.task_id)}`;
-      return org;
-    case 'task.idle':
-    case 'task.failed':
-    case 'model.switched':
-    case 'prompt.waiting_for_device':
-      return row.task_id === null ? org : `${org}/t/${encodeURIComponent(row.task_id)}`;
-    case 'invite.accepted':
-    case 'rotation.required':
-      return `${org}/members`;
-    case 'device.needed':
-      return `${org}/devices`;
+  if (!member && row.org_id !== null && row.kind.startsWith('support.')) return '/support';
+  const { target } = row;
+  const id = (name: 'org' | 'wg' | 'task' | 'subscription') => encodeURIComponent(target[name]!);
+  switch (target.kind) {
+    case 'subscriptions':
+      // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
+      return target.subscription === undefined ? '/subscriptions' : `/subscriptions?login=${id('subscription')}`;
+    case 'settings':
+      return '/settings';
+    case 'board':
+      return boardPath({ level: target.level!, org: target.org!, wg: target.wg ?? null, task: target.task ?? null });
+    case 'task':
+      return `/o/${id('org')}/t/${id('task')}`;
+    case 'members':
+    case 'devices':
+    case 'workgroups':
+      return `/o/${id('org')}/${target.kind}`;
+    case 'workgroup_settings':
+      return `/o/${id('org')}/w/${id('wg')}/settings`;
     default:
-      return org;
+      return `/o/${id('org')}`;
   }
 }
 
@@ -323,16 +300,18 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   }
   const directory = selectDirectory(row.org_id)(state);
   const title = row.task_id === null || row.wg_id === null ? null : selectTitle(row.wg_id, row.task_id, null)(state);
+  // the person of the row: who accepted (a member or a device), who admitted, which support person
+  const invited = detailText(row, 'subject');
+  const admin = detailText(row, 'admin');
+  const person = detailText(row, 'person');
   const subject =
-    row.ref === null
-      ? null
-      : row.kind === 'invite.accepted'
-        ? (directory.members.get(row.ref) ?? deviceLabel(state, row.org_id, row.ref))
-        : row.kind === 'org.admitted'
-          ? (directory.members.get(row.ref) ?? null)
-          : row.kind === 'support.access'
-            ? (state.support.orgs[row.org_id]?.people[row.ref] ?? null)
-            : null;
+    row.kind === 'invite.accepted' && invited !== ''
+      ? (directory.members.get(invited) ?? deviceLabel(state, row.org_id, invited))
+      : row.kind === 'org.admitted' && admin !== ''
+        ? (directory.members.get(admin) ?? null)
+        : row.kind === 'support.access' && person !== ''
+          ? (state.support.orgs[row.org_id]?.people[person] ?? null)
+          : null;
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),

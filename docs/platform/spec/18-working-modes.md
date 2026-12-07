@@ -15,6 +15,12 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   §2); E2E and development set it, production does not.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
   version never switches anything on.
+- `GET /v1/modes` lists each entry with `needs_all` (`contracts/modes/mode.json#/$defs/listed`): every mode it needs,
+  directly or through another, each once in dependency order: each mode after the modes it needs, so switching them on
+  in this order and then the entry meets every need (`catalog.needs_all`). Only the hub computes it (E-58): the task
+  form and the task page of the web name the modes of `needs_all` that are not chosen and offer to choose them in one
+  step (the task page switches them on one by one in that order, then the entry); `agent-platform modes list` prints
+  `needs_all` after `needs:`. The data files never carry it.
 
 ## 2. Choosing and switching off
 
@@ -74,7 +80,10 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   operations recorded as operations of the task's main session with the chooser as acting user (the ordinary
   pipeline: checks, registration, audit, execution), the wake-up (a paused session is resumed and gets a content-free
   platform sentence naming the operation, the continuation path of ADR-081) and the report `PUT
-  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver).
+  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). The chooser acts only
+  while the device's verified log still gives that person `wg:write` on the session's workgroup
+  (`credentials.acting.still_acting`); otherwise the driver holds the mode - no step, no operation, no wake, its state
+  unchanged - until the hub's switch-off (`chooser_left`, section 2) reaches the device.
 - Drivers run no repository code and start no process (a structural test); repository code runs only as `test.run` in
   a fresh VM.
 - The test driver requests `github.list_identities` once and wakes the session with it.

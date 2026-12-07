@@ -30,6 +30,8 @@ UPSTREAM_KEY = "test-api-key-not-real-0123456789abcdef"
 ROUTER_KEY = "test-router-key-not-real-0123456789abcdef"
 OAUTH_TOKEN = "test-oauth-token-not-real-0123456789abcdef"
 SECRETS = (UPSTREAM_KEY, ROUTER_KEY, OAUTH_TOKEN, SESSION_TOKEN)
+HOLD_COST = 0.002
+"""The cost the raw upstream's ``hold`` answer reports in its final ``message_delta``."""
 # Guest access kind -> (double access kind, upstream token, auth header, auth value, model).
 KINDS: dict[str, tuple[str, str, str, str, str]] = {
     "api_key": ("api_key", UPSTREAM_KEY, "x-api-key", UPSTREAM_KEY, OPUS),
@@ -218,10 +220,14 @@ def sse_events(raw: bytes) -> list[tuple[str, dict[str, Any]]]:
 class RawUpstream:
     """A hand-written HTTP upstream for failure shapes the model double does not produce.
 
-    ``hold``: SSE headers and ``message_start``, then (after ``release``) more chunks until the gateway hangs up
-    (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads the
-    request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and ``request-id``, with a
-    repeated header, a cookie and a cache header.
+    ``hold``: SSE headers and ``message_start``, then (after ``release``) 40 ping chunks over one second and the final
+    ``message_delta`` with ``output_tokens`` 7 and cost ``HOLD_COST`` (``completed`` is set), unless the gateway hangs
+    up first (``closed`` is set); a test that clears ``finish`` holds the final events after the pings until it sets
+    ``finish`` again. ``hold_cut``: as ``hold``, but instead of the final events a chunk shorter than
+    announced, then the connection drops. ``hold_late``: as ``hold``, but the headers only after ``answer``.
+    ``cut``: a chunk shorter than announced, then the connection drops.
+    ``silent``: reads the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and
+    ``request-id``, with a repeated header, a cookie and a cache header.
     """
 
     def __init__(self, mode: str) -> None:
@@ -229,6 +235,10 @@ class RawUpstream:
         self.requests: list[bytes] = []
         self.released = threading.Event()
         self.closed = threading.Event()
+        self.completed = threading.Event()
+        self.answering = threading.Event()
+        self.finish = threading.Event()
+        self.finish.set()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
@@ -240,8 +250,13 @@ class RawUpstream:
     def release(self) -> None:
         self.released.set()
 
+    def answer(self) -> None:
+        self.answering.set()
+
     def close(self) -> None:
+        self.answering.set()
         self.released.set()
+        self.finish.set()
         self.listener.close()
         self.thread.join(10)
 
@@ -266,7 +281,14 @@ class RawUpstream:
             self._read_request(connection)
             getattr(self, f"_{self.mode}")(connection)
 
-    def _hold(self, connection: socket.socket) -> None:
+    def _hold_cut(self, connection: socket.socket) -> None:
+        self._hold(connection, final=False)
+
+    def _hold_late(self, connection: socket.socket) -> None:
+        self.answering.wait(10)
+        self._hold(connection)
+
+    def _hold(self, connection: socket.socket, *, final: bool = True) -> None:
         start = {"type": "message_start", "message": {"usage": {"input_tokens": 5, "output_tokens": 1}}}
         event = f"event: message_start\ndata: {json.dumps(start)}\n\n".encode()
         connection.sendall(
@@ -275,10 +297,20 @@ class RawUpstream:
         )
         self.released.wait(10)
         ping = b'event: ping\ndata: {"type":"ping"}\n\n'
+        delta = {"type": "message_delta", "usage": {"output_tokens": 7, "cost": HOLD_COST}}
+        stop = {"type": "message_stop"}
+        end = f"event: message_delta\ndata: {json.dumps(delta)}\n\nevent: message_stop\ndata: {json.dumps(stop)}\n\n"
+        end_bytes = end.encode()
         try:
-            for _ in range(400):
+            for _ in range(40):
                 connection.sendall(b"%x\r\n%s\r\n" % (len(ping), ping))
                 time.sleep(0.025)
+            self.finish.wait(10)
+            if final:
+                connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end_bytes), end_bytes))
+            else:
+                connection.sendall(b"64\r\nevent: mes")  # a chunk shorter than announced, then the connection drops
+            self.completed.set()
         except OSError:
             self.closed.set()
 
@@ -303,8 +335,24 @@ class RawUpstream:
 def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
     started: list[RawUpstream] = []
 
-    def start(*, hold: bool = False, cut: bool = False, silent: bool = False, plain: bool = False) -> RawUpstream:
-        mode = next(name for name, on in (("hold", hold), ("cut", cut), ("silent", silent), ("plain", plain)) if on)
+    def start(
+        *,
+        hold: bool = False,
+        hold_cut: bool = False,
+        hold_late: bool = False,
+        cut: bool = False,
+        silent: bool = False,
+        plain: bool = False,
+    ) -> RawUpstream:
+        modes = (
+            ("hold", hold),
+            ("hold_cut", hold_cut),
+            ("hold_late", hold_late),
+            ("cut", cut),
+            ("silent", silent),
+            ("plain", plain),
+        )
+        mode = next(name for name, on in modes if on)
         upstream = RawUpstream(mode)
         started.append(upstream)
         return upstream

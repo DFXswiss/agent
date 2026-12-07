@@ -1,6 +1,6 @@
 // Claude Code item `countdown` (06-web.md sections 4.4 and 5.2; reference Claude Code 2.1.330): the start of a main
 // session, drawn as Claude Code's own header when it starts – its logo in the accent colour, "Claude Code v2.1.330"
-// (the version the session runs), the model and its access ("Opus 5.5 · Claude subscription") and the working
+// (the version the session runs), the model and its access ("Opus 5.5 · own subscription") and the working
 // directory (a local session's lies on its starter's computer and is not named). The start of the current main
 // session runs below the conversation (`TerminalStart`); an earlier one that did not start says so in a red `⎿` line.
 import type { ReactNode } from 'react';

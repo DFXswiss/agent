@@ -19,13 +19,7 @@ import {
   tileSplit,
 } from '../../../src/core/attention/tiles';
 import { formatTime } from '../../../src/core/encoding/time';
-import {
-  type AttentionRow,
-  type AttentionSummary,
-  inList,
-  NO_FILTER,
-  situationOf,
-} from '../../../src/core/store/slices/attention';
+import { type AttentionRow, type AttentionSummary, inList, NO_FILTER } from '../../../src/core/store/slices/attention';
 import { WEB_DIR } from '../../helpers';
 import { at, record } from './rows';
 
@@ -58,14 +52,14 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
     open_working: count((row) => row.category === 'working'),
     open_waiting: count((row) => row.category === 'needs_decision'),
     open_no_agent: count((row) => row.category === 'blocked' || (row.category === 'done' && !closed(row))),
-    open_answer: count((row) => situationOf(row) === 'answer'),
-    open_person: count((row) => situationOf(row) === 'person'),
-    open_merge: count((row) => situationOf(row) === 'merge'),
-    open_decision: count((row) => situationOf(row) === 'decision'),
-    open_stuck: count((row) => situationOf(row) === 'stuck'),
-    open_paused: count((row) => situationOf(row) === 'paused'),
-    open_result: count((row) => situationOf(row) === 'result'),
-    open_todo: count((row) => situationOf(row) === 'todo'),
+    open_answer: count((row) => row.situation === 'answer'),
+    open_person: count((row) => row.situation === 'person'),
+    open_merge: count((row) => row.situation === 'merge'),
+    open_decision: count((row) => row.situation === 'decision'),
+    open_stuck: count((row) => row.situation === 'stuck'),
+    open_paused: count((row) => row.situation === 'paused'),
+    open_result: count((row) => row.situation === 'result'),
+    open_todo: count((row) => row.situation === 'todo'),
   };
 }
 
@@ -90,23 +84,6 @@ describe('the one overview of all tasks', () => {
     const summary = summaryOf(rows, at(0));
     for (const tile of OPEN_TILES)
       expect(rows.filter((row) => tilesOf(row).includes(tile)).length).toBe(summary[TILE_FIELD[tile]]);
-  });
-
-  it('gives each situation its reasons: an answer, a person, the merge, a decision, stuck, a result', () => {
-    const of = (category: string, reason: string) => situationOf({ category, reason });
-    expect(of('needs_decision', 'question')).toBe('answer');
-    expect(of('needs_decision', 'approval')).toBe('answer');
-    expect(of('needs_decision', 'assigned')).toBe('person');
-    expect(of('needs_decision', 'merge')).toBe('merge');
-    expect(of('needs_decision', 'credit_empty')).toBe('decision');
-    expect(of('needs_decision', 'a_later_reason')).toBe('decision');
-    expect(of('blocked', 'session_failed')).toBe('stuck');
-    expect(of('blocked', 'quota_wait')).toBe('paused');
-    expect(of('done', 'idle')).toBe('result');
-    expect(of('done', 'unstarted')).toBe('todo');
-    expect(of('done', 'closed')).toBeNull();
-    expect(of('working', 'queued')).toBe('working');
-    expect(of('a_later_category', 'x')).toBeNull();
   });
 
   it('sums to every open task, over every organization; "Finished today" is no share of it', () => {

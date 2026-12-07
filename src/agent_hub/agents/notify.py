@@ -19,7 +19,6 @@ The rows are published after the commit by `agent_hub.notifications.rules.publis
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -28,25 +27,12 @@ import psycopg
 
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
+from agent_hub.notifications.view import ACCOUNT_ACTIONS, ACCOUNT_TARGET_RE
 
 KIND = "agent.account_change"
-ACTIONS = frozenset(
-    {
-        "passkey_removed",
-        "recovery_replaced",
-        "recovery_finished",
-        "agent_revoked",
-        "role_changed",
-        "credential_changed",
-        "bundle_replaced",
-        "invite_created",
-        "device_request",
-        "agent_paired_remote",
-        "passkey_added",
-    }
-)
-# The target part of `ref` (`contracts/api/objects.json` `account_ref`): UUIDs, credential kinds, b64u IDs.
-_TARGET_RE = re.compile(r"[A-Za-z0-9_:-]{0,128}")
+ACTIONS = ACCOUNT_ACTIONS
+"""The account-changing actions (one list with the hub's split of the reference, `agent_hub.notifications.view`)."""
+_TARGET_RE = ACCOUNT_TARGET_RE
 
 
 def _insert(

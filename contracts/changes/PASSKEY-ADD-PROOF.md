@@ -12,4 +12,4 @@ Not additive for `register/begin {add:true}`: a client that sends `{add:true}` a
   challenge of that proof for either use.
 - `api/objects.json` `notification_row.ref` of `agent.account_change`: the new action `passkey_added`
   (`passkey_added::<passkey>`, empty agent field: written for the session that added a further passkey). The pattern
-  already admits it.
+  of `ref` already admits it; the `action` of the row's `detail` lists it.

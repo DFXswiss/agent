@@ -397,4 +397,4 @@ def _store_further(
         )
         notify = recovery_notice if recovery else passkey_notice
         notices = notify(connection, user_id, now, reference)
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
