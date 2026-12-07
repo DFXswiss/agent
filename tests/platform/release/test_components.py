@@ -22,7 +22,7 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | model catalog | hub, model catalog, golden (a JSON contract), own-device package |
 | `images/workvm/`, `images/workvm.yaml` | work image (the template also the runner), own-device package |
 | `images/provision/`, `images/golden.yaml` and the rest the golden's provisioning reads | golden, own-device |
-| `images/versions.json` (the pins) | runner, golden, work image, own-device package |
+| `images/versions.json` (the pins) | golden, work image, own-device package (the daemon does not read them) |
 | `images/README.md`, `images/mac/` | own-device package |
 | hidden files and caches | nothing |
 | `pyproject.toml` `hub` extra | hub |
@@ -237,7 +237,8 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"images/README.md": "doc\n", "images/mac/files/x": "x\n"}, expect("own_device")),
         # the daemon reads these of its own tree while it runs: the slot template and the doctor's pins
         ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "workvm", "own_device")),
-        ({"images/versions.json": "{}\n"}, expect("runner", "golden", "workvm", "own_device")),
+        # the pins: the images (and the doctor command) read them, the daemon does not - no runner restart
+        ({"images/versions.json": "{}\n"}, expect("golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
         ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
@@ -509,7 +510,8 @@ def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None
 
 def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
     """A file of its own tree the daemon reads at runtime (`Path(__file__).resolve().parents[3] / ...`) is part of the
-    runner: a release that changes it must restart the daemon. The doctor's pins come through `golden.load_source`."""
+    runner: a release that changes it must restart the daemon; nothing else of the tree is (the pins are read only by
+    the doctor and image commands, through `golden.load_source`)."""
     reads = re.compile(r"""parents\[3\]((?:\s*/\s*"[^"]+")+)""")
     found = {
         "/".join(re.findall(r'"([^"]+)"', match))
@@ -517,7 +519,20 @@ def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
         for match in reads.findall(path.read_text(encoding="utf-8"))
     }
     assert "images/workvm.yaml" in found
-    assert found | {"images/versions.json"} <= set(comp.RUNNER_TREE_FILES)
+    assert found == set(comp.RUNNER_TREE_FILES)
+    # the daemon never loads the pins: only the commands (`doctor`, `image build`) and the installer go through
+    # `golden.load_source`
+    loaders = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "src" / "agent_runner").rglob("*.py")
+        if "load_source(" in path.read_text(encoding="utf-8")
+    }
+    assert loaders <= {
+        "src/agent_runner/vm/golden.py",
+        "src/agent_runner/vm/cli.py",
+        "src/agent_runner/doctor/checks.py",
+        "src/agent_runner/install/root.py",
+    }
 
 
 def test_the_runner_closure_of_this_tree() -> None:

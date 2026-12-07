@@ -1017,6 +1017,20 @@ def images(device: Device, sha: str) -> None:
     device.say("images", started, commit=sha[:12], state="built")
 
 
+def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
+    """`images`, then `host` - also after a failed image build (exit 4): the host parts do not depend on the images,
+    so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
+    failure is reported after them."""
+    try:
+        images(device, sha)
+    except Red as failed:
+        if failed.code != EXIT_IMAGES:
+            raise
+        host(device, sha, planned=planned)
+        raise
+    host(device, sha, planned=planned)
+
+
 def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
@@ -1187,8 +1201,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             # store nor remove the release the unfinished switch came from
             raise Red("switch_unfinished", EXIT_BROKEN)
         if args.phase in ("images", "all"):
-            images(device, sha)
-            host(device, sha, planned=args.phase == "all")
+            images_and_host(device, sha, planned=args.phase == "all")
         if args.phase in ("cleanup", "all"):
             keep = (sha, active(device), recorded_previous(device), previous, args.previous)
             cleanup(device, [name for name in keep if name])

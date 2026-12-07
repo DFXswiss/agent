@@ -1234,7 +1234,8 @@ def test_images_are_built_only_by_the_runner_that_serves_them(device: FakeDevice
     assert current(device) == OLD
     device.fail[str(device.base / f".{ru.BUILT}.new")] = 1  # the images are built, their record cannot be written
     assert main(device, "images", "--commit", NEW) == 4  # built by the running code: the runner did not change
-    assert stripped(device)[-2] == "release.images.golden state=ready"
+    assert "release.images.golden state=ready" in stripped(device)
+    assert stripped(device)[-2].startswith("release.host ")  # the host parts still ran
     assert device.lines[-1] == "release.red phase=images reason=built_record exit=4"
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OLD, "workvm": OLD}
 
@@ -1300,7 +1301,10 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     device.image_rc["image"] = 1
     assert main(device, "images", "--commit", NEW) == 4
     assert "release.images.golden state=failed" in stripped(device)
-    assert not any("workvm" in call for call in device.calls)  # nothing after the failed build
+    # no further image after the failed build, but the host parts still follow the switched runner
+    assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert "release.host workvm=installed claude=current" in stripped(device)
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded
     device.image_rc["image"] = 0
@@ -1310,7 +1314,8 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
     assert main(device, "images", "--commit", OTHER) == 0
-    expected = ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={OLD}", "--json"]
+    # (the installation ran with NEW despite the failed build: its base is NEW now)
+    expected = ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={NEW}", "--json"]
     assert device.plans[-1][-7:] == expected
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
     assert "release.images.workvm state=unchanged" in stripped(device)
