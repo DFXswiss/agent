@@ -220,8 +220,9 @@ the job's unit, so the job's bytes include its own few MiB (Python and the sampl
 could not take in time (the VM too busy to wake it) is written as missing, never filled in; at the exit it writes a
 last point and the cgroup's `memory.peak` and `memory.events oom_kill` (a job the OOM killer hit shows a count above 0).
 A timeline longer than 6 hours is folded to at most 4320 points (two neighbours into the larger job bytes, the smaller
-available bytes, the larger pressure and the later CPU time; a pair with a missed point stays missed; the step
-doubles), so it still covers the whole runtime.
+available bytes, the larger pressure and the later CPU time; a pair is missed only when both points were missed, and a
+pair with one missed point keeps the measured values, and a CPU time only when both points have one; the step doubles),
+so it still covers the whole runtime and keeps the high-water marks of a busy VM.
 
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,

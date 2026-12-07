@@ -742,15 +742,18 @@ def is_missing(point: list) -> bool:
 
 def fold(samples: list, step_ms: int) -> tuple[list, int]:
     """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit. A
-    merged point with a missed half stays missed: its values would only describe half of its time."""
+    merged point is missed only when both halves were missed; with one missed half it keeps the measured half's
+    high-water marks (a slot is missed when the VM is too busy, exactly when they matter). Its CPU time needs both
+    halves: a cumulative time of half the point would make the cores between two points wrong."""
     while len(samples) > MEMORY_MAX_POINTS:
         merged = []
         for index in range(0, len(samples), 2):
             pair = samples[index : index + 2]
             first, second = pair[0], pair[-1]
-            if is_missing(first) or is_missing(second):
+            if is_missing(first) and is_missing(second):
                 merged.append([first[0], None, None, None, None, None])
                 continue
+            times = (first[5], second[5])
             merged.append(
                 [
                     first[0],
@@ -758,7 +761,7 @@ def fold(samples: list, step_ms: int) -> tuple[list, int]:
                     worst(first[2], second[2], min),
                     worst(first[3], second[3], max),
                     worst(first[4], second[4], max),
-                    worst(first[5], second[5], max),  # a cumulative time: the later (larger) value
+                    None if None in times else max(times),  # cumulative: the later value, only with both halves
                 ]
             )
         samples, step_ms = merged, step_ms * 2

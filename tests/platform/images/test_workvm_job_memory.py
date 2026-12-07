@@ -231,19 +231,37 @@ def test_fold_keeps_the_worst_values_and_doubles_the_step(helper: Any, monkeypat
     folded, step = helper.fold(samples, 5000)
     assert step == 20000
     # the first fold merges 0+5000 (measured) and 10000+15000 (missed); the second merges that measured point with
-    # the missed one: a point with a missed half stays missed, never half a measurement
-    assert folded == [[0, None, None, None, None, None], [20000, 5, 70, 0.3, None, 2000]]
+    # the missed one: the measured values stay, the CPU time of half a point does not
+    assert folded == [[0, 30, 50, 0.1, 0.2, None], [20000, 5, 70, 0.3, None, 2000]]
     assert helper.fold(samples[:2], 5000) == (samples[:2], 5000)
     # the job's CPU time is cumulative: a folded point keeps the later (larger) value
     assert helper.fold(samples[:2] + samples[4:], 5000) == ([[0, 30, 50, 0.1, 0.2, 900], samples[4]], 10000)
 
 
-def test_fold_keeps_a_point_with_a_missed_half_missed(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fold_keeps_the_measured_half_of_a_point(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 2)
     samples = [[0, 10, 100, 0.1, 0.0, 100], [5000, None, None, None, None, None], [10000, 5, 70, 0.3, 0.0, 200]]
-    assert helper.fold(samples, 5000) == ([[0, None, None, None, None, None], samples[2]], 10000)
+    assert helper.fold(samples, 5000) == ([[0, 10, 100, 0.1, 0.0, None], samples[2]], 10000)
+    missed = [[0, None, None, None, None, None], [5000, None, None, None, None, None], samples[2]]
+    assert helper.fold(missed, 5000) == ([[0, None, None, None, None, None], samples[2]], 10000)
     assert helper.is_missing([0, None, None, None, None, None])
     assert not helper.is_missing([0, None, 100, None, None, None])
+
+
+def test_two_folds_with_sparse_misses_keep_the_high_water_marks(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 4)
+    samples = [[index * 5000, 10 + index, 100 - index, 1.0, 0.0, index * 1000] for index in range(16)]
+    samples[3] = [15000, None, None, None, None, None]
+    samples[9] = [45000, None, None, None, None, None]
+    samples[6] = [30000, 99, 7, 42.0, 9.0, 6000]
+    folded, step = helper.fold(samples, 5000)
+    assert step == 20000
+    assert [point[0] for point in folded] == [0, 20000, 40000, 60000]
+    # no point is lost to one missed slot in it, and the job's peak and the VM's lowest reserve survive both folds
+    assert not any(helper.is_missing(point) for point in folded)
+    assert folded[1][1:5] == [99, 7, 42.0, 9.0]
+    # a point that held a missed slot has no CPU time; the others keep the later value
+    assert [point[5] for point in folded] == [None, 7000, None, 15000]
 
 
 def write_job(helper: Any, job_id: str, memory: str | None, state: dict[str, Any]) -> Path:
