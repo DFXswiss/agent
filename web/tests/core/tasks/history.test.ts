@@ -431,6 +431,31 @@ describe('the sealed events', () => {
     ]);
   });
 
+  it('opens the history with the creation even when a task.meta event carries an earlier time', () => {
+    // the client seals the first task.meta before the hub records the creation (and its clock may be behind)
+    const entries = historyEntries(
+      [audit(5, 'task.create', {})],
+      [event(9, 'task.meta', { title: 'Title' }, { second: 1 })],
+      people,
+    );
+    expect(entries.map((item) => item.key)).toEqual(['a5 created', 'a5 status', 'e9 title']);
+  });
+
+  it("names the person an agent's row follows, and never for a user's row", () => {
+    const entries = historyEntries(
+      [
+        audit(2, 'task.fields', { status: 'done' }, { actor_kind: 'user', on_behalf_of: PERSON }),
+        audit(1, 'task.fields', { status: 'todo' }, { actor_kind: 'main_agent', actor_id: BOT, on_behalf_of: PERSON }),
+      ],
+      [],
+      people,
+    );
+    expect(entries.map((item) => [item.key, item.onBehalfOf])).toEqual([
+      ['a1 status', PERSON],
+      ['a2 status', null],
+    ]);
+  });
+
   it('joins both sources by time', () => {
     const entries = historyEntries(
       [audit(5, 'task.close'), audit(1, 'task.create', {})],
