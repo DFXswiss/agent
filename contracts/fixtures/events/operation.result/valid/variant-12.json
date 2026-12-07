@@ -1,0 +1,10 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-00000000002d",
+  "status": "succeeded",
+  "connection_of": "0193002d-0000-7000-8000-000000000053",
+  "dedupe_tag": "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ",
+  "result": {
+    "comment_id": 11,
+    "url": "https://github.com/example-org/example-repo/pull/7#c11"
+  }
+}
