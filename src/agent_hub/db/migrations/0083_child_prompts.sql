@@ -5,7 +5,7 @@
 -- with which it refused it for good (step `refused`). The rows go with their operation or session.
 --
 -- Additive: the previous hub code starts on this schema and never reads the tables (the item kind's receipts come
--- with `0079_child_prompt_item`).
+-- with `0081_child_prompt_item`).
 CREATE TABLE hub.child_prompt (
   operation_id uuid PRIMARY KEY REFERENCES hub.operation (id) ON DELETE CASCADE,
   session_id uuid NOT NULL REFERENCES hub.session (id) ON DELETE CASCADE,

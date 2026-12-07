@@ -451,7 +451,7 @@ TABLES = {
         "accepted_at",
         "ended_at",
     ],
-    # 0072_remote_children (ADR-631 section 7): children on another device than their parent
+    # 0073_remote_children (ADR-631 section 7): children on another device than their parent
     "remote_child": [
         "session_id",
         "parent_id",
