@@ -1,6 +1,7 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); addendum 2026-12-07 (retention 7 days, 500 MiB per checkpoint, no Git bundles, data
+volume alert)
 
 - [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
@@ -60,7 +61,7 @@ the database.**
   successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**; **7** since the addendum of 2026-12-07) days after closing (job `storage.context_retention`, hourly, one
   object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
   them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
   days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
@@ -154,7 +155,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
-  and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
+  and give the checkpoints of closed tasks back after 30 days (7 since the addendum of 2026-12-07). Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
   cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
@@ -164,6 +165,44 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 - New setting `AGENT_HUB_CONTEXT_CLOSED_DAYS`; new runner table `runner.git_tree` (migration 0043); new member
   `git.json` of the context archive (an older runner refuses such an archive at a restore and takes the reported
   emergency path, `context_invalid`, ADR-072 §7: runners are updated together).
+
+## Addendum (2026-12-07): the disk ran full
+On 7 December the data disk of the hub (100 GiB) ran full and PostgreSQL stopped. Almost all of it was
+`hub.context_chunk`: 55 GB with its TOAST table for 35 GB of live checkpoints. New checkpoint bytes went from below
+1 GB a day (24 to 30 November) to 7.9 GB on 3 December and 11 GB by 14:00 UTC on 7 December; 651 closed tasks held
+24 GB, and single checkpoints reached 1.3 GB. The owner decided:
+
+1. **Retention of closed tasks: 7 days.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` defaults to **7** (was 30). Closing cannot
+   be undone; a prompt to a closed task within the window still continues the original conversation, after it the
+   new main session takes `context_missing` (section 1). Only the checkpoints (`kind = 'context'`) follow the setting:
+   the logs of a closed task keep the 30 days of HOT-37 part 2 (`agent_hub.storage.contexts.LOG_CLOSED_DAYS`), events,
+   audit and everything else are untouched. The job `storage.context_retention` (hourly, one object per transaction,
+   at most 500 objects per rule and pass) removes the backlog after the deployment by itself; no migration deletes.
+2. **At most 500 MiB per checkpoint.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to **500 MiB** (was 8 GiB). The
+   hub refuses the chunk that would cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and,
+   in the transaction of the audit row `session.context_refused`, removes what the upload stored before - a refused
+   upload never holds the disk for the 6 hours until `contexts.expire`. The runner ends the object `refused` (log line
+   `upload_refused code=quota_exceeded scope=object limit=… size=…`; the session's checkpoint is not saved at the hub,
+   the device keeps its local copy) and keeps the limit: a later object above it is refused on the device before a
+   chunk is sent (`local=1`). The hub cannot refuse before the first chunk: it learns the size only at the commit.
+3. **No Git bundles in a checkpoint.** The hub cannot read a checkpoint (ADR-003), so the cause of the jump since
+   3 December is found in the code, not measured: it matches in time the A38 flow in which sessions fetch
+   `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December). The bundle - one pack of a repository's whole
+   history, already compressed, so gzip does not shrink it - lies in
+   `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
+   section 1 kept it in every checkpoint; and a session without a base (one that only fetched a bundle, a review)
+   was not reduced at all. `gitpart.reduce` now runs for every archive and leaves out `bundles/` (`gitpart.BUNDLES`);
+   `checkpoint_taken` names `bundle_files` and `bundle_bytes`. A restored session requests `github.bundle` again.
+4. **The data volume is watched.** `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
+   read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
+   ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
+   `agent-hub-data-volume-critical` (above 90 % for 5 minutes).
+5. **Autovacuum of the checkpoint tables** (hub migration `0090_context_chunk_autovacuum`): scale factor 0.02 and
+   threshold 1000 on `context_chunk`, its TOAST table and `context_object`, cost limit 2000 on the chunks. Storage
+   parameters only: no rewrite, no `VACUUM FULL`, a lock that blocks neither reads nor writes.
+
+Unchanged: one checkpoint per task (`AGENT_HUB_CONTEXT_KEEP` 1), deleted in the commit of its successor; idle and
+failed tasks keep theirs.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

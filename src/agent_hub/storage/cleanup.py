@@ -7,7 +7,8 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 
 1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
    `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
-   `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
+   `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction;
+   the logs of closed tasks after `agent_hub.storage.contexts.LOG_CLOSED_DAYS` (30), like the job.
 2. `terminal`: every stored terminal event (`agent_hub.storage.terminal`, rule E-46: the hub refuses the kind, so
    one run removes them all), `--batch` events per transaction.
 3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
@@ -30,7 +31,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, TextIO
 
 import psycopg
@@ -79,10 +80,7 @@ class Run:
 
 def _contexts(run: Run) -> Pruned:
     total = Pruned()
-    rules = (
-        contexts.superseded(run.settings.keep),
-        contexts.closed(run.now - timedelta(days=run.settings.closed_days)),
-    )
+    rules = (contexts.superseded(run.settings.keep), *contexts.retention(run.now, run.settings.closed_days))
     for rule in rules:
         while True:  # an object the delete skips no longer meets the rule, so `find` does not name it again
             with run.pool.connection() as connection:
