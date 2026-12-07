@@ -578,7 +578,14 @@ machine-id at first boot (cloud-init new instance-id).
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
   does not hold up the requests behind it (05-runner.md §3.7). No fixed share per organization (the former, never
-  built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2).
+  built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2). A work VM still runs on the device of its session
+  (ADR-059 decision 11), but since ADR-631 (behind the hub's `AGENT_HUB_CAPACITY_MOVE`) a start that waits on a
+  device short of room no longer only waits while another device has room: the hub moves the task there - a turn that
+  waits for the start and has had no effect outside the platform is cut and repeated on that device (the waiting
+  `workvm.request` or `browser.open` ends `failed` with `device_short`, an implicit start is cancelled; 05-runner.md
+  §6.7), another turn runs to its end and the task moves right after it -, a new subagent starts there and a test run
+  runs there (§12.2a). The move ends the task's work VMs on the old device, running and stopped ones (`session_ended`);
+  the next session requests new ones.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped. An idle VM (no
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
@@ -854,6 +861,34 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   how many runs were cancelled (05-runner.md §6.6) and starts them again in a fresh VM when it needs their results.
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes= logged=`.
+
+### 12.2a A test run on a device with room (ADR-631 §8)
+Until ADR-631 a run always started on the device of its session and waited in that device's queue. Now, while the hub
+sends `capacity_move` (behind `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged), a run
+whose device would not start its VM now may run on another device:
+- **Session's device** (`agent_runner.handover.runs`): before the registration of a `test.run` that passed its checks,
+  the runner exports the workspace exactly as the run would get it (every file with its content and execute bit) and
+  chooses the run's size as the run would (§2.1). When its admission would start that VM now, nothing is handed: the
+  run stays. Otherwise it packs the export with the run's parameters, seals it with the key of the task's workgroup
+  scope, uploads it as an object of kind `workspace` of the session (the object endpoints of the checkpoints, ADR-072)
+  and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3). Any failure on the way keeps
+  the run here.
+- **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
+  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it deletes the copy and
+  the run starts on the session's device as before. The copy is deleted when the operation ends.
+- **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
+  and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
+  run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
+  result, the state and the log reach the session as for a local run. A handed run is never executed on the session's
+  device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
+  it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
+  minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
+  (`task_closed`, `session_ended`): the target then ends it.
+- **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
+  the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
+  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
+- A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
+  (`ci.handover`, 16-ci-runners.md §18.1 step 5).
 
 ### 12.3 Logs
 - The output is read from the VM as raw bytes (pieces of 1 MiB, `workvm-job wait` with offset) and sealed into the

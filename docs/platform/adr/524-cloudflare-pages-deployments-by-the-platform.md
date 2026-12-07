@@ -26,11 +26,12 @@ Status: Proposed (2026-12-03)
 Two operation types, both of class `merge` (§7), without dedupe fields (an idempotency key makes a repetition the same
 request): `cloudflare.pages_deploy` and `cloudflare.pages_rollback`. The device opens the token for the one operation,
 calls Cloudflare itself and answers the result. Neither the token nor the account ID nor Cloudflare's upload JWT reaches
-a session, a VM, an event, a log line or an audit row.
+a session, a VM, an event, a log line or an audit row. The runner-device executors that open the Cloudflare token and
+deploy move to the central executor of ADR-538 in task 01a2518c-af98-7b51-808d-c693b4c428b2 (ticket number 823).
 
 ### 2. The token as a platform credential
 - A new credential kind `cloudflare_pages`, one record per user (primary), sealed under the user's `CK`; the hub never
-  sees its content (hub migration `0084_cloudflare_pages_credential`: the change notices learn the kind; a `CK`
+  sees its content (hub migration `0088_cloudflare_pages_credential`: the change notices learn the kind; a `CK`
   rotation carries up to eight records now). Body (`contracts/credentials/cloudflare_pages.json`): `api_token`
   (printable ASCII), `account_id` (32 hex digits), `projects` (1–50 Pages project names, each once) and the release
   `use {wgs}`.

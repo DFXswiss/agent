@@ -275,9 +275,10 @@ class Home:
         nothing to do. Otherwise the replacement is journaled first (`note_replacement`) and only then are the previous
         private keys deleted, so no failure after it loses the line. A pairing started without `--replace` finds a
         stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
-        `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
-        already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`. Nothing paired
-        here any more although the pairing started with a reason while agent `replacing` was stored here, and the
+        `register`): the person has confirmed it in the browser by then (the stored agent stays connected at the hub
+        until it is revoked, ADR-432), so its state is stored all the same - never silently: the line names
+        `PARALLEL_REASON`. Nothing paired here any more although the pairing started with a reason while agent
+        `replacing` was stored here, and the
         newest line is the one `revoked_state` wrote for that agent without a new agent (a command met `key_revoked`
         after the person confirmed): the reason is journaled all the same, once, naming that agent. Any other pairing
         that finds nothing paired - a first one, one of a session, one started after the agent went - journals
@@ -298,8 +299,8 @@ class Home:
         """After `key_revoked`, or when the stored agent revokes itself with `agents revoke` (`SELF_REVOKED_REASON`)
         (ADR-082 section 9.14): the state and its keys go, and every such deletion is journaled first - the keys of the
         revoked agent are deleted on this computer, as by a replacement here. The line names no new agent and the
-        reason: the hub revokes the stored agent when the person confirms a new pairing, before that pairing stores its
-        state, but also on a Disconnect, so only the pairing that then stores its state here names itself and its reason
+        reason: the hub revokes the stored agent on a Disconnect, `agents revoke` or a recovery (a confirmed pairing
+        revokes nobody since ADR-432), so only the pairing that then stores its state here names itself and its reason
         (`replace_state`). The journal is the record of what happened on this computer; what is re-signed follows the
         logs and the hub alone (`resign`), so a Disconnect journaled here re-signs nothing. Only while that state is
         still the one stored here: a further `key_revoked` of the same command, or one after another pairing stored its

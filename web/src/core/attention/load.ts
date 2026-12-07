@@ -8,6 +8,8 @@
 //   `overview=no_agent` instead of a category.
 // - `refreshSummary`: the counters (`…/attention/summary?since=<local midnight>`), at most once per `SUMMARY_MS` per
 //   org: a call inside that time is answered by one load at its end (a burst of frames costs one request a second).
+//   `refreshAcross` the same for the counters over every org of the user (`/v1/me/attention/summary?since=<local
+//   midnight>`, HOME-TOTALS: the hub sums them; each org's entry also updates its counters).
 // - `ensureTask`: the row of a task a live frame named before its row was known (`GET /v1/tasks/{task}`), once per
 //   store generation.
 // - `loadQuestion`: the operation behind a `question` / `approval` record (its row and its sealed `operation.params`
@@ -24,11 +26,13 @@ import {
   type GroupFilter,
   groupLoading,
   groupPage,
+  isAcross,
   isAttentionRow,
   isSummary,
   kindSituation,
   type ListKind,
   NO_FILTER,
+  putAcross,
   putSummary,
 } from '../store/slices/attention';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
@@ -163,22 +167,44 @@ interface Throttle {
 
 const throttles = new WeakMap<object, Map<string, Throttle>>();
 
-/** The counters of `org`, at most once per `SUMMARY_MS` (module comment). */
-export function refreshSummary(context: TasksContext, org: string): void {
-  const byOrg = throttles.get(context.store) ?? new Map<string, Throttle>();
-  throttles.set(context.store, byOrg);
-  const throttle = byOrg.get(org) ?? { last: -Infinity, timer: null };
-  byOrg.set(org, throttle);
+/** `load` at most once per `SUMMARY_MS` per `key` (module comment). */
+function throttled(context: TasksContext, key: string, load: () => Promise<void>): void {
+  const byKey = throttles.get(context.store) ?? new Map<string, Throttle>();
+  throttles.set(context.store, byKey);
+  const throttle = byKey.get(key) ?? { last: -Infinity, timer: null };
+  byKey.set(key, throttle);
   if (throttle.timer !== null) return;
   const wait = throttle.last + SUMMARY_MS - context.now();
   const run = () => {
     throttle.timer = null;
     throttle.last = context.now();
-    void loadSummary(context, org);
+    void load();
   };
   if (wait <= 0) run();
   else throttle.timer = setTimeout(run, wait);
 }
+
+/** The counters of `org`, at most once per `SUMMARY_MS` (module comment). */
+export const refreshSummary = (context: TasksContext, org: string): void =>
+  throttled(context, org, () => loadSummary(context, org));
+
+/** Loads the counters over every org of the user now; failures leave the old ones. */
+export async function loadAcross(context: TasksContext): Promise<void> {
+  const generation = context.store.generation;
+  const params = new URLSearchParams({ since: formatTime(localMidnight(context.now())) });
+  try {
+    const body = await context.client.request('GET', `/v1/me/attention/summary?${params.toString()}`);
+    if (isAcross(body) && context.store.generation === generation) putAcross(context.store, body);
+  } catch {
+    // the counters stay as they were; the next change, reconnect or round asks again
+  }
+}
+
+/** The throttle key of the counters over every org (no org ID is empty). */
+const ACROSS = '';
+
+/** The counters over every org of the user, at most once per `SUMMARY_MS` (module comment). */
+export const refreshAcross = (context: TasksContext): void => throttled(context, ACROSS, () => loadAcross(context));
 
 const tasks = new WeakMap<object, Map<string, Promise<unknown>>>();
 

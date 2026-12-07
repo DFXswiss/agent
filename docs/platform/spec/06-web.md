@@ -332,8 +332,9 @@ passkey without PRF is kept with a passphrase instead of refused.
 
 ### 3.6 Passkeys in `/settings`
 
-List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6; option "on another device"
-uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
+List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6: first a confirmation with an
+existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, then `create()`; option "on another
+device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`). With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
 ### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**
@@ -381,8 +382,10 @@ workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks
 overview with the list of its chosen tile, the composer, the subscriptions.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
-  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
-  user (`…/attention/summary` of each org) – one tile per situation instead of the collective tile "No agent"
+  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
+  as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the page shows the hub's `total`,
+  `open_total` and each org's counters and adds nothing up but the subscriptions of "Needs a decision") – one tile per
+  situation instead of the collective tile "No agent"
   (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
   auch im system so gebucht und angezeigt werden“):
 
@@ -398,7 +401,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   | `todo` | No agent started | Kein Agent gestartet | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task); cards "No agent started" |
   | `working` | Running | Läuft | `open_working`: `working` |
 
-  Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
+  Every task that is not closed counts in exactly one of them; their sum, the hub's `open_total`, is shown as "n
+  open" (the same numbers as
   the task dashboard, §5.1a, and `task overview`). Beside them, apart and not part of the sum, "Finished today"
   (`closed_since`, `since` = local midnight: the tasks closed today, by a person, by the system after their pull
   requests ended, or by their agent). There is no second set of counters on the page. The head links the task
@@ -407,8 +411,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`?show=answer|person|merge|decision|stuck|result|todo|working|done`; "Waiting for an answer" while the address names
   none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
   `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list). Every other organization with tasks in
-  the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
-  its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
+  the chosen tile is named with its number (the hub's count of that organization) as a link to the same tile there.
+  The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
+  after a reconnect and every 30 s for the other organizations. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
@@ -561,7 +566,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
-  split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
+  split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
+  here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
   Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
@@ -817,7 +823,13 @@ and agent tasks in one list; with several organizations each row names "organiza
 offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
 tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
 has no agent and counts as "No agent started"), then per status and per urgency
-(`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
+(`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
+hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
+`exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the
+counters stay pending - dashes, no request, no error; of the workgroups a saved view
+chose one by its organization's route with `wg`, several by `GET /v1/me/tasks/counts` with `wg` repeated, at most
+100, more stay pending alike; HOME-TOTALS, rule E-58; under the hub filters of the list);
+a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
@@ -983,11 +995,43 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at`, session not `stopped`/`failed` | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
-| `failover_of` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
+
+**A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
+No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
+newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
+`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
+the released session; the note is shown while that session is the task's current main session (right after its end,
+also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
+the main session right before the current one - then only while the current one runs on the row's `to_device`
+(`movedHere`) -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+both devices named as the page names devices (`useDeviceNames`, the header's placement):
+
+| Row | Shown (en / de) |
+|---|---|
+| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verschoben, weil {from} keinen Platz hatte" |
+| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
+| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – …" |
+| none readable, current main session with `failover_of` and `cut: true` on the device the session named by `failover_of` ran on | no move (`data-testid="task.cut-here"`): a cut turn may be repeated on the short device again (ADR-631 §6 step 4) and the hub writes no `task.moved` for the source device - "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move" / "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen" (as the runner's restore note, 05-runner.md §6.6) |
+
+Nothing is shown without a move or a cut. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
+when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
+none, with the stored target (none without one) - so the note shows right after that end, while the ended session is
+still the task's main session. A follow-up within `MOVE_COOLDOWN` (30 min) of that end (`ended_at > now -
+MOVE_COOLDOWN`) still belongs to the move: it is placed on the stored target first, else on the next device with room,
+else by the scheduler, and writes `task.moved` with the device it chose unless that is the source or the end already
+wrote that row (without a stored target its row is the first) - the newest row then names the follow-up's device and
+the note shows with it. A follow-up 30 minutes or more after the end is placed by the scheduler as before and writes
+no `task.moved`; the end's row to the stored target stays. The note therefore stays with the new main session only
+while it runs on the newest row's `to_device`; on another device, also back on the source, it is not shown, since the
+task did not move there. The error catalog has `device_short` ("Ended for a move to a device with room"; session end reason, operation
+error code); it does not claim that a move happened, since a release may end without one.
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 

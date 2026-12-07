@@ -53,7 +53,9 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
 12. A row of an open state whose session ended (or is unknown locally) moves to the session the hub routes it to next;
     final rows never move.
 13. `delivered_prompt_event_ids` rows become `accepted` (inserted when unknown) before the routings of the same desired
-    state are applied, so after a wipe nothing listed there is delivered again.
+    state are applied, so after a wipe nothing listed there is delivered again. An adopted row takes the task and
+    place of its event for the stale check of decision 6, also when the consumer does not keep that event for
+    delivery (decision 4: the author lost the right after the delivery).
 14. The runner does not report delivered prompt IDs to the hub (no contract field; ADR-033). HUB-09 has to derive them.
 
 ## Follow-ups, resume, restart

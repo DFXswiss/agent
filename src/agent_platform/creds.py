@@ -139,10 +139,14 @@ class Unverifiable(Exception):
 
 
 def _author_key(account: Account, author: object) -> bytes:
-    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor (the active agent)
-    or an entitled device; a record of a replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor, any other active
+    agent of the user that no verified log revokes (ADR-432) or an entitled device; a record of a replaced agent is
+    re-signed by the rotation of `CK` (`credkey`)."""
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:  # any other active agent of the user (ADR-432)
+        return sibling
     found = devicereq.device_keys(account, author) if isinstance(author, str) else None
     if found is None:
         raise Unverifiable("author_not_writer")

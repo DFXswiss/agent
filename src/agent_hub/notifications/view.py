@@ -59,6 +59,7 @@ ACCOUNT_ACTIONS = frozenset(
         "invite_created",
         "device_request",
         "agent_paired_remote",
+        "passkey_added",
     }
 )
 """The account-changing actions of an agent (`agent_hub.agents.notify`)."""

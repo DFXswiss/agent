@@ -1229,6 +1229,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )
@@ -1404,7 +1405,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
-        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration 0084) too
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration 0088) too
         (
             "credential_notice",
             "kind",
