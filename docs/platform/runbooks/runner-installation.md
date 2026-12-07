@@ -19,7 +19,7 @@ login program, and no `AGENT_RUNNER_*` setting that names a credential file. `ag
 ## 1. Prerequisites
 
 - macOS on Apple silicon, Lima ≥ 2.3 with the `vz` VM type, PostgreSQL binaries (the runner manages its own loopback
-  cluster under its home), Python 3.12, Node.js with `npm` (for Claude Code on the host, below).
+  cluster under its home), Python 3.12, Node.js with `npm` (for Claude Code on the host, below; legacy path until the strip, §7).
 - A dedicated unprivileged account (the **runner account**) that owns the Lima instances; the daemon never runs as
   root (`service install` refuses root as `UserName`). The runner account needs no `sudo`; the steps that need root
   run from an administrator account (§3).
@@ -239,9 +239,10 @@ lose model access.
 3. The device's checkout is at a release that contains P6 (it refuses the credential settings and its first start
    deletes the credential rows of the store).
 4. The hub and the central executors run the release of P6 with the recipient rule of ADR-538 §5 ("Nothing
-   credential-related stays addressed to a runner device's key"): no `cred` wrap, platform-key wrap or sealed `CK` row
-   is addressed to a platform device without a central certificate any more, and the hub refuses that device's
-   credential reads. `agent-hub platform key` lists no wrap for a runner device.
+   credential-related stays addressed to a runner device's key"): no `cred` wrap and no platform-key wrap is addressed
+   to a platform device without a central certificate; the hub has deleted the sealed `CK` rows of every epoch of the
+   platform key of ADR-470 whose `CK` the central family holds, and refuses that device's credential reads and change
+   notices. `agent-hub platform key` lists no wrap for a runner device.
 
 **Steps** (administrator account unless noted; `<runner account>`, `<runner home>` and `<venv>` as in §1–§3):
 

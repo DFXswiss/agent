@@ -540,6 +540,13 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens
   every sealed `CK` (05-runner.md §2.5b).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-58](../KONZEPT.md#e-58)): from step P5 a
+> second key family, the central platform key (labels `central-platform-key`, `central-platform-kem`,
+> `central-key-cert`, `central-wrap`, `central-cred`; epoch and usable rule as above), is wrapped only for platform
+> devices named in a root-signed central certificate, and every `CK` is sealed for it; nobody seals a `CK` for an
+> epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
+> strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client

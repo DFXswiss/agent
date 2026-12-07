@@ -401,6 +401,12 @@ package, never one taken through the platform key) is sealed for it
 halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
 verified platform log (§2.6). A device of an organization never runs the step.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-58](../KONZEPT.md#e-58)): from step P5 a
+> runner device seals no `CK` for the platform key any more (the desired state says so); `CK` go to the central
+> platform key (04-crypto.md §4.15), which only central executors hold. From the strip (P6) this step no longer runs on
+> a runner device: it holds no platform key, and the hub refuses its credential reads. This section describes the
+> state built today.
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
