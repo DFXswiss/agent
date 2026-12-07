@@ -387,7 +387,7 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     assert [body["owner"] for body in link.ops("check")] == [FIXED.body(), FIXED.body()]
     assert link.ops("review") == []
     assert github.reviews == []
-    assert not any(description == HELD for _sha, _context, _state, description, _url in github.statuses)
+    assert not any(HELD in description for _sha, _context, _state, description, _url in github.statuses)
     assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", "running")]
     page = f"https://agent.test/tasks/{FIXED_TASK}?tab=ci&run={control.heads[(REPO, 9)].run}"
     assert github.statuses[0][4] == page
