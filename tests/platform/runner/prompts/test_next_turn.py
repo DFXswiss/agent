@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import access
 from agent_runner.prompts.deliver import DEFAULT_TARGET
 from agent_runner.terminal import attached
@@ -270,6 +270,33 @@ def test_a_refused_suspend_does_not_loop_and_is_tried_again_after_the_next_turn(
         await pk.deliverer.suspend_idle()
         assert suspends(pk, sid) == 2
         assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_suspend_that_did_not_reach_the_guest_is_tried_again_by_the_next_prompt(rig: Rig) -> None:
+    """Nothing was decided when the guest was not reached: the switch is not remembered as tried, so the prompt that
+    reaches the idle session suspends and resumes it first (ADR-641 section 3)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        pk.kit.session_env.desired = task_state(1)
+        pk.guest.fail["control"] = GuestUnreachable("control")
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 1
+        assert (await pk.session(sid)).state == "idle"
+        assert sid not in pk.deliverer.switched
+        assert any("suspend_retry" in line for line in pk.lines)
+        del pk.guest.fail["control"]
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert suspends(pk, sid) == 2
+        [request] = created(pk)
+        assert request["model"]["model_id"] == PRO
+        assert pk.guest.sent() == [event_id]
 
     run(rig, body)
 

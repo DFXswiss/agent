@@ -256,8 +256,8 @@ class Deliverer:
         self.switched: dict[str, str] = {}
         """Per idle main session the model (`DEFAULT_TARGET` for Claude Code's default) a suspend for the next turn was
         tried for (`_new_model`, ADR-641
-        section 3): one that was refused or failed is not tried again at once for the same model while the session
-        stays idle; the idle rule still applies."""
+        section 3): one the guest refused is not tried again at once for the same model while the session stays idle;
+        one that did not reach the guest is forgotten and tried again (`_suspend_held`). The idle rule still applies."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -639,7 +639,7 @@ class Deliverer:
         (`_new_model`, ADR-641 section 3) is first suspended and then resumed on its new model (`_resume_then_send`:
         `claude --resume` with the new `--model`, or none for Claude Code's default) - not one a person's terminal is
         attached to, nor the main orchestrator's session. A suspend that is refused or fails hands the prompt over on
-        the session's model; it is not tried again at once (`switched`). The caller holds the session's lock
+        the session's model; a refused one is not tried again at once (`switched`). The caller holds the session's lock
         (`advance`)."""
         target = await self._switch_target(session)
         if target is not None:
@@ -948,6 +948,9 @@ class Deliverer:
             self.line(f"suspend_refused session_id={session.id} error={exc.error}")
             return False
         except (GuestError, RunnerError) as exc:
+            # the guest was not reached: nothing was decided, so a switch to the task's model is tried again (the
+            # idle rule's next round, or the next prompt: ADR-641 section 3)
+            self.switched.pop(session.id, None)
             self.line(f"suspend_retry session_id={session.id} code={exc.code}")
             return False
         async with env.transaction() as conn:
