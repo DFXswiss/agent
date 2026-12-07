@@ -14,3 +14,10 @@ CREATE TABLE runner.read_refetch (
     PRIMARY KEY (scope_id, task_tag),
     CHECK (upto_seq >= from_seq)
 );
+
+-- The prompts this device withdrew of a wiped task: the wipe deletes their `prompt_withdrawal` rows, so it keeps the
+-- SHA-256 of a fixed prefix and each withdrawn event ID (`projection.withdrawn_tag`) - never the ID -, and a refetched
+-- chat leaves those prompts out as the kept one did (`projection.not_withdrawn`).
+CREATE TABLE runner.read_refetch_withdrawn (
+    event_tag bytea PRIMARY KEY CHECK (octet_length(event_tag) = 32)
+);

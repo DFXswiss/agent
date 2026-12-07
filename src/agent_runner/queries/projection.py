@@ -18,6 +18,9 @@ opens a stored event with the scope key of its epoch from the store (and checks 
   event ID, never the arrival order, ADR-039).
 - A task this device wiped (ADR-735) has no kept events of its own any more: `messages` and `entries` merge the events
   `queries.refetch` asked the hub for again (`fetched`, verified, only in memory) with the kept ones, in scope order.
+  The wipe deletes the task's `runner.prompt_withdrawal` rows and keeps a SHA-256 of each withdrawn event ID instead
+  (`withdrawn_tag`, `runner.read_refetch_withdrawn`): `messages` leaves out a fetched prompt named there or in
+  `runner.prompt_withdrawal` (`not_withdrawn`), as it leaves out a kept one.
 
 The answer to the guest is one JSON body of at most 1 MiB (`POST /v1/pending/{id}/answer`), so list results stop at
 `BUDGET` bytes of JSON text (the body as the guest link encodes it, non-ASCII escaped); a single chat item that is
@@ -26,6 +29,7 @@ larger on its own is cut to fit.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -48,6 +52,7 @@ MESSAGE_KINDS = (PROMPT, OUTPUT)
 BOARD_KINDS = (ENTRY, EDIT, DELETE)
 KINDS = frozenset({*MESSAGE_KINDS, *BOARD_KINDS, DEVICE_PROFILE})
 ORG_LEVEL, WG_LEVEL, TASK_LEVEL = "org", "workgroup", "task"
+WITHDRAWN_PREFIX = b"agent-runner/read-refetch-withdrawn\x00"
 BUDGET = 768 * 1024
 """JSON bytes of the listed items of one answer (the guest takes answer bodies up to 1 MiB)."""
 MAX_ENTRIES = 1000
@@ -157,6 +162,29 @@ async def _rows(conn: AsyncConnection[Any], where: str, params: Sequence[object]
         return [Stored(**row) for row in await cur.fetchall()]
 
 
+def withdrawn_tag(event_id: str) -> bytes:
+    """The digest the wipe keeps of a withdrawn prompt's event ID (`runner.read_refetch_withdrawn`, ADR-735)."""
+    return hashlib.sha256(WITHDRAWN_PREFIX + event_id.encode("ascii")).digest()
+
+
+async def not_withdrawn(conn: AsyncConnection[Any], fetched: Sequence[Stored]) -> list[Stored]:
+    """`fetched` without the prompts this device withdrew: named in `runner.prompt_withdrawal` (withdrawn after the
+    wipe) or by their digest in `runner.read_refetch_withdrawn` (withdrawn before it, module docstring)."""
+    if not fetched:
+        return []
+    cursor = await conn.execute(
+        "SELECT event_id::text FROM runner.prompt_withdrawal WHERE event_id = ANY(%s::uuid[])",
+        ([row.event_id for row in fetched],),
+    )
+    named = {str(row[0]) for row in await cursor.fetchall()}
+    cursor = await conn.execute(
+        "SELECT event_tag FROM runner.read_refetch_withdrawn WHERE event_tag = ANY(%s::bytea[])",
+        ([withdrawn_tag(row.event_id) for row in fetched],),
+    )
+    tagged = {bytes(row[0]) for row in await cursor.fetchall()}
+    return [row for row in fetched if row.event_id not in named and withdrawn_tag(row.event_id) not in tagged]
+
+
 def merged(kept: Sequence[Stored], fetched: Sequence[Stored]) -> list[Stored]:
     """`kept` and `fetched` in scope order, an event both hold once."""
     known = {row.event_id for row in kept}
@@ -195,7 +223,7 @@ async def messages(
             " runner.prompt_withdrawal w WHERE w.event_id = runner.read_event.event_id) ORDER BY scope_seq LIMIT %s",
             (wg_id, task_id, list(MESSAGE_KINDS), after, limit + 1),
         ),
-        [row for row in fetched if row.kind in MESSAGE_KINDS and row.scope_seq > after],
+        await not_withdrawn(conn, [row for row in fetched if row.kind in MESSAGE_KINDS and row.scope_seq > after]),
     )[: limit + 1]
     items: list[dict[str, Any]] = []
     used = 0

@@ -15,10 +15,14 @@ drain) and keeps only the task's events, each checked like the inbox checks it (
 header E1/E2, `lh` within the verified log, E3-E5 with the author's right at `lh`): only in memory, for this answer,
 never stored again. An event the device cannot verify now (its `lh` beyond the verified head, a refused one) is left
 out. A hub that cannot be reached, or answers out of contract, refuses the read `unavailable` rather than answering
-with a chat that silently lacks the task's history. The titles and agent names of the task come from `task.meta`
-(the latest by signed time and event ID, as `sessions.profiles` keeps it) and `task.agent_name` (the newest by scope
-sequence) of the whole scope up to the mark, as those events precede the task's chat. A task that was never wiped has
-no mark and costs no request; events after `upto_seq` reach the device through the inbox as usual.
+with a chat that silently lacks the task's history; so does a range the hub still has `more` of after `PAGES_MAX`
+pages (logged `runner.queries refetch_cut`), never a part of it. A prompt this device withdrew is left out after the
+wipe as before it: the wipe keeps a digest of each withdrawn prompt's event ID with the mark (`withdrawn_tags`, table
+`runner.read_refetch_withdrawn`), and `projection.messages` drops a fetched prompt with such a digest. The titles and
+agent names of the task come from `task.meta` (the latest by signed time and event ID, as `sessions.profiles` keeps it)
+and `task.agent_name` (the newest by scope sequence) of the whole scope up to the mark, as those events precede the
+task's chat. A task that was never wiped has no mark and costs no request; events after `upto_seq` reach the device
+through the inbox as usual.
 """
 
 from __future__ import annotations
@@ -47,7 +51,8 @@ from agent_runner.sync.runtime import runtime
 TAG_PREFIX = b"agent-runner/read-refetch\x00"
 PAGE_LIMIT = 200
 PAGES_MAX = 1000
-"""Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 4 MiB a page)."""
+"""Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 4 MiB a page); a longer
+range refuses the read `unavailable`."""
 TITLE, AGENT_NAME = "task.meta", profiles.AGENT_NAME
 UNAVAILABLE = ReadRefused(
     "unavailable", "The hub cannot be reached for this task's history right now. Try again later."
@@ -100,7 +105,26 @@ async def mark(conn: AsyncConnection[Any], task_id: str) -> int:
             " upto_seq = GREATEST(runner.read_refetch.upto_seq, EXCLUDED.upto_seq)",
             (scope_id, tag(task_id), start, upto),
         )
+    await withdrawn_tags(conn, task_id)
     return len(found)
+
+
+async def withdrawn_tags(conn: AsyncConnection[Any], task_id: str) -> int:
+    """Keep a digest of the event ID of each prompt of the task this device withdrew (`runner.prompt_withdrawal`, which
+    the wipe deletes) in `runner.read_refetch_withdrawn` (`projection.withdrawn_tag`, never the ID), so a refetched
+    chat leaves them out as the kept one did (module docstring); the number of digests."""
+    cursor = await conn.execute(
+        "SELECT w.event_id::text FROM runner.prompt_withdrawal w WHERE EXISTS (SELECT 1 FROM runner.read_event e"
+        " WHERE e.event_id = w.event_id AND e.task_id = %(task)s) OR EXISTS (SELECT 1 FROM runner.prompt_event p"
+        " WHERE p.event_id = w.event_id AND p.task_id = %(task)s)",
+        {"task": task_id},
+    )
+    tags = sorted(projection.withdrawn_tag(str(row[0])) for row in await cursor.fetchall())
+    for event_tag in tags:
+        await conn.execute(
+            "INSERT INTO runner.read_refetch_withdrawn (event_tag) VALUES (%s) ON CONFLICT DO NOTHING", (event_tag,)
+        )
+    return len(tags)
 
 
 async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str) -> Mark | None:
@@ -179,10 +203,14 @@ async def fetch(
     book = book_for(context)
     events: list[projection.Stored] = []
     query = f"&kinds={','.join(sorted(kinds))}&limit={PAGE_LIMIT}"
+    pages = 0
     try:
-        for _ in range(PAGES_MAX):
-            if position >= found.upto_seq:
-                break
+        while position < found.upto_seq:
+            if pages == PAGES_MAX:
+                context.log.write(f"runner.queries refetch_cut scope={scope_id} pages={PAGES_MAX}\n")
+                context.log.flush()
+                raise UNAVAILABLE
+            pages += 1
             items, more = parse_page(await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}"))
             moved = False
             for item in items:

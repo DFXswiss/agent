@@ -1976,9 +1976,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - The reconcile step `task_wipe` (order 90, `agent_runner.taskwipe`) records every task the desired state names closed
   (`task_closed: true`) in `runner.task_wipe` and drops the record of a task listed open again. As the desired state
   lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
-  10 minutes about up to 20 tasks it holds sessions or checkpoints of without a listed session (`GET
-  /v1/device/tasks/{task}`, `taskwipe.hubstate`): `closed` and `404` (the device no longer serves the task's
-  workgroup, or the task does not exist) record the task; `open` and an unreachable hub change nothing.
+  10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
+  checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
+  `task.meta`, `task.agent_name` - of a task that never ran on the device; `GET /v1/device/tasks/{task}`,
+  `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
+  and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
+  an unreachable hub change nothing.
 - It waits (`state` `waiting`, `reason` the precondition) while the desired state lists a session of the task
   (`listed`) and while a session of it has not ended, one of its work, browser or test VMs or a workgroup VM made for
   it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
@@ -1998,7 +2001,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
   events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
   a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
-  like the inbox and keeps it only in memory, `queries.refetch`), the record of `task_wipe` with it, and the outbox item
+  like the inbox and keeps it only in memory, `queries.refetch`; a range the hub still has more of after 1000 pages
+  refuses the read `unavailable`; a digest of each prompt of the task the device withdrew,
+  `runner.read_refetch_withdrawn`, keeps it out of the refetched chat), the record of `task_wipe` with it, and the outbox item
   `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
   `attempts`) is written.
 - A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one

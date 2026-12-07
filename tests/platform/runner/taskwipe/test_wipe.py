@@ -35,7 +35,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.queries import refetch
+from agent_runner.queries import projection, refetch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
 from agent_runner.taskwipe import wipe
@@ -603,7 +603,9 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
         assert await rig.rows("SELECT mac_id FROM runner.mac_erase WHERE box_id = 'mb-00000101'") == [(None,)]
         [audit] = await rig.audits()
         rows = sum(
-            len(before[table]) - len(after[table]) for table in before if table not in ("outbox", "read_refetch")
+            len(before[table]) - len(after[table])
+            for table in before
+            if table not in ("outbox", "read_refetch", "read_refetch_withdrawn")
         )
         assert len(after["outbox"]) == len(before["outbox"]) + 1  # the audit item
         closed_rows = [
@@ -635,6 +637,10 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
         # its read events and title go; a later read asks the hub for them again (by a digest, never the ID)
         assert await rig.rows("SELECT scope_id::text, task_tag, from_seq, upto_seq FROM runner.read_refetch") == [
             (closed.wg, refetch.tag(closed.task), 1, 2)
+        ]
+        # its withdrawn prompt stays out of a refetched chat: a digest of the event ID, never the ID
+        assert await rig.rows("SELECT event_tag FROM runner.read_refetch_withdrawn") == [
+            (projection.withdrawn_tag(closed.prompt),)
         ]
         assert rig.stats.wiped == 1
         log = rig.log.getvalue()
@@ -1139,6 +1145,87 @@ def test_the_sweep_asks_in_batches_and_goes_on_after_the_last_one(
         rig.advance(wipe.SWEEP_S)
         await wiper(rig).sweep(frozenset(), ask)
         assert asked == [*tasks, *tasks[:2]]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+async def read_only_task(rig: Rig, *, chat: bool = True) -> str:
+    """A task that never ran on this device: only its chat (`read_event`) and its title and agent name
+    (`profile_event`) reached it through the inbox; `chat=False`: its title only."""
+    task, org, wg = uuid7(), uuid7(), uuid7()
+    if chat:
+        await rig.execute(
+            "INSERT INTO runner.read_event (event_id, kind, org_id, scope, scope_id, scope_seq, task_id, author_id, ts,"
+            " received_at, author_sig, sealed) VALUES (%s, 'prompt', %s, 'wg', %s, 1, %s, %s, 't', 't', 'sig', '{}')",
+            uuid7(),
+            org,
+            wg,
+            task,
+            uuid7(),
+        )
+        await rig.execute(
+            "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id,"
+            " scope_seq) VALUES ('task.agent_name', %s, %s, %s, 't', 'sig', '{}', %s, 2)",
+            org,
+            task,
+            uuid7(),
+            wg,
+        )
+    await rig.execute(
+        "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id)"
+        " VALUES ('task.meta', %s, %s, %s, 't', 'sig', '{}', %s)",
+        org,
+        task,
+        uuid7(),
+        wg,
+    )
+    return task
+
+
+def test_the_sweep_wipes_the_chat_and_title_of_a_closed_task_that_never_ran_here(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A device keeps the chat, whiteboard, title and agent name of every task of the workgroups it serves (the inbox),
+    also of tasks that never ran on it: one sweep learns such a closed task and its wipe removes them; an open task's
+    rows stay, and a member's profile (`profile_event` of another kind) is never asked about."""
+
+    async def body(rig: Rig) -> None:
+        closed = await read_only_task(rig)
+        title_only = await read_only_task(rig, chat=False)
+        still_open = await read_only_task(rig)
+        member = uuid7()
+        await rig.execute(
+            "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id)"
+            " VALUES ('member.profile', %s, %s, %s, 't', 'sig', '{}', %s)",
+            uuid7(),
+            member,
+            uuid7(),
+            uuid7(),
+        )
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "open" if task_id == still_open else "closed"
+
+        assert sorted(await wiper(rig).sweep(frozenset(), ask)) == sorted([closed, title_only])
+        assert sorted(asked) == sorted([closed, title_only, still_open])  # never the member
+        for row in await wiper(rig).due(4):
+            assert await wiper(rig).attempt(row, frozenset()) == "done"
+        held = "SELECT count(*) FROM runner.read_event WHERE task_id = %s"
+        profiles = "SELECT count(*) FROM runner.profile_event WHERE object_id = %s"
+        for task in (closed, title_only):
+            assert await rig.rows(held, task) == [(0,)]
+            assert await rig.rows(profiles, task) == [(0,)]
+        assert await rig.rows(held, still_open) == [(1,)]
+        assert await rig.rows(profiles, still_open) == [(2,)]
+        assert await rig.rows(profiles, member) == [(1,)]
+        assert len(await rig.rows("SELECT * FROM runner.read_refetch")) == 2  # both are read from the hub again
+        assert len(await rig.audits()) == 2
+        # the open task is asked again in a later round, never twice in one
+        rig.advance(wipe.SWEEP_S)
+        assert await wiper(rig).sweep(frozenset(), ask) == []
+        assert asked.count(still_open) == 2
 
     run(store_dsn, tmp_path / "home", body)
 

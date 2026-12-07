@@ -32,11 +32,16 @@ Status: Accepted (2026-12-07)
   when the desired state lists the task open again (reopened).
 - The desired state lists only sessions that have not ended, in workgroups the device serves. So the device also asks
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
-  sessions or checkpoints of, none listed and none recorded, in turn by task ID, it reads the existing `GET
-  /v1/device/tasks/{task}`. `closed` records the task; `404` (`gone`: the device was unassigned from the task's
-  workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3) - what the
-  device may no longer read it no longer keeps; `open` and an unreachable hub change nothing. This covers a task whose sessions all ended before its close, a device
-  unassigned from the workgroup and every task closed before this change. No hub change is needed.
+  rows of (`wipe.HELD`: sessions, checkpoints and logs, and the kept chat and task whiteboard - `read_event` - and
+  title and agent name - `profile_event` kinds `task.meta`, `task.agent_name` - of a task that never ran on the
+  device), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
+  open task is asked again only after every other such task was, so the requests stay at 20 per 10 minutes however
+  many tasks the device received events of. `closed` records the task; `404` (`gone`: the device was unassigned from
+  the task's workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3)
+  - what the device may no longer read it no longer keeps; `open` and an unreachable hub change nothing. This covers a
+  task whose sessions all ended before its close, a task that never ran on the device but whose chat, whiteboard or
+  title reached it through the inbox, a device unassigned from the workgroup and every task closed before this change.
+  No hub change is needed.
 - The wipe of a recorded task waits while the desired state still lists one of its sessions, and while a precondition
   holds (`taskwipe.wipe.GATES`): a session that has not ended; a live work, browser or test VM, a live workgroup VM made
   for it (ADR-112) or a dedicated Mac that is not released, or not followed by an erase its source confirmed (the rule
@@ -89,7 +94,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    task's events, verifies each like the inbox (header, `lh` within the verified log, author and right at `lh`) and
    keeps them only in memory for that answer; what came after the mark reaches the device by the inbox as before. A
    hub that cannot be reached refuses such a read `unavailable` instead of answering with a chat that lacks its
-   history. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
+   history, and so does a range the hub still has more of after 1000 pages (logged `runner.queries refetch_cut`). The
+   task's `prompt_withdrawal` rows go as well, so a SHA-256 of a fixed prefix and each withdrawn prompt's event ID is
+   kept with the mark (`runner.read_refetch_withdrawn`, same migration; never the ID), and the refetched chat leaves
+   those prompts out as the kept one did. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
    record of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok`.
 
 ### 3. Report and failure
@@ -116,7 +124,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
   checkpoint as on any other device (ADR-072), and its chat, whiteboard, title and agent name are read from the hub
   again (§2 step 4).
 - The marks of the wiped task's scopes (`read_refetch`): a scope ID, a digest of the task ID and two sequence numbers -
-  no ID of the task and no content.
+  no ID of the task and no content; and the digests of its withdrawn prompts' event IDs (`read_refetch_withdrawn`).
 - Outbox items already written (sealed; the retention task deletes each an hour after the hub acknowledged it) and
   items held for a newer key epoch (`outbox_held`: never touched by the wipe, even where a column names an event of
   the task - the hub has not received them yet; they leave the same way once pushed). They are the device's channel
@@ -145,6 +153,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 - A reopened task on the same device restores its conversation from the hub; the device keeps no local copy of the
   newest checkpoint for it any more (the cache of ADR-072 §4 kept the newest checkpoint of every task; amended there).
 - A read of a wiped task costs pull requests of its marked range (at most 1000 pages of 200 events of the read's
-  kinds); reads of other tasks cost nothing more.
+  kinds; a longer range refuses the read `unavailable` rather than answering with a part of it); reads of other tasks
+  cost nothing more.
 - Not chosen: a list of tables in the wipe (it would miss every table added later); deleting the outbox items of the
   task (they are what the hub has not acknowledged yet); wiping while a session still runs (it would lose its work).

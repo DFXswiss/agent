@@ -30,9 +30,15 @@ OTHER_ORG = "01930007-0000-7000-8000-000000000001"
 
 
 async def wipe_reads(k: RKit, task: str) -> int:
-    """What the wipe does with the task's read and profile events: mark their scopes, then delete them."""
+    """What the wipe does with the task's read and profile events: mark their scopes, then delete them (and the
+    withdrawals of its prompts)."""
     async with k.env.pool.connection() as conn, conn.transaction():
         marks = await refetch.mark(conn, task)
+        await conn.execute(
+            "DELETE FROM runner.prompt_withdrawal w USING runner.read_event e"
+            " WHERE e.event_id = w.event_id AND e.task_id = %s",
+            (task,),
+        )
         await conn.execute("DELETE FROM runner.read_event WHERE task_id = %s", (task,))
         await conn.execute("DELETE FROM runner.profile_event WHERE object_id = %s", (task,))
     return marks
@@ -116,6 +122,46 @@ def test_the_reads_of_a_wiped_task_ask_the_hub_again_and_keep_nothing(rig: Rig) 
     run(rig, body)
 
 
+def test_a_withdrawn_prompt_stays_out_of_the_chat_after_the_wipe(rig: Rig) -> None:
+    """The wipe deletes the task's `prompt_withdrawal` rows; the digest of each withdrawn event ID it keeps with the
+    mark (never the ID) keeps the prompt out of the refetched chat, and so does a withdrawal made after the wipe."""
+
+    async def body(k: RKit) -> None:
+        reader = await k.session(1, task=TASK_B)
+        k.hub.tasks = [task_row(TASK, state="closed"), task_row(TASK_B, n=1)]
+        k.events.prompt(TASK, "kept")  # 1
+        withdrawn = k.events.prompt(TASK, "withdrawn before the wipe")  # 2
+        later = k.events.prompt(TASK, "withdrawn after the wipe")  # 3
+        other = k.events.prompt(TASK_B, "another task's withdrawn prompt")  # 4
+        await k.pull()
+        async with k.env.pool.connection() as conn, conn.transaction():
+            for event_id in (withdrawn, other):
+                await conn.execute("INSERT INTO runner.prompt_withdrawal (event_id) VALUES (%s)", (event_id,))
+        before = await k.ok(reader, "get_task_messages", {"task_id": TASK})
+        assert [m["text"] for m in before["messages"]] == ["kept", "withdrawn after the wipe"]
+
+        await wipe_reads(k, TASK)
+        async with k.env.pool.connection() as conn:
+            cursor = await conn.execute("SELECT event_tag FROM runner.read_refetch_withdrawn")
+            tags = [bytes(row[0]) for row in await cursor.fetchall()]
+            cursor = await conn.execute("SELECT event_id::text FROM runner.prompt_withdrawal")
+            assert [str(row[0]) for row in await cursor.fetchall()] == [other]  # the other task's stays
+        assert tags == [projection.withdrawn_tag(withdrawn)]  # only the wiped task's, by digest
+        assert len(tags[0]) == 32
+        assert withdrawn.encode() not in tags[0]
+
+        after = await k.ok(reader, "get_task_messages", {"task_id": TASK})
+        assert after == before
+        assert refetches(k)
+        # a withdrawal after the wipe (`prompt_withdrawal` names the refetched prompt) keeps it out as well
+        async with k.env.pool.connection() as conn, conn.transaction():
+            await conn.execute("INSERT INTO runner.prompt_withdrawal (event_id) VALUES (%s)", (later,))
+        again = await k.ok(reader, "get_task_messages", {"task_id": TASK})
+        assert [m["text"] for m in again["messages"]] == ["kept"]
+
+    run(rig, body)
+
+
 def test_a_hub_that_cannot_be_reached_refuses_the_read_of_a_wiped_task(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         reader = await k.session(1, task=TASK_B)
@@ -161,10 +207,14 @@ def test_the_hub_is_asked_page_by_page_up_to_the_mark(rig: Rig, monkeypatch: pyt
         found = await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
         assert [row.scope_seq for row in found] == [1, 4]
         assert len(refetches(k)) == 5  # one event a page, up to the mark
-        monkeypatch.setattr(refetch, "PAGES_MAX", 2)
-        found = await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
-        assert [row.scope_seq for row in found] == [1]
-        assert len(refetches(k)) == 7
+        # the hub still has more after `PAGES_MAX` pages: the read is refused, never answered with a part of the chat
+        monkeypatch.setattr(refetch, "PAGES_MAX", 1)
+        with pytest.raises(ReadRefused) as refused:
+            await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
+        assert refused.value is refetch.UNAVAILABLE
+        assert len(refetches(k)) == 6
+        assert f"runner.queries refetch_cut scope={WG} pages=1\n" in k.env.log()
+        monkeypatch.setattr(refetch, "PAGES_MAX", 1000)
         # a hub that answers only what was not asked (another scope, an old position) ends the read
         client = k.env.sync.client
         send = client.request

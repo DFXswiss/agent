@@ -8,11 +8,15 @@ nothing of it is still owed to the hub. The encrypted history on the hub (events
 row of a task the desired state lists again as open (reopened: its next session runs as usual). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
-for the state of up to `SWEEP_BATCH` tasks the device still holds sessions or checkpoints of, none of them listed and
-none recorded, in turn by task ID. `closed` records the task, and so does `gone` - the hub does not let the device read
+for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, and
+the kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event`
+kinds `task.meta` and `task.agent_name`), none of them listed and none recorded, in turn by task ID: an open task is
+asked again only after every other candidate was, so the requests stay at `SWEEP_BATCH` per `SWEEP_S` however many
+tasks the device holds rows of. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
 longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
-ended before the close, a device unassigned from the workgroup, and the tasks closed before this change. The row keeps
+ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a device
+unassigned from the workgroup, and the tasks closed before this change. The row keeps
 how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
 audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device.
 
@@ -49,9 +53,10 @@ after the device first saw the task closed counts as a failed attempt (`held_<ga
    stays. Before the task's kept read events (prompts, outputs, task whiteboard) and its `task.meta` and
    `task.agent_name` go, each workgroup scope they lay in is marked (`queries.refetch.mark`, table `read_refetch`, by a
    digest of the task ID): a session that reads the task later - another task's, or the task's own once reopened -
-   gets them from the hub again, only into memory. Then the row of `task_wipe` and the outbox item `audit`
-   `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`, `guest_left` - 0,
-   the attempt waited for them -, `attempts`, `reason` null) - never a path, a name or content.
+   gets them from the hub again, only into memory; a digest of each prompt of the task this device withdrew is kept
+   with the mark (`refetch.withdrawn_tags`), so that read leaves it out as before. Then the row of `task_wipe` and the
+   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`,
+   `guest_left` - 0, the attempt waited for them -, `attempts`, `reason` null) - never a path, a name or content.
 
 **Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
 (`reason`: the runner error code, the error number's name or `error`), `attempts` grows and the next attempt waits
@@ -121,6 +126,15 @@ SWEEP_S = 600.0
 """How often the device asks the hub for the state of the tasks it holds rows of without a listed session."""
 SWEEP_BATCH = 20
 """How many such tasks one sweep asks about (in turn, by task ID)."""
+HELD = (
+    "SELECT task_id::text AS task FROM runner.session"
+    " UNION SELECT task_id::text FROM runner.context_object"
+    " UNION SELECT task_id::text FROM runner.read_event WHERE task_id IS NOT NULL"
+    " UNION SELECT object_id::text FROM runner.profile_event WHERE kind = ANY(%(profile_kinds)s)"
+)
+"""The tasks the device holds rows of (the sweep's candidates): sessions, checkpoints and logs, and - for a task that
+never ran here - its kept chat and task whiteboard (`read_event`) and its title and agent name (`profile_event` kinds
+`task.meta`, `task.agent_name`)."""
 STATES = frozenset({"closed", "gone", "open"})
 """The answers of a sweep's question: closed, gone (the device does not read the task: unassigned from its workgroup,
 or the task does not exist) or open; None while the hub cannot be asked."""
@@ -561,12 +575,16 @@ class Wiper:
         self.swept_at = now
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT held.task FROM (SELECT task_id::text AS task FROM runner.session UNION"
-                " SELECT task_id::text FROM runner.context_object) held WHERE held.task <> ALL(%s::text[])"
-                " AND held.task > %s"
+                f"SELECT held.task FROM ({HELD}) held WHERE held.task <> ALL(%(listed)s::text[])"
+                " AND held.task > %(after)s"
                 " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id::text = held.task)"
-                " ORDER BY held.task LIMIT %s",
-                (sorted(listed), self.cursor, SWEEP_BATCH),
+                " ORDER BY held.task LIMIT %(batch)s",
+                {
+                    "listed": sorted(listed),
+                    "after": self.cursor,
+                    "batch": SWEEP_BATCH,
+                    "profile_kinds": [refetch.TITLE, refetch.AGENT_NAME],
+                },
             )
             found = [str(row[0]) for row in await cursor.fetchall()]
         self.cursor = found[-1] if len(found) == SWEEP_BATCH else ""
