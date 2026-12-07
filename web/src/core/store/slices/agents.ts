@@ -1,8 +1,8 @@
 // Slice `agents` (06-web.md section 8.3, 11-agent-access.md section 4): the user's connected AI agents as
-// `core/agents/list.ts` last loaded them from `GET /v1/me/agents` – state, times, the agent each one replaced, and name
-// and computer opened from the sealed label (null when the label does not open: an unknown agent). The list is the
-// hub's, never the `?agent=` hint of a pairing. A user has one main orchestrator at a time (concept idea 34): the
-// newest confirmed or active agent (`mainOrchestrator`); confirming a new one replaces it.
+// `core/agents/list.ts` last loaded them from `GET /v1/me/agents` – state, times, and name and computer opened from the
+// sealed label (null when the label does not open: an unknown agent). The list is the hub's, never the `?agent=` hint
+// of a pairing. A user has any number of orchestrators at once (ADR-432): every confirmed or active agent
+// (`activeOrchestrators`); confirming a new one adds it next to the others.
 import type { AgentLabel } from '../../crypto/agent';
 import type { Slice, Store, StoreState } from '../store';
 
@@ -20,7 +20,7 @@ export interface AgentEntry {
   readonly claimedAt: string | null;
   readonly lastUsedAt: string | null;
   readonly revokedAt: string | null;
-  /** The ID of the main orchestrator this one replaced at its confirmation, or null. */
+  /** The ID of the agent this one replaced at its confirmation (only rows from before ADR-432), or null. */
   readonly replaces: string | null;
   /** Paired from another computer (ADR-067); false when the hub does not say. */
   readonly remote: boolean;
@@ -71,13 +71,12 @@ export function agentName(state: StoreState, agentId: string): string | null {
   return state.agents.entries?.find((entry) => entry.agentId === agentId)?.label?.name ?? null;
 }
 
-/** The user's main orchestrator: the newest confirmed or active entry other than `except` (a pairing), else null. */
-export function mainOrchestrator(entries: readonly AgentEntry[] | null, except?: string): AgentEntry | null {
-  return entries?.find((entry) => LIVE_STATES.includes(entry.state) && entry.agentId !== except) ?? null;
+/** Every orchestrator of the user (ADR-432: any number): the confirmed or active entries, newest first. */
+export function activeOrchestrators(entries: readonly AgentEntry[] | null): AgentEntry[] {
+  return (entries ?? []).filter((entry) => LIVE_STATES.includes(entry.state));
 }
 
-/** The main orchestrator when it runs on another computer (the shell's banner, ADR-067 section 4.4), else null. */
+/** The newest orchestrator that runs on another computer (the shell's banner, ADR-067 section 4.4), else null. */
 export function remoteOrchestrator(entries: readonly AgentEntry[] | null): AgentEntry | null {
-  const main = mainOrchestrator(entries);
-  return main?.remote === true ? main : null;
+  return activeOrchestrators(entries).find((entry) => entry.remote) ?? null;
 }

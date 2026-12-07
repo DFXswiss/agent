@@ -55,6 +55,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
+    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0088_hosted_orchestrator_tasks)
+    "hosted_orchestrator_task": [("task_id", U), ("user_id", U), ("created_at", TS), ("number", INT)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -1065,6 +1067,7 @@ APPEND_ONLY = (
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
     "hosted_orchestrator": ("user_id",),
+    "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -1239,6 +1242,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0087_task_move_marks: one next session (ADR-631)
     ],
@@ -1417,12 +1421,22 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
-        # login (migration 0061) too
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
+        # `0090_cloudflare_pages_credential`) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
+            [
+                "github",
+                "anthropic_api_key",
+                "claude_subscription",
+                "mailbox",
+                "dfx_debug",
+                "personal_rules",
+                "kas",
+                "cloudflare_pages",
+            ],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)

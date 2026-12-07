@@ -20,7 +20,9 @@ need the community key run the key flow of section 4.2 (`ensure_key`), as the br
 
 Reading verifies every message under its author's identity key (served with the page and pinned on first sight in
 the state file: a changed key makes the message unverifiable), checks that header and row agree, opens it with the key
-and checks the body rules; a message that fails any check is `unverifiable` and carries no content. Posting cleans name
+and checks the body rules; a message that fails any check is `unverifiable` and carries no content. The unread count
+and the actions of a message are the hub's (`unread`, `head_seq`, `last_read_seq` of its answers, `actions` of each
+row); the tool prints them and counts nothing itself. Posting cleans name
 and text like the web client, seals and signs; a post that failed in a way that may succeed later (`hub_unreachable`,
 `rate_limited`) is kept and sent byte for byte again when the same name and text are posted (the hub answers
 `replayed` if the first attempt was stored). `community serve` seals the key to open requests of others.
@@ -64,6 +66,8 @@ FOREIGN_S = 60.0
 RETRY_FALLBACK_S = 6
 """The wait after a `429` without a usable `Retry-After` (one refill of the hub's bucket)."""
 STATE_KEY = "community"
+ACTIONS = frozenset({"delete", "remove", "mute"})
+"""The actions the hub may name on a message (`contracts/api/objects.json#/$defs/community_message_row`)."""
 MARK_CHARS = 4
 TEXT_CONTROLS = ("\n", "\t")
 
@@ -317,6 +321,10 @@ def require_key(key: Key) -> bytes:
 # --- reading ---
 
 
+def _actions(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(action, str) and action in ACTIONS for action in value)
+
+
 def _row(value: object) -> dict[str, Any]:
     if not (
         isinstance(value, dict)
@@ -325,9 +333,18 @@ def _row(value: object) -> dict[str, Any]:
         and _text(value.get("author"))
         and _text(value.get("created_at"))
         and (value.get("deleted") is None or _text(value.get("deleted")))
+        and _actions(value.get("actions"))
     ):
         raise unverified("response_invalid")
     return value
+
+
+def _figures(answer: dict[str, Any]) -> dict[str, int]:
+    """The reader's figures the hub counted (`unread`, `head_seq`, `last_read_seq`; `response_invalid` otherwise)."""
+    figures = {name: answer.get(name) for name in ("unread", "head_seq", "last_read_seq")}
+    if not all(_count(value) for value in figures.values()):
+        raise unverified("response_invalid")
+    return cast(dict[str, int], figures)
 
 
 def _page(answer: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], str | None]:
@@ -372,6 +389,7 @@ class Reader:
             "moderator": author is not None and author["moderator"],
             "created_at": row["created_at"],
             "deleted": row["deleted"],
+            "actions": list(row["actions"]),
             "name": None,
             "text": None,
         }
@@ -400,11 +418,13 @@ class Reader:
         except CryptoError:
             return "unverifiable"
 
-    def page(self, query: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
-        """One page (`GET /v1/community/messages`), oldest first."""
-        rows, authors, following = _page(self.account.call("GET", f"/v1/community/messages?{urlencode(query)}"))
+    def page(self, query: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None, dict[str, int]]:
+        """One page (`GET /v1/community/messages`), oldest first, with the reader's figures of the hub."""
+        answer = self.account.call("GET", f"/v1/community/messages?{urlencode(query)}")
+        rows, authors, following = _page(answer)
+        figures = _figures(answer)
         items = sorted((self.item(row, authors.get(str(row["author"]))) for row in rows), key=lambda item: item["seq"])
-        return items, following
+        return items, following, figures
 
     def keep_pins(self) -> None:
         if self.changed:
@@ -422,13 +442,11 @@ def community_messages(
     query: dict[str, Any] = {"limit": limit}
     query |= {"before": before} if before is not None else {}
     query |= {"after": after} if after is not None else {}
-    items, following = reader.page(query)
+    items, following, figures = reader.page(query)
     reader.keep_pins()
-    result: dict[str, Any] = {**key.summary(), "messages": items, "next_before": following}
     if mark_read and items:
-        answer = account.call("PUT", "/v1/community/read", {"seq": items[-1]["seq"]})
-        result["last_read_seq"] = answer.get("last_read_seq")
-    return result
+        figures = _figures(account.call("PUT", "/v1/community/read", {"seq": items[-1]["seq"]}))
+    return {**key.summary(), "messages": items, "next_before": following, **figures}
 
 
 def community_status(account: Account) -> dict[str, Any]:
@@ -518,7 +536,7 @@ def default_name(account: Account, reader: Reader) -> str:
     remembered = _local(account).get("name")
     if isinstance(remembered, str) and remembered:
         return remembered
-    items, _following = reader.page({"limit": PAGE})
+    items, _following, _figures = reader.page({"limit": PAGE})
     own = [item["name"] for item in items if item["own"] and item["name"] is not None]
     if own:
         return str(own[-1])
@@ -572,7 +590,7 @@ def community_post(account: Account, text: str, name: str | None) -> dict[str, A
 
 def community_delete(account: Account, message: str) -> dict[str, Any]:
     answer = account.call("DELETE", f"/v1/community/messages/{segment(_id(message))}")
-    return {"id": message, "deleted": answer.get("deleted")}
+    return {"id": message, "deleted": answer.get("deleted"), **_figures(answer)}
 
 
 # --- moderation ---

@@ -24,7 +24,7 @@ test('every response carries the hub security headers', async ({ request }) => {
     const headers = (await request.get(path)).headers();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(headers[name.toLowerCase()]).toBe(value);
   }
-  expect(CONTENT_SECURITY_POLICY).toContain("script-src 'self';");
+  expect(CONTENT_SECURITY_POLICY).toContain("script-src 'self' 'wasm-unsafe-eval';");
 });
 
 test('the bundle adds no globals to window', async ({ page }) => {

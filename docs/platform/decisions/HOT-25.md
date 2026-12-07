@@ -54,9 +54,68 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    - Existing installations: running `workvm install` again is the update step (`work-vms.md` §3); `doctor` warns
      `workvm_volume fstab_missing` until it ran. Package installations (ADR-074) configure no work VMs, so their
      maintenance daemon is not changed.
-   - The daemon runs unprivileged and cannot mount or write `/etc/fstab` (no new sudo right, E-25). It checks that the
-     volume of that name hangs at the mount point (`diskutil list`, cached for a minute), logs `runner.workvm volume_missing` at the start, offers no work VM while it is wrong
-     (`WorkVms.available`), and `doctor` fails `workvm_volume missing|not_mounted|unreadable`. `workvm status` prints where it hangs.
+   - The daemon runs unprivileged and cannot write `/etc/fstab`. It checks that the volume of that name hangs at the
+     mount point (`diskutil list`, cached for a minute, every 10 s while it is away), logs `runner.workvm
+     volume_missing` at the start, offers no work VM while it is wrong (`WorkVms.available`), and `doctor` fails
+     `workvm_volume missing|not_mounted|unreadable`. `workvm status` prints where it hangs.
+   - **Addendum 2026-12-04: the daemon mounts the volume back itself.** The volume was unmounted twice while a
+     device ran (the probable trigger: macOS preparing an update unmounts and mounts volumes) and stayed away for
+     hours until a person mounted it; every start failed `workvm_unavailable` meanwhile. The owner ordered that the
+     runner mounts a missing volume back itself, raises an alarm and lets no session fail on it. So the sudoers rule
+     of `workvm install` now also lets the runner account run as root exactly `diskutil unmount <UUID>` and `diskutil
+     mount -mountPoint /var/agent-workvm <UUID>` of this one volume (`volume.daemon_commands`, through `sudo -n`; every
+     word is checked to be a plain path or name, so the rule cannot widen). This is the one new sudo right; it
+     replaces the earlier statement that the daemon gets no new sudo right, for these two commands, and goes beyond
+     E-25 by the owner's order. The daemon takes a fresh look first in every round (`volume_pass`, never the cached
+     answer, before the retried reconciliations too), mounts back, alerts (`runner.alert workvm_volume`, the gauge
+     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away every
+     pass that stops or deletes VMs is held (Lima lists no instance, a job list fails and a deletion counts as done
+     then): the slot pass, the start reconciliation of the work VMs and of the test runs, the idle pass, the idle pass
+     of the platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool
+     refill, the pool part of giving way to a workgroup VM and the credit passes of the reconcile step. These holds
+     read the answer of the round's look. Every deletion a pass decides because something is absent waits for a fresh
+     look (`WorkVms.volume_gone`, log `deletion_held`): an instance the slot pass does not find, a leftover of the
+     start reconciliation, a row the sweep finds `deleting`, the orphans of the sweep and the reconciliation, a VM the
+     idle pass would stop and the VM of a test run the test runs' reconciliation would delete because its job list
+     cannot be read. It is held when that look does not find the volume in place (`cause=volume_not_in_place`) and
+     also when any look found the volume away since the pass began to gather that evidence (`cause=volume_was_away`,
+     the away-since rule): a look that mounted the volume back answers "in place", while the listing taken before it
+     lacked every instance. The away-since rule records only the runner's own looks, not an unmount and remount by
+     something else between the evidence and the look - exactly the trigger above (Review 1 of #604). A check of what
+     hangs at the mount point (device and inode of its root) does not see it either: the same APFS volume mounted back
+     keeps its device node and the root inode 2, so it was dropped. Instead the absence is confirmed on the volume
+     itself after the look (`WorkVms.instance_gone`): an instance a listing lacked goes only when its slot, listed
+     again after the look, lacks it too (`cause=instance_present` when it names the instance, `cause=relist_failed`
+     when that listing fails for any reason, `cause=not_relisted` when its slot was not listed again right after the
+     look - the slot pass and the leftovers of the start reconciliation whose instance is missing). Every slot that
+     lacked an instance is listed again at once (each in a thread, outside the VM locks) right after the pass's look,
+     in the call of `WorkVms.volume_gone` that takes it, whichever deletion of the pass asks for the look first - so no
+     deletion of any kind stands between the look and the second listings, in every pass. Before, a later slot's
+     second listing waited for the deletions of the earlier slots' VMs; and after that, the deletion of an older run
+     or browser VM (or of a row left `starting` or `deleting`) of the start reconciliation took the look through
+     `volume_gone` alone while the second listings waited for the first VM whose instance was missing: an unmount
+     during that deletion emptied them and the task VM went too (Review 1 of #604). A job list that
+     failed is asked again after the look, and a job it names keeps the VM (the idle pass) or the run's log (the test
+     runs' reconciliation). One more fresh look follows the second listings and a job list that fails again
+     (`WorkVms.volume_left_since`) and holds them when the volume went again meanwhile (`cause=volume_not_in_place`,
+     `cause=volume_was_away` when a look found it away since that read again began, `cause=look_failed`). A row left
+     `deleting` and an orphan are not decided on an absent instance and need no second listing. What stays open is an
+     unmount and a mount back by something else both between the beginning of the second listings (or of the job list
+     asked again) and the look after them; the next round decides again on a new listing. The looks fail closed: until a look returned the
+     evidence counts as "not in place", and a look that raised holds every deletion decided on that evidence
+     (`cause=look_failed`, logged once): the whole pass for the slot pass, the start reconciliation and the sweep, that
+     VM or run for the idle pass and the test runs' reconciliation - before, the next VM of the pass found the
+     evidence marked looked and in place and was deleted without any look. The pass decides again in the next round
+     on a new listing. A pass whose evidence is complete before its first deletion (the slot pass, the start
+     reconciliation, the sweep) looks once, not once per VM; the sweep looks outside the VM locks. The one exception
+     is the boundary guard (`guard_pass`): a boundary that no longer holds tears every VM down at once, whatever the
+     volume. The teardowns of one VM that its own event decides (a release, a pause or the end of its session, the
+     end of its task, test run, login or CI job, a failed start or resize, a start that makes room) are no passes and
+     go on; an instance a deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point
+     4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6). So does the resume of a stopped
+     VM: before, it went ahead without the volume, Lima found no instance and the start deleted the VM with the disk
+     the session kept (Review 2 of #604). Now it waits, gives no pool entry's slot back while the volume is away, and a
+     start that finds no instance deletes the VM only when `instance_gone` lets it go (`deletion_held step=resume`).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

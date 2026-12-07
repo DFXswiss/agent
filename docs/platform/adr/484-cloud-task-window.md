@@ -51,6 +51,10 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    workgroup of `--org` or of the only organization, else a numbered list in a terminal). Without tmux it runs
    `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service. It ends what the removed
    local session left on the computer (section "The local session is removed").
+   **Changed 2026-12-04 by [ADR-544](544-window-ssh-tmux-attach.md)** (section "Change of 2026-12-04", item 5):
+   `window install` also installs the handler of the button "tmux starten", the applet
+   `~/Applications/DFX Agent Link.app`, and registers it for the scheme `dfx-agent`. It still installs no device, no
+   LaunchAgent and no service: the applet runs only when a link of the button is opened.
 3. **The text.** `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
    line ending in `\` goes on in the next line (as in Claude Code), and the lines of a paste, which arrive in one burst
    (the next line is there within 50 ms), stay one text; the terminal's line editor (`readline`, where Python has it)

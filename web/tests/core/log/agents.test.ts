@@ -2,7 +2,7 @@
 // itself, the `agent` member of `genesis`/`accept`, rights through `acting`, generations and replacement, removal with
 // and without its user, R in the batch or pending, events, credential readers, revoked agents and catch-up.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
@@ -44,7 +44,8 @@ beforeAll(async () => {
 /** The `agent_add` fields of `agent` for `user` with a certificate signed by `signer` (default: the user). */
 async function agentAdd(user: Actor, agent: Actor, gen = 1, signer: Actor = user): Promise<LogFields> {
   const pub = agent.identity.public();
-  const cert = await signCert(signer.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+  const fields = { agent: agent.id, pub, user: user.id, gen };
+  const cert = await signCert(signer.identity.sig.privateKey, fields, CERT_VERSION_REPLACING);
   return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
 }
 
@@ -97,7 +98,7 @@ describe('agent_add', () => {
     expect(world.state.member(bobBot.id)!.parent).toBe(bob.id);
     expect(world.state.isAdmin(bobBot.id)).toBe(false);
     expect(world.state.isAdmin(mallory.id)).toBe(false);
-    expect(world.state.activeAgent(carol.id)).toBeNull();
+    expect(world.state.activeAgents(carol.id)).toEqual([]);
   });
 
   it('refuses agents the user did not certify and every other agent_add rule (log_agent)', async () => {
@@ -149,7 +150,7 @@ describe('agent_add', () => {
     );
     const old = world.state.principals.get(aliceBot.id)!;
     expect([old.removedSeq, old.removedWithUser]).toEqual([log.head.seq + 1, false]);
-    expect(world.state.activeAgent(alice.id)!.id).toBe(bobBot.id);
+    expect(world.state.activeAgents(alice.id).map((agent) => agent.id)).toEqual([bobBot.id]);
     expect(world.state.readers('org', world.org)).not.toContain(aliceBot.id);
     // the replaced agent cannot come back
     expect(await code(append(world.log!, alice, [await agentAdd(alice, aliceBot, 3)]))).toBe('log_agent');
@@ -392,12 +393,96 @@ describe('removal', () => {
   });
 });
 
+describe('several agents of one user (ADR-432)', () => {
+  const beside = async (user: Actor, agent: Actor, gen: number): Promise<LogFields> =>
+    ({ ...(await agentAdd(user, agent, gen)), alongside: true }) as LogFields;
+
+  it('adds agents alongside: nobody replaced, every one a reader and a credential reader', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    const built = await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    expect(built.body.entries.map((entry) => entry.body.type)).toEqual(['agent_add']);
+    const state = world.state;
+    expect(state.activeAgents(bob.id).map((agent) => [agent.id, agent.alongside])).toEqual([
+      [bobBot.id, true],
+      [bobBot2.id, true],
+    ]);
+    expect(state.readers('org', world.org)).toEqual(expect.arrayContaining([bobBot.id, bobBot2.id]));
+    expect(revokedAgents([state])).toEqual(new Set());
+    expect([...credReaders([state], bob.id)]).toEqual(expect.arrayContaining([bob.id, bobBot.id, bobBot2.id]));
+    expect(state.projection().members).toEqual(
+      expect.arrayContaining([expect.objectContaining({ principal_id: bobBot2.id, alongside: true })]),
+    );
+    // an agent added without `alongside` has no `alongside` member in the projection
+    const plain = await org();
+    await plain.batch(bob, [await agentAdd(bob, bobBot, 1)]);
+    const members = plain.state.projection().members as Record<string, unknown>[];
+    expect(members.find((m) => m.principal_id === bobBot.id)).not.toHaveProperty('alongside');
+    // every slot of the user goes to each of its agents
+    const slot: WrapSlot = { scope: 'org', scope_id: world.org, epoch: 1, recipient: bob.id };
+    expect(agentSlots(world.log!, [slot]).map((s) => s.recipient)).toEqual([bobBot.id, bobBot2.id]);
+    expect(
+      missingCredWraps([world.log!], bob.id, bob.id, 1, [
+        { scope: 'cred', scope_id: bob.id, epoch: 1, recipient: bob.id },
+      ])
+        .map((s) => s.recipient)
+        .filter((recipient) => recipient === bobBot.id || recipient === bobBot2.id),
+    ).toEqual([bobBot.id, bobBot2.id]);
+  });
+
+  it('refuses a reused generation and one below an agent added without alongside', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 2)]);
+    const log = world.log!;
+    expect(await code(append(log, bob, [await beside(bob, bobBot2, 2)]))).toBe('log_agent');
+    // below an alongside agent is fine
+    expect((await append(log, bob, [await beside(bob, bobBot2, 1)])).state.activeAgents(bob.id)).toHaveLength(2);
+    const replaced = await org();
+    await replaced.batch(bob, [await agentAdd(bob, bobBot, 2)]);
+    expect(await code(append(replaced.log!, bob, [await beside(bob, bobBot2, 1)]))).toBe('log_agent');
+    expect(await code(append(replaced.log!, bob, [await beside(bob, bobBot2, 2)]))).toBe('log_agent');
+    expect((await append(replaced.log!, bob, [await beside(bob, bobBot2, 3)])).state.activeAgents(bob.id)).toHaveLength(
+      2,
+    );
+  });
+
+  it('lets the old form still replace every agent, and revokes across logs only by it', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    await world.batch(bob, [await agentAdd(bob, aliceBot, 3)]);
+    expect(world.state.activeAgents(bob.id).map((agent) => agent.id)).toEqual([aliceBot.id]);
+    expect(revokedAgents([world.state])).toEqual(new Set([bobBot.id, bobBot2.id]));
+    // in another log a higher generation added alongside revokes nobody
+    const other = await org();
+    await other.batch(bob, [await beside(bob, bobBot, 1)]);
+    await other.batch(bob, [await beside(bob, bobBot2, 2)]);
+    expect(revokedAgents([other.state])).toEqual(new Set());
+    // removing one agent by its user revokes only that one
+    await other.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
+    expect(other.state.activeAgents(bob.id).map((agent) => agent.id)).toEqual([bobBot2.id]);
+    expect(revokedAgents([other.state])).toEqual(new Set([bobBot.id]));
+    const readers = credReaders([other.state], bob.id);
+    expect([readers.has(bobBot.id), readers.has(bobBot2.id)]).toEqual([false, true]);
+  });
+
+  it('removes all agents of a user with its user', async () => {
+    const world = await org();
+    await world.batch(bob, [await beside(bob, bobBot, 1)]);
+    await world.batch(bob, [await beside(bob, bobBot2, 2)]);
+    await world.batch(alice, [{ type: 'remove', subject: bob.id }]);
+    for (const agent of [bobBot, bobBot2]) {
+      expect(world.state.principals.get(agent.id)).toMatchObject({ removedWithUser: true });
+    }
+  });
+});
+
 describe('rejoin', () => {
   it('lets the agent removed with its user come back, but not with another generation', async () => {
     const world = await org();
     await world.batch(bob, [await agentAdd(bob, bobBot)]);
     await world.batch(alice, [{ type: 'remove', subject: bob.id }]);
-    expect(world.state.activeAgent(bob.id)).toBeNull();
+    expect(world.state.activeAgents(bob.id)).toEqual([]);
     await world.admitUser(alice, bob);
     expect(world.state.readers('org', world.org)).not.toContain(bobBot.id);
     const log = world.log!;
@@ -495,13 +580,13 @@ describe('credential readers and revoked agents', () => {
     expect(revokedAgents([elsewhere.state, two.state])).toEqual(new Set([bobBot.id]));
     expect(credReaders([elsewhere.state, two.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
     expect(two.state.principals.get(bob.id)!.joinAgent).toBe(bobBot.id);
-    expect(two.state.principals.get(bob.id)!.anchor).toBeNull();
+    expect(two.state.principals.get(bob.id)!.anchors).toEqual([]);
     expect(unconfirmed([elsewhere.state, two.state], bob.id)).toEqual([two.org]);
     // ADR-082 section 9.1 as amended: no `agent_add` anchors the membership again, neither the successor's own nor
     // bob's re-pair batch
     for (const adder of [bob, bobBot2]) {
       const added = await append(two.log!, adder, [await agentAdd(bob, bobBot2, 2)]);
-      expect(added.state.principals.get(bob.id)!.anchor).toBeNull();
+      expect(added.state.principals.get(bob.id)!.anchors).toEqual([]);
       expect(credReaders([added.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id]));
       expect(unconfirmed([elsewhere.state, added.state], bob.id)).toEqual([two.org]);
     }
@@ -510,9 +595,9 @@ describe('credential readers and revoked agents', () => {
     for (const signer of [bob, bobBot2]) {
       const trusted = await append(repaired, signer, [{ type: 'trust', subject: bob.id }]);
       expect(trusted.state.principals.get(bob.id)!.joinAgent).toBe(bobBot.id);
-      expect(trusted.state.principals.get(bob.id)!.anchor).toBe(signer.id);
+      expect(trusted.state.principals.get(bob.id)!.anchors).toEqual([signer.id]);
       expect(trusted.state.projection().members).toContainEqual(
-        expect.objectContaining({ principal_id: bob.id, join_agent: bobBot.id, anchor: signer.id }),
+        expect.objectContaining({ principal_id: bob.id, join_agent: bobBot.id, anchors: [signer.id] }),
       );
       expect(credReaders([trusted.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
       expect(unconfirmed([elsewhere.state, trusted.state], bob.id)).toEqual([]);
@@ -537,8 +622,31 @@ describe('credential readers and revoked agents', () => {
     // bob's own confirmation stays: bobBot, superseded elsewhere but still active in org two, cannot withdraw it
     const ownTrust = await append(two.log!, bob, [{ type: 'trust', subject: bob.id }]);
     const overwritten = await append(ownTrust, bobBot, [{ type: 'trust', subject: bob.id }]);
-    expect(overwritten.state.principals.get(bob.id)!.anchor).toBe(bob.id);
+    expect(overwritten.state.principals.get(bob.id)!.anchors).toEqual([bob.id]);
+    expect(overwritten.state.principals).toEqual(ownTrust.state.principals);
     expect(unconfirmed([elsewhere.state, overwritten.state], bob.id)).toEqual([]);
+    // several agents (ADR-432): bobBot5 is added next to bobBot in org two and confirms it; a later `trust` of bobBot
+    // (superseded elsewhere) adds a revoked signer and withdraws nothing, and a revoked confirming agent leaves the
+    // confirmation of another one standing
+    const [bobBot5, bobBot6] = await actors('bob bot 5', 'bob bot 6');
+    const beside = async (agent: Actor, gen: number) =>
+      ({ ...(await agentAdd(bob, agent, gen)), alongside: true }) as LogFields;
+    const confirm: LogFields = { type: 'trust', subject: bob.id };
+    const several = await append(await append(two.log!, bob, [await beside(bobBot5!, 4)]), bobBot5!, [confirm]);
+    const late = await append(several, bobBot, [confirm]);
+    expect(late.state.principals.get(bob.id)!.anchors).toEqual([bobBot5!.id, bobBot.id]);
+    expect(unconfirmed([elsewhere.state, late.state], bob.id)).toEqual([]);
+    expect(credReaders([elsewhere.state, late.state], bob.id)).toEqual(
+      new Set([bob.id, bobBot2.id, bobBot5!.id, dev.id]),
+    );
+    expect((await append(late, bobBot5!, [confirm])).state.principals).toEqual(late.state.principals);
+    const sixth = await append(await append(late, bob, [await beside(bobBot6!, 5)]), bobBot6!, [confirm]);
+    const removed = await append(sixth, bob, [{ type: 'remove', subject: bobBot5!.id }]);
+    expect(revokedAgents([elsewhere.state, removed.state])).toEqual(new Set([bobBot.id, bobBot5!.id]));
+    expect(unconfirmed([elsewhere.state, removed.state], bob.id)).toEqual([]);
+    // once every confirming agent is revoked, the org waits again
+    const none = await append(removed, bob, [{ type: 'remove', subject: bobBot6!.id }]);
+    expect(unconfirmed([elsewhere.state, none.state], bob.id)).toEqual([two.org]);
     // nobody else confirms for bob: another member, an admin, a device or another user's agent
     for (const [signer, subject] of [
       [carol, bob.id],

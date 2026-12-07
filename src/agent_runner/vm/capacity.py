@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
 
 # VM states that occupy a slot (05 section 3.4).
@@ -132,6 +133,13 @@ class Capacity:
         reserve is free for it - really free or still to be promised, counting what idle VMs give back - or the CPU is
         over its bound. Which of them it is, the hub names from the heartbeat's counters (module docstring)."""
         return self.cpu_short or self.budget_mib == 0 or self.room_mib < self.budget_mib * LOW_FRACTION
+
+    @property
+    def measured_short(self) -> bool:
+        """True when the host itself is short of memory: less than 10 % of the RAM above the reserve is really free
+        (`measured_free_mib`, whatever the promise) - the hub's `memory` reason of the capacity warning. A new session
+        then joins no running VM either (`vm.lifecycle.VmManager._host_gate`, ADR-626 addendum of 2026-12-07)."""
+        return self.budget_mib == 0 or self.measured_free_mib < self.budget_mib * LOW_FRACTION
 
     def fits(self, need_mib: int, *, now: bool = False) -> bool:
         """Whether a new VM of `need_mib` (memory plus host share) fits; `now`: without what other areas yield."""
@@ -225,11 +233,10 @@ class HeldReading:
 HELD = HeldReading()
 
 
-def measured_used_mib(
-    run: Callable[..., Any] = subprocess.run, clock: Callable[[], float] = time.monotonic
-) -> int | None:
-    """The memory the host really uses now in MiB (`vm_stat`). When the probe fails, the last reading of at most
-    `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the promise counts)."""
+def measured_used_mib(run: Callable[..., Any] = spawner.run, clock: Callable[[], float] = time.monotonic) -> int | None:
+    """The memory the host really uses now in MiB (`vm_stat`, started through `agent_runner.spawner`). When the probe
+    fails, the last reading of at most `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the
+    promise counts)."""
     now = clock()
     try:
         done = run([VM_STAT], capture_output=True, text=True, check=False, timeout=VM_STAT_TIMEOUT_S)

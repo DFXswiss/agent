@@ -76,7 +76,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    ```
 
    **Update of an existing installation:** after updating the runner run the same command once more (without
-   `--plan`); it keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
+   `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
+   since the release it last ran with - and once on the device's first release -, with the quota of
+   `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
+   keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`). `agent-runner doctor` warns
    `workvm_volume fstab_missing` until then. Check its exit code: since HOT-57 it ends with `result=ok` only after
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
@@ -134,7 +137,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
-  device, 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
+  device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
+  a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
   `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
@@ -167,7 +171,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | `pf_disabled` | someone disabled pf | The watcher enables it within 2 s; find out who disabled it. |
 | Alert `agent-runner-workvm-boundary`, `runner.alert workvm_boundary`, `doctor` `workvm_boundary fail`, `workvm status` `watcher_down`; sessions answer "network boundary … does not hold right now" | the watcher's LaunchDaemon `swiss.dfx.agent-runner.pf` has not run for more than 3 minutes (no fresh `/var/run/agent.workvm.state`), or the anchor does not match (`anchor_mismatch`) | `sudo env <runner settings> agent-runner workvm install …` again; it ends `result=ok` only with a running watcher and a matching anchor. The maintenance daemon loads an installed watcher again within 15 minutes by itself (not while `install` holds `/var/run/agent.workvm.lock`: `workvm_watcher=busy`). A watcher that runs but writes no fresh state, and `anchor_mismatch`, need `install` again. By hand: `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist`. |
 | `runner.workvm slot_unavailable` | a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted | restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted. A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot |
-| `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no` | after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry) | `workvm install` again as root (§3): it mounts the volume back and writes the entry; the daemon offers work VMs again at once. Work VMs left from before the restart count as deleted (no slot home, no instance) and never stop the work VM task. |
+| `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no` | after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry) | `workvm install` again as root (§3): it mounts the volume back and writes the entry; the daemon offers work VMs again at once. Until then the daemon holds the start reconciliation and the slot pass (`runner.workvm reconcile_held cause=volume_not_in_place`, `slot_pass_held cause=volume_not_in_place`): work VMs left from before the restart keep their rows, wait for the volume and are taken up again with their instances once it is back; they never stop the work VM task. A new start and the resume of a stopped VM wait up to 90 s for the volume (a tool call not); then a `workvm.request` is answered `workvm_unavailable` with the volume's sentence and a tool call that resumes a stopped VM the tool error `unavailable` ("The stopped work VM could not start yet: " and that sentence; log `runner.workvm unavailable cause=volume`); a stopped VM keeps its disk (`deletion_held step=resume` when its start found no instance). |
+| Alert `agent-runner-workvm-volume` (gauge `agent_runner_workvm_volume_ok` 0), log `runner.alert workvm_volume problem=…`, `runner.workvm volume_remount_failed`, sessions answer "disk volume of the work VMs is not mounted" | the volume was unmounted while the device ran (seen 2026-12-04 on a runner device while macOS prepared an update: `com.apple.MobileSoftwareUpdate` unmounts and mounts volumes) and the daemon could not mount it back | The daemon mounts it back by itself (`runner.workvm volume_remounted`, then `volume_restored`). `volume_remount_failed` on a device installed before this rule: `workvm install` again as root (§3), it writes the daemon's two `diskutil` commands into the sudoers rule. A locked (encrypted) volume needs a person: unlock it, then `sudo diskutil mount -mountPoint /private/var/agent-workvm <device>`. Keep automatic macOS update downloads off on hosts with work VMs. |
 
 ## 6. Removal
 ```sh

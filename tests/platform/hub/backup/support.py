@@ -229,6 +229,11 @@ class Estate:
                 (writer.id, self.task, now),
             ),
             (
+                "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number)"
+                " VALUES (%s, %s, %s, 1)",
+                (self.task, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
                 " subagents_total, subagents_active, updated_at)"
                 " VALUES (%s, %s, %s, %s, 'working', 'working', %s, 1, 0, 0, %s)",

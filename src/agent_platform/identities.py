@@ -87,7 +87,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
-from agent_runner.github.app import SLUG_RE, app_of, is_app
+from agent_runner.github.app_form import SLUG_RE, app_of, is_app
 
 KIND = "github"
 OPERATOR = SOURCES[2]
@@ -191,9 +191,14 @@ def _workgroup_choice(item: object) -> dict[str, Any]:
         or not isinstance(item.get("usable"), list)
         or not all(isinstance(value, str) for value in item["usable"])
         or not isinstance(item.get("automatic", 0), str | None)
+        or not isinstance(item.get("usable_others", []), list)
+        or not all(isinstance(value, str) for value in item.get("usable_others", []))
     ):
         raise unverified("response_invalid")
-    return {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+    choice = {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+    if "usable_others" in item:  # what a task of another owner may choose (ADR-628; absent from an older hub)
+        choice["usable_others"] = item["usable_others"]
+    return choice
 
 
 @dataclass(frozen=True)
@@ -245,15 +250,19 @@ def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
 
 
 def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
-    """The key of the user or its own-identity agent (ADR-082 section 9.5) or an entitled device; with `resigner` also
-    of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    """The key of the user, its own-identity agent (ADR-082 section 9.5), any other active agent of the user (ADR-432)
+    or an entitled device; with `resigner` also of a replaced agent of the user within its history
+    (`agent_platform.resign`); `author_not_writer` otherwise."""
     author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:  # any other active agent of the user (ADR-432)
+        return sibling
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key

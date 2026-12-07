@@ -43,7 +43,8 @@ person's session was refused. Now:
   the device sample does; without `top` - not macOS, a failed probe - the cores less the 1-minute load), one
   measurement for `CPU_SAMPLE_S`, shared by every caller.
 - Every VM admitted holds `START_CORES` for `START_S` (`started`, its boot): the waiting requests are admitted one by
-  one, each with the effect of the ones just started, never all at once on one measurement.
+  one, each with the effect of the ones just started, never all at once on one measurement. So does a new main session
+  placed on a running VM (`booting`, `vm.lifecycle.VmManager.ensure_vm`): the host's check of the next one counts it.
 - A session (`SESSION`, also the warm pool of workgroup VMs) needs `START_CORES` of the idle cores left after the
   starts; a work, browser, test or CI VM needs the same above the host's reserve (`CPU_LOAD_MAX_PERCENT`, else about
   1-2 cores) and `SESSION_CORES` for the start of a session: when the CPU is short the work VMs wait first, and a
@@ -73,6 +74,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.crypto.encoding import format_time
 from agent_runner.metrics.parsers import ProbeError, parse_top_idle
 from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
@@ -125,12 +127,11 @@ async def host_cpu_sample(
     loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg,
     timeout: float = TOP_TIMEOUT_S,
 ) -> CpuSample:
-    """Idle cores from `top` (module docstring), else from the load average."""
+    """Idle cores from `top` (module docstring), started through `agent_runner.spawner` (`posix_spawn`), else from the
+    load average."""
     count = max(cores() or 1, 1)
     try:
-        process = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
-        )
+        process = await spawner.start(argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     except OSError:
         process = None
     if process is not None:
@@ -332,8 +333,9 @@ class Admission:
 
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
-        or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and nothing boots, so no core is held
-        and no admission is counted for the estimate."""
+        or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and no VM boots, so no admission is
+        counted for the estimate and this call holds no core. The caller books one with `booting` where an agent's
+        start does (a new main session on a running VM, `vm.lifecycle.VmManager.ensure_vm`)."""
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)

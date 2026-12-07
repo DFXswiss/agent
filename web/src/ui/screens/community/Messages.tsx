@@ -50,13 +50,12 @@ interface Item {
   readonly message: CommunityMessage;
   readonly firstOfDay: boolean;
   readonly me: string | null;
-  readonly moderator: boolean;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
 }
 
 const sameItem = (a: Item, b: Item): boolean =>
-  a.message === b.message && a.firstOfDay === b.firstOfDay && a.me === b.me && a.moderator === b.moderator;
+  a.message === b.message && a.firstOfDay === b.firstOfDay && a.me === b.me;
 
 const itemKey = (item: Item): string => String(item.message.seq);
 
@@ -86,7 +85,7 @@ function DayLabel({ at }: { readonly at: number }) {
 }
 
 function Message({ item }: RowProps<Item>) {
-  const { message, me, moderator, engine, onNotice } = item;
+  const { message, me, engine, onNotice } = item;
   const { t } = useI18n();
   const own = message.author === me;
   const name = message.name ?? t('community.unknown');
@@ -112,14 +111,7 @@ function Message({ item }: RowProps<Item>) {
             </span>
           )}
           <Received at={message.at} testId="community.message.time" />
-          <MessageActions
-            message={message}
-            name={name}
-            own={own}
-            moderator={moderator}
-            engine={engine}
-            onNotice={onNotice}
-          />
+          <MessageActions message={message} name={name} engine={engine} onNotice={onNotice} />
         </header>
         <Body message={message} />
       </article>
@@ -130,13 +122,11 @@ function Message({ item }: RowProps<Item>) {
 export function Messages({
   messages,
   me,
-  moderator,
   engine,
   onNotice,
 }: {
   readonly messages: readonly CommunityMessage[];
   readonly me: string | null;
-  readonly moderator: boolean;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
 }) {
@@ -165,11 +155,10 @@ export function Messages({
         message,
         firstOfDay: index === 0 || dayKey(messages[index - 1]!.at) !== dayKey(message.at),
         me,
-        moderator,
         engine,
         onNotice,
       })),
-    [messages, me, moderator, engine, onNotice],
+    [messages, me, engine, onNotice],
   );
   return (
     <section aria-label={t('community.list.label')} className="flex flex-col gap-3" data-testid="community.messages">

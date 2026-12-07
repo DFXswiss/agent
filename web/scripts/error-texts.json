@@ -554,12 +554,12 @@
   "identity_forbidden": {
     "en": {
       "title": "This GitHub account cannot be used here",
-      "body": "Only your own accounts and the company accounts of this organization can be chosen for its tasks.",
+      "body": "Only the task owner's own accounts and the company accounts of this organization enabled for the workgroup can be chosen for a task.",
       "action": "Choose another account or Automatic."
     },
     "de": {
       "title": "Dieses GitHub-Konto kann hier nicht genutzt werden",
-      "body": "Für Aufgaben dieser Organisation können nur deine eigenen Konten und die Firmenkonten der Organisation gewählt werden.",
+      "body": "Für eine Aufgabe können nur die eigenen Konten ihres Eigentümers und die für die Arbeitsgruppe freigeschalteten Firmenkonten der Organisation gewählt werden.",
       "action": "Wähle ein anderes Konto oder Automatisch."
     }
   },
@@ -1130,12 +1130,12 @@
   "orchestrator_unavailable": {
     "en": {
       "title": "Not possible for this session",
-      "body": "Only a running main session of your own task in your private organization on DFX hardware can become your main orchestrator.",
+      "body": "Only a running main session of your own task in your private organization on DFX hardware can become one of your orchestrators.",
       "action": "Open such a session, or connect your AI agent from your computer."
     },
     "de": {
       "title": "Für diese Session nicht möglich",
-      "body": "Nur eine laufende Haupt-Session deiner eigenen Aufgabe in deiner privaten Organisation auf DFX-Hardware kann dein Hauptorchestrator werden.",
+      "body": "Nur eine laufende Haupt-Session deiner eigenen Aufgabe in deiner privaten Organisation auf DFX-Hardware kann einer deiner Orchestratoren werden.",
       "action": "Öffne eine solche Session oder verbinde deinen KI-Agenten von deinem Computer aus."
     }
   },

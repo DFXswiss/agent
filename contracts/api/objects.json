@@ -354,6 +354,16 @@
             }
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
+        },
+        "pr_links": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "contracts/changes/PR-LINKS.md: the number of pull requests linked to the task (a device's and a person's links)"
+        },
+        "pr_open": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         }
       },
       "required": [
@@ -368,7 +378,9 @@
         "last_activity_at",
         "closed_at",
         "main_session_id",
-        "title_event_id"
+        "title_event_id",
+        "pr_links",
+        "pr_open"
       ],
       "additionalProperties": false
     },
@@ -1844,7 +1856,8 @@
                 "bundle_replaced",
                 "invite_created",
                 "device_request",
-                "agent_paired_remote"
+                "agent_paired_remote",
+                "passkey_added"
               ]
             },
             "agent": {
@@ -3067,6 +3080,19 @@
               "type": "null"
             }
           ]
+        },
+        "actions": {
+          "type": "array",
+          "description": "what the reader may do on this message, computed by the hub: delete (own: the author acts for the reader's user, an own-identity agent and its user alike, ADR-082), remove (moderator), mute (moderator, author no moderator); empty for a removed one; at most two",
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "enum": [
+              "delete",
+              "remove",
+              "mute"
+            ]
+          }
         }
       },
       "required": [
@@ -3075,7 +3101,8 @@
         "author",
         "created_at",
         "deleted",
-        "message"
+        "message",
+        "actions"
       ],
       "additionalProperties": false
     },
@@ -3270,12 +3297,20 @@
     },
     "github_choice": {
       "type": "object",
-      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - what a task the caller owns may choose: the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; usable_others - what a task of another owner may choose: those company records alone (ADR-628: PUT /v1/tasks/{task}/github-identity refuses another person's own record; absent from an older hub); automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the task owner's own account acts, ADR-628)",
       "properties": {
         "wg_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
         "usable": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "usable_others": {
           "type": "array",
           "items": {
             "$ref": "../common.json#/$defs/uuid"
@@ -3445,7 +3480,7 @@
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
     "pr_link_row": {
-      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear",
+      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
         {
           "type": "object",
@@ -3477,6 +3512,14 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+            },
+            "outcome_at": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
             }
           },
           "required": [
@@ -3486,7 +3529,62 @@
             "task_id",
             "session_id",
             "linked_by",
-            "created_at"
+            "created_at",
+            "outcome",
+            "outcome_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "tag": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            },
+            "sealed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pr_link_sealed"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "linked_by": {
+              "type": "null"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "$ref": "#/$defs/pr_link_outcome",
+              "description": "contracts/changes/PR-LINKS.md: merged or closed as the device that registered the link reported it"
+            },
+            "outcome_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+            }
+          },
+          "required": [
+            "epoch",
+            "tag",
+            "sealed",
+            "task_id",
+            "session_id",
+            "linked_by",
+            "created_at",
+            "outcome",
+            "outcome_at"
           ],
           "additionalProperties": false
         },
@@ -3513,6 +3611,14 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+            },
+            "outcome_at": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
             }
           },
           "required": [
@@ -3522,7 +3628,9 @@
             "task_id",
             "session_id",
             "linked_by",
-            "created_at"
+            "created_at",
+            "outcome",
+            "outcome_at"
           ],
           "additionalProperties": false
         }
@@ -3843,6 +3951,273 @@
       ],
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+    },
+    "shared_subscription_reading": {
+      "type": "object",
+      "properties": {
+        "fetched_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "unreadable": {
+          "type": "boolean"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "fetched_at",
+        "unreadable",
+        "windows"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: the newest reading of another owner's subscription as subscription_reading, without the measuring device"
+    },
+    "shared_subscription_window_use": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "used_percent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "resets_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "fetched_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "used_percent",
+                "resets_at",
+                "fetched_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "estimated_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "until",
+        "measured",
+        "requests",
+        "tokens",
+        "sessions",
+        "token_share",
+        "estimated_percent"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703, ADR-103: the caller's own use of another owner's subscription in its running window (since: the window's start by the reading's resets_at, else the last 5 hours or 7 days; measured: the window's used_percent of the whole subscription, null without one) - requests, tokens, distinct sessions, the share of all tokens on it and the estimated share of the quota (token_share x used_percent, null without measured); zero without use"
+    },
+    "shared_subscription_row": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "via": {
+          "type": "object",
+          "properties": {
+            "pool": {
+              "type": "boolean"
+            },
+            "orgs": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 50
+            }
+          },
+          "required": [
+            "pool",
+            "orgs"
+          ],
+          "additionalProperties": false
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shared_subscription_reading"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mine": {
+          "type": "object",
+          "properties": {
+            "five_hour": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            },
+            "week": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            }
+          },
+          "required": [
+            "five_hour",
+            "week"
+          ],
+          "additionalProperties": false
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "last_used_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "task_id",
+              "org_id",
+              "sessions",
+              "last_used_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "tasks_truncated": {
+          "type": "boolean",
+          "description": "true when the bound of 100 sessions (MAX_SESSIONS) left some of the caller's sessions out of tasks (ADR-086 section 2); absent from an older hub"
+        }
+      },
+      "required": [
+        "id",
+        "via",
+        "reading",
+        "state",
+        "fable_state",
+        "mine",
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). No owner, no name, no address, no device, no other person's use."
     },
     "subscription_need": {
       "type": "object",
@@ -4238,6 +4613,227 @@
       "additionalProperties": false,
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     },
+    "attention_summary": {
+      "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",
+      "type": "object",
+      "properties": {
+        "needs_decision": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "needs_decision_mine": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "blocked": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "working": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "done_since": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "open_working": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks an agent works on (category working)"
+        },
+        "open_waiting": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for a person's answer, approval or decision (category needs_decision)"
+        },
+        "open_no_agent": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks no agent works on and nobody is asked about (category blocked, and done except done/closed)"
+        },
+        "closed_since": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the closed part of done_since: tasks closed since the parameter, by a person, the system or their agent (HOT-53, \"Finished today\")"
+        },
+        "open_answer": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose question or approval waits for its person (needs_decision/question, approval)"
+        },
+        "open_person": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks assigned to a person who has not begun (needs_decision/assigned)"
+        },
+        "open_merge": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose own pull request waits for the merge (needs_decision/merge)"
+        },
+        "open_decision": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for another decision of a person (every other needs_decision reason)"
+        },
+        "open_stuck": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait)"
+        },
+        "open_paused": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait)"
+        },
+        "open_result": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose agent ended its turn, nothing open, nobody booked them done (done/idle)"
+        },
+        "open_todo": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks nobody started an agent on (done/unstarted)"
+        },
+        "open_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "every open task: the sum of the nine situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+        }
+      },
+      "required": [
+        "needs_decision",
+        "needs_decision_mine",
+        "blocked",
+        "working",
+        "done_since",
+        "open_working",
+        "open_waiting",
+        "open_no_agent",
+        "closed_since",
+        "open_answer",
+        "open_person",
+        "open_merge",
+        "open_decision",
+        "open_stuck",
+        "open_paused",
+        "open_result",
+        "open_todo",
+        "open_total"
+      ],
+      "additionalProperties": false
+    },
+    "task_counts": {
+      "description": "The counters of the task dashboard (ADR-108 section 1) over the readable workgroups: per status the tasks matching every filter but the status, per urgency those matching every filter but the urgency, per overview and per situation of the open tasks those matching every filter but the overview and the situation, total those matching all.",
+      "type": "object",
+      "properties": {
+        "by_status": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "inProgress": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "completed": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "by_urgency": {
+          "type": "object",
+          "properties": {
+            "low": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "normal": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "high": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "urgent": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ],
+          "additionalProperties": false
+        },
+        "by_overview": {
+          "type": "object",
+          "description": "the open tasks per overview of the start page (working, waiting, no_agent; a closed task in none of them), matching every filter but the overview",
+          "properties": {
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "waiting": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "no_agent": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "working",
+            "waiting",
+            "no_agent"
+          ],
+          "additionalProperties": false
+        },
+        "by_situation": {
+          "type": "object",
+          "description": "the open tasks per situation of the start page (HOT-53; a closed task in none of them), matching every filter but the overview and the situation",
+          "properties": {
+            "answer": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "person": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "merge": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "decision": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "stuck": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "paused": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "result": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "todo": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "answer",
+            "person",
+            "merge",
+            "decision",
+            "stuck",
+            "paused",
+            "result",
+            "todo",
+            "working"
+          ],
+          "additionalProperties": false
+        },
+        "total": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "by_status",
+        "by_urgency",
+        "by_overview",
+        "by_situation",
+        "total"
+      ],
+      "additionalProperties": false
+    },
     "pr_involvement_role": {
       "type": "string",
       "description": "the role of a task or session in a pull request (ADR-650): created, adopted, pushed, rebased, resolved_conflicts, commented, reviewed, updated, merged and read come from a succeeded operation of the session (the hub checks that the operation's type allows the role; adopted is a github.create_pull_request that found the pull request open already); asked is a person who asked the task to work on it",
@@ -4447,6 +5043,14 @@
         "sessions_truncated"
       ],
       "additionalProperties": false
+    },
+    "pr_link_outcome": {
+      "type": "string",
+      "enum": [
+        "merged",
+        "closed"
+      ],
+      "description": "contracts/changes/PR-LINKS.md: what became of a linked pull request (hub.pr_link.outcome)"
     }
   }
 }

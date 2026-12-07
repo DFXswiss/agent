@@ -53,6 +53,8 @@ function logOf(rows: readonly (InviteRow & Record<string, unknown>)[]): OrgState
       seq,
       revokedSeq: row.revoked_at === null ? null : 200 + seq,
       acceptedSeq: used === null ? null : 100 + seq,
+      createdBy: 'alice',
+      creatorEnded: false,
     });
     if (used !== null) principals.set(used, { id: used, joinedSeq: 100 + seq } as Principal);
     if (row.status === 'settled')

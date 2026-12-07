@@ -14,11 +14,13 @@ import copy
 import dataclasses
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus
+from agent_runner.ci.definition import stamped
 from agent_runner.github import app, keeper, ops, rebase
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.sessions import records as session_records
@@ -31,6 +33,8 @@ from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
 from .test_app_pipeline import BOT, Kit, app_world
 from .test_keeper import MINE, THEIRS, guest, item, ready
+from .test_merge import BASE_CHECKS, VERSION
+from .test_merge import BOT as CI_BOT
 from .test_merge_base import advance, files_of, repo
 from .test_merge_base import world as keeper_base
 
@@ -335,13 +339,32 @@ def with_checks(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def with_base_checks(data: dict[str, Any]) -> dict[str, Any]:
+    """`data` whose base branch `main` defines the checks of agent CI in `.agent/ci.json` (`test_merge.BASE_CHECKS`):
+    the merge gate takes its required checks from there (#574)."""
+    main = data["repositories"][0]["branches"][0]
+    main["commits"].append({"message": "Checks.", "files": {".agent/ci.json": BASE_CHECKS}})
+    return data
+
+
+def agent_ci_green(github: GitHub, head: str) -> None:
+    """The app "agent CI" posted every check the base defines green on `head`, under the digest of that definition."""
+    statuses = repo(github).statuses
+    for name in ("unit", "lint"):
+        statuses.append(
+            CommitStatus(910 + len(statuses), head, f"agent/{name}", "success", CI_BOT, stamped(VERSION, "x"))
+        )
+
+
 def gated(r: R10, tmp_path: Path) -> None:
-    """Agent CI's merge gate on for `hello` (spec 16 section 18.5, as in `test_merge.py`)."""
+    """Agent CI's merge gate on for `hello` (spec 16 section 18.5, as in `test_merge.py`), with the app its controller
+    named to the running CI area: only that app's statuses count."""
     home = tmp_path / "home"
     r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
     (home / "ci").mkdir(parents=True, exist_ok=True)
     area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO]}
     (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+    r.ok.env.context.ci_area = SimpleNamespace(app_login=CI_BOT)
 
 
 @pytest.mark.parametrize("gate", ["checks_green", "agent_ci"])
@@ -352,10 +375,13 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
     `checks` and `statuses` read, so the gate reads the head's check runs and status (GitHub refused them before:
     `upstream_error`), and `contents: write` for the merge itself - no `pull_requests: write`, which the merge does not
     need."""
-    github = start_github(world=with_checks(with_app(run10_world())))
+    data = with_checks(with_app(run10_world()))
+    github = start_github(world=with_base_checks(data) if gate == "agent_ci" else data)
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
     repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+    if gate == "agent_ci":
+        agent_ci_green(github, head)
 
     async def body(r: R10) -> None:
         kit = Kit(r)

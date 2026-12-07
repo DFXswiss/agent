@@ -634,6 +634,14 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.summary",
+      "group": "read"
+    },
+    {
+      "action": "read.me.tasks.counts",
+      "group": "read"
+    },
+    {
       "action": "read.me.agents",
       "group": "read"
     },
@@ -1110,6 +1118,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.subscriptions.usage.hours",
+      "group": "read"
+    },
+    {
       "action": "read.me.subscriptions.history",
       "group": "read"
     },
@@ -1244,6 +1256,10 @@
     {
       "action": "read.device.personal_rules",
       "group": "read"
+    },
+    {
+      "action": "cloudflare.pages",
+      "group": "runner"
     }
   ]
 }

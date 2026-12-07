@@ -2,6 +2,7 @@
 // `agent_hub.crypto.kdf`. Derived keys are returned as non-extractable `CryptoKey`s (AES-GCM, HMAC) wherever the
 // value is a key; public derivations (`invite_id`, `recovery_id`) and the `sk_inv` seed return bytes.
 import { concat, copy, utf8 } from '../encoding/bytes';
+import { isUuid7 } from '../encoding/ids';
 import { fail } from './errors';
 import * as L from './labels';
 import { Secret } from './secret';
@@ -113,4 +114,32 @@ export function credentialKey(credentialScopeKey: Secret, salt: Uint8Array): Pro
 /** The runner storage key `HKDF(device_sig_seed, info=P||"runner-storage")` (AES-256-GCM). */
 export function storageKey(deviceSigSeed: Secret): Promise<CryptoKey> {
   return hkdfAesKey(requireLength(deviceSigSeed, KEY_BYTES, 'header_invalid'), L.label(L.RUNNER_STORAGE));
+}
+
+/** The OPAQUE export key and session key (`Nh` of SHA-512, 04-crypto.md section 4.17). */
+export const EXPORT_KEY_BYTES = 64;
+
+/** A UUIDv7 (user, ceremony) as the ASCII bytes of an info (`header_invalid` otherwise). */
+function idBytes(value: unknown): Uint8Array<ArrayBuffer> {
+  if (!isUuid7(value)) fail('header_invalid');
+  return utf8(value);
+}
+
+/** `KEK_pw = HKDF(export_key, P||"password-kek\0"||user_id)`: the key of slot `password` (AES-256-GCM). */
+export function kekPassword(exportKey: Secret, userId: string): Promise<CryptoKey> {
+  const info = concat(L.label(L.PASSWORD_KEK), idBytes(userId));
+  return hkdfAesKey(requireLength(exportKey, EXPORT_KEY_BYTES, 'header_invalid'), info);
+}
+
+/** `KEK_pp = HKDF(export_key, P||"passphrase-kek\0"||user_id||"\0"||credential_id_raw)` (AES-256-GCM). */
+export function kekPassphrase(exportKey: Secret, userId: string, credentialId: Uint8Array): Promise<CryptoKey> {
+  if (credentialId.length === 0) fail('header_invalid');
+  const info = concat(L.label(L.PASSPHRASE_KEK), idBytes(userId), new Uint8Array([0]), credentialId);
+  return hkdfAesKey(requireLength(exportKey, EXPORT_KEY_BYTES, 'header_invalid'), info);
+}
+
+/** `bind_key = HKDF(session_key, P||"session-bind\0"||ceremony_id)` as HMAC-SHA256 key (section 5.14.2). */
+export function bindKey(sessionKey: Secret, ceremonyId: string): Promise<CryptoKey> {
+  const info = concat(L.label(L.SESSION_BIND), idBytes(ceremonyId));
+  return hkdfHmacKey(requireLength(sessionKey, EXPORT_KEY_BYTES, 'header_invalid'), info);
 }

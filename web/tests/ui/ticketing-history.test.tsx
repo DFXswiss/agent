@@ -242,7 +242,9 @@ describe('the history tab', () => {
     const pub = bot.identity.public();
     const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
     t.world.add(bot);
-    await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
+    await t.world.batch(t.me, [
+      { type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert, alongside: true },
+    ]);
     setLog(t.store, t.org, t.world.log!);
     const rows = [row(t, 1, 'task.fields', { urgency: 'high' }, { actor_id: bot.id, actor_kind: 'agent' })];
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
