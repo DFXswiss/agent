@@ -1090,8 +1090,9 @@ verified logs); on any other device that connection can never arrive, and the op
 `identity_unavailable` naming the cause and the repair (ADR-082 section 9.1). The human of ADR-078 is the task owner
 (ADR-636, KONZEPT E-58), whoever started the turn; the owner's own records act only while their sealed body releases
 them to the session's workgroup (`use.wgs`, `agent-platform credentials release-github`), else they are skipped, and
-without another identity the operation is rejected `identity_unavailable` with that remedy (not held); a default
-whose record does not open holds the operation.
+without another identity the operation is rejected `identity_unavailable` with that remedy (not held); they act only
+while the owner still writes in the workgroup by the verified log, else the operation is rejected `identity_unavailable`
+(`owner_left`, not held) before GitHub is asked; a default whose record does not open holds the operation.
 Idempotency key (KOR-28): the dedupe fields of a type apply whether or not the session passes a key, so a new key
 never repeats an operation. The key only marks a repetition as the same request: the same key with the same content
 is a duplicate by the fields; for a type with dedupe fields, the same key for other content of the same task and

@@ -27,9 +27,11 @@ def test_only_a_person_who_still_writes_in_the_workgroup_is_kept(rig: Rig) -> No
 
         assert await still(CAROL) == CAROL  # write on the session's workgroup
         assert await still(BOB) is None  # read only
-        assert await still(ALICE) is None  # an admin reads it, but writes in it only with explicit access
+        assert await still(ALICE) == ALICE  # she created the workgroup: explicit write (the kit's entry 1)
         assert await still(None) is None
         assert await still(CAROL, uuid7()) is None  # no such session
+        async with k.env.pool.connection() as conn:  # an organization without a verified log on this device
+            assert not await acting._writes(context, conn, uuid7(), WG_ONE, CAROL)
         # a support person writes only while the workgroup is released to support with write (ADR-096)
         k.env.world.platform.add("user_certify", user=sam, pub=v.pub("sam"))
         k.env.world.platform.add("role_grant", subject=sam, role="support")
