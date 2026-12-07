@@ -423,9 +423,7 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(
-            checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported
-        )
+        detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
