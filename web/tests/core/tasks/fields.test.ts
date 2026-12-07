@@ -25,6 +25,7 @@ import {
   notUniqueTasks,
   readableOf,
   scanScopes,
+  scanTopic,
   selectNotUnique,
   selectScanKey,
   topicScopes,
@@ -1282,14 +1283,15 @@ describe('findHolders', () => {
     // without the topic's definitions: no unique field, nothing to scan
     expect(select(t.store.getState()).size).toBe(0);
     expect(selectScanKey(scopes)(t.store.getState())).toBe('');
-    await scanScopes(t.context, '');
+    expect(await scanScopes(t.context, '')).toBe(true);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [unique, plain] })]);
     const scanKey = selectScanKey(scopes)(t.store.getState());
     expect(scanKey).toBe(`${t.org}|${TOPIC}|${readableOf(t.store.getState(), t.org).join(',')}`);
     // nothing read yet: no task of the topic is known
     expect([...select(t.store.getState()).get(id('ref'))!]).toEqual([]);
-    await scanScopes(t.context, scanKey);
+    // every task of the topic and every set of them read: complete
+    expect(await scanScopes(t.context, scanKey)).toBe(true);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target).toContain(`topic=${TOPIC}`);
     const found = select(t.store.getState());
     expect([...found.keys()]).toEqual([id('ref')]);
@@ -1304,8 +1306,57 @@ describe('findHolders', () => {
     expect([...select(t.store.getState()).get(id('ref'))!].sort()).toEqual(['t1', 't2', 't3']);
     // a scan key without workgroups scans nothing
     const before = t.client.calls.length;
-    await scanScopes(t.context, `${t.org}|${TOPIC}|`);
+    expect(await scanScopes(t.context, `${t.org}|${TOPIC}|`)).toBe(true);
     expect(t.client.calls.slice(before)).toEqual([]);
+  });
+
+  it('is incomplete, never "no holder", when the sets of the tasks cannot be read', async () => {
+    const t = await taskWorld();
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([row(t, { task_id: 't1', topic_id: TOPIC })], null))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    // the list was read to the end, but no `task.fields` page or own read answered: the set of t1 is unknown
+    expect(await scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`)).toBe(false);
+    expect(taskList(t.store.getState().tasks, t.wg, filterKey({ topic: TOPIC })).status).toBe('ready');
+  });
+
+  it('stops a scan: no further read after the stop, also not after a wait for another load', async () => {
+    const t = await taskWorld();
+    const key = filterKey({ topic: TOPIC });
+    let answer: (value: unknown) => void = () => undefined;
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => new Promise((resolve) => (answer = resolve)))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    // the table's own load of the topic list runs: the scan waits for it, and is stopped meanwhile
+    const running = loadTasks(t.context, t.wg, key);
+    const stop = new AbortController();
+    const scan = scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`, stop.signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    stop.abort();
+    expect(await scan).toBe(false);
+    // the load answers with a further page: nobody reads it, and no `task.fields` were read
+    answer(page([row(t, { task_id: 't1', topic_id: TOPIC })], 'c1'));
+    await running;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+    // a scan stopped before it starts reads nothing
+    expect(await scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`, stop.signal)).toBe(false);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
+    // a scan stopped while its own page is read ends there: no further page, an incomplete scan
+    const u = await taskWorld();
+    const halt = new AbortController();
+    u.client
+      .on(`GET /v1/workgroups/${u.wg}/tasks`, () => {
+        halt.abort();
+        return page([row(u, { task_id: 't1', topic_id: TOPIC })], 'c1');
+      })
+      .on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await scanTopic(u.context, [u.wg], TOPIC, halt.signal)).toMatchObject({ complete: false });
+    expect(u.client.of(`GET /v1/workgroups/${u.wg}/tasks`)).toHaveLength(1);
+    expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(0);
   });
 
   it('never rejects a scan: a failing hub leaves it incomplete', async () => {
@@ -1317,7 +1368,7 @@ describe('findHolders', () => {
       .on(`GET /v1/scopes/${t.wg}/events`, () => {
         throw new HubError('unavailable', 503);
       });
-    await expect(scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`)).resolves.toBeUndefined();
+    await expect(scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`)).resolves.toBe(false);
     expect(taskList(t.store.getState().tasks, t.wg, filterKey({ topic: TOPIC })).status).toBe('error');
   });
 

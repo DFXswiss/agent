@@ -162,7 +162,7 @@ export function TaskTable({
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
   // "Only not unique" of the dashboard: the same set as the table's (`useNotUnique`)
-  const found = useNotUnique(view.rows, notUnique);
+  const { found, complete: scannedAll } = useNotUnique(view.rows, notUnique);
   const rows = useMemo(() => {
     if (!notUnique) return view.rows;
     const doubled = notUniqueTasks(found);
@@ -243,6 +243,11 @@ export function TaskTable({
             {t('tasks.reload')}
           </button>
         </div>
+      )}
+      {notUnique && scannedAll === false && (
+        <p role="status" className="text-amber-800" data-testid="tasks.not-unique-unknown">
+          {t('tasks.not-unique-unknown')}
+        </p>
       )}
       {(view.status === 'loading' || (scan.loading && rows.length === 0)) && (
         <p className="text-gray-600" data-testid="tasks.list-loading">

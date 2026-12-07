@@ -91,9 +91,14 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
  * every task of it in the organization's readable workgroups, independent of shown columns), field ID → tasks. Only
  * while `active` ("Only not unique" is on, or a unique field is being edited): it pulls the field definitions of the
  * rows' organizations and scans each topic with a unique text field once per input; otherwise it scans nothing and
- * finds nothing (the screen compares the loaded rows only, `duplicateTasks`).
+ * finds nothing (the screen compares the loaded rows only, `duplicateTasks`). A scan stops when the screen is gone or
+ * its input changes. `complete` is false once a scan of the current input ended without reading every task and set
+ * (a failed page or `task.fields` read: "not unique" is then unknown for some tasks), null while it runs.
  */
-export function useNotUnique(rows: readonly TaskRow[], active: boolean): ReadonlyMap<string, ReadonlySet<string>> {
+export function useNotUnique(
+  rows: readonly TaskRow[],
+  active: boolean,
+): { readonly found: ReadonlyMap<string, ReadonlySet<string>>; readonly complete: boolean | null } {
   const { app } = useAppEnv();
   const scopesKey = (active ? topicScopes(rows) : []).map((scope) => `${scope.org}|${scope.topic}`).join(';');
   const scopes = useMemo(
@@ -113,13 +118,19 @@ export function useNotUnique(rows: readonly TaskRow[], active: boolean): Readonl
     useMemo(() => selectScanKey(scopes), [scopes]),
     app.store,
   );
+  const [scanned, setScanned] = useState<{ readonly key: string; readonly complete: boolean } | null>(null);
   useEffect(() => {
-    void scanScopes(app.tasks, scanKey);
+    const stop = new AbortController();
+    void scanScopes(app.tasks, scanKey, stop.signal).then((complete) => {
+      if (!stop.signal.aborted) setScanned({ key: scanKey, complete });
+    });
+    return () => stop.abort();
   }, [app, scanKey]);
-  return useStore(
+  const found = useStore(
     useMemo(() => selectNotUnique(scopes), [scopes]),
     app.store,
   );
+  return { found, complete: scanned?.key === scanKey ? scanned.complete : null };
 }
 
 /** What the task page knows of a task's values and labels. */

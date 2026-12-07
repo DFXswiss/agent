@@ -652,6 +652,30 @@ describe('the table view', () => {
     fireEvent.click(screen.getByTestId('table.filter.duplicates'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
     expect(within(cell(A, id)).getByTestId('table.hint')).toHaveAttribute('data-hint', 'duplicate');
+    // every task of the topic was read: nothing is unknown
+    expect(screen.queryByTestId('table.not-unique-unknown')).toBeNull();
+  });
+
+  it('says that "not unique" is unknown when not every task of the topic could be read', async () => {
+    const { t, rowA } = await world();
+    // the shown list answers; the topic's own list (read by the scan) fails
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (target.includes(`topic=${TOPIC}`)) throw new HubError('unavailable', 503);
+      return { tasks: [rowA, { ...rowA, task_id: B, topic_id: null }], next_before: null };
+    });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, { tickets: { ...NO_FILTERS, topic: TOPIC }, listKey: null });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByTestId('table.not-unique-unknown')).toBeNull();
+    fireEvent.click(screen.getByTestId('table.filter.duplicates'));
+    expect(await screen.findByTestId('table.not-unique-unknown')).toHaveTextContent(
+      'Not every task of the topic could be read',
+    );
+    // "Only not unique" off: no scan, nothing unknown to tell
+    fireEvent.click(screen.getByTestId('table.filter.duplicates'));
+    await waitFor(() => expect(screen.queryByTestId('table.not-unique-unknown')).toBeNull());
   });
 
   it('keeps the rows of a sort by a column that is not shown', async () => {

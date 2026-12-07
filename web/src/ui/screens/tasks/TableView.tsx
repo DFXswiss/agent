@@ -985,7 +985,7 @@ export function TableView(props: TableViewProps) {
   // state derived during render (no effect): the closed editor stays closed when its row or column comes back
   if (editing !== null && live === null) setEditing(null);
   const editingUnique = live !== null && names.field(live.column)?.unique === true;
-  const inTopic = useNotUnique(view.rows, notUnique || editingUnique);
+  const { found: inTopic, complete: scannedAll } = useNotUnique(view.rows, notUnique || editingUnique);
   const doubled = useMemo(() => notUniqueTasks(inTopic), [inTopic]);
   const duplicates = useMemo(
     () =>
@@ -1170,6 +1170,11 @@ export function TableView(props: TableViewProps) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={view.busy || scan.loading}>
       <ColumnChooser available={available} config={config} names={names} onConfig={onConfig} />
+      {(notUnique || editingUnique) && scannedAll === false && (
+        <p role="status" className="text-amber-800" data-testid="table.not-unique-unknown">
+          {t('tasks.not-unique-unknown')}
+        </p>
+      )}
       {view.code !== null && (
         <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="table.error">
           <span>{error(view.code).title}</span>

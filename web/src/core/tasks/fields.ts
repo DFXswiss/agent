@@ -748,44 +748,54 @@ export interface Holders {
   readonly complete: boolean;
 }
 
+/** A signal that is never aborted: the default of a scan nobody stops. */
+const NOT_STOPPED = new AbortController().signal;
+
 /**
  * Reads every task of `topic` in the workgroups `wgs`: every page of each workgroup's list filtered by the topic (to
- * the end), then their `task.fields`; `complete` is false when a list could not be read to the end.
+ * the end), then their `task.fields`; `complete` is false when a list could not be read to the end. `signal` stops the
+ * scan (its screen is gone, or its inputs changed): no further page and no `task.fields` are read, also not after a
+ * wait for another load, and the scan is incomplete.
  */
 export async function scanTopic(
   context: TasksContext,
   wgs: readonly string[],
   topic: string,
+  signal: AbortSignal = NOT_STOPPED,
 ): Promise<{ readonly rows: readonly TaskRow[]; readonly complete: boolean }> {
   const key = filterKey({ topic });
   const state = () => context.store.getState();
   const list = (wg: string) => taskList(state().tasks, wg, key);
   // a load of the same list that runs already (the table's, another scan's) is waited for, never counted as unread;
-  // the state is checked again after each wait (another load may have started meanwhile)
+  // the state is checked again after each wait (another load may have started meanwhile); a stop ends the wait
   const generation = context.store.generation;
-  const loading = (wg: string) => context.store.generation === generation && list(wg).status === 'loading';
+  const loading = (wg: string) =>
+    !signal.aborted && context.store.generation === generation && list(wg).status === 'loading';
   const changed = () =>
     new Promise<void>((resolve) => {
-      const unsubscribe = context.store.subscribe(() => {
+      const done = () => {
         unsubscribe();
+        signal.removeEventListener('abort', done);
         resolve();
-      });
+      };
+      const unsubscribe = context.store.subscribe(done);
+      signal.addEventListener('abort', done);
     });
   let complete = true;
   for (const wg of wgs) {
     while (loading(wg)) await changed();
-    if (list(wg).status !== 'ready') await loadTasks(context, wg, key);
+    if (!signal.aborted && list(wg).status !== 'ready') await loadTasks(context, wg, key);
     // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
     for (;;) {
       while (loading(wg)) await changed();
-      if (list(wg).status !== 'ready' || list(wg).nextBefore === null) break;
+      if (signal.aborted || list(wg).status !== 'ready' || list(wg).nextBefore === null) break;
       if ((await loadTasks(context, wg, key, true)).length === 0 && !loading(wg)) break;
     }
-    if (list(wg).status !== 'ready' || list(wg).nextBefore !== null) complete = false;
+    if (signal.aborted || list(wg).status !== 'ready' || list(wg).nextBefore !== null) complete = false;
   }
   const rows = wgs.flatMap((wg) => list(wg).ids.map((id) => state().tasks.tasks[id]!));
-  await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
-  return { rows, complete };
+  if (!signal.aborted) await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
+  return { rows, complete: complete && !signal.aborted };
 }
 
 /** A topic of an organization whose tasks are checked for "not unique". */
@@ -830,15 +840,21 @@ export const selectScanKey =
       .join(';');
 
 /**
- * Scans every topic of a `selectScanKey` text. Never rejects: `scanTopic` records a list that fails in the list and
- * a `task.fields` page that fails leaves those sets unknown (the scan is then incomplete, never an error).
+ * Scans every topic of a `selectScanKey` text; true when every task of every topic and every set of them was read.
+ * Never rejects: a list that fails is recorded in the list, a `task.fields` read that fails leaves those sets unknown,
+ * and either makes the scan incomplete (false) – never "no holder" ("not unique" is then unknown for some tasks).
+ * `signal` stops it between two reads (`scanTopic`); a stopped scan is incomplete.
  */
-export async function scanScopes(context: TasksContext, key: string): Promise<void> {
-  if (key === '') return;
-  for (const part of key.split(';')) {
+export async function scanScopes(context: TasksContext, key: string, signal?: AbortSignal): Promise<boolean> {
+  let complete = true;
+  for (const part of key === '' ? [] : key.split(';')) {
+    if (signal?.aborted === true) return false;
     const [, topic, wgs] = part.split('|');
-    await scanTopic(context, wgs === '' ? [] : wgs!.split(','), topic!);
+    const scanned = await scanTopic(context, wgs === '' ? [] : wgs!.split(','), topic!, signal);
+    const state = context.store.getState();
+    if (!scanned.complete || scanned.rows.some((row) => knownTaskFields(state, row) === null)) complete = false;
   }
+  return complete;
 }
 
 /**
