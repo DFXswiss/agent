@@ -4,7 +4,9 @@
   real path: exactly one succeeds, the other is `409 id_conflict`, one row in `hub.hosted_orchestrator`.
 - The rule lives only in `hosted.check_new` and its table: a user with a hosted orchestrator still creates ordinary
   tasks and still asks for an orchestrator pairing of another of its sessions by hand (ADR-082) without a refusal of
-  the hosted rule (what the separate one-active-agent rule does after a confirmation is not touched here).
+  the hosted rule; beside its claimed hosted orchestrator it pairs, confirms and claims two more orchestrators of
+  ordinary tasks by hand and holds three active ones (any number of orchestrators per user, ADR-432), while
+  `hub.hosted_orchestrator` keeps its one row and a second hosted one is still refused.
 - Structurally, the only code that refuses a second hosted orchestrator is `hosted.check_new`, called only by the task
   creation.
 - `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent.
@@ -24,9 +26,10 @@ import pytest
 import agent_hub
 from agent_hub.agents import store
 from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
+from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import rows
 from tests.platform.hub.agents.test_hosted import body, create, hosted_scene
-from tests.platform.hub.agents.test_orchestrator import insert_session, refused
+from tests.platform.hub.agents.test_orchestrator import Scene, confirm, hand_over, insert_session, refused, register
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -103,16 +106,52 @@ def test_the_rule_binds_only_the_hosted_offer(world: World, fleet: Fleet) -> Non
     refused(create(scene.user, body(scene.draft, scene.user)), 409, "id_conflict")
 
 
-def test_the_separate_one_active_agent_rule_stays(world: World) -> None:
-    """The hosted rule adds no index and drops none: `agent_one_per_user` (ADR-056) is still the unique partial index
-    of one confirmed or active agent per user, and `hub.hosted_orchestrator` keeps one row per user and per task."""
-    [(definition,)] = rows(
-        world.hub,
-        "SELECT indexdef FROM pg_indexes WHERE schemaname = 'hub' AND indexname = 'agent_one_per_user'",
+def _claimed(scene: Scene, *, gen: int, gesture: bool) -> str:
+    """Pair, confirm, hand over and claim an orchestrator of the scene's session through the routes; `gesture`: the
+    pairing-tagged login of an ordinary session (ADR-082), else the browser session of the hosted one (ADR-320)."""
+    agent = register(scene)
+    if gesture:
+        confirmed = confirm(scene, agent, gen=gen)
+    else:
+        confirmed = confirm_body(scene.hub, agent, scene.user, [scene.draft], gen=gen)
+        response = scene.user.browser.post("/v1/me/agents", json=confirmed.body)
+        assert response.status_code == 200, response.text
+        submitted(scene.draft)
+    hand_over(scene, agent, confirmed.secret)
+    claimed = agent.client(scene.hub).post("/v1/agent/claim", json=confirmed.claim_body)
+    assert claimed.status_code == 200, claimed.text
+    return str(agent.agent_id)
+
+
+def test_beside_the_hosted_one_a_user_holds_several_orchestrators_made_by_hand(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    hosted_agent = _claimed(scene, gen=1, gesture=False)
+    made: list[str] = []
+    for gen in (2, 3):
+        device = world.device("platform")
+        task, session = insert_session(world.hub, scene.draft, scene.user, device)
+        ordinary = Scene(world, fleet, scene.user, scene.draft, device, task, session)
+        made.append(_claimed(ordinary, gen=gen, gesture=True))
+    active = rows(
+        world.hub, "SELECT id::text FROM hub.agent WHERE user_id = %s AND state = 'active' ORDER BY id", scene.user.id
     )
-    assert definition.startswith("CREATE UNIQUE INDEX agent_one_per_user ON hub.agent USING btree (user_id) WHERE")
-    assert "'confirmed'" in definition
-    assert "'active'" in definition
+    assert active == sorted((agent,) for agent in [hosted_agent, *made])
+    # the hosted rule saw none of them: one hosted orchestrator, the first one, and a second hosted one is refused
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(scene.task,)]
+    refused(create(scene.user, body(scene.draft, scene.user)), 409, "id_conflict")
+    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator") == [(1,)]
+
+
+def test_the_hosted_rule_keeps_its_own_table(world: World) -> None:
+    """The hosted rule adds no index to `hub.agent` (no unique index on the user alone, ADR-432) and
+    `hub.hosted_orchestrator` keeps one row per user and per task."""
+    per_user = rows(
+        world.hub,
+        "SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid = 'hub.agent'::regclass AND indisunique"
+        " AND indkey::text = (SELECT attnum::text FROM pg_attribute WHERE attrelid = 'hub.agent'::regclass"
+        " AND attname = 'user_id')",
+    )
+    assert per_user == []
     unique = rows(
         world.hub,
         "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
