@@ -63,10 +63,30 @@ def test_job_memory_is_stored_once(outbox: Outbox) -> None:
 
 
 def test_job_memory_rights(outbox: Outbox) -> None:
-    _task, foreign = outbox.session(outbox.scene.other_device)
-    statuses = outbox.statuses(item(1, "job_memory", job(foreign)), item(2, "job_memory", job(new_id())))
-    assert statuses == [(1, "rejected", "forbidden"), (2, "rejected", "not_found")]
+    """The job's session is the one a work VM sample may name: on the pushing device, or - the job of a CI check - a
+    session of an assigned workgroup on another device that registered its pull request (spec 16 section 18.6)."""
+    scene = outbox.scene
+    _task, foreign = outbox.session(scene.other_device)
+    _task, outside = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    cases = [
+        job(foreign),  # another device's session in an assigned workgroup, but it registered no pull request
+        job(outside, job_id="j-00000000000a"),  # another device, a workgroup not assigned here
+        job(new_id(), job_id="j-00000000000b"),  # an unknown session
+    ]
+    statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(cases, 1)])
+    assert statuses == [(1, "rejected", "forbidden"), (2, "rejected", "forbidden"), (3, "rejected", "not_found")]
     assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(0,)]
+    # the CI check's job under the session that registered its pull request is stored
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
+        "A" * 43,
+        foreign,
+    )
+    assert outbox.statuses(item(4, "job_memory", job(foreign))) == [(4, "ok", None)]
+    assert outbox.desk.rows("SELECT device_id::text, session_id::text FROM hub.job_memory") == [
+        (outbox.device.id, foreign)
+    ]
 
 
 def test_job_memory_shape(outbox: Outbox) -> None:
