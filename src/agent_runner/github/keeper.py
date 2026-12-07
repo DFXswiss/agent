@@ -576,7 +576,9 @@ async def merge_commit(
     before it is signed. A message the rule of ADR-657 refuses (a base or migration name that holds such a word) is
     `Skip("vendor_names")` before anything is uploaded; the log line names it for the operator."""
     message = MESSAGE.format(base=pull.base_ref, number=number) + (f"\n\n{migrations}" if migrations else "")
-    if vendor_names.findings(message):
+    # an App's commit carries the acting person as co-author: judged as written, before anything is uploaded
+    written = message if signer.seed is not None else commit.full_message(message, signer.co_authors)
+    if vendor_names.findings(written):
         raise Skip("vendor_names")
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
@@ -593,10 +595,8 @@ async def merge_commit(
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
     parents = [pull.head_sha, pull.base_sha]
-    created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
-    if signer.seed is None:  # a company account's App: the acting person as co-author (`commit.full_message`)
-        created["message"] = commit.full_message(message, signer.co_authors)
-    else:
+    created: dict[str, Any] = {"message": written, "tree": expected, "parents": parents}
+    if signer.seed is not None:  # else a company account's App: the acting person as co-author (`written`)
         person = signing.Person(signer.name, signer.email, int(client.wall()))
         text = signing.commit_text(expected, parents, person, person, message)
         created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}

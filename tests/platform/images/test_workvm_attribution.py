@@ -1,6 +1,6 @@
 """ADR-657: a coding agent a session installs in the work VM writes no co-author trailer and no attribution.
 
-The work image installs managed settings (`/etc/claude-code/managed-settings.json`) that bind every installation; the
+The work image installs managed settings (`MANAGED`, below `/etc/`) that bind every installation; the
 session VMs get the same two keys in their own managed settings (`agent_guest.sandbox.settings`).
 """
 

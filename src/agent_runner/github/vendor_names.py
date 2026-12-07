@@ -10,13 +10,13 @@ carries a "Generated with" footer or a co-author trailer of AI. `findings(text)`
   the backstop of every write path, also those without a pre-check (a rebase that replays commit messages, a merge
   commit of the keeper, a tag, a release, a commit status, a check run). It raises `client.TextRefused`.
 
-**What counts** (`TERMS`): the names of vendors and model families of AI. Distinctive names (`claude`, `anthropic`,
-`openai`, `chatgpt`, `deepseek`, ...) count at the start of a word, whatever follows (`ClaudeCode`, `claude-opus`);
-names that are also words of English (`opus`, `fable`, `sonnet`, `haiku`, `gemini`, ...) count as whole words, a
-version number may follow (`Sonnet4`). `GPT` counts with a version (`GPT-5`, `gpt4o`): the bare letters also name a
-partition table. Case does not matter. Before matching, the text is normalised (`normalised`): compatibility forms
-(NFKC: full-width letters), invisible format characters (zero-width space, joiners, soft hyphen) are removed, and the
-Cyrillic and Greek letters that look like Latin ones are read as Latin, so a disguised name still counts.
+**What counts** (`TERMS`): the names of vendors and model families of AI. Distinctive names (`PREFIX_TERMS`) count
+at the start of a word, whatever follows (a product name glued to it, a model name joined with a hyphen); names that
+are also words of English (`WORD_TERMS`) count as whole words, a version number may follow. The three letters of the
+chat model family count with a version only: the bare letters also name a partition table. Case does not matter.
+Before matching, the text is normalised (`normalised`): compatibility forms (NFKC: full-width letters), invisible
+format characters (zero-width space, joiners, soft hyphen) are removed, and the Cyrillic and Greek letters that look
+like Latin ones are read as Latin, so a disguised name still counts.
 
 **Footers and trailers.** A line that starts (after marks such as an emoji or `-`) with `Generated with`, `Generated
 by` or `Generated using` is a footer (`generated_footer`), whatever it names. A `Co-authored-by:` trailer that names

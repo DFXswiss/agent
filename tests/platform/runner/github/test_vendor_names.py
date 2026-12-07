@@ -329,6 +329,16 @@ def test_the_wired_pre_check_refuses_before_any_request(op_type: str, params: di
     assert failed.value.pointers == [f"/params/{field}"]
 
 
+def test_a_co_author_trailer_is_judged_with_the_message_before_any_upload() -> None:
+    """ADR-657: `github.commit` judges the message as it will be written, with the trailers of its co-authors."""
+    commit.trailers("Fix the parser.", [])  # no co-author: the message alone was judged already
+    commit.trailers("Fix the parser.", [{"name": "Ada", "email": "1+ada@users.noreply.github.com"}])
+    with pytest.raises(CheckFailed) as failed:
+        commit.trailers("Fix the parser.", [{"name": f"{C.lower()}-bot", "email": "2+x@users.noreply.github.com"}])
+    assert (failed.value.code, failed.value.pointers) == ("params_invalid", ["/params/co_authors"])
+    assert str(failed.value.message).startswith("vendor_names=")
+
+
 def test_the_wiring_of_the_pre_checks() -> None:
     assert PRECHECKS["github.commit"].__wrapped__ is commit.check  # type: ignore[attr-defined]
     for op_type in ("github.create_issue", "github.update_issue"):

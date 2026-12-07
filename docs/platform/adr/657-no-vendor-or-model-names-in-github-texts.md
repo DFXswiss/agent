@@ -9,8 +9,8 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
 
 ## Context
 
-- The owner, 2026-12-04, verbatim: "die pr enthalten claude erwähnungen, das ist strengstens verboten und darf niemals
-  passieren".
+- The owner, 2026-12-04: pull requests that mention the vendor of the coding agent are strictly forbidden and must
+  never happen again ("das ist strengstens verboten und darf niemals passieren").
 - Findings of that day: the review comments of the platform named the model in their title (`First review with
   <model>`, the format of `docs/a38.md`, `docs/a38-guard.md`, ADR-382 and the fixture
   `contracts/fixtures/ops/github.comment.params/valid/a38-review.json`), on almost every pull request, also in public
@@ -55,8 +55,10 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    a model stay valid on running pull requests; a new one cannot carry a name because the rule refuses it. `docs/a38.md`,
    `docs/a38-guard.md`, the worked comments, the fixture, the harness rules and the review skill say so.
 6. **No attribution.** The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
-   and both `attribution` texts empty (`agent_guest/sandbox/settings.py`,
-   `images/workvm/files/etc/claude-code/managed-settings.json`).
+   and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
+   image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
+   The commit pre-check and the keeper judge a message as it will be written, with the co-author trailers the
+   platform adds, before anything is uploaded (`commit.trailers`, `keeper.merge_commit`).
 7. **Existing comments** are not touched; the owner decides about them.
 
 ## Consequences
@@ -64,5 +66,5 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
 - A session that writes such a word gets the place and the fix at once and corrects its text; nothing reaches GitHub.
 - A text that must quote such a word - a path of a repository whose files carry the name, a branch named after a
   tool - is refused; such a case is reported to the owner instead of an exception.
-- Short names that are also words (`opus`, `fable`, `sonnet`, `haiku`, `gemini`, ...) are refused as whole words in
-  every text, also in their everyday meaning.
+- Model names that are also everyday words (`vendor_names.WORD_TERMS`) are refused as whole words in every text, also
+  in their everyday meaning.

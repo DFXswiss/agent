@@ -134,6 +134,7 @@ from agent_runner.github import (
     snapshot,
     tarsafe,
     text_gate,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -631,6 +632,19 @@ async def _marked(
     merge_commit.refuse_marked(bad)
 
 
+def trailers(message: str, co_authors: Sequence[Mapping[str, str]]) -> None:
+    """ADR-657: the message as it will be written, with the co-author trailers the platform adds, names no vendor or
+    model of AI - judged before anything is uploaded; a refusal names the co-author field, which the session can
+    change, not a line of its own message."""
+    if not co_authors:
+        return
+    found = vendor_names.findings(full_message(message, co_authors))
+    if found:
+        raise CheckFailed(
+            "params_invalid", pointers=["/params/co_authors"], message=vendor_names.refusal("co_authors", found)
+        )
+
+
 async def check(request: PrecheckRequest) -> PrecheckResult:
     """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
     (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
@@ -649,6 +663,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
     progress.phase("identity")
+    trailers(str(request.params["message"]), attribution["co_authors"])
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)

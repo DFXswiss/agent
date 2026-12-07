@@ -203,6 +203,16 @@ def test_a_merge_message_the_name_rule_refuses_uploads_nothing(tmp_path: Path) -
         run(keeper.merge_commit(nothing, REPO, named, computed(tmp_path, {}), SIGNER, migrations=note, number=7))
 
 
+def test_a_co_author_trailer_the_name_rule_refuses_uploads_nothing(tmp_path: Path) -> None:
+    """ADR-657: a company App's merge commit names the acting person as co-author; the message is judged with that
+    trailer, before any blob, tree or commit reaches GitHub."""
+    nothing: Any = Client({})  # every request would fail the test
+    named = ({"name": "cla" + "ude-bot", "email": "1+someone@users.noreply.github.com"},)
+    app = keeper.Signer("app[bot]", "2+app[bot]@users.noreply.github.com", None, named)
+    with pytest.raises(keeper.Skip, match="vendor_names"):
+        run(keeper.merge_commit(nothing, REPO, PULL, computed(tmp_path, {}), app, number=7))
+
+
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def guest_for(_env: Any, _session: Any) -> Guest:
         raise snapshot.NoGuest()
