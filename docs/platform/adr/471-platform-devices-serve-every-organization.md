@@ -205,7 +205,7 @@ time"; two other platform devices had room for work VMs at the same time. The or
 device for a session (the capacity warning and the free RAM), not whether it can start the work VMs that run beside the
 session, and the admission of a work VM is stricter than that of a session for the CPU (05-runner.md §3.8).
 
-Decision: a device whose newest VM start queue (VM-QUEUE, 08-monitoring.md §4.2, `hub.device_vm_queue`; not stale)
+Decision: a device whose newest VM start queue (VM-QUEUE, 08-monitoring.md §4.2, `hub.device_vm_queue`; fresh, below)
 holds a work start that had waited longer than `WORK_WAIT_SECONDS` (60 s, the runner's `SLOW_QUEUE_SECONDS`) when the
 device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device
 (03-api.md §4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
@@ -220,9 +220,13 @@ holds until it is live.
 Its limits; each fails open, so the device is then not passed over:
 
 - The age of a start takes both times from the device (the sample's `ts`, the entry's `since`), so no clock
-  difference decides the age. Staleness, however, compares the hub's clock with the device's `ts` (`is_stale`, 60 s):
-  a device clock more than 60 s behind, or samples that arrive more than 60 s late, switch the rule off for that
-  device.
+  difference decides the age. Whether the queue is fresh, however, compares the device's `ts` with the hub's clock:
+  the placement counts a queue only while its `ts` lies within the monitoring's stale bound (`STALE_SECONDS`, 60 s)
+  behind or ahead of the hub's clock, judged by the database on the stored `ts`, so no stored time can make a
+  placement fail. A device clock more than 60 s behind or ahead, or samples that arrive more than 60 s late, switch
+  the rule off for that device. The store replaces a queue only with a newer `ts`, so a sample with a `ts` far in the
+  future (the outbox accepts any `ts` up to the year 9999) keeps the rule off for that device until the hub's clock
+  reaches it or the row is deleted; it never passes the device over.
 - After a time-out the runner keeps the request's place without an admission ticket (`Place.kept_until`), so between
   two requests of the same task the queue reports no work entry, and a placement in that gap goes to the device.
 - The outbox checks only the pattern of a stored `since`; an entry whose `since` names no real day (02-31) or whose

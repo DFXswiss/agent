@@ -196,7 +196,7 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
   the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
-- The scheduler reads it too: a device whose queue (not stale) holds a work start that had waited longer than 60 s
+- The scheduler reads it too: a device whose queue (its `ts` within the stale bound of the hub's clock, behind or ahead) holds a work start that had waited longer than 60 s
   when the device sampled it goes after every other device with room (`03-api.md` §4.6.2, ADR-471 addendum of
   2026-12-07); a device without a queue or with a stale one is not passed over.
 - Rollout: hub first (migration `0068_device_vm_queue`, then the code): an older hub refuses a `metrics` item whose

@@ -9,7 +9,7 @@ or a second hub decides the same way.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -169,31 +169,67 @@ def test_an_impossible_since_from_the_outbox_never_breaks_a_placement(world: Wor
     assert desk.session(second)["device_id"] == other.id
 
 
-SAMPLED = "2026-12-07T12:00:00.000Z"
+@pytest.mark.parametrize("ts", ["9999-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"])
+def test_a_sample_time_out_of_range_never_breaks_a_placement(world: World, fleet: Fleet, ts: str) -> None:
+    """Review 2 of #726, second pass: the outbox accepts any `ts` of the pattern. The placement judges the stored `ts`
+    in the database: a row that is not within the stale bound of the hub's clock is not fresh, so it never raises,
+    never passes its device over, and never changes the judgement of another device's row."""
+    outbox = Outbox(Desk(org_device_scene(world)), fleet)
+    desk = outbox.desk
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.online(device)
+    desk.online(other)
+    now = desk.hub.clock()
+    queued = sample(
+        "device",
+        device.id,
+        ts,
+        vm_queue={"counts": {"session": 0, "work": 1, "ci": 0}, "entries": [entry(now, 900)]},
+    )
+    assert outbox.statuses(item(1, "metrics", {"samples": [queued]})) == [(1, "ok", None)]
+    assert desk.rows("SELECT count(*) FROM hub.device_vm_queue WHERE device_id = %s", device.id) == [(1,)]
+    report(desk, other, entry(now, 900), sampled=now)  # the other device's row is judged as before
+    assert waits(desk) == {device.id: False, other.id: True}
+    task, session = desk.started()
+    assert (desk.session(session)["device_id"], desk.task(task)["state_reason"]) == (device.id, None)
+
+
+def test_a_sample_is_fresh_within_the_stale_bound_behind_or_ahead(world: World) -> None:
+    desk = Desk(org_device_scene(world))
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.online(device)
+    desk.online(other)
+    now = desk.hub.clock()
+    for shift, fresh in ((-60, True), (-61, False), (60, True), (61, False)):
+        sampled = now + timedelta(seconds=shift)
+        report(desk, device, entry(sampled, 900), sampled=sampled)
+        assert waits(desk) == {device.id: fresh, other.id: False}, shift
+
+
+SAMPLED = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 LONG = {"kind": "work", "since": "2026-12-07T11:58:00.000Z"}
 """A work start that had waited 120 s at `SAMPLED`."""
 
 
 @pytest.mark.parametrize(
-    ("queue", "waits_long"),
+    ("entries", "waits_long"),
     [
+        ([LONG], True),
+        ({"0": LONG}, False),
         (None, False),
-        ({"stale": True, "ts": SAMPLED, "entries": [LONG]}, False),
-        ({"ts": SAMPLED, "entries": [LONG]}, False),  # no stale flag: not known to be fresh
-        ({"stale": False, "ts": SAMPLED, "entries": [LONG]}, True),
-        ({"stale": False, "ts": IMPOSSIBLE, "entries": [LONG]}, False),
-        ({"stale": False, "ts": None, "entries": [LONG]}, False),
-        ({"stale": False, "ts": SAMPLED, "entries": {"0": LONG}}, False),
-        ({"stale": False, "ts": SAMPLED}, False),
+        ([], False),
         # a malformed entry next to a valid long-waiting one: passed over, the valid one still counts
-        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": IMPOSSIBLE}, LONG]}, True),
-        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": 17}, LONG]}, True),
-        ({"stale": False, "ts": SAMPLED, "entries": [{"kind": "work"}, LONG]}, True),
-        ({"stale": False, "ts": SAMPLED, "entries": ["work", None, LONG]}, True),
-        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": IMPOSSIBLE}, "work", {"kind": "work"}]}, False),
-        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "kind": "ci"}, {**LONG, "kind": None}]}, False),
-        ({"stale": False, "ts": SAMPLED, "entries": [{"kind": "work", "since": "2026-12-07T11:59:00.000Z"}]}, False),
+        ([{**LONG, "since": IMPOSSIBLE}, LONG], True),
+        ([{**LONG, "since": 17}, LONG], True),
+        ([{"kind": "work"}, LONG], True),
+        (["work", None, LONG], True),
+        ([{**LONG, "since": IMPOSSIBLE}, "work", {"kind": "work"}], False),
+        ([{**LONG, "kind": "ci"}, {**LONG, "kind": None}], False),
+        ([{"kind": "work", "since": "2026-12-07T11:59:00.000Z"}], False),
+        # the extremes of the pattern: far in the past waits long, in the future proves no wait; neither raises
+        ([{"kind": "work", "since": "0001-01-01T00:00:00.000Z"}], True),
+        ([{"kind": "work", "since": "9999-12-31T23:59:59.999Z"}], False),
     ],
 )
-def test_work_waits_never_raises_for_stored_data(queue: dict[str, Any] | None, waits_long: bool) -> None:
-    assert load.work_waits(queue) is waits_long
+def test_work_waits_never_raises_for_stored_entries(entries: object, waits_long: bool) -> None:
+    assert load.work_waits(SAMPLED, entries) is waits_long
