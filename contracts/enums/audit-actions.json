@@ -1030,6 +1030,18 @@
       "group": "task"
     },
     {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },

@@ -1,4 +1,4 @@
--- 0082_pr_watch: the hub keeps the merge state of every linked pull request of an open task and the conflict notice a
+-- 0083_pr_watch: the hub keeps the merge state of every linked pull request of an open task and the conflict notice a
 -- session could not take yet (ADR-608; 02-data-model.md section 2.4, 03-api.md section 6.1 `GET`/`POST
 -- /v1/device/pr-watch`).
 --
