@@ -99,7 +99,9 @@ of an ended session. A notice still untaken ten minutes after it was handed to a
 (the guest withdrew it, for example when a pause suspended the session) is handed again; when the agent takes it a
 moment after it was made untold for that (the guest typed it just then), it is told all the same. Every notice of a row - the
 round's own, the keeper's and a relayed one - carries the row's prompt ID, so whether the agent took it stays
-readable when the head moves with the same files. The device reports in pages of 100 items (about 2.2 MB with sealed
+readable when the head moves with the same files, and the same text: the watch builds a row's notice as the keeper
+does (`keeper.notice_of`, with the keeper's migration note), because the guest refuses one ID with another text and
+either of them may hand a withdrawn notice again. The device reports in pages of 100 items (about 2.2 MB with sealed
 notices; the route takes the event batch limit of 4 MiB), and one refused page never holds back the others. A row of another outcome whose
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and

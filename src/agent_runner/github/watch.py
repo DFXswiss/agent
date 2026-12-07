@@ -72,6 +72,9 @@ differently on the same tip was never told.
    `notify`): a person who no longer writes in the workgroup is acted for by nobody, the notice still arrives.
    A notice counts as told only once the session's agent took it (`_accepted`: its platform prompt is accepted); until
    then it is handed over and not handed again (one prompt ID per row, `keeper.prompt_id`, also for a relayed notice).
+   One prompt ID carries one text - the guest refuses the same ID with another text (`id_conflict`) -: the watch
+   builds a row's notice as the keeper does (`_notice`: `keeper.notice_of` with the migration note of
+   `keeper.recall`), so whichever of them hands it again, the guest takes it.
    A notice the agent will not take any more (`_lost`) makes the conflict untold again: a session that ended (the
    guest's hold went with it) gets it sealed for the hub like any conflict of an ended session, and an idle or
    suspended one gets it handed again once it stayed untaken for `REHAND_S` (the guest withdrew it). A notice the
@@ -85,8 +88,9 @@ differently on the same tip was never told.
    it handed its context on.
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
-   session; it carries the prompt ID of the conflict's row, so it and the round's own notice (same text, same person)
-   are one notice, told once whichever goes first; a resolved or newer conflict leaves it alone (the
+   session; it carries the prompt ID of the conflict's row and the text the round built for that row (`Found.text`;
+   the sealed text only when the round built none), so it and the round's own notice (same text, same person) are one
+   notice, told once whichever goes first; a resolved or newer conflict leaves it alone (the
    hub drops it on the round's report). It is opened with the workgroup key, acts like every notice of the round
    (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is reported as
    told in the link's own item once the session's agent took it (the hub keeps it until then).
@@ -178,6 +182,9 @@ class Found:
     fork: str = ""
     base_sha: str = ""
     """The base tip of a conflict (its keeper row)."""
+    text: str | None = None
+    """The text of the conflict row's notice, built in the round when a relayed notice waits for the link (`_notice`):
+    `relayed` hands it under the row's prompt ID, so one ID carries one text."""
 
 
 @dataclass
@@ -579,10 +586,55 @@ async def _reader(env: SessionEnv, session: LocalSession, relay_actor: str | Non
         return await acting.still_acting(env.context, conn, session.id, relay_actor)
 
 
-def _text(item: keeper.Candidate, base_ref: str, branch: str, paths: list[str]) -> str:
-    pull = keeper.Pull(branch, "", base_ref, "", "")
-    text = keeper.notice_text(keeper.Row(keeper.CONFLICT, None, paths, datetime.now(UTC), False), item, pull)
-    return text.replace("Conflicting files (1): ", "Conflicting files: ") if paths == [UNNAMED] else text
+async def _notice(
+    env: SessionEnv,
+    client: GitHubClient,
+    item: keeper.Candidate,
+    *,
+    branch: str,
+    base_ref: str,
+    base_sha: str,
+    row: tuple[str, str, list[str], datetime, datetime | None],
+) -> tuple[str, list[str]]:
+    """The text of the notice of the conflict row as the keeper hands it (`keeper.notice_of` with the migration note
+    of `keeper.recall`, as the keeper's late hand-over of a row) and the earlier merges it names: the guest refuses one
+    prompt ID with two texts (`id_conflict`), and the keeper or the watch may hand a row's notice again (`_lost`). A
+    pull request from a fork, or trees the note cannot be read from, give the note none, as the keeper's."""
+    conflict = keeper.Row(keeper.CONFLICT, None, row[2], row[3], False)
+    read = None if item.fork else await keeper.read(client, item.repo, item.number)
+    pull = keeper.Pull(branch, "", base_ref, base_sha, base_sha)
+    migrations = ""
+    if read is not None:
+        pull = keeper.Pull(read.branch, read.head_sha, base_ref, base_sha, read.merge_base_sha)
+        try:
+            migrations = await keeper.recall(client, item, pull, conflict)
+        except (GitHubError, OperationFailed):
+            migrations = ""
+    return await keeper.notice_of(env, client, item, pull, conflict, migrations=migrations)
+
+
+def _seal(link: Link, *, actor: str | None, conflict: str, text: str, short: str) -> str:
+    """The notice of a conflict of an ended session sealed for the hub (`prnotice.seal_notice`): its text, or - when
+    that does not fit the sealed body (`prnotice.TEXT_MAX`: up to 50 long paths and a migration note can be longer) -
+    `short`, the notice without its file list and notes, so the hub is told of every conflict and starts the next
+    session; that session's device hands the row's full text (`relayed`, `Found.text`)."""
+
+    def seal(body: str) -> str:
+        return prnotice.seal_notice(
+            link.key,
+            wg_id=link.wg_id,
+            epoch=link.epoch,
+            tag=link.tag,
+            task_id=link.task_id,
+            actor=actor,
+            conflict=conflict,
+            text=body,
+        )
+
+    try:
+        return seal(text)
+    except CryptoError:
+        return seal(short)
 
 
 def _watch_tells(link: Link, session: LocalSession, actor: str | None) -> bool:
@@ -686,6 +738,7 @@ async def _deliver(
     found: Found,
     relay_actor: str | None = None,
     keeper_skips: bool = False,
+    relaying: bool = False,
 ) -> None:
     """Steps 3 and 4 for a link GitHub reports as conflicting; `relay_actor` is the person sealed into a notice the hub
     relays for the link (step 6), whom this round's notice acts for when the session has no person of its own
@@ -738,35 +791,41 @@ async def _deliver(
             )
         keeper.seen(env.context).pop(item.key(), None)
         keeper.quiet_heads(env.context).pop(item.key(), None)
+    if relaying and session.state not in ENDED:
+        # the text a relayed notice of this row is handed with (`relayed`): the row's own, one text per prompt ID
+        found.text, _untold = await _notice(
+            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
+        )
     if not tells:
         # an idle or suspended session of an assigned link with an acting person is told by the keeper's round that
         # follows (step 4), or by a notice the hub relays for it (step 6)
         return
     if session.state in ENDED:
         if not link.local:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
-            found.notice = prnotice.seal_notice(
-                link.key,
-                wg_id=link.wg_id,
-                epoch=link.epoch,
-                tag=link.tag,
-                task_id=link.task_id,
-                actor=acts,
-                conflict=found.conflict_key,
-                text=_text(item, base_ref, head["ref"], paths),
+            text, _untold = await _notice(
+                env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
             )
+            # the short form names no files and no notes: the device of the next session hands the row's full text
+            short = keeper.notice_text(
+                keeper.Row(keeper.CONFLICT, None, [UNNAMED], row[3], False),
+                item,
+                keeper.Pull(head["ref"], "", base_ref, base_sha, base_sha),
+            )
+            found.notice = _seal(link, actor=acts, conflict=found.conflict_key, text=text, short=short)
         return
     if session.state in HELD and await _knows(env, item, base_sha, head["sha"], paths):
         # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
         return
-    text = _text(item, base_ref, head["ref"], paths)
+    text, untold = await _notice(env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row)
     if await _hand(deliverer, session.id, notice, text, acts):
         async with env.transaction() as conn:
             await conn.execute(
                 f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
                 (*item.key(), base_sha),
             )
+        await keeper.told_earlier(env, item, untold)
         found.handed = True  # told once its agent takes it (a later round, `_accepted`)
         _line(env, f"told session_id={session.id} state={session.state}")
 
@@ -797,8 +856,11 @@ def _ended(pull: dict[str, Any]) -> Found | None:
     return Found(CLOSED) if pull.get("state") != "open" else None
 
 
-async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None) -> Found | None:
-    """Steps 2 to 4 for one link; None when nothing could be read this round."""
+async def _link_round(
+    deliverer: Any, link: Link, relay_actor: str | None = None, *, relaying: bool = False
+) -> Found | None:
+    """Steps 2 to 4 for one link; None when nothing could be read this round. `relaying`: a notice the hub relays waits
+    for the link (step 6), so a conflict's round builds its row's notice text for it (`Found.text`)."""
     env: SessionEnv = deliverer.env
     scope = await _scope(env, link, relay_actor)
     if scope is None:
@@ -833,6 +895,7 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
                     relay_actor=relay_actor,
                     # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
                     keeper_skips=protected(pulls.ref_of(pull.get("head"))["ref"], settings.protected_branches),
+                    relaying=relaying,
                 )
             return found
     except ops.NotConnected:
@@ -910,8 +973,10 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     # readable when the head moves with the same files (`_accepted`)
     item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork)
     row = await _row(env, item, found.base_sha)
+    # the text of the row's own notice when the round built it (`Found.text`): one prompt ID carries one text, which the
+    # keeper or the watch hand again later (`_lost`); the sealed text only when the round built none
     if row is None or not await _hand(
-        deliverer, link.session_id, keeper.prompt_id(item, found.base_sha, row[3]), text, acts
+        deliverer, link.session_id, keeper.prompt_id(item, found.base_sha, row[3]), found.text or text, acts
     ):
         return False
     async with env.transaction() as conn:
@@ -945,7 +1010,7 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
     relay_actor = None if notice is None else _sealed_actor(link, notice)
     found: Found | None = None
     try:
-        found = await _link_round(deliverer, link, relay_actor)
+        found = await _link_round(deliverer, link, relay_actor, relaying=notice is not None)
         if found is not None and notice is not None:
             await relayed(deliverer, link, notice, found)
     except keeper.Skip as skip:

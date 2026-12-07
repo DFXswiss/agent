@@ -1019,14 +1019,15 @@ UNTOLD = (
 a stopped daemon until `_open` finishes it) is no finished merge."""
 
 
-async def _hand_over(
-    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
-) -> bool:
-    """The notice of `row`, True when it reached the session (False: a later round tries again); the notes of earlier
-    merges of the keeper on older base tips whose notices were never handed over come first (of a merge that could not
-    update the workspace with its notice, which asks to check out the branch again), so a renumbering is told also
-    when the base moved again in between."""
-    env: SessionEnv = deliverer.env
+async def notice_of(
+    env: SessionEnv, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> tuple[str, list[str]]:
+    """The text of the notice of `row` as it is handed over, and the merge SHAs of the earlier merges it names: the
+    notes of earlier merges of the keeper on older base tips whose notices were never handed over come first (of a
+    merge that could not update the workspace with its notice, which asks to check out the branch again), so a
+    renumbering is told also when the base moved again in between. One prompt ID carries one text - the guest refuses
+    the same ID with another text (`id_conflict`) -, so the keeper (`_hand_over`) and the conflict watch
+    (`agent_runner.github.watch`, ADR-608) both build a row's notice here."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
         earlier = [Row(str(outcome), str(sha), [], created, False) for outcome, sha, created in await cur.fetchall()]
@@ -1034,16 +1035,12 @@ async def _hand_over(
     for old in earlier:
         notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
         notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
-    untold = [str(old.merge_sha) for old in earlier]
     text = "\n\n".join(note for note in (*notes, migrations) if note)
-    notice = prompt_id(item, pull.base_sha, row.created_at)
-    if not await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
-        return False
-    await _told(env, item, pull)
-    if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
-        async with env.transaction() as conn:
-            query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
-            await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+    return notice_text(row, item, pull, text), [str(old.merge_sha) for old in earlier]
+
+
+async def told_earlier(env: SessionEnv, item: Candidate, untold: list[str]) -> None:
+    """The earlier merges a handed notice named (`notice_of`) count as told."""
     if untold:
         async with env.transaction() as conn:
             await conn.execute(
@@ -1051,6 +1048,23 @@ async def _hand_over(
                 " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
                 (*item.key(), untold),
             )
+
+
+async def _hand_over(
+    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> bool:
+    """The notice of `row` (`notice_of`), True when it reached the session (False: a later round tries again)."""
+    env: SessionEnv = deliverer.env
+    text, untold = await notice_of(env, client, item, pull, row, migrations=migrations)
+    notice = prompt_id(item, pull.base_sha, row.created_at)
+    if not await notify(deliverer, item.session_id, notice, text):
+        return False
+    await _told(env, item, pull)
+    if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
+        async with env.transaction() as conn:
+            query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
+            await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+    await told_earlier(env, item, untold)
     return True
 
 

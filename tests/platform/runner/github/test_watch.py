@@ -456,7 +456,10 @@ def test_a_suspended_session_is_resumed_for_a_relayed_notice(
         deliverer.answer = RESUMED
         await watch.run_once(deliverer)
         assert deliverer.resumed == [sid, sid]
-        assert [prompt[2] for prompt in files.prompts] == ["Fix it."]
+        # the row's own notice text under the row's prompt ID, not the sealed one: one ID, one text (defect 1 of
+        # review 1 round 16)
+        [(_to, _id, text, _line)] = files.prompts
+        assert "Conflicting files (1): src/app.py" in text
         await taken(r)
         await watch.run_once(deliverer)
         assert [(report["conflict_key"], report["told_session_id"]) for report in hub.reports] == [
@@ -499,10 +502,14 @@ def test_a_relayed_notice_is_handed_over_once_and_never_stale(
         advance(github, "main", {"docs/later.md": "later\n"})  # a new tip, the same conflict files
         current = await relay_for(r, hub, github, sid, tag, text="Relayed.")
         await watch.run_once(deliverer)
-        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]  # once: the relayed one, no own notice
+        # once: the relayed one, no own notice besides it - with the text of the row's own notice under the row's
+        # prompt ID, not the sealed one (one ID, one text: defect 1 of review 1 round 16)
+        relayed = [prompt[2] for prompt in files.prompts][1:]
+        assert len(relayed) == 1
+        assert "Conflicting files (1): src/app.py" in relayed[0]
         assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("conflict", current)
         await watch.run_once(deliverer)
-        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]  # handed: never again
+        assert [prompt[2] for prompt in files.prompts][1:] == relayed  # handed: never again
         await taken(r)
         await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
@@ -511,7 +518,7 @@ def test_a_relayed_notice_is_handed_over_once_and_never_stale(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["conflict_key"] != current
         assert hub.reports[-1]["told_session_id"] == sid
-        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]
+        assert [prompt[2] for prompt in files.prompts][1:] == relayed
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

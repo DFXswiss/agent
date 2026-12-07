@@ -77,7 +77,9 @@ rows with an opaque cursor (the position of the last row; a malformed cursor is 
 A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, watch}`, exactly one of
 `session_id` and `linked_by` set; `watch` is the merge state the conflict watch keeps for the link (ADR-608,
 `agent_hub.contexts.watch.watches`, null before its first report) - the only thing in clear about it; nothing about
-the pull request itself (repository, number, title, URL) is.
+the pull request itself (repository, number, title, URL) is. The list and the single read carry `watch`; the row a
+person's link answers with (`link_by_user`) and the CI-02 device route's row do not (`watch` is optional in the
+contract).
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md) is derived from the links (`agent_hub.sessions.rows`, `no_pr_at`), so
 every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome

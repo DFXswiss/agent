@@ -47,7 +47,9 @@ NOTICE_BYTES = 16384
 """The padded plaintext of a sealed notice."""
 SEALED_BYTES = aead.NONCE_BYTES + NOTICE_BYTES + aead.TAG_BYTES
 TEXT_MAX = 12000
-"""The longest notice text (characters); the keeper's notice names at most 50 paths and stays far below it."""
+"""The longest notice text (characters). The keeper's notice names at most 50 paths, but a path may be long and the
+migration note is added: a text that does not fit (this or the padded body) is sealed in its short form, without its
+file list and notes (`agent_runner.github.watch._seal`)."""
 _SHA_LENGTHS = (40, 64)
 
 

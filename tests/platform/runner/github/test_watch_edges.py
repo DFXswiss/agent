@@ -7,9 +7,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -363,6 +364,93 @@ def test_a_notice_the_guest_withdrew_is_handed_again(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_notice_handed_again_by_the_keeper_carries_the_text_the_watch_handed(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 16: the guest refuses one prompt ID with another text (`id_conflict`). The watch
+    hands a working session the notice of a row with the keeper's migration note (`keeper.recall`), the guest withdraws
+    it, and the keeper hands the same row again once it stayed untaken: both hand-overs carry one text, so the
+    second one is taken."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def note(*_args: Any, **_kwargs: Any) -> str:
+        return "Migration numbers: rename 0002_b.sql of this branch to 0003_b.sql."
+
+    monkeypatch.setattr(keeper, "recall", note)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        [(_to, first_id, first, _line)] = files.prompts
+        assert first.endswith("\n\nMigration numbers: rename 0002_b.sql of this branch to 0003_b.sql.")
+        await state(r, sid, "idle")  # the turn ended without the notice: the guest withdrew it
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET notified_at = now() - make_interval(secs => %s)",
+                (watch.REHAND_S + 1,),
+            )
+        await watch.run_once(deliverer)  # untold again
+        await keeper.run_once(deliverer)  # the keeper hands it again
+        assert [(prompt[1], prompt[2]) for prompt in files.prompts] == [(first_id, first)] * 2
+        # a pull request from a fork: the keeper reads nothing of it and names no migrations, nor does the watch
+        fork = keeper.Candidate(sid, REPO, 1, "someone/hello")
+        row: tuple[str, str, list[str], datetime, datetime | None] = (
+            keeper.CONFLICT,
+            "d" * 40,
+            [],
+            datetime.now(UTC),
+            None,
+        )
+        text, untold = await watch._notice(
+            deliverer.env, cast(Any, None), fork, branch="feature", base_ref="main", base_sha="e" * 40, row=row
+        )
+        pull = keeper.Pull("feature", "", "main", "e" * 40, "e" * 40)
+        plain = keeper.notice_text(keeper.Row(keeper.CONFLICT, None, [], row[3], False), fork, pull)
+        assert (text, untold) == (plain, [])
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_notice_too_long_to_seal_goes_to_the_hub_in_its_short_form(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2 of review 1 round 16: up to 50 long paths and a migration note can make a notice longer than a sealed
+    notice takes (`prnotice.TEXT_MAX`); the conflict of an ended session still goes sealed to the hub, in the short
+    form without its file list and notes, so the hub starts the next session."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def note(*_args: Any, **_kwargs: Any) -> str:
+        return "Migration numbers: " + "x" * prnotice.TEXT_MAX
+
+    monkeypatch.setattr(keeper, "recall", note)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "failed")
+        tag = await assign(r, hub, sid, state_name="failed")
+        await watch.run_once(deliverer)
+        report = hub.reports[-1]
+        assert report["state"] == "conflict"
+        _actor, conflict, text = prnotice.open_notice(
+            prnotice.notice_key(await wg_key(r)), wg_id=WG, epoch=1, tag=tag, task_id=TASK, sealed=report["notice"]
+        )
+        assert conflict == report["conflict_key"]
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
+        assert "Migration numbers" not in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_notice_taken_just_after_it_was_made_untold_is_told(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -675,7 +763,7 @@ def test_a_merge_too_large_to_compute_is_told_without_its_files(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["state"] == "conflict"
         [(_to, _id, text, _line)] = files.prompts
-        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
         assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
         # a new head on the same tip while the notice still waits for the agent: no second copy of the same text
         # (defect 3 of review 1 round 12) ...
@@ -721,7 +809,7 @@ def test_a_tree_too_large_to_list_is_told_without_its_files(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["state"] == "conflict"
         [(_to, _id, text, _line)] = files.prompts
-        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
         monkeypatch.setattr(merge_base, "tree_files", tree_files)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
@@ -757,7 +845,7 @@ def test_a_conflict_the_merge_does_not_see_is_told_when_github_reports_it_again(
         await watch.run_once(deliverer)  # GitHub reports it again on the same tip and head
         assert hub.reports[-1]["state"] == "conflict"
         [(_to, _id, text, _line)] = files.prompts
-        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
         assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
         monkeypatch.setattr(keeper, "compute", compute)
 
@@ -798,7 +886,7 @@ def test_a_told_keeper_row_of_the_same_head_does_not_hide_a_conflict_the_merge_d
         await watch.run_once(deliverer)  # GitHub reports it again on the same tip and head
         assert hub.reports[-1]["state"] == "conflict"
         [(_to, _id, text, _line)] = files.prompts
-        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert f"Conflicting files (1): {watch.UNNAMED}." in text
         assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
         monkeypatch.setattr(keeper, "compute", compute)
 
