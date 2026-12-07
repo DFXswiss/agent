@@ -1,6 +1,7 @@
 # ADR-418: Subscriptions take their own mailbox over from the KAS account of the mail provider
 
 Status: Accepted (2026-12-02; operator's request of the same day)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the `kas` record is opened, and the mailbox it sets is checked, only by the central executor; runner devices of the platform cache no credential record from P6 (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

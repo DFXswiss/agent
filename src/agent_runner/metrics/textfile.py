@@ -49,7 +49,8 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
 `agent_runner_workvm_image_outdated` (1: the ready work image was built from other sources than the runner's, HOT-60);
-whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57).
+whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57); whether the
+volume of the slot homes hangs at its mount point, `agent_runner_workvm_volume_ok` (1/0, HOT-25).
 
 Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
 those whose memory was read): `agent_runner_vm_guest_memory_{available,total,reserve}_bytes`,
@@ -274,6 +275,15 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
+    waited = _gauge(
+        "agent_runner_admission_wait_seconds",
+        "Longest wait per kind of a request in the device's admission (0: none waits).",
+    )
+    for kind in sorted(slots.kinds):
+        waited.add((("kind", kind),), slots.waited_s.get(kind, 0.0))
+    idle = _gauge("agent_runner_admission_cpu_idle_cores", "Idle cores of the admission's last CPU measurement.")
+    if slots.cpu_idle_cores is not None:
+        idle.add((), slots.cpu_idle_cores)
     outdated = _gauge(
         "agent_runner_workvm_image_outdated",
         "1 when the ready work image was built from other sources than the runner's (rebuild the work image).",
@@ -284,7 +294,27 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "1 while the network boundary of the work VMs holds (filter and its watcher), 0 otherwise.",
     )
     boundary.add((), 1 if slots.boundary_ok else 0)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, outdated, boundary]
+    volume = _gauge(
+        "agent_runner_workvm_volume_ok",
+        "1 while the volume of the work VM slot homes hangs at its mount point, 0 otherwise.",
+    )
+    volume.add((), 1 if slots.volume_ok else 0)
+    return [
+        held,
+        waiting,
+        stopped,
+        memory,
+        cpu,
+        disk,
+        active,
+        queued,
+        unresponsive,
+        waited,
+        idle,
+        outdated,
+        boundary,
+        volume,
+    ]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:

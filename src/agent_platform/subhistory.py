@@ -2,13 +2,13 @@
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
 `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
-for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
-ends with the step that holds now) page by page (`read_pages`) and computes, as the web does, per step, category and
-provider the mean of the one figure of the subscriptions listed by `subscriptions list` (`net` of the page: per
-subscription the product of the shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the
-fuller of the week and the week of Fable -, 0 % while the hub's state counts it as not usable; one without a
-measurement, an unreadable one and one whose record does not verify - `unverifiable`, ADR-082 section 9.14 - count in
-no total).
+for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window ends
+with the step that holds now) page by page (`read_pages`) and computes, as the web does, per step, category and provider
+the mean of the one figure of the subscriptions listed by `subscriptions list`, its `shared` ones included (ADR-703),
+(`net` of the page: per subscription the product of the shares left of its counted windows - 5 hours and week, with
+`--fable` 5 hours and the fuller of the week and the week of Fable -, 0 % while the hub's state counts it as not usable;
+one without a measurement, an unreadable one and one whose record does not verify - `unverifiable`, ADR-082 section 9.14
+- count in no total).
 The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
 and `view` ("View only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step
 with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one
@@ -17,7 +17,9 @@ its end, now for the step that holds now - is `null` (a gap); a record used up u
 counts as usable again, as the page's list computes it. The token files of the organizations the verified platform log
 grants the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
 subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
-answer: the range, its span and step, and per category that holds a subscription and provider (`lines`) its points
+answer: the range, its span and step, `shared_truncated` of `subscriptions list` (the lines count at most the hub's
+bound of subscriptions of other owners, ADR-703), and per category that holds a subscription and provider (`lines`)
+its points
 `{at, free_percent}` (the start of the step); with `--preview` also `preview`, how each line recovers over the next 7
 days without further use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub
 is `response_invalid`.
@@ -63,7 +65,8 @@ CATEGORIES = (WORKSPACE, VIEW)
 FIRST = "start"
 """The `cursor` of the first page of the history (`agent_hub.subscriptions.history.FIRST`)."""
 MAX_PAGES = 256
-"""Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions."""
+"""Pages of one read at most: a page of 4 MiB holds at least two records of below 2 MiB but the last, of the user's at
+most 200 own subscriptions and 100 shared ones (ADR-703), so at most 151 pages."""
 
 
 def _ms(value: object) -> int | None:
@@ -287,10 +290,12 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
 def parsed(
     account: Account, answer: dict[str, Any], step: int, since: int
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """The samples of the answer, oldest first: per record (`record_sample`) and per token file (`_files`)."""
+    """The samples of the answer, oldest first: per record (`record_sample`) - the own ones and those of other owners
+    the user's sessions may use (`shared`, ADR-703; none from an older hub) - and per token file (`_files`)."""
+    shared = _shared_rows(answer)
     records = {
         str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
-        for item in answer["subscriptions"]
+        for item in [*answer["subscriptions"], *shared]
         if isinstance(item, dict)
     }
     return records, _files(account, answer, step, since)
@@ -327,9 +332,10 @@ def _own_rows(answer: dict[str, Any]) -> list[Any]:
 
 def read_pages(account: Account, query: dict[str, str]) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/history` page by page (`cursor`, 2026-12-04: the one answer of a user with many
-    subscriptions is larger than the signed client accepts): the own records of every page in order, the token files
-    of the first. The cursors of a hub must grow and end within `MAX_PAGES` pages (`response_invalid`). A hub from
-    before knows no `cursor` (`request_invalid`): it is read in one answer, as before."""
+    subscriptions is larger than the signed client accepts): the own records and those of `shared` (ADR-703) of every
+    page in order, the token files of the first. The cursors of a hub must grow and end within `MAX_PAGES` pages
+    (`response_invalid`). A hub from before knows no `cursor` (`request_invalid`): it is read in one answer, as
+    before."""
     target = "/v1/me/subscriptions/history?"
     try:
         answer = account.call("GET", target + urlencode({**query, "cursor": FIRST}))
@@ -338,16 +344,26 @@ def read_pages(account: Account, query: dict[str, str]) -> dict[str, Any]:
             raise
         answer = account.call("GET", target + urlencode(query))
         _own_rows(answer)
+        _shared_rows(answer)
         return answer
-    found = list(_own_rows(answer))
+    found, shared = list(_own_rows(answer)), list(_shared_rows(answer))
     cursor, previous, pages = answer.get("next_cursor"), "", 1
     while cursor is not None:
         if not isinstance(cursor, str) or cursor <= previous or pages >= MAX_PAGES:
             raise unverified("response_invalid")
         page = account.call("GET", target + urlencode({**query, "cursor": cursor}))
         found.extend(_own_rows(page))
+        shared.extend(_shared_rows(page))
         previous, cursor, pages = cursor, page.get("next_cursor"), pages + 1
-    return {**answer, "subscriptions": found}
+    return {**answer, "subscriptions": found, "shared": shared}
+
+
+def _shared_rows(page: dict[str, Any]) -> list[Any]:
+    """`shared` of a page (ADR-703: each page holds the shared records of its part; none from an older hub)."""
+    found = page.get("shared", [])
+    if not isinstance(found, list):
+        raise unverified("response_invalid")
+    return found
 
 
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
@@ -361,7 +377,10 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     since = until - seconds * 1000
     answer = read_pages(account, {"since": _text(since), "until": _text(until), "step": str(step)})
     records, files = parsed(account, answer, step, since)
-    entries = overview(account)["subscriptions"] if records or files else []
+    empty: dict[str, Any] = {"subscriptions": [], "shared": [], "shared_truncated": False}
+    listed = overview(account) if records or files else empty
+    # the subscriptions of other owners the user's sessions may use count in `workspace`, as on the page (ADR-703)
+    entries = [*listed["subscriptions"], *listed["shared"]]
     rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:
@@ -371,7 +390,15 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
             ]
             lines.append({"category": category, "provider": PROVIDER[0], "name": PROVIDER[1], "points": points})
     span = {"since": _text(since), "until": _text(until), "step": step}
-    result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
+    # the lines count at most the hub's bound of shared subscriptions: said as `list` says it (ADR-086 section 2)
+    shared_truncated = listed["shared_truncated"]
+    result: dict[str, Any] = {
+        "range": range_id,
+        **span,
+        "fable": fable,
+        "lines": lines,
+        "shared_truncated": shared_truncated,
+    }
     if ahead:
         # the preview of the next 7 days from the same rows (ADR-091 section 3d, `subpreview`)
         result["preview"] = subpreview.preview(rows, fable=fable, now=now)

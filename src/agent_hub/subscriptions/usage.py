@@ -30,10 +30,24 @@ own subscription too) and changes no figure of a person or of the total: the sha
 Who sees what (ADR-103 section 3): every subscription the caller **owns** is listed (also without any use), with every
 person and the `total`; a subscription of another owner is listed when the caller used it in the span, with the
 caller's own row only and `total` null. Numbers only: no content, no name, no address (the owner's client opens its
-own records for names; another person's subscription is named by its owner).
+own records for names; another person's subscription is named by its owner, one of `shared` of `GET
+/v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of another owner, which the clients
+tell by its `primary` flag alone, also one that list does not hold).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first), then the
 others by owner and ID; people by tokens (descending), then user ID.
+
+`shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
+of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `via`, its newest
+reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
+(`agent_hub.models.quotas.subscription_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
+caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
+`estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
+running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
+out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
+slot, as `last_at` of `by_session`). Nothing about the owner (no owner ID, name,
+address or device) and nothing of other people but the measured percentage of the whole subscription. Beside it
+`shared_truncated`: whether the bound of `usable_by` (`MAX_SHARED`) left some of them out (ADR-086 section 2).
 """
 
 from __future__ import annotations
@@ -50,9 +64,12 @@ from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
+from agent_hub.log.platform import PlatformState
+from agent_hub.models.quotas import subscription_usage as state_of
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
+from agent_hub.subscriptions.shared import Shared, usable_by, without_device
 from agent_hub.subscriptions.store import owner_records, reading_of
 
 Connection = psycopg.Connection[Any]
@@ -88,6 +105,16 @@ FOREIGN = (
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
+TASKS = (
+    "SELECT s.task_id, s.wg_id, s.org_id, u.session_id, max(u.slot) FROM hub.subscription_usage u"
+    " JOIN hub.session s ON s.id = u.session_id WHERE u.credential_id = %s AND u.user_id = %s AND u.slot >= %s"
+    " AND u.slot < %s GROUP BY s.task_id, s.wg_id, s.org_id, u.session_id"
+    " ORDER BY max(u.slot) DESC, u.session_id DESC LIMIT %s"
+)
+MAX_SESSIONS = 100
+"""The most sessions of the caller one shared subscription names (the newest use first; `tasks_truncated` when the
+bound left some out)."""
+SHARED_FIGURES = ("requests", "tokens", "sessions", "token_share", "estimated_percent")
 
 
 @dataclass(frozen=True)
@@ -287,3 +314,64 @@ def answer(
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     return result
+
+
+def _window_use(connection: Connection, shared: Shared, span: Span, caller: UUID) -> dict[str, Any]:
+    """The caller's use of another owner's subscription in one running window (`shared_rows`)."""
+    entry = subscription_usage(
+        connection, record=shared.id, owner=shared.owner, primary=False, span=span, caller=caller
+    )
+    use: dict[str, Any] = {
+        "requests": 0,
+        "tokens": 0,
+        "sessions": 0,
+        "token_share": 0.0,
+        "estimated_percent": None if span.measured is None else 0.0,
+    }
+    for person in entry["people"]:  # the caller's own row only (another owner's subscription, section 3 of ADR-103)
+        use = {name: person[name] for name in SHARED_FIGURES}
+    return {"since": entry["since"], "until": entry["until"], "measured": entry["measured"], **use}
+
+
+def _tasks(connection: Connection, shared: Shared, span: Span, caller: UUID) -> tuple[list[dict[str, Any]], bool]:
+    """The caller's tasks with their sessions on the subscription in `span`, the newest use first, and whether the bound
+    `MAX_SESSIONS` left sessions out (`shared_rows`). Only tasks whose workgroup the caller reads (`wg_access`, as
+    `readable` of `by_session`): a task of a workgroup the caller left or does not read is not named; its use still
+    counts in `mine`."""
+    bounds = (shared.id, caller, slot_of(span.since), span.until, MAX_SESSIONS + 1)
+    rows = connection.execute(TASKS, bounds).fetchall()
+    readable: dict[UUID, bool] = {}
+    tasks: dict[str, dict[str, Any]] = {}
+    for task, wg, org, session, last in rows[:MAX_SESSIONS]:
+        if wg not in readable:
+            readable[wg] = wg is not None and rights.wg_access(connection, wg, caller) is not None
+        if not readable[wg]:
+            continue
+        # the rows come newest use first: the first row of a task is its newest use
+        # the end of the newest slot, as `last_at` of `by_session` (ADR-103 section 5)
+        first = {"task_id": str(task), "org_id": str(org), "sessions": [], "last_used_at": format_time(last + SLOT)}
+        tasks.setdefault(str(task), first)["sessions"].append(str(session))
+    return list(tasks.values()), len(rows) > MAX_SESSIONS
+
+
+def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None) -> dict[str, Any]:
+    """`shared` and `shared_truncated` of `GET /v1/me/subscriptions` (ADR-703; module docstring)."""
+    usable = usable_by(connection, caller, platform)
+    found = []
+    for shared in usable.found:
+        reading = reading_of(connection, shared.id, shared.owner, False)
+        spans = {name: window_span(name, reading, now) for name in WINDOWS}
+        tasks, cut = _tasks(connection, shared, spans["week"], caller)
+        found.append(
+            {
+                "id": str(shared.id),
+                "via": shared.via(),
+                "reading": without_device(reading),
+                "state": None if reading is None else state_of(reading["windows"], now),
+                "fable_state": None if reading is None else state_of(reading["windows"], now, fable=True),
+                "mine": {name: _window_use(connection, shared, span, caller) for name, span in spans.items()},
+                "tasks": tasks,
+                "tasks_truncated": cut,
+            }
+        )
+    return {"shared": found, "shared_truncated": usable.truncated}

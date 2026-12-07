@@ -1,26 +1,20 @@
-// Slice `audit` (06-web.md section 9.2): one view per org and hub filter set (rows newest first, the cursor of the next
-// page) and the newest chain verification per org. The time filter is not a hub parameter (core/monitoring/audit.ts):
-// a load fetches further pages on its own while a page holds no row of the time range and the range can still be
-// reached, at most `AUTO_PAGES` pages per load, so that a narrow time window does not need many "Load more" clicks.
-// The agents named as actors (`actors` of each page, ADR-095 section 4) are kept with the view's rows.
+// Slice `audit` (06-web.md section 9.2): one view per org and filter set (rows newest first, the cursor of the next
+// page) and the newest chain verification per org. Every filter, the time window too, is the hub's
+// (core/monitoring/audit.ts, rule E-58): a view shows the rows the hub sent. The agents named as actors (`actors` of
+// each page, ADR-095 section 4) are kept with the view's rows.
 import {
   type AuditActors,
   type AuditFilters,
   type AuditRow,
   auditTarget,
-  hubQuery,
-  inTime,
+  filterQuery,
   parseAuditPage,
   parseVerify,
-  pastRange,
   type VerifyResult,
 } from '../../monitoring/audit';
 import { sendErrorCode } from '../../tasks/send';
 import type { Slice, Store } from '../store';
 import type { MonitoringContext } from './monitoring';
-
-/** Pages fetched by one load at most while none of them holds a row of the time range. */
-export const AUTO_PAGES = 5;
 
 export interface AuditView {
   readonly status: 'loading' | 'ready' | 'error';
@@ -53,29 +47,18 @@ declare module '../store' {
 
 export const slice: Slice<'audit'> = { name: 'audit', initial: () => ({ views: {}, verify: {} }) };
 
-/** The store key of the view of `org` with the hub filters of `filters`. */
-export const viewKey = (org: string, filters: AuditFilters): string => `${org}?${hubQuery(filters)}`;
+/** The store key of the view of `org` with the filters of `filters`. */
+export const viewKey = (org: string, filters: AuditFilters): string => `${org}?${filterQuery(filters)}`;
 
 const EMPTY: AuditView = { status: 'loading', code: null, rows: [], next: null, actors: {} };
 
 export const auditView = (state: AuditState, key: string): AuditView => state.views[key] ?? EMPTY;
 
-/** The rows of a view inside the time filter. */
-export const visibleRows = (view: AuditView, filters: AuditFilters): AuditRow[] =>
-  view.rows.filter((row) => inTime(row, filters));
-
-/** Whether "Load more" can find further rows of the time range. */
-export const canLoadMore = (view: AuditView, filters: AuditFilters): boolean =>
-  view.next !== null && !pastRange(view.rows, filters);
-
 function put(store: Store, key: string, view: AuditView): void {
   store.update('audit', (state) => ({ ...state, views: { ...state.views, [key]: view } }));
 }
 
-/**
- * Loads the first page of a view (`more` false: the view starts again) or the next one (`more` true), then further
- * pages while none of them showed a row of the time range (at most `AUTO_PAGES` per call).
- */
+/** Loads the first page of a view (`more` false: the view starts again) or the next one (`more` true). */
 export async function loadAudit(
   context: MonitoringContext,
   org: string,
@@ -86,25 +69,20 @@ export async function loadAudit(
   const generation = store.generation;
   const key = viewKey(org, filters);
   const start = more ? auditView(store.getState().audit, key) : EMPTY;
-  if (more && !canLoadMore(start, filters)) return;
-  let rows = start.rows;
-  let next = start.next;
-  let actors = start.actors;
+  if (more && start.next === null) return;
   put(store, key, { ...start, status: 'loading', code: null });
   try {
-    for (let page = 0; page < AUTO_PAGES; page += 1) {
-      const found = parseAuditPage(await context.client.request('GET', auditTarget(org, filters, next)));
-      rows = [...rows, ...found.rows];
-      next = found.next;
-      actors = { ...actors, ...found.actors };
-      const view = { status: 'loading' as const, code: null, rows, next, actors };
-      if (found.rows.some((row) => inTime(row, filters)) || !canLoadMore(view, filters)) break;
-    }
-    if (store.generation === generation) put(store, key, { status: 'ready', code: null, rows, next, actors });
+    const found = parseAuditPage(await context.client.request('GET', auditTarget(org, filters, start.next)));
+    const view = {
+      status: 'ready' as const,
+      code: null,
+      rows: [...start.rows, ...found.rows],
+      next: found.next,
+      actors: { ...start.actors, ...found.actors },
+    };
+    if (store.generation === generation) put(store, key, view);
   } catch (error) {
-    if (store.generation === generation) {
-      put(store, key, { status: 'error', code: sendErrorCode(error), rows, next, actors });
-    }
+    if (store.generation === generation) put(store, key, { ...start, status: 'error', code: sendErrorCode(error) });
   }
 }
 

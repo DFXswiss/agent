@@ -171,6 +171,7 @@ def case(
             wall=lambda: built.wall,
             limactl=built.limactl,
             login_timeout=built.login_timeout,
+            login_extra=lambda: False,
         ),
     )
     return built
@@ -187,7 +188,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     found = check_map(out)
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
-        "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
+        "login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions", "operator_github",
+        "test_mode",
         "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
@@ -200,6 +202,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
+    # the login program is still on the device until the strip of ADR-538: only a warning
+    assert found["hardware_only"] == [("warn", "credential_functions", "program:claude")]
     assert found["hub"] == [("ok", "pinned_key", "active")]
     assert found["clock"] == [("ok", "skew_seconds", "0")]
     assert found["textfile"] == [("ok", "writable", None)]
@@ -714,6 +718,198 @@ def test_without_a_readable_pin_the_version_is_reported_with_a_warning(case: Cas
     template.write_text("images: []\n")
     case.env["AGENT_RUNNER_GOLDEN_TEMPLATE"] = str(template)
     assert login_cli(case) == (0, [("warn", "pin_missing", PIN)])
+
+
+# --- hardware_only (rule E-62, ADR-538) -----------------------------------------------------------------------------
+
+
+def hardware_only(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
+    """Exit code and `hardware_only` line of a device whose other checks pass (the test mode only warns)."""
+    if not (case.home / "device.json").exists():
+        case.enroll()
+        case.golden()
+    code, out, err = case.cli("doctor")
+    assert err == ""
+    return code, check_map(out)["hardware_only"]
+
+
+def without_login_program(case: Case) -> None:
+    """A stripped device: no login program in `PATH` (the `login_cli` line then fails; not judged here)."""
+    (case.bin / "claude").unlink()
+
+
+def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_path: Path) -> None:
+    """Each setting of ADR-538 section 6 is reported by name while it is set; the check only warns (until step P6)."""
+    without_login_program(case)
+    token = tmp_path / "github.token"
+    token.write_text("hardware-only-double-token\n")
+    token.chmod(0o600)
+    case.env["AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE"] = str(token)
+    case.env["AGENT_RUNNER_OPERATOR_GITHUB_USERS"] = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358"
+    case.env["AGENT_RUNNER_LOGIN_AUTOMATION"] = "off"  # set at all is left over, also `off`
+    _code, found = hardware_only(case)
+    assert found == [
+        (
+            "warn",
+            "credential_functions",
+            "setting:OPERATOR_GITHUB_TOKEN_FILE,setting:OPERATOR_GITHUB_USERS,setting:LOGIN_AUTOMATION",
+        )
+    ]
+    out = case.cli("doctor")[1]
+    assert "double-token" not in out
+    assert str(token) not in out
+    assert "01a1ee56" not in out
+
+
+def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
+    """The daemon's settings live in its plist: one set there is left on the device even when the caller has none."""
+    without_login_program(case)
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"  # under pytest `service` keeps the plist in the runner home
+    plist.write_bytes(
+        plistlib.dumps(
+            {"EnvironmentVariables": {"AGENT_RUNNER_GITHUB_CLIENT_ID": "Iv1.double", "AGENT_RUNNER_VM_CPUS": 4}}
+        )
+    )
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:GITHUB_CLIENT_ID")]
+    for broken in ({}, {"EnvironmentVariables": "x"}):
+        plist.write_bytes(plistlib.dumps(broken))
+        assert hardware_only(case)[1] == [("ok", "clean", None)]
+
+
+def test_an_empty_setting_of_the_plist_does_not_hide_the_callers(case: Case, tmp_path: Path) -> None:
+    """A setting counts when either source sets it: the plist's empty value is no answer for the caller's one."""
+    without_login_program(case)
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"AGENT_RUNNER_OPENROUTER_KEY_FILE": ""}}))
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # empty in the plist and not set by the caller
+    key = tmp_path / "openrouter.key"
+    key.write_text("hardware-only-double-key\n")
+    key.chmod(0o600)
+    case.env["AGENT_RUNNER_OPENROUTER_KEY_FILE"] = str(key)
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:OPENROUTER_KEY_FILE")]
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"AGENT_RUNNER_OPENROUTER_KEY_FILE": "/plist.key"}}))
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:OPENROUTER_KEY_FILE")]
+
+
+def test_a_login_program_on_the_daemons_path_is_left_over(case: Case) -> None:
+    assert hardware_only(case) == (0, [("warn", "credential_functions", "program:claude")])
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": "/usr/bin:/bin"}}))
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # the daemon's PATH decides, not the caller's
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": f"{case.bin}:/usr/bin"}}))
+    case.env["PATH"] = "/usr/bin:/bin"
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:claude")]
+    case.claude(mode=0o644)  # not executable: no program
+    assert hardware_only(case)[1] == [("ok", "clean", None)]
+
+
+def test_the_login_extra_and_its_browser_are_left_over(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    without_login_program(case)
+    browser = case.home / "ms-playwright"
+    ensure_private_dir(case.home)
+    browser.mkdir()
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "browser:chromium")]
+    browser.rmdir()
+    monkeypatch.setattr(
+        doctor_cli,
+        "default_options",
+        lambda: checks.DoctorOptions(
+            transport=httpx.ASGITransport(app=case.hub),  # type: ignore[arg-type]
+            wall=lambda: case.wall,
+            limactl=case.limactl,
+            login_extra=lambda: True,
+        ),
+    )
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "extra:login")]
+
+
+def test_a_path_that_cannot_be_examined_counts_as_present(tmp_path: Path) -> None:
+    assert checks._present(tmp_path / ("x" * 300))  # a name too long: OSError, not FileNotFoundError
+    assert checks._present(tmp_path)
+    assert not checks._present(tmp_path / "missing")
+
+
+STORE_ROWS = {
+    "github_minted": "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (gen_random_uuid(), %s)",
+    "operator_github_user": "INSERT INTO runner.operator_github_user (user_hmac) VALUES (%s)",
+    "mailbox_seen": "INSERT INTO runner.mailbox_seen (id, owner_id, version) VALUES (gen_random_uuid(), %s, 1)",
+    "operator_origin": "INSERT INTO runner.operator_origin (session_id) VALUES (%s)",
+    "orchestrator_state": (
+        "WITH o AS (INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+        " VALUES (gen_random_uuid(), gen_random_uuid(), 'registered', now()) RETURNING session_id, pairing_id)"
+        " INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at)"
+        " SELECT session_id, pairing_id, gen_random_uuid(), 1, '\\x00'::bytea, %s, now() FROM o"
+    ),
+}
+"""A row of five credential tables (`checks.CREDENTIAL_TABLES`) of different columns; the state of an orchestrator
+needs its orchestrator row, which is no credential table."""
+UUID_VALUED = frozenset({"mailbox_seen", "operator_origin"})
+
+
+@pytest.mark.parametrize("table", sorted(STORE_ROWS))
+def test_credentials_in_the_store_are_left_over(case: Case, table: str) -> None:
+    insert = STORE_ROWS[table]
+    without_login_program(case)
+    case.enroll()
+    case.golden()
+    case.sql(
+        "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+        " VALUES ('org', gen_random_uuid(), 1, '\\x00'::bytea, 'wrap')"
+    )
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # the keys of an organization carry no credential
+    case.sql(
+        "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+        " VALUES ('cred', gen_random_uuid(), 1, '\\x00'::bytea, 'wrap')"
+    )
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "store:scope_key")]
+    case.sql("DELETE FROM runner.scope_key")
+    value = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358" if table in UUID_VALUED else "a" * 64
+    case.sql(insert, value)
+    assert hardware_only(case)[1] == [("warn", "credential_functions", f"store:{table}")]
+    with psycopg.connect(case.dsn) as conn:
+        assert checks.held_credentials(conn) == [table]
+
+
+def test_a_clean_device_and_the_order_of_the_items() -> None:
+    facts = checks.StoreFacts(reachable=True, credentials=["subscription_cache", "scope_key"])
+    found = checks.check_hardware_only(
+        {"AGENT_RUNNER_OPENROUTER_KEY_FILE": "/k", "AGENT_RUNNER_ANTHROPIC_USAGE_URL": "", "OTHER": "x"},
+        "",
+        Path("/nonexistent-runner-home"),
+        facts,
+        lambda: False,
+    )
+    assert found == checks.Check(
+        "hardware_only",
+        "warn",
+        "credential_functions",
+        "setting:OPENROUTER_KEY_FILE,store:subscription_cache,store:scope_key",
+    )
+    home = Path("/nonexistent-runner-home")
+    no_store = checks.StoreFacts(exists=False)
+    clean = checks.check_hardware_only({}, "", home, no_store, lambda: False)
+    assert clean == checks.Check("hardware_only", "ok", "clean")
+    reachable = checks.StoreFacts(reachable=True)
+    assert checks.check_hardware_only({}, "", home, reachable, lambda: False) == clean
+
+
+def test_a_store_that_cannot_be_read_is_never_clean() -> None:
+    """An existing store the check could not read is named, so `clean` always means the tables were looked at."""
+    unread = checks.StoreFacts(exists=True, reachable=False)
+    found = checks.check_hardware_only({}, "", Path("/nonexistent-runner-home"), unread, lambda: False)
+    assert found == checks.Check("hardware_only", "warn", "credential_functions", "store:unknown")
+
+
+def test_the_checked_settings_are_runner_settings() -> None:
+    """Every name the check reports is a setting the runner knows (a typo would never be reported)."""
+    from agent_runner.config import NAMES  # noqa: PLC0415
+
+    assert set(checks.CREDENTIAL_SETTINGS) <= set(NAMES)
+    assert "GUEST_OPERATOR_ROOT" not in checks.CREDENTIAL_SETTINGS  # concerns the VMs only (ADR-465 section 6)
 
 
 # --- status ---------------------------------------------------------------------------------------------------------

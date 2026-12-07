@@ -432,6 +432,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-23
 - **Regel:** Freigegebene Organisationen nutzen die Claude-Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
   etwas zu verbinden.
+  **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
+  Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 - **Wortlaut:** „auch die abos verbinden ich will nicht selber machen, du hast doch alle abos, warum hast du sie
   nicht hinzugefügt?“
 - **Bezug:** ergänzt [§4 Punkt 2](#k-4-b2) und [§4 Punkt 4](#k-4-b4); zur Abrechnung [Idee 46](#k-idee-46).
@@ -782,13 +785,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verbleibende Kontingent aller seiner Modell-Abos auf einen Blick – je Anbieter eine aufklappbare Zeile mit Zeit bis
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
   eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
-  Rechner des Nutzers läuft dafür nichts. Sichtbar ist das nur für den Inhaber. Die Zeile je Anbieter zeigt den
-  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26).
+  Rechner des Nutzers läuft dafür nichts. Seine eigenen Abos sieht nur ihr Inhaber. Die Zeile je Anbieter zeigt den
+  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
+  Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
+  eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
   will nichts local laufen lassen, soll alles zentral“ · „wie entsteht der balken oben mit den 99% ? ist das korrekt
-  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte)
+  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte) · „Scope: every subscription the
+  user's sessions MAY use (operator pool and org shares), not only those used in the current window. The headline "net
+  free" / "usable now x of y" counts them too. Own subscriptions stay visibly separate from foreign ones“ und „Per
+  foreign subscription show: a label or stable short ID (no owner email, never a token), remaining 5-hour and weekly
+  quota with reset times, which of the user's tasks/sessions use it, and the user's estimated share“ (2026-12-03, zu
+  den Abos fremder Inhaber, auf denen die Sessions des Nutzers laufen)
 - **Bezug:** ergänzt [§4 Punkt 4](#k-4-b4) und [§7](#k-7); die zentrale Anmeldung und Messung regelt [E-31](#e-31).
 - **Umsetzung:** gebaut – [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68: Karte auf der Startseite, Seite
   „Meine Abos“) auf den Messungen von [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69).
@@ -802,7 +813,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
-  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
+  [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
+  `agent-platform subscriptions list`).
 
 <a id="e-31"></a>
 
@@ -823,6 +836,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
   (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
   Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
+  **Geschärft durch [E-62](#e-62)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen
+  Ausführungsdienst der Plattform, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 
 <a id="e-32"></a>
 
@@ -958,7 +973,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „wenn ein agent einen unbuntu braucht um ein e-mail postfach abzurufen dann haben wir was falsch gemacht“
   (als fünf Agenten für neue Abos je eine Arbeits-VM starten mussten, nur um ihre Anmeldemail zu lesen)
 - **Bezug:** ergänzt [E-33](#e-33) (parallel, jeder Vorgang in seiner eigenen Sandbox) und [§10 Punkt 3](#k-10-b3)
-  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen).
+  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen). **Geschärft durch [E-62](#e-62)**
+  (2026-12-03): „auf dem Gerät“ heisst beim zentralen Ausführungsdienst der Plattform, nie auf einem Runner-Gerät
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
@@ -1270,6 +1287,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); der
   Plattform-Schlüssel ([ADR-470](adr/470-platform-key.md)) gibt jedem Plattform-Gerät die Zugangsdaten jeder Person
   ohne Handgriff; jede Stelle, die heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-62](#e-62)** (2026-12-03): „zentral“ heisst beim zentralen Ausführungsdienst der Plattform,
+  nie auf einem Runner-Gerät; „auf jedem Gerät verfügbar“ heisst, dass jede Sitzung auf jedem Gerät nutzen kann, was
+  sie braucht, nicht, dass jedes Gerät die Zugangsdaten hält
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 
 <a id="e-51"></a>
 
@@ -1806,6 +1827,52 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
   Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
 
+<a id="e-62"></a>
+
+### E-62 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
+
+- **Datum:** 2026-12-03
+- **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt. Es meldet sich als
+  Gerät beim Hub an, nimmt Aufträge an, legt VMs aus dem Golden an, startet, stoppt und löscht sie, meldet Kapazität,
+  Zustand und Messwerte und leitet Daten zwischen der Plattform und seinen VMs weiter, ohne sie lesen oder benutzen zu
+  können. Sonst nichts: Es hält, speichert, erneuert, misst oder meldet keine Abos und keine Zugangsdaten an (Claude-
+  Abos, auch die des Betreibers, Postfächer, GitHub, Modell-Schlüssel), führt keine Operation mit Zugangsdaten aus und
+  braucht dafür weder Claude Code noch ein anderes Anmeldeprogramm. Alles andere verwaltet die Plattform zentral, nie
+  auf einem Runner. Die Regel gilt vollständig, auch für Geräte, die heute schon laufen.
+- **Wortlaut:** „DFX-Abos haben nichts auf dem runner verloren. ein runner ist nur eine hardware welche lima vm laufen
+  lässt die von agent bestellt werden. der runner selbst […] darf keine abos managen, oder sonstige sachen managen.
+  das einzige was er tut sind lima vm für agent zur verfügung stellen, er ist nur hardware. sonst nichts!!!! alles
+  andere muss zentral von agent gemanaged werden, niemals auf dem runner“ – „diese regel muss vollständig
+  durchgesetzt werden auch auf bestehender hardware“
+- **Bezug:** Die Ergänzung, die der Auftraggeber über seinen Orchestrator weitergab: Die Regel ist eine Regel der
+  Plattform selbst und steht verbindlich in diesem Repository (Teil B, CONTRIBUTING.md, REVIEW.md, Runbooks der
+  Runner). Schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
+  Plattform-Gerät“, sondern bei einem zentralen Dienst der Plattform. **Ändert** die Rolle des Ausführungsgeräts in
+  [§5](#k-5) und [§3 Punkt 8](#k-3-b8): Was dort das Ausführungsgerät entschlüsselt und nach aussen aufruft, tut
+  künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs. Die Hub-Anwendung bleibt
+  blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
+  das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
+- **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
+  [Offene Abweichungen](#d-offen).
+
+<a id="e-63"></a>
+
+### E-63 – Beliebig viele Orchestratoren je Person
+
+- **Datum:** 2026-12-02
+- **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
+  Rechnern und Orchestratoren auf der Plattform, in jeder Mischung, ohne Obergrenze. Ein neuer Orchestrator ersetzt
+  keinen bestehenden; ein Orchestrator endet nur durch einen ausdrücklichen Widerruf (in den Einstellungen, mit
+  `agents revoke`) oder mit dem Ende seiner Plattform-Session. Was ein Orchestrator für die Person oder die
+  Organisation geschrieben hat, bleibt gültig, wenn ein weiterer dazukommt. Jeder Orchestrator hat eigene Schlüssel
+  und ein eigenes Zertifikat der Person; die Freigabe eines lokalen Agenten bleibt die Passkey-Geste.
+- **Wortlaut:** Titel „Es soll beliebig viele Orchestratoen geben“, Beschreibung „Die Einschränkung auf nur einen
+  orchestrator soll vollständig entfernt werden“
+- **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
+  [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
+  Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
+- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1823,7 +1890,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
-- **A3 – Agent des Nutzers:** genau ein Hauptorchestrator je Nutzer ([Idee 34](#k-idee-34)); Koppeln und Ersetzen nur
+- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-63](#e-63), vorher genau einer nach
+  [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
   Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als
@@ -1976,7 +2044,9 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
+| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
+| [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

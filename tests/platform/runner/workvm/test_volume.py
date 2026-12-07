@@ -143,6 +143,58 @@ def test_in_place_names_the_volume_at_its_mount_point() -> None:
     assert volume.in_place(Diskutil("", code=1)) is False
 
 
+def test_repair_names_the_uuid_for_the_daemon_rule() -> None:
+    run = Diskutil(listing(ours(MountPoint=HOME_ROOT)))
+    assert volume.repair(run, lambda _p: ENTRY + "\n", lambda *_a: None).uuid == UUID  # type: ignore[union-attr]
+
+
+def test_the_daemon_commands_name_only_this_volume() -> None:
+    assert volume.daemon_commands(UUID) == (
+        [DISKUTIL, "unmount", UUID],
+        [DISKUTIL, "mount", "-mountPoint", HOME_ROOT, UUID],
+    )
+    for bad in ("disk3s7", "*", f"{UUID} /", ""):
+        with pytest.raises(RunnerError) as caught:
+            volume.daemon_commands(bad)
+        assert (caught.value.code, caught.value.name) == ("workvm_volume", "uuid")
+
+
+def test_keep_in_place_only_looks_at_a_volume_in_place() -> None:
+    run = Diskutil(listing(ours(MountPoint="/private/var/agent-workvm")))
+    assert volume.keep_in_place(run) == volume.Placed(ok=True, mountpoint="/private/var/agent-workvm")
+    assert run.calls == [(DISKUTIL, "list", "-plist")]
+
+
+def test_keep_in_place_reports_what_it_cannot_mount() -> None:
+    assert volume.keep_in_place(Diskutil(listing())) == volume.Placed(ok=False, problem="missing")
+    assert volume.keep_in_place(Diskutil("", code=1)) == volume.Placed(ok=False, problem="unreadable")
+
+
+class Unmoved(Diskutil):
+    """Every command succeeds, but the volume stays where it hangs (diskutil says yes, the listing says no)."""
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append(tuple(argv))
+        out = self.out if tuple(argv) == (DISKUTIL, "list", "-plist") else ""
+        return subprocess.CompletedProcess(list(argv), 0, out, "")
+
+
+def test_keep_in_place_mounts_back_through_sudo_and_looks_again() -> None:
+    run = Unmoved(listing(ours(MountPoint="/Volumes/AgentWorkVM")))
+    assert volume.keep_in_place(run) == volume.Placed(
+        ok=False, problem="not_mounted", mountpoint="/Volumes/AgentWorkVM", remount="remount_failed"
+    )
+    assert run.calls == [
+        (DISKUTIL, "list", "-plist"),
+        (volume.SUDO, "-n", DISKUTIL, "unmount", UUID),
+        (volume.SUDO, "-n", DISKUTIL, "mount", "-mountPoint", HOME_ROOT, UUID),
+        (DISKUTIL, "list", "-plist"),
+    ]
+    refused = Diskutil(listing(ours()), failing=("-n",))
+    assert volume.keep_in_place(refused) == volume.Placed(ok=False, problem="not_mounted", remount="remount_failed")
+    assert refused.calls[-1] == (volume.SUDO, "-n", DISKUTIL, "mount", "-mountPoint", HOME_ROOT, UUID)
+
+
 def test_run_command_never_raises(tmp_path: Any) -> None:
     done = volume.run_command(["/bin/echo", "ok"], 10.0)
     assert (done.returncode, done.stdout) == (0, "ok\n")

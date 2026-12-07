@@ -9,6 +9,7 @@ in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-witho
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
 amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App company record's merge commit is
 signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -100,9 +101,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   - **Clean, but the workspace holds work that is not on the branch** (or the session is suspended): nothing is merged
     over it; the task is told to merge once its work is pushed.
 - The notice is a platform prompt with its own sender line (`speaker.PLATFORM_BRANCH`: the platform, not a person, a
-  notice and no new instruction), stored with the person of the last turn (cause `branch`, runner migration
-  `0048_branch_keeper`) like the continuations - with nobody when that person no longer writes in the workgroup; a
-  suspended session is resumed for it.
+  notice and no new instruction; with the imitation sentence of ADR-083 when its text holds a look-alike of a sender
+  line), stored with the person of the last turn (cause `branch`, runner migration `0048_branch_keeper`) like the
+  continuations - with nobody when that person no longer writes in the workgroup; a suspended session is resumed for
+  it. The branch names, paths and file names it quotes stand on one line with their control characters and backslashes
+  escaped (ADR-083 section 1).
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).

@@ -366,7 +366,7 @@ beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze hab
 | Resource | Budget of a device | Counted per VM |
 |---|---|---|
 | RAM | Physical RAM − the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`; 05 §1.3.1) | Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted; warm pool entries count |
-| CPU | Host load leaves about 1–2 cores free for macOS, the runner and the VMs' I/O (or `CPU_LOAD_MAX_PERCENT`; every kind) | Configured vCPUs |
+| CPU | Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes | Configured vCPUs |
 | Disk | Volume quota per workload kind − reserve for image generations | Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7) |
 | macOS VMs | 2 (§8.4) | 1 per macOS VM of any purpose; Linux VMs of any kind 0 [APPLE-FORUM] |
 | Slot accounts | Accounts installed per workload kind and class | 1 per VM that uses one |
@@ -1256,9 +1256,12 @@ read by the sidecar from the key file of the controller's account and never leav
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
 pull request a person opened on GitHub or merely linked to a task is not taken - except, in the controller of §18,
-the release pull request a release rule names (§18.2, since 2026-12-06). The lookup is the runner's own record
-of the operation and, for a pull request created on another device, the hub's opaque link (04-crypto.md section
-4.11a), as §18.6 decided and built. A job that is not taken is not acquired and stays at GitHub.
+the release pull request a release rule names (§18.2, since 2026-12-06). Neither is one a request only found already
+open (its result `existing`), and such a request never takes it over. The lookup is the runner's own record of the
+operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
+deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
+created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
+before the hub's link. A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
@@ -1365,6 +1368,13 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
+> on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
+> results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
+> state built today.
+
 ### 18.1 Flow (built in R2)
 Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
 of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under
@@ -1375,14 +1385,21 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
-   request (`github.create_pull_request` succeeded: the runner's own `runner.operation`, else the link the creating
-   device registered at the hub, read and opened with the workgroup key, §18.6). Every other
+   request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
+   `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
+   key, §18.6). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
    `repository_task` and reason `release_rule`).
-3. **Definition** (`definition.py`): `.agent/ci.json` at the head, read through the app (contents API):
+3. **Definition** (`definition.py`): `.agent/ci.json` on the base branch of the pull request, read through the app
+   (contents API). The checks and their commands are those the base defines; they run on the head's code (step 4). A
+   change of the file in a pull request takes effect after its merge. The file is read again on every poll for each
+   followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
+   status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
+   definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does not
+   count them (step 7):
 
    ```json
    {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
@@ -1394,7 +1411,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
    3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
-   JSON pointer of the first problem.
+   JSON pointer of the first problem, behind the digest of that file (step 6).
 4. **Archive.** The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
@@ -1409,23 +1426,39 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
    `agent_ci_checks_held_total` counts the ticks. The head of a release rule's pull request (§18.2) is not held: its
    commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
-   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
-   scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
-   `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
-   helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller - unless the hub sends
+   `capacity_move` (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`): then the runner of a device short of room - its
+   device state carries `handover_room: true` while it is short for a check and another device has room, a hint on
+   which the area may answer the controller's capacity probe with fits - first asks `POST /v1/device/ci-handovers/room`
+   whether the hub would book a device now (no: it uploads nothing and the check waits here), then resolves the owner
+   (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
+   owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
+   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
+   controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
+   the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
+   target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
+   open); a check the target lost (`gone`) before it started there - in a restart, or because it cannot read the copy
+   now (`restore_failed`, `context_unavailable`) - the source may run itself; the controller sets the
+   commit status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
+   work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive
+   into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's
+   job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
-   A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
-   does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
+   A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
+   first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
+   A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,
+   it runs anew. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). No line of the output
-   goes to GitHub. A status
-   GitHub did not take is posted again on the next tick (10 s).
+   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). Each description - per
+   check, the aggregate below and the `error` of an invalid file - starts with the digest of the definition it belongs
+   to (`[<12 hex>] `, `definition.stamped`, the first 12 hex digits of the SHA-256 of the base's file). No line of the
+   output goes to GitHub. A status GitHub did not take is posted again on the next tick (10 s).
    **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
@@ -1441,8 +1474,26 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
-   of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
-   (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
+   of repositories, default empty). The app's account is no setting: the controller reads the app's slug at GitHub
+   once (`GET /app` with the app's JWT) and names it to the runner on every tick (op `app` of the CI area), which
+   keeps `<slug>[bot]` in memory only (`Area.app_login`). For a gated repository
+   `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
+   account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
+   defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
+   criterion `checks_green`, which then reads the same state - and, for every check that `.agent/ci.json` on the base
+   branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
+   `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
+   `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
+   another account posts never counts, also when it is newer, and
+   neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
+   without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
+   every required check (it is `success` only when every check of that definition passed), so a repository whose
+   setting `statuses` is `aggregate` passes the gate as well. `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
+   earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
+   read. A base without a
+   valid definition, or a runner whose CI area the controller has named no app to yet (also right after a restart of
+   the runner, until the next tick), is a refusal. Otherwise `rights_denied`, whatever the workgroup's
+   criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)
@@ -1552,7 +1603,10 @@ replaced (a run of another device never replaces one).
   `repository_task` and reason `release_rule`, the log line `ci.head_accepted ... rule=release_rule`), and its checks
   are **not held** for a Review 1 comment (§18.1 step 5), since each of its commits was reviewed in its own pull
   request. Everything else is unchanged: a fork, another pair of branches or a head branch GitHub does not name follows
-  §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read at the head.
+  §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read on the base branch
+  (§18.1 step 3), so a release pull request runs the checks of the file on the rule's base branch (`main`): a change
+  of the file on the head branch counts only once the release is merged, and while the base branch has no valid
+  file no check runs (`ci.head_without_checks`) and a gated `github.merge` refuses.
 - **Security review of the release rule.** Whoever can push to the head branch (`develop`) decides what runs in the
   CI VM of a release pull request, without a review comment of the platform. Bounds:
   - the CI VM is a fresh work VM of scope `ci` (§18.1 step 5): it holds no secret - no app key, no installation token,
@@ -1612,6 +1666,12 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
+> runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
+> `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
+> This section describes the state built today.
+
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
 created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.
@@ -1714,7 +1774,7 @@ session's own device. A release pull request `develop` -> `main` that no session
 bot) is served since 2026-12-06 by the repository's release rule (§18.2) - attributed to the fixed task and not held
 for Review 1; without a rule it is still not checked.
 
-**`.agent/ci.json`** is read at the head of the pull request (§18.1 step 3), unchanged by this section.
+**`.agent/ci.json`** is read on the base branch of the pull request (§18.1 step 3), unchanged by this section.
 
 ### 18.7 Installation on a pool device (`agent-ci install`)
 `src/agent_runner/ci/install.py`, run by the operator with `sudo` (passwordless) once per pool device; the runbook

@@ -336,15 +336,18 @@ class MdmEraser:
 
     async def after_erase(self, box: Box, erasing: Erasing, *, keep: bool = True) -> Status:
         """How far the erased box is: enrolled again after `erasing.sent_at`, the agent package installed (also the
-        follow-up of a DFU restore, `restore.DfuRestore`, which keeps its state itself: `keep` False)."""
+        follow-up of a DFU restore, `restore.DfuRestore`, which keeps its state itself: `keep` False). From the new
+        enrollment on, the erase is confirmed by the MDM (`Status.confirmed`), also while the package is pending or
+        when it fails."""
         device = await self.mdm.device(box.serial)
         if device is None:
             return Status("failed", "the box left the MDM")
         if not (device.enrolled and device.enrolled_at is not None and device.enrolled_at > erasing.sent_at):
             return self._enrolling(device, erasing)
         if self.settings.package in device.packages:
-            return Status("done", "")
-        return await self._package(box, erasing, keep=keep)
+            return Status("done", "", confirmed=True)
+        found = await self._package(box, erasing, keep=keep)
+        return Status(found.state, found.detail, confirmed=True)
 
     def _enrolling(self, device: Device, erasing: Erasing) -> Status:
         """The box has not enrolled again since the erase: waiting, a click needed, or too long."""
