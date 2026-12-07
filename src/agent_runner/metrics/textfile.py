@@ -274,6 +274,15 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
+    waited = _gauge(
+        "agent_runner_admission_wait_seconds",
+        "Longest wait per kind of a request in the device's admission (0: none waits).",
+    )
+    for kind in sorted(slots.kinds):
+        waited.add((("kind", kind),), slots.waited_s.get(kind, 0.0))
+    idle = _gauge("agent_runner_admission_cpu_idle_cores", "Idle cores of the admission's last CPU measurement.")
+    if slots.cpu_idle_cores is not None:
+        idle.add((), slots.cpu_idle_cores)
     outdated = _gauge(
         "agent_runner_workvm_image_outdated",
         "1 when the ready work image was built from other sources than the runner's (rebuild the work image).",
@@ -284,7 +293,7 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "1 while the network boundary of the work VMs holds (filter and its watcher), 0 otherwise.",
     )
     boundary.add((), 1 if slots.boundary_ok else 0)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, outdated, boundary]
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, waited, idle, outdated, boundary]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:

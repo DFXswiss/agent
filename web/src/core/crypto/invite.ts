@@ -9,6 +9,8 @@
 // invitation may carry the inviter's personal `message` (rule E-28, KOR-64; `isMessageText`), the one optional key.
 // Registration proof (ADR-043): `inv_sig = Ed25519_{sk_inv}(P || "invite-register\0" || user_id || "\0" || challenge)`
 // over the raw 32-byte challenge of `register/begin`; only the holder of the code can register through an invitation.
+// Lookup proof: `lookup_sig = Ed25519_{sk_inv}(P || "invite-lookup\0" || invite_id)`: `POST /v1/invites/lookup`
+// answers an org invitation (its package and the membership log) only to the holder of the code (03-api.md 4.1).
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, utf8 } from '../encoding/bytes';
 import { bodyJson, isPlainObject, isPrintableAscii, parseJson } from '../encoding/json';
@@ -18,7 +20,7 @@ import { CryptoError, fail } from './errors';
 import * as F from './fields';
 import { CODE_BYTES, inviteIdRaw, inviteSignSeed, packageKey } from './kdf';
 import { ed25519KeyPair, ed25519Sign, ed25519VerifyB64u, type KeyPair, RAW_KEY_BYTES } from './keys';
-import { label, LABEL_INVITE_PACKAGE, LABEL_INVITE_REGISTER } from './labels';
+import { label, LABEL_INVITE_LOOKUP, LABEL_INVITE_PACKAGE, LABEL_INVITE_REGISTER } from './labels';
 import { random } from './subtle';
 
 export const CODE_CHARS = 26;
@@ -171,4 +173,19 @@ export async function verifyRegister(
   invSig: unknown,
 ): Promise<void> {
   await ed25519VerifyB64u(pkInv, invSig, registerText(userId, challenge));
+}
+
+/** `P || "invite-lookup\0" || invite_id` (the lookup proof). */
+export function lookupText(inviteIdText: unknown): Uint8Array<ArrayBuffer> {
+  return concat(label(LABEL_INVITE_LOOKUP), utf8(F.b64uBytes(inviteIdText, 16)));
+}
+
+/** The b64u `lookup_sig` of `POST /v1/invites/lookup` by `sk_inv` of the code. */
+export async function signLookup(secrets: InviteSecrets): Promise<string> {
+  return b64uEncode(await ed25519Sign(secrets.signing.privateKey, lookupText(secrets.inviteId)));
+}
+
+/** Checks `lookup_sig` under the invitation's `pk_inv` (`signature_invalid`). */
+export async function verifyLookup(pkInv: Uint8Array, inviteIdText: unknown, lookupSig: unknown): Promise<void> {
+  await ed25519VerifyB64u(pkInv, lookupSig, lookupText(inviteIdText));
 }

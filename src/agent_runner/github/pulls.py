@@ -37,7 +37,7 @@ its answer, each end widened by `OWN_SKEW_S`:
   restart): from its `created_at` to its `updated_at` (when it ended).
 
 A pull request of the same account opened outside every such span (hours after a failed operation, or before the
-session asked) is somebody else's and stays `existing`.
+session asked) is somebody else's and stays `existing`. CI counts only a result without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations

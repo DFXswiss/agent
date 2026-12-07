@@ -9,9 +9,10 @@ the session's device through the hub's device API, signed with the device key, a
   (`local_check: "passed"`, with the dedupe tag of 04-crypto.md section 4.10 for types that have dedupe fields unless
   `dedupe` is false; `dedupe_extra` adds the values the runner derives, e.g. `parent_sha`/`tree_sha` of a commit).
   An accepted operation with an `outcome` (`{"state": "succeeded", "result"}` or `{"state": "failed", "error"}`) is
-  finished through the outbox (`POST /v1/device/outbox`): `executing`, the encrypted `operation.result` event, the
-  final transition - for `task.set_title` also the device-authored `task.meta` with the new title, for an accepted
-  `subagent.request` the result names the child session the hub created. Answers the registration (`state`,
+  finished through the outbox (`POST /v1/device/outbox`): `executing`, the encrypted `operation.result` event (with
+  the registration's `dedupe_tag` when it had one), the final transition - for `task.set_title` also the
+  device-authored `task.meta` with the new title, for an accepted `subagent.request` the result names the child
+  session the hub created. Answers the registration (`state`,
   `duplicate_of`, `child_session_id`) with `operation_id`.
 
 Only loopback, only for tests.
@@ -166,6 +167,8 @@ def operation(pool: Pool, signed: Signed, identity_of: Callable[[str], Identity]
         body: Json = {"operation_id": operation_id, "status": "succeeded", "result": result}
     else:
         body = {"operation_id": operation_id, "status": state, "error": dict(outcome["error"])}
+    if dedupe is not None:  # the registration's tag, as the runner writes it (05-runner.md section 12 step 7)
+        body["dedupe_tag"] = dedupe["tag"]
     result_event = sealer.seal("operation.result", body, ref=operation_id)
     items.append(("event", {"event": result_event}))
     final: Json = {"operation_id": operation_id, "state": state, "at": format_time(now())}
