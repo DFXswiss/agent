@@ -36,7 +36,7 @@ from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, devi
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.orgs.routes import publish_append
+from agent_hub.orgs.routes import publish_append_async
 
 router = HubRouter()
 SEQ_RE = re.compile(r"0|[1-9][0-9]{0,15}")
@@ -115,7 +115,7 @@ async def post_enroll(request: Request, context: Context, body: enroll.EnrollReq
     handler = enroll.enroll_org if body.kind == "org" else enroll.enroll_platform
     enrolled = await _write(context, lambda connection: handler(connection, body, now=now, root_key=root))
     if enrolled.append is not None:
-        publish_append(enrolled.append)
+        await publish_append_async(context, enrolled.append)
     return enrolled.answer
 
 

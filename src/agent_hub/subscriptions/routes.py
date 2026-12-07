@@ -53,7 +53,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
@@ -112,9 +112,9 @@ def _path(text: str, *, write: bool = False) -> UUID:
     return found
 
 
-def _after(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -195,7 +195,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {"version": change.version}
 
 
@@ -212,7 +212,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {}
 
 
