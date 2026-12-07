@@ -1,6 +1,6 @@
 # The operator's GitHub account on a platform device
 
-**Central procedure (rule [E-58](../KONZEPT.md#e-58), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+**Central procedure (rule [E-59](../KONZEPT.md#e-59), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
 operator's GitHub token does not belong on a runner device. Its place is the platform: the operator connects the
 account once as a GitHub identity – with an existing token ([ADR-065](../adr/065-github-existing-token.md)) or the
 device flow – as the operator's own record, or as a company record of the operator organization

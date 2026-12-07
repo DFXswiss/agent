@@ -817,7 +817,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
   hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geschärft durch
-  [E-58](#e-58)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen Ausführungsdienst der
+  [E-59](#e-59)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen Ausführungsdienst der
   Plattform, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 
 <a id="e-32"></a>
@@ -1266,7 +1266,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); der
   Plattform-Schlüssel ([ADR-470](adr/470-platform-key.md)) gibt jedem Plattform-Gerät die Zugangsdaten jeder Person
   ohne Handgriff; jede Stelle, die heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
-  **Geschärft durch [E-58](#e-58)** (2026-12-03): „zentral“ heisst beim zentralen Ausführungsdienst der Plattform,
+  **Geschärft durch [E-59](#e-59)** (2026-12-03): „zentral“ heisst beim zentralen Ausführungsdienst der Plattform,
   nie auf einem Runner-Gerät; „auf jedem Gerät verfügbar“ heisst, dass jede Sitzung auf jedem Gerät nutzen kann, was
   sie braucht, nicht, dass jedes Gerät die Zugangsdaten hält
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
@@ -1704,16 +1704,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-58"></a>
+<a id="e-59"></a>
 
-### E-58 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
+### E-59 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
 
 - **Datum:** 2026-12-03
 - **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt. Es meldet sich als
@@ -1911,6 +1913,6 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
-| [E-58](#e-58) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
-| [E-58](#e-58) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
+| [E-59](#e-59) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
+| [E-59](#e-59) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

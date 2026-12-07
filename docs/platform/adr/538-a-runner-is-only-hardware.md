@@ -1,11 +1,11 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
-Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
+Status: Accepted (2026-12-03; rule E-59 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-387, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
-- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
 - Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices of the platform last; running tasks keep their model access at every step. Devices of an organization follow with open decision D-538-1.
 
@@ -59,7 +59,7 @@ request, `adr/README.md`.)
 of the platform: a platform device that provides VMs for the sessions and the work of the platform (session, work,
 browser, test and CI VMs, dedicated Macs). The login VMs a central executor starts on its own host for its own logins
 (section 2) do not make that host a runner device. A device of an organization - a customer's own hardware, also the
-own Mac of ADR-074 - falls under rule E-58 as well, but every step below applies to it only with open decision
+own Mac of ADR-074 - falls under rule E-59 as well, but every step below applies to it only with open decision
 D-538-1 (section 9); until then it is the recorded exception of section 6 and keeps what it runs today. Where a
 sentence names devices of an organization itself, that sentence holds.
 
@@ -190,7 +190,7 @@ sentence names devices of an organization itself, that sentence holds.
   taken: they keep their own organization keys as today, and the central executor never receives keys of an
   organization only because one of its own devices runs a session.
 - Today the runner opens prompts and session records with the keys of the organization (05-runner.md §2, §6); that is
-  part of the open deviation of rule E-58 until package P7.
+  part of the open deviation of rule E-59 until package P7.
 - Residual, stated plainly: the host of a VM controls its memory and disk. A runner whose host is compromised can read
   a running session's content inside its VM; sealing removes the content from the runner process, its store and its
   logs, not from an attacked host (section 8).
@@ -298,7 +298,7 @@ sentence names devices of an organization itself, that sentence holds.
   `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND` (after P3 and P4 the runner calls
   no provider, no GitHub API and no MDM). They become settings of the central executor.
 - **Devices of an organization** (a customer's own hardware, including the own Mac of ADR-074) are a recorded
-  exception until open decision D-538-1 is taken: the rule E-58 covers them as well, but how a customer's credentials
+  exception until open decision D-538-1 is taken: the rule E-59 covers them as well, but how a customer's credentials
   reach central work without handing that customer's keys to DFX's central executor (section 4a) is the owner's
   decision. Until then they keep the `cred` wraps they receive with the consent of ADR-060, the credential functions
   they run today (their model provisioning, section 3, and the operations and device requests of section 4 for their
@@ -331,7 +331,7 @@ sentence names devices of an organization itself, that sentence holds.
 Running tasks keep their model access at every step: each step adds the central path next to the old one, and the old
 path is removed only after every running session moved over by itself.
 
-1. **P0** (this pull request): rule E-58, this decision, the `hardware_only` check next to `login_cli`, the runbooks
+1. **P0** (this pull request): rule E-59, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
@@ -403,7 +403,7 @@ path is removed only after every running session moved over by itself.
 
 ### 9. Open decisions
 
-- **D-538-1** Organization devices (a customer's own hardware): how rule E-58 applies to them. Model traffic: (a) the
+- **D-538-1** Organization devices (a customer's own hardware): how rule E-59 applies to them. Model traffic: (a) the
   central relay as for platform devices, or (b) the provider credential sealed end to end to the guest gateway of the
   organization device (the runner carries it and cannot open it), so the content of the customer's sessions does not
   pass DFX's central executor. Credential wraps and credential operations (section 6, recorded exception until this
@@ -411,7 +411,7 @@ path is removed only after every running session moved over by itself.
   functions for the customer's sessions, so the organization device is stripped like a platform device; or (b) a
   central executor that the customer operates on its own hardware, never a runner device, with the same recipient
   rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
-  credentials stay with the customer; it keeps E-58 (no runner device holds a credential) without handing the
+  credentials stay with the customer; it keeps E-59 (no runner device holds a credential) without handing the
   customer's keys to DFX.
 - **D-538-2** Where the central executor runs. Its host must run the login VMs of section 2: hardware
   virtualization for Lima, the work image with its updates, and room for the parallel logins of ADR-100. Options:
@@ -486,7 +486,7 @@ path is removed only after every running session moved over by itself.
 
 ## Consequences
 
-- The rule [E-58](../KONZEPT.md#e-58) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
+- The rule [E-59](../KONZEPT.md#e-59) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
   (the credentials leave the runner devices with P6, the readable session content with P7);
   [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §2.6, §6, §10, §11, §12 and §16 describe today's state until their
   packages change them.

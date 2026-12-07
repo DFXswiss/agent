@@ -20,7 +20,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 - **Users trust the execution device that serves their workgroup**, not the hub. Browsers and runners encrypt,
   decrypt and verify; keys never leave them unwrapped ([ADR-006](adr/006-passkey-prf-key-management.md),
   [ADR-007](adr/007-devices-receive-org-key.md)). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule
-  [E-58](KONZEPT.md#e-58)): a runner device of the platform is only hardware - the credentials, the operations with a
+  [E-59](KONZEPT.md#e-59)): a runner device of the platform is only hardware - the credentials, the operations with a
   credential and the calls to outside services move to the central executor of the platform, and session content is
   sealed between the guest and its reader (ADR-538 §4a); the runner row and B6 below describe the state built today
   (devices of an organization: ADR-538 §6, D-538-1).

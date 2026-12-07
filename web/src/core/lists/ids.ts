@@ -30,6 +30,8 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
+  'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

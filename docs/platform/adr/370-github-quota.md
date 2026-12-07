@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-01); the App part of section 6 decided by
 [ADR-681](681-github-app-company-identity.md) (2026-12-05): each team organization's own GitHub App, for every
 `github.*` type, not one platform App for reads.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

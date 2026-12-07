@@ -6,7 +6,7 @@ For the operator when a subscription of "My subscriptions" shows **Check needed*
 subscription that needs a login, `next` with the command that logs it in. Placeholders: `<subscription_id>`,
 `<request_id>`, `<address>` (the address the subscription signs in with).
 
-**Central procedure (rule [E-58](../KONZEPT.md#e-58), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The login,
+**Central procedure (rule [E-59](../KONZEPT.md#e-59), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The login,
 the mailbox sign-in and the check belong to the central executor of the platform, never to a runner device. Until the
 central executor takes `claude.login` and the checks (ADR-538 P2), the "device" and "platform device" of this runbook
 are the runner devices of the platform: that is the **legacy path**, which ends with the strip

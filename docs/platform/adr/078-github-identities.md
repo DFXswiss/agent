@@ -8,7 +8,7 @@ a commit of a company record has it as author and committer, is signed with its 
 GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
 its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
 addendum).
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): §7: the operator's token file is replaced by a GitHub identity record of the operator.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): §7: the operator's token file is replaced by a GitHub identity record of the operator.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)
@@ -104,6 +104,9 @@ runner computes for the signed object (the byte-exact form of the signed commit)
 > browser connects no company account. A `github.connect` for an organization (the device-flow or token way above)
 > stores only the operator's account of section 7 (`source:"operator"`); any other token is refused
 > (`github_app_refused`, reason `token_company`) and nothing is stored, so a person's token is never a company account.
+> The device itself ends a `github.connect` whose `org_id` is not the operator's organization with `flow_unavailable`,
+> right after the admin check and before any call to GitHub, so the flow "as for a user" above runs only for the
+> operator's organization.
 - **Rotation of a user's `CK`.** The rotation must contain the primary records as before; non-primary `github`
   records that an old browser does not know may be left out and keep their epoch, and a current client re-seals them
   under the new epoch at once (rewrap job). A removed device can thus read such a record until it is re-sealed –
