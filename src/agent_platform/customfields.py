@@ -392,6 +392,16 @@ def _bound(text: str) -> int | None:
     return int(text)
 
 
+def new_bound(text: str | None) -> int | None:
+    """A bound of `topic field add` (`--min`/`--max`, None when not given) in the one form of `INTEGER_BOUND`; there is
+    nothing to remove yet, so `''` is refused like any other text (`field_range_invalid`)."""
+    if text is None:
+        return None
+    if INTEGER_BOUND.fullmatch(text) is None:
+        raise invalid("field_range_invalid")
+    return int(text)
+
+
 def _change_options(options: list[dict[str, Any]], change: FieldChange) -> None:
     """Adds, renames, archives and offers again options of `options` in place."""
     options += [{"id": uuid7(), "label": label.strip()} for label in change.add_options]
@@ -976,8 +986,8 @@ def _add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     spec = FieldSpec(
         name=args.name,
         type=args.type,
-        min=args.min,
-        max=args.max,
+        min=new_bound(args.min),
+        max=new_bound(args.max),
         options=tuple(args.option or ()),
         unique=args.unique,
     )
@@ -1028,8 +1038,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--topic", required=True, help="a topic ID (`topic list`)")
     sub.add_argument("--name", required=True, help="one line, at most 60 characters, unique in the topic")
     sub.add_argument("--type", required=True, choices=TYPES)
-    sub.add_argument("--min", type=int, help="integer: the smallest value")
-    sub.add_argument("--max", type=int, help="integer: the largest value")
+    sub.add_argument("--min", help="integer: the smallest value")
+    sub.add_argument("--max", help="integer: the largest value")
     sub.add_argument("--option", action="append", help="single/multi: an option's label (repeatable)")
     sub.add_argument("--unique", action="store_true", help="text: no two tasks of the topic hold the same value")
     sub = tree.command(

@@ -304,6 +304,16 @@ def test_new_and_changed_fields() -> None:
         assert cf.changed_field(SEVERITY, cf.FieldChange(min=good))["min"] == expected
     for bad in (" 12 ", "1_000", "\u0661\u0662", "\uff11\uff12", "1.0", "1e3", "0x10", "-", "12a"):
         _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min=bad))
+        # `topic field add` takes its bounds in the same one form (never `int()` of argparse)
+        _refused("field_range_invalid", cf.new_bound, bad)
+    given_bounds: tuple[tuple[str | None, int | None], ...] = (("12", 12), ("-5", -5), ("+7", 7), (None, None))
+    for text, bound in given_bounds:
+        assert cf.new_bound(text) == bound
+    _refused("field_range_invalid", cf.new_bound, "")  # nothing to remove on a new field
+    given = SimpleNamespace(
+        name="X", type="integer", min="1", max=" 12 ", option=None, unique=False, org="o", topic="t"
+    )
+    _refused("field_range_invalid", cf._add, None, given, None)  # before anything is read or written
     # a bound or the uniqueness of a field of another type: refused, also as a clearing (no unchanged event posted)
     _refused("field_range_invalid", cf.changed_field, KEY, cf.FieldChange(min=""))
     _refused("field_range_invalid", cf.changed_field, PHASE, cf.FieldChange(max="3"))
