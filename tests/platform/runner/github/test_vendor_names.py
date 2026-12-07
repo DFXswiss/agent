@@ -269,7 +269,7 @@ def test_a_refused_pull_request_text_reaches_the_session_as_params_invalid() -> 
     """`github.create_pull_request`: the backstop's refusal is not turned into GitHub's `upstream_error`."""
     seen: list[httpx.Request] = []
     params = {"repo": REPO, "head": "fix", "base": "develop", "title": f"Fix by {C}", "draft": True}
-    ctx = SimpleNamespace(params=params, data={})
+    ctx = SimpleNamespace(params=params, data={}, attempt=1)
 
     async def main() -> None:
         async with _client(seen) as client:
