@@ -46,6 +46,8 @@ Json = dict[str, Any]
 DEVICE = "rdev"
 ROOT = v.sig_pk("root")
 HUB_URL = "http://127.0.0.1:9"
+RECEIVED_AT = "2026-11-21T12:31:00.000Z"
+"""The `received_at` the pull serves by default (`World.received_at`)."""
 
 
 def pid(label: str) -> str:
@@ -121,9 +123,10 @@ def seal(
     label: str = "e",
     body: Json | None = None,
     key: bytes | None = None,
+    ts: str = "2026-11-21T12:30:00.000Z",
     **extra: str,
 ) -> Json:
-    """A sealed event of `org` by `author` (wg scope of the default workgroup unless stated)."""
+    """A sealed event of `org` by `author` (wg scope of the default workgroup unless stated), signed at `ts`."""
     target = scope_id or (org.default_wg if scope == "wg" else org.org)
     wg = target if scope == "wg" else extra.pop("wg", "")
     header = event_format.new_header(
@@ -134,7 +137,7 @@ def seal(
         epoch=epoch,
         author=pid(author),
         kind=kind,
-        ts="2026-11-21T12:30:00.000Z",
+        ts=ts,
         lh=len(org.log.entries) - 1 if lh is None else lh,
         wg=wg,
         **extra,
@@ -164,14 +167,29 @@ class World:
     pull_page: int = 1000
     listed: list[str] | None = None
     """org IDs listed in the state (default: every org)."""
+    received: dict[tuple[str, int], str] = field(default_factory=dict)
+    """(scope, seq) -> `received_at` served by the pull (default: `RECEIVED_AT`, or for a settings event its signed `ts`
+    when later)."""
 
     def add_org(self, spec: OrgSpec) -> OrgSpec:
         self.orgs[spec.org] = spec
         return spec
 
-    def add_event(self, scope_id: str, seq: int, sealed: Json) -> None:
+    def add_event(self, scope_id: str, seq: int, sealed: Json, received_at: str | None = None) -> None:
         self.events.setdefault(scope_id, []).append((seq, sealed))
         self.events[scope_id].sort(key=lambda item: item[0])
+        if received_at is not None:
+            self.received[(scope_id, seq)] = received_at
+
+    def received_at(self, scope_id: str, seq: int, sealed: Json) -> str:
+        """The time the hub received the event (`received`)."""
+        if (scope_id, seq) in self.received:
+            return self.received[(scope_id, seq)]
+        header = sealed.get("header") if isinstance(sealed, dict) else None
+        if not isinstance(header, dict) or header.get("kind") != "settings.workgroup":
+            return RECEIVED_AT
+        ts = header.get("ts")
+        return max(RECEIVED_AT, ts) if isinstance(ts, str) and len(ts) == len(RECEIVED_AT) else RECEIVED_AT
 
     def entries(self, org: str) -> list[Json]:
         return self.served.get(org, self.orgs[org].log.entries)
@@ -268,7 +286,7 @@ class PlatformHub(FakeHub):
         chosen = found[:limit]
         answer = {
             "events": [
-                {"scope_id": s, "scope_seq": q, "received_at": "2026-11-21T12:31:00.000Z", "event": e}
+                {"scope_id": s, "scope_seq": q, "received_at": self.world.received_at(s, q, e), "event": e}
                 for s, q, e in chosen
             ],
             "more": len(found) > limit,
