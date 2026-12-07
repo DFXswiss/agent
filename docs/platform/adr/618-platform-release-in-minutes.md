@@ -116,9 +116,10 @@ rules that name what the component is built or loaded from: the hub image (its p
 serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
 reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the
 work image (each its part of `images/` and what it loads or is built with, pinned to their builders and provisioning
-scripts by tests), the work VM installation of a device (`workvm_host`: the modules `workvm install` uses), and -
-reported only - the operator CLI and the own-device
-package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
+scripts by tests, plus what builds both images: all of `src/agent_runner/vm/`, `src/agent_runner/workvm/` and
+`src/agent_runner/config.py`; when in doubt, rebuild - an unneeded build is safe, a stale image is not, so a rule that
+rebuilds more than needed is a hint, not a defect), the work VM installation of a device (`workvm_host`: the modules
+`workvm install` uses), and - reported only - the operator CLI and the own-device package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
 does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. A
 component whose base is not known - an image without a build record, on a device's first release through the
 command - counts as changed and is built once: a wrong "unchanged" would leave a stale image in service. Each
