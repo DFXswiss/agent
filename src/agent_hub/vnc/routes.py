@@ -6,9 +6,10 @@
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the device of an active `vnc.open` root |
 
 The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
-of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user is closed with
-a policy violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work
-happens in `agent_hub.vnc.relay`.
+of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
+end whose key does not act with the user's own identity (an agent with its own identity, also the hosted
+orchestrator's, `agent_hub.agents.identity.actor`) are closed with a policy violation before anything is relayed: only
+the person takes over a screen, never an agent (E-39). The work happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket
 
+from agent_hub.agents.identity import actor
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.db.pool import transaction
@@ -50,12 +52,12 @@ def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str
     return row
 
 
-def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime) -> store.RequestRow:
-    """The request of the client end (module docstring)."""
+def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, own: bool) -> store.RequestRow:
+    """The request of the client end (module docstring); `own`: the connecting key acts with the user's own identity."""
     row = open_root(connection, request_id, now)
     if row.user_id != user:
         raise HubError("not_found")
-    if json.loads(row.envelope)["header"]["user"] != str(row.user_id):
+    if not own or json.loads(row.envelope)["header"]["user"] != str(row.user_id):
         raise HubError("forbidden")
     return row
 
@@ -121,8 +123,8 @@ async def _tunnel(
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")
 async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, request: str) -> None:
     """The owner's end of a VNC tunnel."""
-    user = user_id(principal)
-    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now))
+    user, own = user_id(principal), actor(principal).kind == "user"
+    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now, own=own))
 
 
 @router.hub_websocket("/v1/device/vnc/{request}", auth="device", right="device_addressed")

@@ -62,9 +62,10 @@ then answer `402` and their sessions wait for model access.
 
 ## 3. Checks
 
-- `agent-platform quotas --org <org_id>` (or the settings section "Model access and quotas") shows the own and the
-  operator's subscriptions with state and next release, "not readable" with the last observed limit, and whether DFX
-  access is available.
+- `agent-platform quotas --org <org_id>` shows the own and the operator's subscriptions with state and next release,
+  "not readable" with the last observed limit, and whether DFX access is available. In the web the own subscription's
+  windows are on the page "My subscriptions" (`/subscriptions`); its last observed limit, the operator's and DFX
+  access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
 - A used-up operator subscription: running sessions move to the next file within one reconcile (about 5 s); with every
   file used up and `operator_to_platform` on, they continue on DFX access; the task view shows "Model switched".
 - A used-up own subscription without the setting: the situation view shows "Your subscription is used up until

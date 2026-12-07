@@ -11,11 +11,26 @@
         "pool_ready": 2
       },
       "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "latest": null,
       "stale": true,
       "name_hint": "Mac Studio M5 Ultra"
     }
   ],
   "vms": [],
-  "sessions": []
+  "sessions": [],
+  "summary": {
+    "capacity_low": 0,
+    "memory_alarms": 0,
+    "unassigned": 0
+  }
 }

@@ -277,6 +277,7 @@ charge: billing | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid de
 charge_pending: billing | charge_id:uuid org_id:uuid amount_micro_usd:number
 charge_person_daily: shared | org_id:uuid day:time user_id:uuid kind:code amount_micro_usd:number quantity:number
 prompt_withdrawal: shared | event_id:uuid task_id:uuid requested_by:uuid requested_at:time withdrawn_at:time
+prompt_steps_by_time: tasks | only_row:flag since:time
 charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code amount_micro_usd:number
   quantity:number
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time

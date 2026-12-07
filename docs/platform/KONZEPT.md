@@ -807,9 +807,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
-  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). Die Abos fremder
-  Inhaber (2026-12-03): gebaut – [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von
-  `GET /v1/me/subscriptions`, Seite „Meine Abos“, `agent-platform subscriptions list`).
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
+  [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
+  „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
+  [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
+  `agent-platform subscriptions list`).
 
 <a id="e-31"></a>
 
@@ -826,7 +829,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
+  [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
+  (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
+  Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
 
 <a id="e-32"></a>
 
@@ -1689,34 +1695,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-57"></a>
-
-### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
-
-- **Datum:** 2026-12-04
-- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
-  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
-  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
-  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
-  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
-  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
-  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
-- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
-  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
-  Zwingend.“ (Vorgabe des Auftraggebers)
-- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
-  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
-  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
-- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
-  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
-  Requests dieses Repositories.
-- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
-  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
-  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
-  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
-  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
-
 <a id="e-58"></a>
 
 ### E-58 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
@@ -1742,6 +1720,101 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
 - **Umsetzung:** offen – Bestandsaufnahme und Plan in
   [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
+
+<a id="e-59"></a>
+
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+
+- **Datum:** 2026-12-04
+- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
+  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
+  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“ (Vorgabe des Auftraggebers)
+- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
+  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
+- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
+- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
+  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
+  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
+  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
+  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
+<a id="e-60"></a>
+
+### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+
+- **Datum:** 2026-12-05
+- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+  Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  `.agent/ci.json`, den Guard, den Treiber),
+  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+- **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
+  er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
+  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  pro pr einstellbar“.
+- **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
+  Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
+  `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
+  `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
+  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
+  ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
+  Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
+  des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
+  Entscheiden des Owners (§9).
+
+<a id="e-61"></a>
+
+### E-61 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
+
+- **Datum:** 2026-12-04
+- **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein
+  Formular – gibt es genau einmal, an einem Ort. Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
+  („Zu deinen KI-Abos“), nie eine zweite Darstellung. Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
+  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
+  und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
+  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
+  allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
+  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
+  du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
+  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten. Also dass man halt eine Kategorie hat, /
+  Subkategorie oder nochmal Subkategorie geht auch. Und genau, und ich möchte, dass alles schön übersichtlich
+  dargestellt wird. Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
+  dargestellt werden. Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
+  alles nur einmal geben. Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken. Hey,
+  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was. Aber
+  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen. Und das soll
+  auch als Regel im Agent-Repo generell erfasst werden. Genau, also keine Funktion verändern, nur die Darstellung
+  verändern, auch nicht das Design verändern, auch nicht die Farben oder so, sondern nur, was ist wo wie abgebildet.“
+- **Bezug:** verschärft die Regel vom 2026-12-02 „eine Darstellung je Information auf einer Seite“
+  ([spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information)): nicht nur auf einer Seite,
+  sondern in der ganzen Web-App; deren Ausnahme „eine andere Seite darf dieselbe Information in ihrem Zusammenhang
+  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt. Ergänzt [E-30](#e-30) (die
+  Abos haben ihre eigene Seite): sie ist jetzt die Kategorie „KI-Abos“ und der einzige Ort der Abos.
+- **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
+  Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
+  Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

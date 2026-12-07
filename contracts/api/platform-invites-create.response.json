@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-invites-create.response.json",
   "title": "POST /v1/platform/invites response",
-  "description": "Body of a successful response to POST /v1/platform/invites (03-api.md section 4.2).",
+  "description": "Body of a successful response to POST /v1/platform/invites (03-api.md section 4.2): the stored expiry (an identical repeat answers it again).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "expires_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "expires_at"
+  ],
   "additionalProperties": false
 }

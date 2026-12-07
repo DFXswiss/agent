@@ -1,4 +1,5 @@
-// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): every subscription once (06-web.md section 12.3b,
+// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68), the overview of the category "AI subscriptions" and
+// the one place of the subscriptions in the app (rule E-61, ADR-642): every subscription once (06-web.md section 12.3b,
 // 2026-12-02), in two categories by its use (`sections`: "DFX Workspace" – the ones sessions may use – and "View only"
 // – "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 // subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
@@ -13,13 +14,14 @@
 // without further use, and when it reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are
 // the user's own and, apart, those of other owners the user's sessions may use without their owner: `loadSubscriptions`,
 // ADR-703).
-// "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
-// platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
+// "Log in now" opens the login dialog of KOR-69 (ADR-090 section 2: the login runs on a platform device, the user opens
+// the link and pastes the code); "Add subscription" leads to the page "Manage subscriptions", the one place of its form
+// (ADR-642). A subscription is never "not readable" (2026-12-01):
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
-// login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
-// linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
+// login is in its credentials on the page "Model access". Name, note, use, log out and remove are on the page "Manage
+// subscriptions", linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
 // subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
 // (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -29,10 +31,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
-import { AddSeveral } from '../../subscriptions/AddSeveral';
-import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { FreeChart } from '../../subscriptions/FreeChart';
-import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
@@ -50,9 +49,6 @@ export function SubscriptionsScreen() {
   const [sorted, setSorted] = useState(false);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fable, setFable] = useState(false);
-  const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
-  // KOR-73: several at once only with a device that logs them in side by side
-  const parallel = useParallel();
   const shown = useMemo(() => (rows === null ? null : forFable(rows, fable)), [rows, fable]);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
@@ -87,7 +83,8 @@ export function SubscriptionsScreen() {
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
   const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
-  // the own subscription logs in in the settings: a link to it (the hub's notification names its ID) goes there
+  // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
+  // ID) goes there
   const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(loginPath(own));
@@ -168,40 +165,14 @@ export function SubscriptionsScreen() {
         </>
       )}
       {rows !== null && (
-        <div className="flex flex-col gap-1">
-          {adding === 'none' && (
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="min-h-11 self-start rounded border border-gray-400 px-4"
-                onClick={() => setAdding('one')}
-                data-testid="subscriptions.add"
-              >
-                {t('subscriptions.add')}
-              </button>
-              {(parallel === true || parallel === null) && (
-                <button
-                  type="button"
-                  className="min-h-11 self-start rounded border border-gray-400 px-4"
-                  onClick={() => setAdding('several')}
-                  data-testid="subscriptions.add-several"
-                >
-                  {t('subscription-login.batch')}
-                </button>
-              )}
-            </div>
-          )}
-          {adding === 'one' && (
-            <AddSubscription
-              onAdded={() => {
-                setAdding('none');
-                reload();
-              }}
-              onClose={() => setAdding('none')}
-            />
-          )}
-          {adding === 'several' && <AddSeveral onAdded={reload} onClose={() => setAdding('none')} />}
-        </div>
+        // adding one or several is the form of the page "Manage subscriptions", its one place (rule E-61, ADR-642)
+        <Link
+          className="inline-flex min-h-11 items-center self-start underline"
+          to="/subscriptions/manage"
+          data-testid="subscriptions.add"
+        >
+          {t('subscriptions.add')}
+        </Link>
       )}
     </main>
   );

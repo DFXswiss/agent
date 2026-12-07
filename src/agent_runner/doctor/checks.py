@@ -6,8 +6,11 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `os`: ok for `darwin` (the only supported OS, KONZEPT section 3); fail `unsupported` otherwise.
 - `lima`: ok for `limactl` >= 2.3.0; fail `lima_missing` / `lima_version`.
 - `vz`: ok when `limactl info` lists the `vz` VM type; fail `vz_unavailable`.
-- `postgresql`: ok when the runner store answers (value `auth=trust_loopback`, 05 section 1.4); warn `store_missing`
-  before the first `run`/`enroll`; fail `store_unavailable`.
+- `postgresql`: ok when the runner store answers and the running server asks for the password at a login of the
+  role `agent` without it (value `auth=scram-sha-256`; `store.cluster.store_auth` over the DSN of the opened store,
+  05 section 1.4); fail `store_auth` when the server lets the role in without a password (value `auth=none`) or gives
+  neither answer (value `auth=unknown`); warn `store_missing` before the first `run`/`enroll`; fail
+  `store_unavailable`.
 - `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
   ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
   `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
@@ -53,6 +56,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   under `/Volumes`) or `unreadable` (diskutil's answer); warn `fstab_missing` (an installation before HOT-25: the
   next restart would move it) or `fstab_unreadable`. Remedy: run `workvm install` again as root; it mounts the volume
   back and writes the entry.
+- `workvm_image` (HOT-60): ok `off` without work VM slots, ok `current` (value: the image) when the newest `ready` work
+  image carries the source tag of the runner's own `images/` (`workvm.image.source_tag`); warn `outdated` (value
+  `<image>:source=<tag>`), `no_image` (value: the tag), `source_unreadable` or `unknown` (the store cannot be read,
+  as `workvm_queue`). Remedy: `agent-runner workvm image build` (the root maintenance does it by itself).
 - `workvm_boundary` (HOT-57): ok `off` / `self` as `workvm_volume`; fail `watcher_down` when the watcher of the
   boundary does not run (its state file is missing or older than `firewall.STATE_FRESH_SECONDS`), `watcher_unhooked` /
   `watcher_unordered` / `watcher_state` for its own findings, `unreadable`, or the first problem of the boundary check
@@ -111,12 +118,14 @@ from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
+from agent_runner.store.cluster import AUTH_METHOD
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import firewall, volume
+from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
 
@@ -194,6 +203,8 @@ class StoreFacts:
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    work_image: str | None = None
+    """The newest `ready` work image (`runner.workvm_image`, HOT-60)."""
     workvm_waiting: tuple[int, int] = (0, 0)
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
@@ -272,6 +283,14 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 )
             }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            table = conn.execute("SELECT to_regclass('runner.workvm_image')").fetchone()
+            work = (
+                conn.execute(
+                    "SELECT name FROM runner.workvm_image WHERE state = 'ready' ORDER BY built_at DESC LIMIT 1"
+                ).fetchone()
+                if table is not None and table[0] is not None
+                else None
+            )
             waiting = conn.execute(
                 "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
                 " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
@@ -285,16 +304,20 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         state=state,
         connections=connections,
         goldens=goldens,
+        work_image=None if work is None else str(work[0]),
         workvm_waiting=(int(waiting[0]), int(waiting[1])),
     )
 
 
-def check_store(facts: StoreFacts) -> Check:
+def check_store(facts: StoreFacts, auth: str) -> Check:
+    """`postgresql` (module docstring); `auth` is `store.cluster.store_auth` of the runner's cluster."""
     if not facts.exists:
         return Check("postgresql", WARN, "store_missing")
     if not facts.reachable:
         return Check("postgresql", FAIL, "store_unavailable")
-    return Check("postgresql", OK, "reachable", "auth=trust_loopback")
+    if auth != AUTH_METHOD:
+        return Check("postgresql", FAIL, "store_auth", f"auth={auth}")
+    return Check("postgresql", OK, "reachable", f"auth={AUTH_METHOD}")
 
 
 def check_store_connections(facts: StoreFacts) -> Check:
@@ -539,6 +562,22 @@ def _volume_in_place(found: volume.Volume, fstab: Callable[[], str | None]) -> C
     if volume.with_entry(text, found.uuid) is not None:
         return Check("workvm_volume", WARN, "fstab_missing", HOME_ROOT)
     return Check("workvm_volume", OK, "mounted", HOME_ROOT)
+
+
+def check_workvm_image(facts: StoreFacts, slots: int, tag: str | None) -> Check:
+    """The `ready` work image against the runner's own sources (`workvm.image.freshness`, HOT-60)."""
+    if slots == 0:
+        return Check("workvm_image", OK, "off")
+    if not facts.reachable:  # the store says nothing about the image: no `no_image` on a guess
+        return Check("workvm_image", WARN, "unknown")
+    if tag is None:
+        return Check("workvm_image", WARN, "source_unreadable")
+    found = workvm_image.freshness(tag, facts.work_image)
+    if found == workvm_image.MISSING:
+        return Check("workvm_image", WARN, "no_image", tag)
+    if found == workvm_image.OUTDATED:
+        return Check("workvm_image", WARN, "outdated", f"{facts.work_image}:source={tag}")
+    return Check("workvm_image", OK, "current", facts.work_image)
 
 
 def check_workvm_boundary(

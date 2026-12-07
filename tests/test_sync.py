@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
 from fastapi.testclient import TestClient
 
 from agent_core.db import loads
 from tests.conftest import pair_device, sign_in
+
+MAIL_ID = "6f1c2a9e-3b4d-4e5f-8a7b-0c1d2e3f4a5b"
 
 
 def event(device: str, seq: int, table: str = "task", row_id: str = "row-1", title: str = "Work") -> dict:
@@ -356,9 +361,9 @@ def test_session_mail_inbox_and_visibility(hub: TestClient) -> None:
                 _activity_event(
                     alice_dev,
                     2,
-                    "mail-1",
+                    MAIL_ID,
                     {
-                        "id": "mail-1",
+                        "id": MAIL_ID,
                         "session_id": "sess-a",
                         "type": "message",
                         "payload": {"to_session": "sess-b", "body": "hello bob"},
@@ -370,7 +375,7 @@ def test_session_mail_inbox_and_visibility(hub: TestClient) -> None:
     assert ok.status_code == 200, ok.text
     bob_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {bob}"}).json()
     inbox_ids = {row["row_id"] for row in bob_pull["inbox"]}
-    assert "mail-1" in inbox_ids
+    assert MAIL_ID in inbox_ids
     assert "sess-a" in inbox_ids
     alice_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {alice}"}).json()
     assert alice_pull["inbox"] == []
@@ -415,6 +420,150 @@ def test_session_mail_update_cannot_bypass_visibility(hub: TestClient) -> None:
     assert sneak.status_code == 403
     alice_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {alice}"}).json()
     assert all(row.get("row_id") != "note-1" for row in alice_pull["inbox"])
+
+
+@pytest.mark.parametrize(
+    "row_id",
+    ["mail-1", "x\rline two\r", MAIL_ID.upper(), MAIL_ID + "\n", "{" + MAIL_ID + "}"],
+)
+def test_session_mail_row_id_must_be_a_lowercase_uuid(hub: TestClient, row_id: str) -> None:
+    alice_dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa16"
+    bob_dev = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb16"
+    alice = pair_device(hub, "code-alice", alice_dev)
+    bob = pair_device(hub, "code-bob", bob_dev)
+    for token, dev, sid in ((alice, alice_dev, "sess-a16"), (bob, bob_dev, "sess-b16")):
+        pushed = hub.post(
+            "/sync/push",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"events": [_session_event(dev, 1, sid)]},
+        )
+        assert pushed.status_code == 200, pushed.text
+
+    def mail(activity_id: str) -> dict:
+        return _activity_event(
+            alice_dev,
+            2,
+            activity_id,
+            {
+                "id": activity_id,
+                "session_id": "sess-a16",
+                "type": "message",
+                "payload": {"to_session": "sess-b16", "body": "hello bob"},
+            },
+        )
+
+    refused = hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [mail(row_id)]})
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "session mail row_id must be a UUID"
+    bob_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {bob}"}).json()
+    assert all(row["table"] != "activity" for row in bob_pull["inbox"])
+    stored = hub.app.state.hub.store.query_one(
+        "SELECT COUNT(*) AS n FROM ledger_event WHERE origin_device_id = ? AND table_name = 'activity'",
+        (alice_dev,),
+    )
+    assert stored["n"] == 0
+
+    accepted = hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [mail(MAIL_ID)]})
+    assert accepted.status_code == 200, accepted.text
+    bob_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {bob}"}).json()
+    assert [row["row_id"] for row in bob_pull["inbox"] if row["table"] == "activity"] == [MAIL_ID]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "status", "detail"),
+    [
+        ("origin_device_id", None, 403, "cannot push events for another device"),
+        ("table", "nope", 400, "unknown table: nope"),
+        ("op", "upsert", 400, "unknown op: upsert"),
+        ("row_id", "", 400, "row_id is required"),
+        ("row_id", 7, 400, "row_id is required"),
+        ("origin_seq", 0, 400, "origin_seq must be a positive integer"),
+        ("origin_seq", "1", 400, "origin_seq must be a positive integer"),
+        ("payload", [], 400, "payload must be an object"),
+        ("occurred_at", "", 400, "occurred_at is required"),
+        ("occurred_at", None, 400, "occurred_at is required"),
+    ],
+)
+def test_push_refuses_a_malformed_event(hub: TestClient, field: str, value: Any, status: int, detail: str) -> None:
+    dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa17"
+    token = pair_device(hub, "code-alice", dev)
+    bad = event(dev, 1)
+    bad[field] = value
+    pushed = hub.post("/sync/push", headers={"Authorization": f"Bearer {token}"}, json={"events": [bad]})
+    assert pushed.status_code == status
+    assert pushed.json()["detail"] == detail
+
+
+def test_session_update_needs_a_known_session(hub: TestClient) -> None:
+    dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa18"
+    token = pair_device(hub, "code-alice", dev)
+    update = _session_event(dev, 1, "sess-unknown-18")
+    update["op"] = "update"
+    pushed = hub.post("/sync/push", headers={"Authorization": f"Bearer {token}"}, json={"events": [update]})
+    assert pushed.status_code == 404
+    assert pushed.json()["detail"] == "unknown session"
+
+
+def test_delete_removes_the_own_replica_row(hub: TestClient) -> None:
+    dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa19"
+    token = pair_device(hub, "code-alice", dev)
+    removal = event(dev, 2, row_id="task-19")
+    removal["op"] = "delete"
+    pushed = hub.post(
+        "/sync/push",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"events": [event(dev, 1, row_id="task-19"), removal]},
+    )
+    assert pushed.status_code == 200, pushed.text
+    assert pushed.json()["accepted"] == 2
+    replica = hub.app.state.hub.store.query_one(
+        "SELECT row_id FROM row_replica WHERE table_name = 'task' AND row_id = ?",
+        ("task-19",),
+    )
+    assert replica is None
+
+
+def test_ping_ack_pushed_by_the_recipient_device_keeps_the_sender_row(hub: TestClient) -> None:
+    alice_dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa21"
+    bob_dev = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb21"
+    alice = pair_device(hub, "code-alice", alice_dev)
+    bob = pair_device(hub, "code-bob", bob_dev)
+    ping_payload = {"id": "ping-21", "from_login": "alice", "to_login": "bob", "kind": "ping", "body": "hi"}
+    sent = {
+        "origin_device_id": alice_dev,
+        "origin_seq": 1,
+        "table": "ping",
+        "op": "insert",
+        "row_id": "ping-21",
+        "payload": ping_payload,
+        "occurred_at": "2026-08-13T12:00:00Z",
+    }
+    assert (
+        hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [sent]}).status_code == 200
+    )
+    ping_payload = {**ping_payload, "body": "hi again"}
+    edited = {**sent, "origin_seq": 2, "op": "update", "payload": ping_payload}
+    assert (
+        hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [edited]}).status_code
+        == 200
+    )
+    ack = {
+        **sent,
+        "origin_device_id": bob_dev,
+        "op": "update",
+        "payload": {**ping_payload, "acked_at": "2026-08-13T12:01:00Z"},
+        "occurred_at": "2026-08-13T12:01:00Z",
+    }
+    pushed = hub.post("/sync/push", headers={"Authorization": f"Bearer {bob}"}, json={"events": [ack]})
+    assert pushed.status_code == 200, pushed.text
+    replica = hub.app.state.hub.store.query_one(
+        "SELECT origin_device_id, github_login, payload FROM row_replica WHERE table_name = 'ping' AND row_id = ?",
+        ("ping-21",),
+    )
+    assert replica["origin_device_id"] == alice_dev
+    assert replica["github_login"] == "alice"
+    assert loads(replica["payload"])["body"] == "hi again"
+    assert loads(replica["payload"])["acked_at"] == "2026-08-13T12:01:00Z"
 
 
 def test_restore_pings_are_sent_or_received_only(hub: TestClient) -> None:

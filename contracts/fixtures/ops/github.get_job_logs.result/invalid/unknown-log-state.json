@@ -1,0 +1,18 @@
+{
+  "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+  "runs": [],
+  "jobs": [
+    {
+      "id": 7001,
+      "run_id": 9001,
+      "name": "platform tests 3/12",
+      "conclusion": "failure",
+      "html_url": "https://github.com/example-org/example-repo/actions/runs/9001/job/7001",
+      "steps": [],
+      "log": "partial",
+      "excerpts": [],
+      "cut": true
+    }
+  ],
+  "truncated": false
+}
