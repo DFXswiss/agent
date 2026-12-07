@@ -303,7 +303,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("topic_id", U),
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
-        ("model_id", T),  # ADR-641, migration 0081_task_model: the model chosen for the task
+        ("model_id", T),  # ADR-641, migration 0082_task_model: the model chosen for the task
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],

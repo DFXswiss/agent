@@ -1707,8 +1707,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-58"></a>
-### E-58 – Das Cloud-Modell jedes Agenten ist frei wählbar
+<a id="e-59"></a>
+### E-59 – Das Cloud-Modell jedes Agenten ist frei wählbar
 
 - **Datum:** 2026-12-04
 - **Regel:** Wer einen Agenten startet – einen Task im Webformular, mit `task create` oder `task start` des

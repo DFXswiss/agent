@@ -8,7 +8,7 @@ newest `task.meta` event of the task. A session row also names how a new main se
 (`context_restore`: `restored` from the task's checkpoint, `fallback` with `context_reason` when it had to start a new
 conversation, null while nothing was reported; ADR-072 section 7). `github_identity` is the GitHub identity chosen
 for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
-(KONZEPT E-58, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
+(KONZEPT E-59, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise;

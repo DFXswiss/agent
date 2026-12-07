@@ -53,7 +53,7 @@ like `log.support`.
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
-`task.model` (KONZEPT E-58, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
+`task.model` (KONZEPT E-59, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
 runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
 (`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
 has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.

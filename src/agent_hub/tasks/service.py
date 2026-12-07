@@ -163,7 +163,7 @@ class Given:
     start: bool = False
     """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
     model_id: str | None = None
-    """The task's model the request named (KONZEPT E-58, ADR-641 section 1): a repetition names the same."""
+    """The task's model the request named (KONZEPT E-59, ADR-641 section 1): a repetition names the same."""
 
 
 def _replayed_create(
@@ -328,7 +328,7 @@ def create_task(
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
-    (KONZEPT E-58, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
+    (KONZEPT E-59, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
     of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`)."""
     now = context.clock()

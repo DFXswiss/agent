@@ -7,7 +7,7 @@ commit), the reads in `agent_hub.tasks.read` and `agent_hub.tasks.queue`. Reads 
 malformed and forbidden IDs alike; writes `403 forbidden` on a known task without `task:write` (03-api.md section 1).
 There is no project level anywhere (R-2.10): organization → workgroup → task. The task's GitHub identity
 (`github_identity` of `POST /v1/tasks`, ADR-078) is checked by the service; `PUT /v1/tasks/{task}/github-identity`
-lives in `agent_hub.github.routes`. The task's model (`model_id` of `POST /v1/tasks`, KONZEPT E-58, ADR-641) is
+lives in `agent_hub.github.routes`. The task's model (`model_id` of `POST /v1/tasks`, KONZEPT E-59, ADR-641) is
 checked by the service; `PUT /v1/tasks/{task}/model` lives in `agent_hub.models.routes`. The ticket fields (ADR-107,
 E-41): `POST /v1/tasks` with only the `task.meta` captures a task without an agent, `PUT /v1/tasks/{task}/fields`
 changes status, urgency, person and topic (`agent_hub.tasks.fields`), and the task list filters by them.
@@ -83,7 +83,7 @@ class CreateTaskRequest(BaseModel):
     start: StrictBool = False
     """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
     model_id: ModelId | None = None
-    """The task's model (KONZEPT E-58, ADR-641 section 1); omitted: the owner's default. Null is no model ID."""
+    """The task's model (KONZEPT E-59, ADR-641 section 1); omitted: the owner's default. Null is no model ID."""
 
 
 class FieldsRequest(BaseModel):
