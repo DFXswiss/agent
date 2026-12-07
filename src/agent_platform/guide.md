@@ -520,8 +520,9 @@ opens it on this computer. `details: unavailable` is a link an older runner regi
 request is not), `locked` one under a key your user does not hold. `watch` is the merge state the platform keeps for
 a link of an open task (ADR-608): the device of the task's session reads it every two minutes and tells that session
 of a new conflict by itself - `checked_at` is the time of the last read, `conflict_since` the start of the current
-conflict and `told_at` when a session of the task was told of it. While it is at most 15 minutes old, `merge_state`
-comes from it (`state_source: platform`, no device read); otherwise, and always with `--fresh`, the state (`pull`) comes
+conflict and `told_at` when a session of the task was told of it. While it is a settled state at most 15 minutes old,
+`merge_state` comes from it (`state_source: platform`, no device read); a kept `checking` is always read fresh;
+otherwise, and always with `--fresh`, the state (`pull`) comes
 fresh from an execution device that reads GitHub with your user's connection (`state_source: device`). `merge_state` is
 `conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
 `status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,

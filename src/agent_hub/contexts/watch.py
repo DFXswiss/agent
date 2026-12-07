@@ -22,7 +22,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
   or a session that is no longer the newest) answers `found: false` and changes nothing. The hub keeps the state in
   `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links` shows as
-  `watch`; `checked_at` is the time of the newest report that read the pull request, `polled_at` (internal) the time
+  `watch`; `checked_at` is the time of the newest report that read the pull request (for a link whose first report
+  was `checking`, the time of that report: the row exists from the first report on), `polled_at` (internal) the time
   of the newest report at all, which orders the assignment.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
@@ -174,8 +175,10 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
     """Store the state of the item; the conflict key the link's session was told of (None: none). `checking` is
     pending data (GitHub has not computed the state, the device's merge has not confirmed it, or the device could not
     read the link this round): it only renews `polled_at` (the assignment order) of a stored state and changes nothing
-    else - a kept conflict, its start, its notice and the time it was read (`checked_at`) stay. Only a state that
-    settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
+    else - a kept conflict, its start, its notice and the time it was read (`checked_at`) stay. A first report of a
+    link creates its row, also a `checking` one (state `checking`, both times that report's: the link enters the
+    assignment order; `pr list` reads a kept `checking` fresh). Only a state that settles it (`clean`, `merged`,
+    `closed`) drops the waiting notice."""
     previous = connection.execute(
         "SELECT state, conflict_key, conflict_since, told_key FROM hub.pr_link_watch"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",

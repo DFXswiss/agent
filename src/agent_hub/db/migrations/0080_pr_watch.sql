@@ -6,10 +6,11 @@
 -- `pr_link_watch` is what the device of the task's newest main session last read at GitHub: `state` (`clean`,
 -- `conflict`, `checking` while GitHub has not computed it or the device could not read the link, or `merged`/`closed`
 -- once it ended), `conflict_key` (an opaque HMAC under a key of the workgroup over the base tip, the head and the
--- link's tag of a conflict, never the SHAs themselves; equal keys are the same conflict), `checked_at` (the hub's time of the newest report that read the pull request), `polled_at` (the hub's time
--- of the newest report at all, also of a `checking` one that read nothing new; it orders the assignment, so a link that
--- cannot be read does not stay first), `conflict_since` (the hub's time the current conflict
--- was first reported) and `told_key`/`told_at`/`told_session_id`: the conflict a session of the task was told of, when
+-- link's tag of a conflict, never the SHAs themselves; equal keys are the same conflict), `checked_at` (the hub's time
+-- of the newest report that read the pull request; for a link whose first report was `checking`, that report's time),
+-- `polled_at` (the hub's time of the newest report at all, also of a `checking` one that read nothing new; it orders
+-- the assignment, so a link that cannot be read does not stay first), `conflict_since` (the hub's time the current
+-- conflict was first reported) and `told_key`/`told_at`/`told_session_id`: the conflict a session of the task was told of, when
 -- and which session. `pr_link_notice` holds at most one conflict notice per link that waits for a session: the text
 -- and the person it acts for, sealed by the device under a key of the workgroup and bound to the link and the task
 -- (04-crypto.md section 4.11b); it goes when a session took it, when the conflict ended or when a newer conflict

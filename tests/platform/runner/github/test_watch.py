@@ -158,6 +158,12 @@ def test_a_pull_request_the_task_did_not_open_is_watched_and_told(
         assert hub.reports[-1]["conflict_key"] == report["conflict_key"]
         await keeper.run_once(deliverer)
         assert len(files.prompts) == 1
+        # no assignment this tick (the hub cannot be asked): the keeper gets no candidate of the last one
+        context = r.ok.kit.session_env.context
+        assert len(watch.extra(context, [])) == 1
+        hub.down = True
+        await watch.run_once(deliverer)
+        assert watch.extra(context, []) == []
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

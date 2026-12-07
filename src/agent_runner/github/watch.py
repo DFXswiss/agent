@@ -17,8 +17,9 @@ differently on the same tip was never told.
    and the keeper merges a clean base into such a branch as into its own (also into a pull request a person linked to
    the task: the link says the task works on it).
 1a. **Pull requests a task continues** without a link of its own (the link belongs to the task that opened it, or
-   there is none): every pull request the live newest main session of a task on this device brought its base into
-   with `github.merge_base` (`local_links`, at most `LOCAL_MAX`) is watched the same way, with a tag under the
+   there is none): every pull request a task on this device brought its base into with `github.merge_base` (any of
+   its sessions) is watched while the task's newest main session is live (`local_links`, at most `LOCAL_MAX`), the same
+   way, with a tag under the
    workgroup's newest epoch - told to that live session only, by the watch itself in every live state (it is never
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
@@ -50,7 +51,9 @@ differently on the same tip was never told.
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
      notice arrives at its next step. A prompt of a person that waits for the session comes first; the notice follows in
-     a later round;
+     a later round. A session that holds or took a notice of the same conflicting files for an older base tip gets no
+     second one while it is in a turn (each notice asks it to end the turn, and it may be fixing them): the new tip's
+     row stays untold until the session is idle (`_knows`);
    - `failed`, `stopped`: no session of this device can take it. The notice text is sealed for the hub
      (`crypto.prnotice.seal_notice`, with the person of the session's last turn while that person still writes in the
      workgroup, else none) and reported (`notice`); the hub keeps it and starts a new main session of the open task
@@ -72,8 +75,8 @@ differently on the same tip was never told.
    it handed its context on.
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
-   session - then
-   instead of the round's own notice, so a conflict is told once; a resolved or newer conflict leaves it alone (the
+   session; it carries the prompt ID of the conflict's row, so it and the round's own notice (same text, same person)
+   are one notice, told once whichever goes first; a resolved or newer conflict leaves it alone (the
    hub drops it on the round's report). It is opened with the workgroup key, acts like every notice of the round
    (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is reported as
    told in the link's own item once the session's agent took it (the hub keeps it until then).
@@ -258,9 +261,9 @@ LOCAL = (
     " AND jsonb_typeof(o.params->'number') = 'number' AND s.state <> ALL(%s)"
     " ORDER BY s.id, lower(o.params->>'repo'), (o.params->>'number')::int, o.created_at DESC LIMIT %s"
 )
-"""Step 1a: the pull requests the live newest main session of a task on this device brought its base into with
-`github.merge_base` (the platform instruction "fix merge conflicts" and every continuation of another task's pull
-request do), one per session and pull request."""
+"""Step 1a: the pull requests a task on this device brought its base into with `github.merge_base` (any of its
+sessions; the platform instruction "fix merge conflicts" and every continuation of another task's pull request do),
+while the task's newest main session is live - one per that session and pull request."""
 LOCAL_MAX = 200
 
 
@@ -455,8 +458,10 @@ async def _conflict_row(
     env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str, *, keeper_tells: bool
 ) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
-    there is nothing to tell (a merge of the keeper in progress, or the merge finds no conflict yet). `keeper_tells`:
-    the keeper's round hands this session its notices (an idle or suspended session of an assigned link)."""
+    there is nothing to tell yet: a merge of the keeper in progress, a row of this tip and head with another outcome
+    (the keeper's merge found no conflict, GitHub has not caught up), an untold keeper notice of another outcome the
+    keeper will hand first, or a merge that finds no conflict. `keeper_tells`: the keeper's round hands this session
+    its notices (an idle or suspended session of an assigned link)."""
     row = await _row(env, item, base_sha)
     if row is not None and row[0] == keeper.MERGING:
         return None
@@ -562,6 +567,20 @@ async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
     return bool(row and row[0])
 
 
+KNOWS = (
+    "SELECT EXISTS (SELECT 1 FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+    " AND base_sha <> %s AND outcome = 'conflict' AND notified_at IS NOT NULL AND conflicts::jsonb = %s::jsonb)"
+)
+
+
+async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, paths: list[str]) -> bool:
+    """The session was handed a notice of the same conflicting files of this pull request for another base tip."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(KNOWS, (*item.key(), base_sha, json.dumps(paths)))
+        row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 def _lost(session: LocalSession, notified_at: datetime) -> bool:
     """A notice handed to the session that its agent will not take any more: the session ended (the guest's hold went
     with it), or it is idle or suspended and the notice is older than `REHAND_S` (the guest withdrew it)."""
@@ -579,14 +598,13 @@ async def _deliver(
     item: keeper.Candidate,
     pull: dict[str, Any],
     found: Found,
-    relay: str | None,
     relay_actor: str | None = None,
     keeper_skips: bool = False,
 ) -> None:
-    """Steps 3 and 4 for a link GitHub reports as conflicting; `relay` is the key of a notice the hub relays for the
-    link (step 6), which is handed over instead of this round's own for the same conflict; `relay_actor` the person
-    sealed into it, whom this round's own notice acts for when the conflict changed since and the session has no
-    person of its own (`_acting`); `keeper_skips`: the keeper leaves this pull request alone (its head branch is
+    """Steps 3 and 4 for a link GitHub reports as conflicting; `relay_actor` is the person sealed into a notice the hub
+    relays for the link (step 6), whom this round's notice acts for when the session has no person of its own
+    (`_acting`) - the round's notice of a conflict and the relayed one carry the same prompt ID, text and person, so
+    whichever goes first is the one; `keeper_skips`: the keeper leaves this pull request alone (its head branch is
     protected in the workgroup), so the watch tells an idle or suspended session itself."""
     env: SessionEnv = deliverer.env
     head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
@@ -600,10 +618,10 @@ async def _deliver(
     tells = _watch_tells(link, session, actor) or (keeper_skips and session.state in keeper.ACTIVE)
     row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells)
     if row is None:
-        found.state = CHECKING  # the merge finds no conflict yet: GitHub's state is told once both agree
+        found.state = CHECKING  # nothing to tell yet (`_conflict_row`): reported once there is
         found.conflict_key = None
         return
-    _outcome, row_head, paths, created, notified = row
+    _outcome, _head, paths, created, notified = row  # `_conflict_row` answers the row of this head
     if notified is None and link.told_key == found.conflict_key:
         # a session of the task took this conflict already (its successor holds its context): the keeper must not
         # tell it again either
@@ -618,8 +636,7 @@ async def _deliver(
         if taken or not _lost(session, notified) or link.told_key == found.conflict_key:
             # told once the session's agent took the notice; until then it was only handed over (the guest holds it
             # for the next step of a turn, #498) and is not handed again
-            found.told = taken and row_head == head["sha"]
-            found.handed = not found.told
+            found.told, found.handed = taken, not taken
             return
         # the agent will not take the notice any more (`_lost`): the conflict is untold again - handed once more to a
         # live session (also by the keeper, whose memory of the candidate is dropped so its next round reads it), sealed
@@ -631,9 +648,9 @@ async def _deliver(
             )
         keeper.seen(env.context).pop(item.key(), None)
         keeper.quiet_heads(env.context).pop(item.key(), None)
-    if relay == found.conflict_key or not tells:
-        # the notice the hub relays for this conflict is handed over (step 6), never a second one; an idle or suspended
-        # session of an assigned link with an acting person is told by the keeper's round that follows (step 4)
+    if not tells:
+        # an idle or suspended session of an assigned link with an acting person is told by the keeper's round that
+        # follows (step 4), or by a notice the hub relays for it (step 6)
         return
     if session.state in ENDED:
         if not link.local:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
@@ -647,6 +664,11 @@ async def _deliver(
                 conflict=found.conflict_key,
                 text=_text(item, base_ref, head["ref"], paths),
             )
+        return
+    if session.state in HELD and await _knows(env, item, base_sha, paths):
+        # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
+        # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
+        # session is idle - by the keeper or the round - if the pull request still conflicts then
         return
     notice = keeper.prompt_id(item, base_sha, created)
     text = _text(item, base_ref, head["ref"], paths)
@@ -684,9 +706,7 @@ def _ended(pull: dict[str, Any]) -> Found | None:
     return Found(CLOSED) if pull.get("state") != "open" else None
 
 
-async def _link_round(
-    deliverer: Any, link: Link, relay: str | None = None, relay_actor: str | None = None
-) -> Found | None:
+async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None) -> Found | None:
     """Steps 2 to 4 for one link; None when nothing could be read this round."""
     env: SessionEnv = deliverer.env
     scope = await _scope(env, link)
@@ -719,7 +739,6 @@ async def _link_round(
                     item=item,
                     pull=pull,
                     found=found,
-                    relay=relay,
                     relay_actor=relay_actor,
                     # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
                     keeper_skips=protected(pulls.ref_of(pull.get("head"))["ref"], settings.protected_branches),
@@ -832,11 +851,10 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
     """One link's round with its report item: what the round read, or `checking` when it could read nothing (step 5);
     None for a local link (step 1a), which has no row at the hub."""
     env: SessionEnv = deliverer.env
-    relay = None if notice is None else notice.get("conflict_key")
     relay_actor = None if notice is None else _sealed_actor(link, notice)
     found: Found | None = None
     try:
-        found = await _link_round(deliverer, link, relay if isinstance(relay, str) else None, relay_actor)
+        found = await _link_round(deliverer, link, relay_actor)
         if found is not None and notice is not None:
             await relayed(deliverer, link, notice, found)
     except keeper.Skip as skip:
@@ -873,6 +891,7 @@ async def run_once(deliverer: Any) -> int:
     found = await assignment(deliverer)
     kept = memory(env.context)
     if found is None:
+        kept.links = []  # no assignment this tick: the keeper gets no candidate of an old one (a link removed since)
         return 0
     links, notices, unopened = found
     links += await local_links(env, links)

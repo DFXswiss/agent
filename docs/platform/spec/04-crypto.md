@@ -452,8 +452,8 @@ and relays a conflict notice to the device of a task's next session (`agent_runn
   characters; SHAs of 40 or 64 lower-case hex digits): equal keys are the same conflict state of the same link;
 - `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext, the body JSON of section 1
   `{"actor": actor, "key": conflict_key, "text": text}` (UTF-8: the text names paths and branches of any character and
-  has line breaks; `actor` the UUID of the person the notice's turn acts for, or null; `text` 1 to 12000 characters, at
-  most 16384 bytes) padded with zero bytes to 16384 bytes, and
+  has line breaks; `actor` the UUID of the person the notice's turn acts for, or null; `text` 1 to 12000 characters; the
+  body JSON at most 16384 bytes) padded with zero bytes to 16384 bytes, and
   `AAD = P‖"pr-notice\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id` (epoch in decimal).
 
 A reader opens it with the row's workgroup, epoch, tag and task and compares the key with the row's `conflict_key`.

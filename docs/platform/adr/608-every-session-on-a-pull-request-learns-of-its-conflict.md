@@ -49,9 +49,9 @@ device, the next read assigns the link there. The hub stays blind: links are ope
 request is no longer assigned; the least recently reported links come first (`polled_at`, at most 500 per read).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
-has no link of its own: its device also watches every pull request the task's live newest main session brought its
-base into with `github.merge_base` (the platform instruction "fix merge conflicts" does that first) and tells that
-live session (`local_links`). The hub keeps no state and no notice for such a pull request, so a failed session of
+has no link of its own: its device also watches every pull request the task brought its base into with
+`github.merge_base` (any of its sessions; the platform instruction "fix merge conflicts" does that first) while the
+task's newest main session is live, and tells that live session (`local_links`). The hub keeps no state and no notice for such a pull request, so a failed session of
 that task is not started again for it; the task that holds the link is told as above.
 
 ### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
@@ -72,7 +72,10 @@ head are the same conflict and are not told again). It is told:
   protected in the workgroup (the keeper leaves it alone) and a pull request the task only continues;
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
-  never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first;
+  never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first. A
+  session that holds or took a notice of the same conflicting files for an older base tip gets no second one while it
+  is in a turn (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
+  conflict is told once the session is idle, if it still conflicts then;
 - **failed, stopped**: sealed for the hub with the person of the session's last turn while that person still writes
   in the workgroup, else with none (cause 2, section 3).
 
@@ -89,8 +92,8 @@ notices; the route takes the event batch limit of 4 MiB), and one refused page n
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
 `github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
-(`too_many_blobs`) is told without its file list. A pull request a task only continues without a link of its own (it
-ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
+(`too_many_blobs`) is told without its file list. A pull request a task only continues without a link of its own (a
+session of the task ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
 never by the keeper, which must not merge into a branch of another task's pull request. The links' rounds run at the
 same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. A notice acts
 for the person of the session's last turn, else for the person sealed into a notice the hub relays for the link (a
@@ -98,7 +101,8 @@ session the hub started has no turn yet), also when the conflict changed since. 
 open this round is reported `checking`. Every state goes to the hub (`POST /v1/device/pr-watch`) with the session
 told, if any. The hub keeps two times per link: `checked_at`, the newest report that read the pull request (shown,
 and what `pr list` ages a stored state by), and `polled_at`, the newest report at all (internal, the order of the
-assignment). `checking` changes nothing at the hub but `polled_at`: a link that cannot be read keeps the time its
+assignment). A link's first report creates its row (a first `checking` with both times of that report, so the link
+enters the order). `checking` changes nothing else at the hub but `polled_at`: a link that cannot be read keeps the time its
 state was read, so `pr list` reads it fresh after 15 minutes, and it goes behind the others, so such links never hold
 the head of every assignment of at most 500.
 
@@ -115,9 +119,10 @@ for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn, else for the person sealed into it
-(re-checked) - the hub never chooses who a session
-acts for. The device hands it over in the round of its link and only while that round reads the same conflict, instead
-of a notice of its own: a conflict is told once, and a resolved or replaced one is never told late. The hub hands out a
+(re-checked) - the hub never chooses who a session acts for. The device hands it over in the round of its link and
+only while that round reads the same conflict; it carries the prompt ID of the conflict's keeper row, so it and the
+round's own notice (same text, same person) are one notice: a conflict is told once, and a resolved or replaced one is
+never told late. The hub hands out a
 kept notice only while the link's stored state is the conflict it names. A notice that cannot be delivered now (a
 person stopped the session, no device free) waits for the next main session of the task.
 
@@ -132,7 +137,7 @@ is told by the watch.
 
 `GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link.
 `agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
-recent stored state or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
+recent settled state (a kept `checking` is always read fresh) or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
 
 ### 6. What stays

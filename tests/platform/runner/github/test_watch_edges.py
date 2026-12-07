@@ -280,6 +280,35 @@ def test_a_notice_its_agent_never_took_goes_to_the_hub_when_the_session_ends(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_working_session_gets_no_second_notice_of_the_same_files_for_a_new_tip(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 7: each notice asks a working session to end its turn; a new base tip with the same
+    conflicting files while it holds (or took) the notice of them hands no second one - it may be fixing them -, and
+    the new tip's conflict is told once the session is idle."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        advance(github, "main", {"docs/later.md": "later\n"})  # a new tip, the same conflicting file
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        assert [row[2] for row in await rows(r)] == [True, False]  # the new tip's row is untold
+        await state(r, sid, "idle")
+        await keeper.run_once(deliverer)  # idle: the keeper tells the new tip's conflict
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_notice_the_guest_withdrew_is_handed_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

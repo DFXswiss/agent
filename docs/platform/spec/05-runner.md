@@ -2353,11 +2353,13 @@ until the turn ends and tells the agent at its next tool answer (#498); for a `f
 is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
 the open task where ADR-608 §3 allows it. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
 device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again. A pull request
-a live main session ran `github.merge_base` on without a link of its own is watched for that session only and told by
+a task ran `github.merge_base` on (any of its sessions) without a link of its own is watched for its live newest main
+session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
 merge too large for the keeper (`too_many_blobs`) is told without its file list. The links' rounds run at most eight at
-a time (`watch.PARALLEL`). An idle or suspended session the keeper skips (no person of its last turn who still writes
+a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip gets
+no second one until it is idle. An idle or suspended session the keeper skips (no person of its last turn who still writes
 in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the
 session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
 is sealed for the hub; a notice acts for the person of the last turn, else for the person sealed into
