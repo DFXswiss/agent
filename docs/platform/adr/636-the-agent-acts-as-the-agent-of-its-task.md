@@ -157,7 +157,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | the typed turn names the attached writer; a reader, several writers or none name nobody | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/operations/test_acting.py`, `test_typed_turn.py` |
 | only a person with `task:write` types (pairing `write` vs `read`) | `tests/platform/hub/stream/test_terminal_tunnel.py` (unchanged) |
 | the hub's audit row names the writer as `on_behalf_of` | `tests/platform/hub/operations/test_github_identity.py` |
-| reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py` |
+| reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py`; end to end E2E-68 and E2E-73 (`e2e/platform/specs/e2e-73-process-analysis.spec.ts`: another workgroup of the organization and one of another organization are refused alike) |
+| a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0073_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |

@@ -493,8 +493,8 @@ task's Macs. Commands on the Mac appear in `session workvm` and `test log` like 
 `mac_id`).
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
-usage, audit, operations and metrics of the workgroups your user may read and answers with proposals; it changes
-nothing.
+usage, audit, operations and metrics of its own workgroup and the organization level (ADR-636) and answers with
+proposals; it changes nothing.
 
 ```sh
 agent-platform optimize --org <org_id> [--in <wg_id>] [--days 7] [--language en|de]   # the organization
