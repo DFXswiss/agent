@@ -3,12 +3,11 @@
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) (the hub keeps the merge state of
 each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (the merge state of a link
 is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
-[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices). Under
-[ADR-538](538-a-runner-is-only-hardware.md) ("a runner device is only hardware"; its amendment of 2026-12-07 names
-this watch) the watch's GitHub reads are among the branch keeper's reads: with its step P4 they move to the central
-executor for sessions on platform devices, as the keeper's own, and the two keys the watch derives from the workgroup
-key (04-crypto.md section 4.11b) follow its decision D-538-3 (P7); until then, and on devices of an organization
-until D-538-1, the watch runs on the runner device under the owner's exception of 2026-12-07.
+[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices). The watch on the
+runner device, which reads pull requests with a person's identity and derives two keys from the workgroup key
+(04-crypto.md section 4.11b), moves to the central executor of [ADR-538](538-a-runner-is-only-hardware.md) in
+task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: move the runner-device
+functions of #433, #524 and #608 to the central executor"); that finding is handled and fixed there, not here.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -222,7 +221,7 @@ whose device takes the watch over at its next read. It is visible: the link's `w
 
 ## Consequences
 
-- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0085_pr_watch`), two device routes, the read audit
+- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0088_pr_watch`), two device routes, the read audit
   `read.device.pr_watch`, the audit `pr.conflict {epoch, event}` on the task (`detected` for a new conflict, `told`
   when a session was told, `started` when a session was started for a notice; a report that only confirms a known
   state audits nothing), the runner module `github.watch` and the runner-only crypto module `crypto.prnotice`.
