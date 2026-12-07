@@ -17,10 +17,13 @@ never stop, suspend, read or report it.
   with that code (`REFUSED`); a child that ended meanwhile fails it `not_found`.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
-- The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended, and an
-  instruction whose turn had not ended yet gets its `subagent.finished` ping then, with its stable ping ID; a day after
-  its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like `runner.session`), so
-  `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
+- The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
+  hub's final state is not listed any more). Its end settles like the end of a turn (`_end_settled`; a `failed` child
+  has no final text and needs none): until then `get_subagent_result` answers it `stopping`, then its final state with
+  the last message of its last turn, and an instruction whose turn had not ended yet gets its `subagent.finished` ping
+  then, with its stable ping ID (`tick`). A day after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small
+  row stays (one per child, like `runner.session`), so `get_subagent_result` keeps answering its final state, then with
+  an empty `final_text`. Its
   `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
@@ -394,7 +397,13 @@ class Remote:
         (blocked, or the hub keeps answering `more`) or a device without an inbox never holds a turn open for good."""
         self.ends: dict[str, tuple[float, int | None]] = {}
         """Per turn end seen and not settled yet (`child:instruction`): when this device first saw it, and the inbox's
-        pull count once `settle_s` had passed (a later pull that drains the workgroup's scope settles it)."""
+        pull count once `settle_s` had passed (a later pull that drains the workgroup's scope settles it); the end of a
+        child as `child:end`."""
+        self.closing: dict[str, tuple[RemoteChild, str | None]] = {}
+        """The children whose end `reconcile` recorded and whose end ping waits for the end to settle (`tick`), with
+        the ID of their newest instruction."""
+        self.done: set[str] = set()
+        """The children whose end settled (`_end_settled`)."""
         self.fresh_s = FRESH_S
         """A child the hub does not list (yet) is not taken for ended within this time of its record, and a `jobs`
         report the hub does not list is sent again after it: a desired state may predate them (the controller's
@@ -497,7 +506,7 @@ class Remote:
 
     async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
         """The states of the remote children from `remote_children`, then the pruning: the kept events of remote
-        children that ended longer ago than `MAX_ENDED_AGE` (their rows stay), their ping keys and turn ends, and - only
+        children that ended longer ago than `MAX_ENDED_AGE` (their rows stay), their ping keys and ends, and - only
         against a device state the hub sent - kept `operation.params` events older than `KEEP_PARAMS` that no child
         placed here lists, and the clocks of children and instructions no longer listed (`_late`)."""
         listed = listing(desired)
@@ -517,7 +526,7 @@ class Remote:
                     (state, state in FINAL, now, child.session_id),
                 )
                 if state in FINAL:
-                    ended.append(child)
+                    ended.append(replace(child, state=state, ended_at=now))
             await conn.execute(
                 "DELETE FROM runner.remote_child_event e USING runner.remote_child c"
                 " WHERE e.session_id = c.session_id AND c.ended_at < %s",
@@ -537,15 +546,17 @@ class Remote:
             newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
         self.pinged = {key for key in self.pinged if key.split(":", 1)[0] in recent}
         self.ends = {key: value for key, value in self.ends.items() if key.split(":", 1)[0] in recent}
+        self.done &= recent
         if desired is not None:
             current = set(here) | {prompt.operation_id for prompts in here.values() for prompt in prompts}
             for clocks in (self.waiting, self.first_pull, self.sighted):
                 for key in [key for key in clocks if key not in current]:
                     del clocks[key]
         for child in ended:
-            # the end pings once with the ID of its newest instruction, as a local child's end (`controller._ended`)
+            # the end pings once it settled, with the ID of its newest instruction, as a local child's end
+            # (`controller._ended`)
             found = newest.get(child.session_id)
-            await self._ping(child, f"{child.session_id}:end", None if found is None else found.operation_id)
+            self.closing[child.session_id] = (child, None if found is None else found.operation_id)
         self.c.wake()
 
     async def tick(self) -> None:
@@ -555,7 +566,7 @@ class Remote:
         pinged once per daemon and instruction (module docstring). Not only the newest: the child's device may have
         accepted a later instruction before this device saw the end of an earlier turn - the hub's listing and the inbox
         are two channels - and each turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local
-        child."""
+        child. Then the end ping of every child whose recorded end settled (`closing`, `_end_settled`)."""
         await self.report_jobs()
         async with store_session(self.env.db) as conn:
             running = {child.session_id: child for child in await live(conn)}
@@ -573,12 +584,33 @@ class Remote:
             self.ends.pop(key, None)
             self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
             await self._ping(child, key, found.operation_id)
+        for child_id, (ended_child, instruction_id) in list(self.closing.items()):
+            if not self._end_settled(ended_child):
+                continue
+            del self.closing[child_id]
+            self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
+            await self._ping(ended_child, f"{child_id}:end", instruction_id)
+
+    def _end_settled(self, child: RemoteChild) -> bool:
+        """Whether the recorded end of `child` settled, so the outputs of its last turn that follow the hub's listing
+        of its end arrived: as a turn's end (`_settled`, from this device's first sight of the end), or once its end is
+        `settle_max_s` old on the wall clock (an end recorded before a restart of this daemon). A `failed` child has no
+        final text: its end needs no settling, as for a local child (`controller.Subagents.settled`)."""
+        if child.state == "failed" or child.session_id in self.done:
+            return True
+        key = f"{child.session_id}:end"
+        old = self.env.wall() - cast(datetime, child.ended_at).timestamp() >= self.settle_max_s
+        if not old and not self._settled(key, child.wg_id):
+            return False
+        self.ends.pop(key, None)
+        self.done.add(child.session_id)
+        return True
 
     def _settled(self, key: str, wg_id: str) -> bool:
-        """Whether the turn end `key` seen by `tick` settled, so the outputs of the turn's last message that follow its
-        `Stop` arrived: `settle_s` after this device first saw the end, and a pull begun after that moment drained the
-        workgroup's scope (`inbox.pull.Inbox.drained`: it holds every event the hub had then); at the latest
-        `settle_max_s` after the first sight."""
+        """Whether the end `key` (a turn's seen by `tick`, or a child's, `_end_settled`) settled, so the outputs of the
+        last message that follow it arrived: `settle_s` after this device first saw the end, and a pull begun after that
+        moment drained the workgroup's scope (`inbox.pull.Inbox.drained`: it holds every event the hub had then); at
+        the latest `settle_max_s` after the first sight."""
         from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
 
         now = self.env.clock()
@@ -620,19 +652,8 @@ class Remote:
             return None
         async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
-            if child.state in FINAL:
-                finished = time_text(cast(datetime, child.ended_at).timestamp())
-                if child.state == "failed":
-                    return {"session_id": child.session_id, "state": "failed", "finished_at": finished}
-                found = {
-                    "session_id": child.session_id,
-                    "state": "stopped",
-                    "final_text": await final_text(conn, self.env.storage_key, child),
-                    "finished_at": finished,
-                }
-                return found if newest is None else {**found, "instruction_id": newest.operation_id}
-            if child.state == "stopping":
-                return {"session_id": child.session_id, "state": "stopping"}
+            if child.state in ENDING:
+                return await self._ended_view(conn, child, newest)
             if newest is None or newest.ended_at is None:
                 state = child.state if child.state in START_CHAIN else "working"
                 answer: dict[str, Any] = {"session_id": child.session_id, "state": state}
@@ -644,6 +665,25 @@ class Remote:
                 "finished_at": time_text(newest.ended_at.timestamp()),
                 "instruction_id": newest.operation_id,
             }
+
+    async def _ended_view(
+        self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None
+    ) -> dict[str, Any]:
+        """`view` of a child that ends or ended: `stopping` until its end settled (`_end_settled`: its last outputs
+        may still come), then `failed`, or `stopped` with the last message of its last turn, as for a local child
+        (`turns.Turns._ended_view`)."""
+        if child.state == "stopping" or not self._end_settled(child):
+            return {"session_id": child.session_id, "state": "stopping"}
+        finished = time_text(cast(datetime, child.ended_at).timestamp())
+        if child.state == "failed":
+            return {"session_id": child.session_id, "state": "failed", "finished_at": finished}
+        found = {
+            "session_id": child.session_id,
+            "state": "stopped",
+            "final_text": await final_text(conn, self.env.storage_key, child),
+            "finished_at": finished,
+        }
+        return found if newest is None else {**found, "instruction_id": newest.operation_id}
 
     # -- the child's device ---------------------------------------------------------------------------------------
 

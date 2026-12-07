@@ -389,6 +389,7 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         assert await view() == {"session_id": child, "state": "stopping"}
         state(found, remote_children=[listed(child, parent, "stopped")])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await settle_remote(found)
         stopped = await view()
         assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == (
             "stopped",
@@ -509,6 +510,74 @@ def test_the_outer_bound_closes_a_remote_turn_whose_scope_never_drains(
     run(rig, body)
 
 
+def test_the_end_of_a_remote_child_settles_before_its_final_text_is_answered(rig: Rig) -> None:
+    """ADR-631 section 7.4: the hub lists the child ended before its last message arrived. `get_subagent_result`
+    answers it `stopping` and nothing is pinged until its end settled (`settle_s` after the first sight and a pull begun
+    after that drained the workgroup's scope), then `stopped` with the last message of its last turn and one end
+    ping with the ID of its open instruction, as for a local child."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        remote_ = found.controller.remote
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await events.output(child, "Working on it.", "msg_a")
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        assert await view() == {"session_id": child, "state": "stopping"}
+        await remote_.tick()
+        found.env.clock.now += remote_.settle_s
+        await remote_.tick()
+        assert found.pinged == []
+        assert await view() == {"session_id": child, "state": "stopping"}
+        await events.output(child, "Final words.", "msg_b")
+        await pull(env)
+        await remote_.tick()
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        assert any(f"remote end_settled child_session_id={child} state=stopped" in line for line in found.lines)
+        assert (remote_.closing, remote_.ends, remote_.done) == ({}, {}, {child})
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == (
+            "stopped",
+            "Final words.",
+            request,
+        )
+
+    run(rig, body)
+
+
+def test_the_outer_bound_settles_the_end_of_a_remote_child_whose_scope_never_drains(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        remote_ = found.controller.remote
+        await events.output(child, "Last answer.", "msg_a")
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        await remote_.tick()
+        found.env.clock.now += remote_.settle_max_s - 1
+        await remote_.tick()
+        await remote_.tick()
+        assert found.pinged == []
+        found.env.clock.now += 1
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "Last answer.")
+
+    run(rig, body)
+
+
 def test_a_remote_child_without_an_instruction_pings_its_end_with_the_id_per_child(rig: Rig) -> None:
     async def body(env: Any) -> None:
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415
@@ -518,7 +587,10 @@ def test_a_remote_child_without_an_instruction_pings_its_end_with_the_id_per_chi
         await sql(env, "DELETE FROM runner.subagent_instruction WHERE child_session_id = %s", child)
         state(found, remote_children=[listed(child, parent, "failed")])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        # a failed child has no final text: its end needs no settling, the next tick pings it
+        await found.controller.remote.tick()
         assert [p.ping_id for p in found.pinged] == [child_ping_id(child)]
+        assert found.controller.remote.closing == {}
 
     run(rig, body)
 
@@ -1156,6 +1228,7 @@ def test_a_remote_child_that_ended_a_day_ago_keeps_its_row_and_drops_its_events(
         await events.output(running, "Working.", "msg_b")
         state(found, remote_children=[listed(child, parent, "stopped"), listed(running, parent, "working")])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await settle_remote(found)
         assert f"{child}:end" in found.controller.remote.pinged
 
         async def view() -> dict[str, Any]:
@@ -1180,6 +1253,9 @@ def test_a_remote_child_that_ended_a_day_ago_keeps_its_row_and_drops_its_events(
         )
         assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == [(running,)]
         assert not any(key.startswith(child) for key in found.controller.remote.pinged)
+        # its settled end is forgotten with them: an end older than `settle_max_s` counts as settled (also after a
+        # restart of the daemon)
+        assert child not in found.controller.remote.done
         stopped = await view()
         assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "", request)
         assert await counted() == before

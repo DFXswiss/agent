@@ -2792,8 +2792,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the parent pinged and `get_subagent_result` answered as above only once that end settled, since the outputs of the
   turn's last message may follow its `Stop`: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
   begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
-  sight (the bounds of a local child's end); until then the turn counts as running. A child that ends before pings
-  the parent for its open instruction. The
+  sight (the bounds of a local child's end); until then the turn counts as running. The end of the child - the hub
+  lists it `stopped` or `failed`, or no longer lists it (then `stopped`) - settles the same way, after which
+  `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, for
+  its open instruction (a `failed` child has no final text and needs no settling); until then it answers `stopping`.
+  The
   child's device starts a child listed with `parent_elsewhere` from its listed request and hands over its listed
   instructions one per turn with the parent's sender line, each read from the parent's `operation.params` and answered
   with step `accepted`; an instruction it can never hand over - the hand-over fails for good, for example the child
