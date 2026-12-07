@@ -10,7 +10,9 @@ import { b64uEncode } from '../../src/core/encoding/b64u';
 import { register } from '../../src/core/account/register';
 import { parseRecoveryCode, recoveryId } from '../../src/core/crypto/recovery';
 import type { DeviceKeys } from '../../src/core/persist/device-key';
+import { setIdentity } from '../../src/core/store/slices/me';
 import { section } from '../../src/ui/settings/sections/passkeys';
+import { RecoveryCode } from '../../src/ui/settings/sections/passkeys/RecoveryCode';
 import { ThisBrowser } from '../../src/ui/settings/sections/passkeys/ThisBrowser';
 import { deviceKeys } from '../../src/ui/prf-missing/device';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
@@ -290,5 +292,18 @@ describe('the sections of the passkeys page after they are gone', () => {
       expect(screen.queryByTestId('passkeys.browser')).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('the recovery code without an unlocked identity', () => {
+  it('reads no slot and offers no code while the identity is locked', async () => {
+    const { w } = await admitWorld({ as: 'ada' });
+    act(() => setIdentity(w.store, null));
+    const recoveryBundle = vi.fn(async () => null);
+    mount(w, [{ path: '/s', element: <RecoveryCode /> }], '/s', { recoveryBundle });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
+    expect(screen.getByTestId('passkeys.recovery.create')).toBeDisabled();
+    expect(recoveryBundle).not.toHaveBeenCalled();
   });
 });
