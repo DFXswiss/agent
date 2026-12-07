@@ -212,7 +212,8 @@ SHOWN_STATUSES = ("open", "opened", "registered", "settled", "accepted")
 def log_confirms(state: OrgState, row: Mapping[str, Any]) -> bool:
     """The zero-trust check of a hub row against the verified log (the one thing the client still checks itself; the
     status is the hub's): the log knows the invitation with the row's kind; `accepted` only with the log's `accept`
-    and, where the log still names the principal it admitted, that principal as `accepted_by`; an open status only
+    and, where the log still names the principal it admitted, that principal as `accepted_by` (else nobody or a
+    principal of the log: one that left and joined again keeps its ID); an open status only
     while the log has neither revoked nor accepted it, and `settled` only with an `accepted_by` that is an active user
     member of the log (the hub's status and `accepted_by` are trusted only within this membership check). A row the
     log does not confirm is not shown (a hub ahead of the read log, or a lie)."""
@@ -223,7 +224,9 @@ def log_confirms(state: OrgState, row: Mapping[str, Any]) -> bool:
         if inv.accepted_seq is None:
             return False
         joined = next((p.id for p in state.principals.values() if p.joined_seq == inv.accepted_seq), None)
-        return joined is None or joined == row.get("accepted_by")
+        by = row.get("accepted_by")
+        known_by = by is None or (isinstance(by, str) and by in state.principals)
+        return known_by if joined is None else by == joined
     if inv.revoked_seq is not None or inv.accepted_seq is not None:
         return False
     if row.get("status") != "settled":

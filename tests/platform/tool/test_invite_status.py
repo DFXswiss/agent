@@ -123,3 +123,8 @@ def test_rows_the_verified_log_does_not_confirm_are_left_out(tool: Tool, hub: Hu
     principals = {**state.principals, ACCEPTED_BY: Principal(ACCEPTED_BY, "user", "member", "k", "s", joined_seq=999)}
     rejoined = stub(dict(state.invites), principals)
     assert [row["status"] for row in states(tool, hub, {"invites": [rows[4]]}, rejoined)] == ["accepted"]
+    # ... or nobody, but never one the log does not know
+    nobody = {**copy.deepcopy(rows[4]), "accepted_by": None}
+    assert [row["status"] for row in states(tool, hub, {"invites": [nobody]}, rejoined)] == ["accepted"]
+    stranger = {**copy.deepcopy(rows[4]), "accepted_by": str(uuid7())}
+    assert states(tool, hub, {"invites": [stranger]}, rejoined) == []

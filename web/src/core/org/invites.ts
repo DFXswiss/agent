@@ -216,7 +216,8 @@ const isInviteRow = (value: unknown): value is InviteRow =>
  * The zero-trust check of a hub row against the verified log – the one thing the browser still checks itself (the
  * status is the hub's): the log's invitation when it confirms the row, else null and the row is not shown (a hub
  * ahead of the read log, or a lie). The log must know the invitation with the row's kind; `accepted` needs the log's
- * accept and, where the log still names the principal that accept admitted, that principal as `accepted_by`; an open
+ * accept and, where the log still names the principal that accept admitted, that principal as `accepted_by` (else
+ * nobody or a principal of the log: one that left and joined again keeps its ID); an open
  * status needs an invitation the log has neither revoked nor accepted, and `settled` also an `accepted_by` that is an
  * active user member of the log (the hub's status and `accepted_by` are trusted only within this membership check).
  */
@@ -226,7 +227,8 @@ function confirmed(state: OrgState, row: InviteRow): Invite | null {
   if (row.status === 'accepted') {
     if (known.acceptedSeq === null) return null;
     const joined = [...state.principals.values()].find((p) => p.joinedSeq === known.acceptedSeq)?.id;
-    return joined === undefined || joined === row.accepted_by ? known : null;
+    if (joined === undefined) return row.accepted_by === null || state.principals.has(row.accepted_by) ? known : null;
+    return joined === row.accepted_by ? known : null;
   }
   if (known.revokedSeq !== null || known.acceptedSeq !== null) return null;
   if (row.status !== 'settled') return known;

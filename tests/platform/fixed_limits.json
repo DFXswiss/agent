@@ -493,6 +493,7 @@
    "VMS_MAX": "page"
   },
   "src/agent_hub/platform/invites.py": {
+   "MAX_HOURS": "time",
    "MAX_LISTED": "page"
   },
   "src/agent_hub/platform/log.py": {
@@ -1811,6 +1812,9 @@
    "/properties/devices/maxItems": "page",
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page"
+  },
+  "contracts/api/platform-invites-create.request.json": {
+   "/oneOf/0/properties/hours/maximum": "time"
   },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"

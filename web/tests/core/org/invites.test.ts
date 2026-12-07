@@ -335,6 +335,9 @@ describe('open invitations and revocation', () => {
       ),
     });
     expect(inviteStatuses(rejoined, [{ ...acceptedRow, accepted_by: a.cy!.id } as InviteRow])).toHaveLength(1);
+    // ... or nobody, but never one the log does not know
+    expect(inviteStatuses(rejoined, [{ ...acceptedRow, accepted_by: null } as InviteRow])).toHaveLength(1);
+    expect(inviteStatuses(rejoined, [{ ...acceptedRow, accepted_by: 'stranger' } as InviteRow])).toEqual([]);
     // an open status of an invitation the log has accepted (or revoked) is not shown either
     expect(inviteStatuses(state, [{ ...acceptedRow, status: 'open' } as InviteRow])).toEqual([]);
     // `settled` only by an active user member of the log: not by a stranger, nobody, a device or a removed member
