@@ -36,6 +36,7 @@ KINDS = (
     "dfx_debug",
     "personal_rules",
     "kas",
+    "cloudflare_pages",
     "telegram_bot",
 )
 RULES_MAX_CHARS = 20000
@@ -255,6 +256,34 @@ def valid_telegram_bot(body: dict[str, Any]) -> bool:
     )
 
 
+PAGES_FIELDS = frozenset({"api_token", "account_id", "projects"})
+ACCOUNT_RE = re.compile(r"[0-9a-f]{32}")
+PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,57}")
+MAX_PROJECTS = 50
+
+
+def valid_projects(value: object) -> bool:
+    """`projects` of a `cloudflare_pages` body: 1 to `MAX_PROJECTS` distinct Pages project names."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= MAX_PROJECTS
+        and all(_text(project, PROJECT_RE) for project in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/cloudflare_pages.json` (ADR-524 section 2): the token, the account, the
+    project list and the release."""
+    return (
+        PAGES_FIELDS <= set(body) <= PAGES_FIELDS | {"use"}
+        and _text(body["api_token"], PRINTABLE_RE)
+        and _text(body["account_id"], ACCOUNT_RE)
+        and valid_projects(body["projects"])
+        and ("use" not in body or valid_release(body["use"]))
+    )
+
+
 def _subscription(body: dict[str, Any]) -> bool:
     keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
     return (
@@ -287,6 +316,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "dfx_debug": valid_dfx_debug,
     "personal_rules": _personal_rules,
     "kas": valid_kas,
+    "cloudflare_pages": valid_cloudflare_pages,
     "telegram_bot": valid_telegram_bot,
 }
 """The body check of each kind; every other kind is a subscription record."""

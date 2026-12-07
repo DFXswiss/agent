@@ -29,6 +29,7 @@ KINDS = frozenset(
         "dfx_debug",
         "personal_rules",
         "kas",
+        "cloudflare_pages",
         "telegram_bot",
     }
 )

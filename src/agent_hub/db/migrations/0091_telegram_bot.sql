@@ -1,4 +1,4 @@
--- 0090_telegram_bot: the user's own Telegram bot for the hosted orchestrator (ADR-706; 02-data-model.md section 2.7).
+-- 0091_telegram_bot: the user's own Telegram bot for the hosted orchestrator (ADR-706; 02-data-model.md section 2.7).
 --
 -- The bot token is one credential record of the kind `telegram_bot` per user, sealed under the user's credential key
 -- `CK` like every record: the hub stores ciphertext and never sees the token, a person's Telegram ID or a text. The
@@ -14,7 +14,7 @@
 ALTER TABLE hub.credential_notice DROP CONSTRAINT credential_notice_kind_check;
 ALTER TABLE hub.credential_notice ADD CONSTRAINT credential_notice_kind_check
   CHECK (kind IN ('github', 'anthropic_api_key', 'claude_subscription', 'mailbox', 'dfx_debug', 'personal_rules',
-                  'kas', 'telegram_bot'));
+                  'kas', 'cloudflare_pages', 'telegram_bot'));
 
 ALTER TABLE hub.device_request DROP CONSTRAINT device_request_kind_check;
 ALTER TABLE hub.device_request ADD CONSTRAINT device_request_kind_check

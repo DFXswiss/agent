@@ -915,6 +915,48 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 }
 ```
 
+**Cloudflare Pages**
+
+```sh
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+```
+
+The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
+Pages: Edit" of the account, from stdin only, never from the command line; `--account` is the 32-digit account ID,
+`--project` (repeatable) every project the platform may deploy to, `--release` (repeatable, workgroup IDs) the
+workgroups. A new token without `--project` or `--release` keeps the stored list or release. The record is sealed
+under your user's credential key: the hub, the sessions and the VMs never see the token or the account. Only sessions
+of your user's own tasks in a released workgroup deploy with it, only to a listed project and only in a turn your user
+instructed; `credentials list` shows the projects and the released workgroups.
+
+**Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
+with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
+directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
+--output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
+deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
+the VM, refuses a wrangler configuration, uploads, deploys with the branch, commit hash and message, remembers the
+production deployment before it and runs a smoke test against the real address. The answer is `{project, branch,
+environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke}`;
+`cloudflare.pages_rollback` with `previous_deployment_id` is the way back. Both are audited as `cloudflare.pages`
+(who, project, commit, deployments; never the token). Neither is retried once its request may have reached
+Cloudflare - a lost answer, or a runner that stopped while it ran: the failure says to check the project's deployments
+before you request it again.
+
+```json
+{
+  "type": "cloudflare.pages_deploy",
+  "params": {
+    "project": "example-app-prd",
+    "branch": "main",
+    "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+    "commit_message": "Release 1.2.3.",
+    "dir": "deploy/build",
+    "functions": "deploy/functions"
+  }
+}
+```
+
 **Account**
 
 ```sh

@@ -1,5 +1,6 @@
-"""Migration `0090_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
-fresh database; the change notices know the kind `telegram_bot`, the device requests the kind `telegram.link`; a user
+"""Migration `0091_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
+fresh database; the change notices know the kind `telegram_bot` and keep every earlier kind (`cloudflare_pages` of
+`0090_cloudflare_pages_credential` too), the device requests the kind `telegram.link`; a user
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
 bot per user and one user per bot - a second user with the same `bot_id` is refused by the database - with the
 closed state list, counters that are never negative, and the row goes when its record is deleted."""
@@ -20,7 +21,7 @@ from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEM = "0090_telegram_bot"
+STEM = "0091_telegram_bot"
 ALICE = "0190f0f0-0000-7000-8000-0000000000a1"
 BOB = "0190f0f0-0000-7000-8000-0000000000b1"
 DEVICE = "0190f0f0-0000-7000-8000-0000000000d1"
@@ -50,7 +51,7 @@ def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: in
 
 def test_the_migration_follows_the_last_one_on_develop() -> None:
     stems = [item.stem for item in load_migrations()]
-    assert stems[stems.index(STEM) - 1] == "0089_invite_creator_ended"
+    assert stems[stems.index(STEM) - 1] == "0090_cloudflare_pages_credential"
 
 
 def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -63,10 +64,11 @@ def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_pa
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         # a record of the new kind may exist before (the hub does not check credential kinds); notices may not
         _record(writer, ALICE_BOT, ALICE)
-        writer.execute(
-            "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, 'kas', %s)",
-            (DEVICE, ALICE, AT),
-        )
+        for kind in ("kas", "cloudflare_pages"):
+            writer.execute(
+                "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)",
+                (DEVICE, ALICE, kind, AT),
+            )
         with pytest.raises(psycopg.errors.CheckViolation):
             writer.execute(
                 "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
@@ -76,7 +78,10 @@ def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_pa
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute("SELECT kind, version FROM hub.credential").fetchall() == [("telegram_bot", 1)]
-        assert writer.execute("SELECT kind FROM hub.credential_notice").fetchall() == [("kas",)]
+        assert writer.execute("SELECT kind FROM hub.credential_notice ORDER BY kind").fetchall() == [
+            ("cloudflare_pages",),
+            ("kas",),
+        ]
         assert writer.execute("SELECT count(*) FROM hub.telegram_bot_use").fetchall() == [(0,)]
         _use(writer, ALICE_BOT, ALICE, BOT_ID)
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)

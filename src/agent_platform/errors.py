@@ -285,6 +285,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
         "stdin."
     ),
+    ("invalid_argument", "cloudflare_pages"): (
+        "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "
+        "32-digit account ID (lower case hex), each `--project` a Pages project name (lower case letters, digits and "
+        "dashes, at most 58), at most 50 projects and 50 workgroups."
+    ),
+    ("invalid_argument", "cloudflare_pages_projects"): (
+        "No project list is stored yet: name every project the platform may deploy to with `--project <name>` "
+        "(repeatable), for example `--project my-app-prd --project my-app-stg`."
+    ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
