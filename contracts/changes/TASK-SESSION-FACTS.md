@@ -1,6 +1,6 @@
 # TASK-SESSION-FACTS – contract changes
 
-The hub computes the facts of tasks and sessions the clients show and serves them once (KONZEPT E-57, owner's
+The hub computes the facts of tasks and sessions the clients show and serves them once (KONZEPT E-58, owner's
 decision of 2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört"). The web
 client and the agent tool show these fields and compute none of them (`agent_hub.sessions.rows`). Additive except for
 `interrupted_at` (below). Nothing is stored: every field is computed when a row is read, so no stored value follows an

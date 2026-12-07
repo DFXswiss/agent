@@ -282,7 +282,7 @@ else worked in it; a prompt starts such a task again on the platform. The rows, 
 sessions stay readable (the columns `local_session`, `local_seen_at`, `local_control` stay in `hub.session` as
 history); session rows no longer carry `local_session`.
 
-**Facts of tasks and sessions** (KONZEPT E-57, contracts/changes/TASK-SESSION-FACTS.md). The hub computes what the
+**Facts of tasks and sessions** (KONZEPT E-58, contracts/changes/TASK-SESSION-FACTS.md). The hub computes what the
 clients show of a task or session once (`agent_hub.sessions.rows`) and serves it with every task and session row (the
 answers of the browser API and the `task` and `session` frames); web client and agent tool compute none of it. A task
 row carries `last_change_at` (`last_activity_at` or `state_at`, whichever is later), `runtime_ms` and `runtime_since`

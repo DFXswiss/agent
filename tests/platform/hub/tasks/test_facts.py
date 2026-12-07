@@ -1,5 +1,5 @@
 """U-HUB-tasks (facts): the facts of tasks and sessions the hub computes once for every client
-(contracts/changes/TASK-SESSION-FACTS.md, KONZEPT E-57) - runtime, last change, actions, running state, controls,
+(contracts/changes/TASK-SESSION-FACTS.md, KONZEPT E-58) - runtime, last change, actions, running state, controls,
 effective profile, the ended session's interruption, the newest model switch and the device's presence - on the
 routes, the live frames and the shared fixture `task-get.response/valid/facts.json` that the web client's and the
 agent tool's tests show as well."""

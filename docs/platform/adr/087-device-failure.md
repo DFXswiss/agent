@@ -184,7 +184,7 @@ For every task whose newest main session is live on a failed device (interrupted
 - **Ending the session `failed`**: the task would show "Retry" and the attempt chain of ADR-049 would count it.
 - **A button "move now"**: not needed for the requirement; the deadline is a setting.
 
-## Change note (2026-12-04, KONZEPT E-57, contracts/changes/TASK-SESSION-FACTS.md)
+## Change note (2026-12-04, [KONZEPT E-58](../KONZEPT.md#e-58), contracts/changes/TASK-SESSION-FACTS.md)
 `session_row.interrupted_at` is null once the session ended (`stopped`, `failed`): the hub decides that an ended
 session is no longer interrupted, and web client and agent tool show the field as sent instead of each ignoring it
 for an ended session. The column `hub.session.interrupted_at` keeps its value (failover and audit read it).

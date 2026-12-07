@@ -32,7 +32,7 @@ It is left out while none is reported, for a closed task (the mark steers a task
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
 no write when it passes, so a session that stops writing before the limit is marked as well.
 
-The facts the clients show are computed here once and served with every row (KONZEPT E-57, contracts/changes/
+The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
 
 - `runtime_ms` and `runtime_since` (`runtime`): a task runs from `created_at` to `closed_at`, a session from

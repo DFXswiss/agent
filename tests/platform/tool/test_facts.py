@@ -1,4 +1,4 @@
-"""The facts of tasks and sessions the hub serves (contracts/changes/TASK-SESSION-FACTS.md, KONZEPT E-57), printed by
+"""The facts of tasks and sessions the hub serves (contracts/changes/TASK-SESSION-FACTS.md, KONZEPT E-58), printed by
 the agent tool from the shared fixtures that the hub's test computes (`tests/platform/hub/tasks/test_facts.py`) and the
 web client's test renders (`web/tests/ui/session-facts.test.tsx`): the same values in all three."""
 
