@@ -19,7 +19,8 @@ differently on the same tip was never told.
 1a. **Pull requests a task continues** without a link of its own (the link belongs to the task that opened it, or
    there is none): every pull request a task on this device brought its base into with `github.merge_base` (any of
    its sessions on this device: `LOCAL` reads this device's operation journal) is watched while the task's newest
-   main session is live (`local_links`, at most `LOCAL_MAX`), the same way, with a tag under the workgroup's newest
+   main session is live (`local_links`, at most `LOCAL_MAX` besides the assigned ones, newest session first), the
+   same way, with a tag under the workgroup's newest
    epoch - told to that live session only, by the watch itself in every live state (it is never
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
@@ -276,25 +277,27 @@ LOCAL = (
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) s ON true WHERE o.type = 'github.merge_base'"
     " AND o.state = 'succeeded' AND jsonb_typeof(o.params->'repo') = 'string'"
     " AND jsonb_typeof(o.params->'number') = 'number' AND s.state <> ALL(%s)"
-    " ORDER BY s.id, lower(o.params->>'repo'), (o.params->>'number')::int, o.created_at DESC LIMIT %s"
+    " AND concat_ws(' ', o.task_id::text, lower(o.params->>'repo'), (o.params->>'number')::int) <> ALL(%s)"
+    " ORDER BY s.id DESC, lower(o.params->>'repo'), (o.params->>'number')::int, o.created_at DESC LIMIT %s"
 )
 """Step 1a: the pull requests a task on this device brought its base into with `github.merge_base` (any of its
 sessions; the platform instruction "fix merge conflicts" and every continuation of another task's pull request do),
-while the task's newest main session is live - one per that session and pull request."""
+while the task's newest main session is live - one per that session and pull request, without the pull requests the
+hub assigns to the task, newest session first: the bound `LOCAL_MAX` never holds back a newer session's pull request
+for an older one's or for an assigned one."""
 LOCAL_MAX = 200
 
 
 async def local_links(env: SessionEnv, assigned: list[Link]) -> list[Link]:
     """Step 1a: the pull requests of `LOCAL` the hub does not assign (they belong to another task's link or to none),
-    with a tag under the workgroup's newest epoch this device holds."""
-    known = {(link.task_id, link.repo.lower(), link.number) for link in assigned}
+    with a tag under the workgroup's newest epoch this device holds; the query leaves the assigned ones out before its
+    bound."""
+    known = sorted({f"{link.task_id.lower()} {link.repo.lower()} {link.number}" for link in assigned})
     async with env.transaction() as conn:
-        cur = await conn.execute(LOCAL, (list(ENDED), LOCAL_MAX))
+        cur = await conn.execute(LOCAL, (list(ENDED), known, LOCAL_MAX))
         rows = await cur.fetchall()
     found: list[Link] = []
     for session, task, wg_id, repo, number in rows:
-        if (str(task), str(repo).lower(), int(number)) in known:
-            continue
         async with env.transaction() as conn:
             cur = await conn.execute(
                 "SELECT max(epoch) FROM runner.scope_key WHERE scope = 'wg' AND scope_id = %s", (wg_id,)

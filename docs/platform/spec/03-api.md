@@ -451,7 +451,10 @@ audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
 
 Prompts a main session did not deliver before it ended `stopping`/`stopped` are carried over to the next main
 session of the task and delivered first, in event order; a `failed` session keeps them ("Retry" sends the newest
-prompt again), except that the hub's attempt after a refusal for lack of capacity (§4.6.2) takes them over. When
+prompt again), except that a session whose first transition names one of `agent_hub.sessions.prompts.RETRY_REASONS`
+takes them over: the hub's attempt after a refusal for lack of capacity (§4.6.2), after the owner connected model
+access (ADR-079) and after a failure the platform is responsible for (HOT-51, §4.6.6), the successor after a device failure (ADR-087 section 3) and the session the conflict watch starts
+(`platform_branch`, ADR-608, `POST /v1/device/pr-watch`). When
 the device itself ends the newest main session of an open task `stopped` after it delivered a prompt and prompts are
 still pending there, the hub creates the next main session at once, placed like a
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up

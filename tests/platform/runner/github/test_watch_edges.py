@@ -1069,6 +1069,11 @@ def test_local_links_skip_what_they_cannot_name(
         assert await watch.local_links(r.ok.kit.session_env, []) == []
         monkeypatch.setattr(watch, "_workgroup_key", workgroup_key)
         [local] = await watch.local_links(r.ok.kit.session_env, [])
+        # the query leaves the assigned #1 out before its bound counts: the two rows it keeps are the bad name and #3
+        # (review 2 of d1fe34d: the assigned pairs used up the bound before they were dropped)
+        await merged_into(r, sid, REPO, 3)
+        monkeypatch.setattr(watch, "LOCAL_MAX", 2)
+        assert [link.number for link in await watch.local_links(r.ok.kit.session_env, found)] == [3]
         advance(github, "main", {APP: "x = 3\n"})
         await state(r, sid, "failed")  # the session ended after the assignment was read
         found_now = await watch._link_round(deliverer, local)
