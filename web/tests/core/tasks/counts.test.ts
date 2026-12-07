@@ -6,7 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
-import { countsTarget, loadCounts, NO_COUNTS, selectCountsSignature } from '../../../src/core/tasks/counts';
+import {
+  countsPending,
+  countsTarget,
+  EXCLUDED_MAX,
+  loadCounts,
+  NO_COUNTS,
+  selectCountsSignature,
+} from '../../../src/core/tasks/counts';
 
 const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
@@ -61,6 +68,15 @@ describe('counters', () => {
     expect((await loadCounts(context as never, ['a', 'b'], 'overview=merge', null, ['c'])).total).toBe(3);
     expect(asked).toEqual(['/v1/me/tasks/counts?exclude_org=c&situation=merge']);
     expect(NO_COUNTS.total).toBe(0);
+  });
+
+  it('waits while more organizations are left out than one address carries (the hub refuses more than 100)', () => {
+    const left = (count: number) => Array.from({ length: count }, (_, index) => `x${index}`);
+    expect(EXCLUDED_MAX).toBe(100);
+    expect(countsPending(['a', 'b'], left(EXCLUDED_MAX + 1))).toBe(true);
+    expect(countsPending(['a', 'b'], left(EXCLUDED_MAX))).toBe(false);
+    // one organization keeps its own route, which carries no list
+    expect(countsPending(['a'], left(EXCLUDED_MAX + 1))).toBe(false);
   });
 
   it('changes what it depends on only when a row of the workgroups appears or changes state, status or urgency', () => {

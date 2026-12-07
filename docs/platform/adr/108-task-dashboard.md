@@ -70,7 +70,8 @@ workgroup there the user can read – captured tasks and agent tasks in one list
 row when there are several organizations. On top the counters of the three groups of the open tasks (§1a), per
 status and per urgency over exactly the organizations listed (of one its `…/tasks/counts`, of several
 `GET /v1/me/tasks/counts`, counted by the hub over every organization of the user but the ones named in
-`exclude_org`: an organization whose log is not verified is neither listed nor counted); a click on one sets that
+`exclude_org`: an organization whose log is not verified is neither listed nor counted; one request names at most 100,
+so while more are not verified the counters stay pending without a request); a click on one sets that
 filter, a second click clears
 it. Filters: organization, workgroup, state, the three groups, status, urgency (Prio), person (Zuständig), topic,
 GitHub organisation and repository, "only mine", title search; they combine. Sort: latest activity (default), newest,
@@ -95,7 +96,9 @@ agent account wrote the task, as in the web. The MCP server reaches both through
 - The hub answers counts per readable workgroup set – codes and numbers it already holds; it learns nothing new.
 - A dashboard over many organizations requests one list per readable workgroup and one counter request
   (`GET /v1/me/tasks/counts`; it names only the organizations it leaves out, at most 100, so a user with many
-  organizations fits the address); the lists stay paged and bounded as before (ADR-086).
+  organizations fits the address once their logs are verified; while more than 100 are not yet verified the counters
+  stay pending - dashes, no request, no error - and are asked once at most 100 remain); the lists stay paged and
+  bounded as before (ADR-086).
 - Rollout: the hub first (route, order), then web and agent tool; an older hub answers the counter request with `404`
   and the dashboard says that the counts could not be loaded, the list works.
 

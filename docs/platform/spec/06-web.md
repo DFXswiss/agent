@@ -793,7 +793,8 @@ offer the organization and the workgroups of all of them. On top the counters of
 tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
 has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
-hub over every organization of the user but the unverified ones, which are not shown, `exclude_org`; HOME-TOTALS, rule
+hub over every organization of the user but the unverified ones, which are not shown, `exclude_org`, at most 100:
+while more are unverified the counters stay pending - dashes, no request, no error; HOME-TOTALS, rule
 E-58; under the hub filters of the list);
 a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load

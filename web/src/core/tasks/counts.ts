@@ -34,10 +34,19 @@ const countsOf = (value: unknown, names: readonly string[]): Record<string, numb
     ? Object.fromEntries(names.map((name) => [name, value[name] as number]))
     : null;
 
+/** The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated; the hub's
+ *  `EXCLUDED_MAX`, `400 request_invalid` beyond). */
+export const EXCLUDED_MAX = 100;
+
+/** Whether the counters of `orgs` wait (pending, no request, no error): over several organizations while more than
+ *  `EXCLUDED_MAX` are left out, `excluded` (logs not yet verified); they are asked once at most that many remain. */
+export const countsPending = (orgs: readonly string[], excluded: readonly string[]): boolean =>
+  orgs.length > 1 && excluded.length > EXCLUDED_MAX;
+
 /** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter` (and
  *  one workgroup, `wg`, of a single organization): one organization's route, or for several the hub's count over
- *  every organization of the user but the ones not shown, `excluded` (`exclude_org` repeated; none while every log
- *  is verified, so any number of organizations fits the address). */
+ *  every organization of the user but the ones not shown, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`:
+ *  see `countsPending`; none once every log is verified). */
 export function countsTarget(
   orgs: readonly string[],
   filter: string | null,

@@ -1,12 +1,13 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1, HOME-TOTALS): `useTaskCounts` asks one organization's route
 // for one organization and the hub's counters over every organization of the user but the ones not shown
-// (`GET /v1/me/tasks/counts?exclude_org=…`) for several – it adds nothing up –, shows zero without an organization, and
-// drops an answer that arrives after the organizations changed.
+// (`GET /v1/me/tasks/counts?exclude_org=…`) for several – it adds nothing up –, shows zero without an organization,
+// drops an answer that arrives after the organizations changed, and stays pending without a request while more than
+// `EXCLUDED_MAX` organizations are left out.
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { NO_COUNTS } from '../../src/core/tasks/counts';
+import { EXCLUDED_MAX, NO_COUNTS } from '../../src/core/tasks/counts';
 import { useTaskCounts } from '../../src/ui/screens/tasks/TaskCounters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -70,5 +71,25 @@ describe('useTaskCounts', () => {
     pending[1]!.reject(new HubError('unavailable', 503));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(result.current).toEqual({ counts: expect.objectContaining({ total: 3 }), failed: false });
+  });
+
+  it('keeps the counters pending while more than 100 organizations are unverified, then asks once', async () => {
+    const t = await taskWorld();
+    t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
+    // 2 logs verified, 101 not: one address cannot leave them all out (the hub refuses more than EXCLUDED_MAX)
+    const unverified = Array.from({ length: EXCLUDED_MAX + 1 }, (_, index) => `x${index}`);
+    const { result, rerender } = renderHook(({ excluded }) => useTaskCounts(['a', 'b'], null, null, [], excluded), {
+      wrapper: wrapper(t),
+      initialProps: { excluded: unverified as readonly string[] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(counted(t)).toEqual([]);
+    expect(result.current).toEqual({ counts: null, failed: false });
+    // one more log verified: 100 left out fit, one request
+    rerender({ excluded: unverified.slice(1) });
+    await waitFor(() => expect(result.current.counts?.total).toBe(3));
+    expect(counted(t)).toHaveLength(1);
+    expect(counted(t)[0]!.target.split('exclude_org=')).toHaveLength(EXCLUDED_MAX + 1);
+    expect(result.current.failed).toBe(false);
   });
 });

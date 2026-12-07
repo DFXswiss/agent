@@ -6,7 +6,13 @@
 // or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
-import { loadCounts, NO_COUNTS, selectCountsSignature, type TaskCounts } from '../../../core/tasks/counts';
+import {
+  countsPending,
+  loadCounts,
+  NO_COUNTS,
+  selectCountsSignature,
+  type TaskCounts,
+} from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -19,9 +25,11 @@ interface Loaded {
   readonly failed: boolean;
 }
 
+const PENDING: Loaded = { counts: null, failed: false };
+
 /** The counters of the shown `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the
  *  hub's count over every org of the user but the ones not shown (`excluded`), of none zero; null until the first
- *  answer. */
+ *  answer, and pending without a request while more than `EXCLUDED_MAX` are left out (`countsPending`). */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
@@ -42,6 +50,8 @@ export function useTaskCounts(
     let current = true;
     const orgs = key === '' ? [] : key.split(',');
     const left = excludedKey === '' ? [] : excludedKey.split(',');
+    // too many left out for one address: no request until enough logs are verified
+    if (countsPending(orgs, left)) return;
     const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, wg, left);
     load.then(
       (counts) => {
@@ -55,7 +65,7 @@ export function useTaskCounts(
       current = false;
     };
   }, [app, key, excludedKey, filter, wg, signature, round]);
-  return loaded;
+  return countsPending(orgs, excluded) ? PENDING : loaded;
 }
 
 const BUTTON =
