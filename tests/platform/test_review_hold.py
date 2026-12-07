@@ -1027,8 +1027,8 @@ def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
         # every job runs and passes; only the docs job, which runs for documentation alone, is ruled out
         others = {name: result for name, result in ran.items() if result != "success"}
         assert others == ({"docs": "skipped"} if path == RUNNER else {}), (path, event_name)
-    # documentation alone in the platform areas: the docs job instead of the shards and the guest tests, no legacy suite;
-    # the deciding job passes
+    # documentation alone in the platform areas: the docs job instead of the shards and the guest tests, no legacy
+    # suite; the deciding job passes
     narrow = play(path, event_name="pull_request", review_1="success", outputs=NARROW)
     assert narrow[DECIDING[path]] == "success", path
     assert "failure" not in narrow.values(), path
