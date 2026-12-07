@@ -135,7 +135,17 @@ among devices whose work starts do not wait: a device whose work starts wait goe
 workgroup's running VM.) A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
-chose are unchanged.
+chose are unchanged. (Addendum 2026-12-05, ADR-631, behind the hub's `AGENT_HUB_CAPACITY_MOVE`: a test run or a CI
+check of a device short of room may run on a device with room; ADR-631 §8, 13-work-vm.md §12.2a, 16-ci-runners.md
+§18.1.)
+
+*Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
+CPU comes before the RAM - after the last resort, a device whose work starts wait (addendum of 2026-12-07) and the
+catch-up, which stay the first three keys, a device whose CPU
+load with its starts in flight is over its bound after every device that is not, then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
+before it (last resort, work starts wait, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
+candidates.*
 
 ### 5. Visible
 
@@ -202,13 +212,14 @@ None beyond ADR-001.
 Observed on 2026-12-07: a newly added platform device got new tasks while four work VM requests of one of them in a
 row waited 15 minutes each at place 1 or 2 of its queue and ended with "No capacity for a work VM became free in
 time"; two other platform devices had room for work VMs at the same time. The order of section 4 judges the room of a
-device for a session (the capacity warning and the free RAM), not whether it can start the work VMs that run beside the
+device for a session (since ADR-626 its CPU with the starts in flight, its memory warning and its free RAM), not whether it can start the work VMs that run beside the
 session, and the admission of a work VM is stricter than that of a session for the CPU (05-runner.md §3.8).
 
 Decision: a device whose newest VM start queue (VM-QUEUE, 08-monitoring.md §4.2, `hub.device_vm_queue`; fresh, below)
 holds a work start that had waited longer than `WORK_WAIT_SECONDS` (60 s, the runner's `SLOW_QUEUE_SECONDS`) when the
-device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device
-(03-api.md §4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
+device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device: it
+is the second key, after the last resort and before the catch-up and the CPU and memory keys of ADR-626 (03-api.md
+§4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
 session waits for it. It uses only what the hub already stores (no new field, no migration), the same for every hub
 process and after a restart. The hub does not know whether a session will need a work VM, so every session is
 ordered this way, also away from a device that holds the workgroup's running VM. A chosen device and the rules of an

@@ -43,20 +43,20 @@ Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the rep
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
 the acting identity) and `author` (default the committer) must each be usable by the acting user (`identity.usable`;
 `identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does not open
-with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account for
-(`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
-each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
+with a valid `login` and `user_id` is `identity_unavailable` (a company record whose author was revoked with the message
+of `identity.unverifiable`, naming the account and the step that repairs it), and so is a token GitHub names another
+account for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal
+checks) must each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
-with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
-account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
-registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
-`identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
-settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
-(`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
-`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
-with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
-fork) - or what a person can do. The
+(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03): with
+the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same account**
+the acting user may use - the acting user's primary record or a cached own or company record - whose key is registered
+at that account, so GitHub verifies the commit. Without any such key the commit is refused `identity_unavailable`
+(`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's settings allow unsigned
+commits (`unsigned_commits`, default false), else it is `identity_forbidden` (`UNSIGNED_POLICY`). Both refusals name the
+next step: for `none` with a committer whose commits are signed, to leave `none` out (`KEEP_SIGNED`); otherwise
+(`_next_step`) the record to commit with instead - one the acting user may act with that holds a signing key and may
+write the repository (`identity.keyed_writer`; itself first, else through its fork) - or what a person can do. The
 signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
 <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
 (`signer`, to open its key at execution); never a token or key.
@@ -387,14 +387,15 @@ async def _person(
             found = await identities.meta(request.context, str(identity_id))
         except HubRefusal as refusal:
             raise (identity.forbidden() if refusal.status == 403 else _unavailable()) from None
-        except RecordRefused:
-            raise _unavailable() from None
+        except RecordRefused as refused:
+            raise (identity.revoked(str(identity_id), refused) or _unavailable()) from None
         if found is None:
             raise _unavailable()
         user = resolved.acting_user
         usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
         if usable is None:
             raise identity.forbidden()
+        await identity.refuse_revoked(request.context, found)
         source = usable
         data = {
             **data,

@@ -21,22 +21,32 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
 - The rest is ordered by the free room of the device first (ADR-471, rule E-50: sessions, and the work VMs that run
-  beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
-  before one with it, then the free RAM of the real host measured from the device with the most of it, in whole
-  session VMs (the sort key of `ranked`, `SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the
-  level decides there; a runner that does not report `memory_free_mib` counts as having none), then (level, most free
-  slots, most free VM memory budget, smallest device ID); the first one wins. Before that order, a device whose inbox
-  is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
-  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
-  devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
-  skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
-  would only start later. Before both, a device that cannot start a work VM now (`Candidate.work_waits`: its VM start
-  queue, VM-QUEUE, fresh by `agent_hub.scheduler.load.fresh_queues`, holds a work start that had waited longer than
-  `WORK_WAIT_SECONDS` when the device sampled it) goes after every other device with room (levels 1-3), also after
-  one still catching up, and before the level-4 devices: the session's work VMs run on its device (13-work-vm.md), so
-  they would wait there as well. It is still chosen when every device with room is such a device, without a waiting
-  reason - the order changes, never whether a session is placed. This holds until ADR-631 moves tasks off a device
-  that is short of room (the complete answer, which also covers the tasks already there). Estimates:
+  beside them, go to the device with the most free room; ADR-626: the CPU load decides before the RAM): a device whose
+  CPU load with its starts in flight is over its admission's bound (`Candidate.cpu_over`) after every device that is
+  not, then a device short of memory (`Capacity.memory_short`) after one that is not, then the CPU headroom
+  (`Candidate.cpu_headroom_pct`: the bound less the reported load less what the device's sessions that are still
+  starting will add, `SESSION_LOAD_PCT` per session) measured from the device with the most of it in steps of
+  `CPU_STEP_PCT` points, then the free RAM of the real host measured from the device with the most of it, in whole
+  session VMs (`SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the level decides there; a runner
+  that does not report `memory_free_mib` counts as having none). Each step is measured from the best device among those
+  that tie on every key before it (the CPU step: last resort, work starts wait, catching up, CPU over, memory short; the
+  RAM step: these and the CPU step), so a device that already lost on an earlier key never moves the step of the others.
+  Then (level, most free slots, most free VM memory budget, smallest device ID); the first one wins. A runner that does
+  not report its CPU load and bound counts as on its bound (headroom 0, not over). Every placement names the facts of
+  the chosen device and, for every other usable device, the first key it lost on (`Placement.detail`, the hub's
+  placement log). Before that order, a device whose inbox is still catching up on the workgroup's scope
+  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events) goes
+  after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other device has
+  room: no waiting reason is given for it, because the pull skips the epochs the device never held
+  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Before both, a
+  device that cannot start a work VM now (`Candidate.work_waits`: its VM start queue, VM-QUEUE, fresh by
+  `agent_hub.scheduler.load.fresh_queues`, holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the
+  device sampled it) goes after every other device with room (levels 1-3), also after one still catching up, over its
+  CPU bound or short of memory, and before the level-4 devices (the second key): the session's work VMs run on its
+  device (13-work-vm.md), so they would wait there as well. It is still chosen when every device with room is such a
+  device, without a waiting reason - the order changes, never whether a session is placed. This holds until ADR-631
+  moves tasks off a device that is short of room (the complete answer, which also covers the tasks already there).
+  Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
@@ -52,8 +62,9 @@ below the measured figure) is not; `queued` - the work and CI VMs waiting in the
 they have their RAM (`memory_free_mib - memory_queued_mib`; alone when the RAM itself is free). A runner before
 CAPACITY-STATE reports only `memory_free_mib`, already less its queue: `memory` then means that figure. A runner that
 reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them is low).
-The warning is the same as before the reasons (a device with a reason ranks after one without); the reasons only name
-it.
+The device lists keep this warning (`Capacity.low`) as before; the reasons only name it. The placement order uses its
+two halves separately (ADR-626): `Candidate.cpu_over`, which also counts the starts in flight, then
+`Capacity.memory_short`, the memory reasons.
 Every device list serves the warning with its reasons and the figures behind it (`Capacity.fields`: `capacity_low`,
 `capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`), so no client judges the inputs a second time.
 """
@@ -73,6 +84,15 @@ SPACE_STEP_MIB = 8192
 addendum 5: 8 GiB) below it: there the level decides (a running VM of the workgroup before a new one), so one
 workgroup does not start a VM on every device for a difference that would not hold one more VM. Measured from the best
 device, not in fixed steps, so the best device and every device within one VM of it always rank alike."""
+CPU_STEP_PCT = 20
+"""The CPU headroom of a device counts as equal to the best device's while it is less than 20 points of load per core
+below it (ADR-626): there the RAM and then the level decide, so a workgroup's running VM is used before a new VM is
+started elsewhere for a small difference, and the order does not flip with the noise of the 1-minute load. 20 points
+are about 10 sessions on a device of 36 cores and 3 on one of 12 (`SESSION_LOAD_PCT`)."""
+SESSION_LOAD_PCT = 75
+"""The CPU one session adds once it works, in percent of one core (ADR-626): the busiest device of 2026-12-04 ran 47
+sessions and 26 work VMs at a load of 0.97 per core on 36 cores, 0.74 cores per session with its work VMs. A session
+that is placed but not yet `working` adds nothing to the reported load yet, so the hub counts it with this figure."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 WORK_WAIT_SECONDS = 60
@@ -241,6 +261,13 @@ class Capacity:
         return (*([REASON_CPU] if self.cpu_short else []), *self._memory_reasons())
 
     @property
+    def memory_short(self) -> bool:
+        """The memory half of the capacity warning (ADR-626): one of the memory reasons of `reasons` (`memory`,
+        `promised`, `queued`, or `slots` for a runner that reports no free memory) holds. The scheduler orders by it
+        after the CPU with its starts in flight (`Candidate.cpu_over`), so the CPU half is left out here."""
+        return bool(self._memory_reasons())
+
+    @property
     def low(self) -> bool:
         """The capacity warning (module docstring): something is short (`reasons`)."""
         return bool(self.reasons)
@@ -370,6 +397,30 @@ class Candidate:
     work_waits: bool = False
     """The device's VM start queue holds a work start that waits longer than `WORK_WAIT_SECONDS` (module docstring):
     another device with room goes first."""
+    starting: int = 0
+    """Sessions of every workgroup placed on this device that do not work yet (`agent_hub.scheduler.load.STARTING`,
+    without a main session waiting at its terminal for the person, `agent_hub.scheduler.load.starting`): starts in
+    flight whose CPU the reported load does not hold yet."""
+
+    def cpu_load_pct(self) -> int | None:
+        """The CPU load per core in whole percent with the starts in flight (each `SESSION_LOAD_PCT` of one core, over
+        the device's cores, rounded up); None while the runner reports no load or no bound. A runner that reports no
+        `cpus` adds nothing for them."""
+        load = self.capacity.optional.get("cpu_load_pct")
+        if load is None or self.capacity.optional.get("cpu_load_max_pct") is None:
+            return None
+        cpus = self.capacity.optional.get("cpus", 0)
+        return load + (-(-self.starting * SESSION_LOAD_PCT // cpus) if cpus > 0 else 0)
+
+    def cpu_headroom_pct(self) -> int:
+        """The admission's bound less `cpu_load_pct` (negative: over the bound); 0 while the runner reports neither."""
+        load = self.cpu_load_pct()
+        return 0 if load is None else self.capacity.optional["cpu_load_max_pct"] - load
+
+    @property
+    def cpu_over(self) -> bool:
+        """The CPU load with the starts in flight is over the admission's bound."""
+        return self.cpu_headroom_pct() < 0
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -423,6 +474,8 @@ class Placement:
 
     device_id: str
     estimate_ms: int
+    detail: str = field(default="", compare=False)
+    """Why this device (`explain`): the placement log's text; not part of the decision."""
 
 
 @dataclass(frozen=True)
@@ -435,31 +488,102 @@ class NoPlacement:
 Decision = Placement | NoPlacement
 
 
+KEY_NAMES = (
+    "last_resort",
+    "work_waits",
+    "catching_up",
+    "cpu_over",
+    "memory_short",
+    "cpu_step",
+    "ram_step",
+    "level",
+    "slots",
+    "vm_memory",
+    "device_id",
+)
+"""The names of the keys of the scheduler order (`_keyed`), as the placement log names them."""
+
+
+def _group(item: Candidate, fit: Fit) -> tuple[bool, bool, bool, bool, bool]:
+    """The first five keys of the order (last resort, work starts wait, catching up, CPU over, memory short)."""
+    return (fit.level == LAST_RESORT, item.work_waits, item.catching_up, item.cpu_over, item.capacity.memory_short)
+
+
+def _best(values: Iterable[tuple[tuple[Any, ...], int]]) -> dict[tuple[Any, ...], int]:
+    """The largest value per group: the reference a step is measured from."""
+    best: dict[tuple[Any, ...], int] = {}
+    for group, value in values:
+        best[group] = max(best.get(group, value), value)
+    return best
+
+
+def _keyed(candidates: Iterable[Candidate]) -> list[tuple[tuple[Any, ...], Candidate, Fit]]:
+    """The usable candidates with their sort key (module docstring; the names are `KEY_NAMES`) and fit, in scheduler
+    order. Each step is measured from the best device among those that tie on every key before it, so a device that
+    already lost on an earlier key never moves the step of the others: the CPU step within the devices that tie on the
+    first five keys (`_group`), the RAM step within those that tie on these and the CPU step as well."""
+    found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
+    usable = [(item, fit, _group(item, fit)) for item, fit in found if fit.level > 0]
+    best_cpu = _best((group, item.cpu_headroom_pct()) for item, _fit, group in usable)
+    # steps of CPU headroom below the best device (ADR-626): within one step the RAM and the level decide
+    stepped = [
+        (item, fit, (*group, (best_cpu[group] - item.cpu_headroom_pct()) // CPU_STEP_PCT))
+        for item, fit, group in usable
+    ]
+    best_ram = _best((head, item.capacity.host_free_mib) for item, _fit, head in stepped)
+    rows = [
+        (
+            (
+                *head,
+                # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
+                (best_ram[head] - item.capacity.host_free_mib) // SPACE_STEP_MIB,
+                fit.level,
+                -fit.slots_free,
+                -item.capacity.free_memory_mib,
+                item.device_id,
+            ),
+            item,
+            fit,
+        )
+        for item, fit, head in stepped
+    ]
+    return sorted(rows, key=lambda row: row[0])
+
+
 def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
     """The usable candidates with their fit, in scheduler order."""
-    found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
-    usable = [(item, fit) for item, fit in found if fit.level > 0]
-    best = max((item.capacity.host_free_mib for item, _fit in usable), default=0)
-    return sorted(
-        usable,
-        key=lambda pair: (
-            pair[1].level == LAST_RESORT,
-            pair[0].work_waits,
-            pair[0].catching_up,
-            pair[0].capacity.low,
-            # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
-            (best - pair[0].capacity.host_free_mib) // SPACE_STEP_MIB,
-            pair[1].level,
-            -pair[1].slots_free,
-            -pair[0].capacity.free_memory_mib,
-            pair[0].device_id,
-        ),
-    )
+    return [(item, fit) for _key, item, fit in _keyed(candidates)]
 
 
 def order(candidates: Iterable[Candidate]) -> list[Candidate]:
     """The usable candidates in scheduler order."""
     return [item for item, _fit in ranked(candidates)]
+
+
+def _cpu_text(item: Candidate) -> str:
+    """The CPU of a device for the placement log: `<reported>+<starts_pct>/<bound>` (`starts_pct`: the percentage
+    points its starts in flight add), or `unreported`."""
+    load = item.cpu_load_pct()
+    if load is None:
+        return "unreported"
+    reported = item.capacity.optional["cpu_load_pct"]
+    return f"{reported}+{load - reported}/{item.capacity.optional['cpu_load_max_pct']}"
+
+
+def explain(rows: list[tuple[tuple[Any, ...], Candidate, Fit]]) -> str:
+    """The placement log's text for the first of `rows` (scheduler order): its level, CPU (reported load, what its
+    starts in flight add, bound), starting sessions and free host RAM (`memory_free_mib=`: `Capacity.host_free_mib`,
+    the reported `memory_free_mib` less `memory_queued_mib`), then every other usable device with the first
+    key of `KEY_NAMES` it ranked lower on (`passed_over=<device>:<key>,...`, `-` for none)."""
+    key, item, fit = rows[0]
+    passed = [
+        f"{other.device_id}:{next(KEY_NAMES[n] for n, value in enumerate(other_key) if value != key[n])}"
+        for other_key, other, _fit in rows[1:]
+    ]
+    return (
+        f"level={fit.level} new_vm={'yes' if fit.new_vm else 'no'} cpu={_cpu_text(item)} starting={item.starting}"
+        f" memory_free_mib={item.capacity.host_free_mib} passed_over={','.join(passed) or '-'}"
+    )
 
 
 def _reason(items: list[Candidate], *, pinned: bool) -> str:
@@ -478,8 +602,8 @@ def _reason(items: list[Candidate], *, pinned: bool) -> str:
 def choose(candidates: Iterable[Candidate], *, pinned: bool = False) -> Decision:
     """The placement of a new session (module docstring)."""
     items = list(candidates)
-    found = ranked(items)
+    found = _keyed(items)
     if not found:
         return NoPlacement(_reason(items, pinned=pinned))
-    item, fit = found[0]
-    return Placement(device_id=item.device_id, estimate_ms=item.estimate_ms(fit))
+    _key, item, fit = found[0]
+    return Placement(device_id=item.device_id, estimate_ms=item.estimate_ms(fit), detail=explain(found))
