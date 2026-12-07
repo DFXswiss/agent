@@ -402,6 +402,35 @@ describe('the sealed events', () => {
     ]);
   });
 
+  it('marks only the kinds read partially: a complete kind shows its first event as a change', () => {
+    const events = [
+      event(10, 'task.meta', { title: 'Known' }),
+      event(11, 'task.fields', { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }),
+    ];
+    expect(brief(historyEntries([], events, people, ['task.fields']))).toEqual([
+      ['title', NONE, { type: 'text', text: 'Known' }],
+      ['earliest', NONE, NONE],
+    ]);
+    expect(brief(historyEntries([], events, people, ['task.meta']))).toEqual([
+      ['earliest', NONE, NONE],
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }],
+    ]);
+  });
+
+  it('skips an empty meta field after a locked event, as the custom fields do', () => {
+    const events = [
+      event(10, 'task.meta', { title: 'Old', description: 'Text' }),
+      event(11, 'task.meta', null, { status: 'locked' }),
+      event(12, 'task.meta', { title: 'New', description: '' }),
+    ];
+    expect(brief(historyEntries([], events, people))).toEqual([
+      ['title', NONE, { type: 'text', text: 'Old' }],
+      ['description', NONE, { type: 'text', text: 'Text' }],
+      ['sealed', NONE, { type: 'locked' }],
+      ['title', { type: 'locked' }, { type: 'text', text: 'New' }],
+    ]);
+  });
+
   it('joins both sources by time', () => {
     const entries = historyEntries(
       [audit(5, 'task.close'), audit(1, 'task.create', {})],
@@ -615,6 +644,7 @@ describe('loadHistory', () => {
     expect(await loadHistory(t.context, t.org, t.wg, TASK)).toMatchObject({
       auditComplete: false,
       eventsComplete: true,
+      partialKinds: [],
     });
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(HISTORY_PAGES);
     const u = await taskWorld();
@@ -631,6 +661,7 @@ describe('loadHistory', () => {
       auditComplete: true,
       events: 2 * EVENT_PAGES,
       eventsComplete: false,
+      partialKinds: ['task.meta', 'task.fields'],
     });
     expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(2 * EVENT_PAGES);
   });

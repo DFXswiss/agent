@@ -185,13 +185,14 @@ const fieldValue = (field: string, value: FieldValue | undefined): HistoryValue 
   value === undefined ? NONE : { type: 'value', field, value };
 
 /**
- * The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. `partial`: older events were not
- * read – the oldest read event of each kind is the first known state (`earliest`), never a change from empty.
+ * The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. `partial`: the kinds whose older
+ * events were not read (`true`: both) – the oldest read event of such a kind is the first known state (`earliest`),
+ * never a change from empty; a kind read to its start shows its first event as the change it was.
  */
 function eventEntries(
   entries: readonly EventEntry[],
   people: HistoryPeople,
-  partial: boolean,
+  partial: boolean | readonly string[],
   unverified: readonly UnverifiedEvent[],
 ): HistoryEntry[] {
   // the events that failed verification, in `scope_seq` order: what they changed is unknown, as after a locked one
@@ -202,7 +203,7 @@ function eventEntries(
   // the kinds whose newest event so far was locked
   const lockedKinds = new Set<string>();
   // the kinds whose first known state is still to come (a partial read)
-  const unknownKinds = new Set<string>(partial ? KINDS : []);
+  const unknownKinds = new Set<string>(partial === true ? KINDS : partial === false ? [] : partial);
   const out: HistoryEntry[] = [];
   for (const entry of entries) {
     // an event of the kind that did not verify before this one: the next readable event of its kind starts from
@@ -248,6 +249,9 @@ function eventEntries(
       for (const field of META_FIELDS) {
         const value = isRecord(entry.body) ? entry.body[field] : undefined;
         if (typeof value !== 'string' || (!afterLock && value === (meta.get(field) ?? ''))) continue;
+        // after a locked event an empty field names no change ("locked → none" says nothing), as the custom fields
+        // and the tool
+        if (afterLock && value === '') continue;
         add(field, afterLock ? LOCKED : text(meta.get(field) ?? ''), text(value));
         meta.set(field, value);
       }
@@ -274,7 +278,8 @@ function eventEntries(
 /**
  * The history entries of the task, oldest first (audit rows newest first as the hub sends them; events in `scope_seq`
  * order). The events keep the hub's order among themselves – the client's `ts` of an event can be off – and the audit
- * rows go in between them by time. `partialEvents`: older events were not read (`eventEntries`). `unverified`: the
+ * rows go in between them by time. `partialEvents`: the kinds whose older events were not read (`true`: both;
+ * `HistorySource.partialKinds`, `eventEntries`). `unverified`: the
  * task's events that failed verification (`loadHistory`); none of them is shown, the next readable event of its kind
  * starts from `locked`.
  */
@@ -282,7 +287,7 @@ export function historyEntries(
   auditRows: readonly AuditRow[],
   events: readonly EventEntry[],
   people: HistoryPeople,
-  partialEvents = false,
+  partialEvents: boolean | readonly string[] = false,
   unverified: readonly UnverifiedEvent[] = [],
 ): HistoryEntry[] {
   // the creation opens the history with the initial values its row records (the agent tool's `creation`): the first
@@ -343,6 +348,8 @@ export interface HistorySource {
   readonly events: number;
   /** The events were read to their start. */
   readonly eventsComplete: boolean;
+  /** The kinds (`task.meta`, `task.fields`) whose events were not read to their start (`historyEntries`). */
+  readonly partialKinds: readonly string[];
   /** How many of the events read failed verification (left out of the history; the agent tool's `unverified`). */
   readonly unverified: number;
   /** Those events, for `historyEntries`. */
@@ -437,6 +444,7 @@ export async function loadHistory(
     auditComplete: next === null,
     events,
     eventsComplete: meta.complete && values.complete,
+    partialKinds: [...(meta.complete ? [] : [TITLE_KIND]), ...(values.complete ? [] : [TASK_FIELDS_KIND])],
     unverified: unverifiedEvents.length,
     unverifiedEvents,
     unreadable,
