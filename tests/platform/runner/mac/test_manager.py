@@ -305,7 +305,30 @@ def test_a_box_waiting_for_its_host_key_is_restored_under_the_new_method(world: 
     assert world.run(body) == ("setup", [("mdm", None)], "erasing")
     assert world.erasers["restore"].started == ["mini-01"]
     assert erase_rows(world) == [("restore", None)]
-    assert confirmed(world) == [(None, True)]  # the MDM's confirmation stays with the continued row
+    # the finished MDM erase was confirmed; the restore that continues its row is not, until its own source says so
+    assert confirmed(world) == [(None, False)]
+
+
+def test_a_new_mdm_erase_of_a_box_waiting_for_its_host_key_is_asked_again_at_ready(world: MacWorld) -> None:
+    # The continued row of a new erase drops the confirmation of the finished one: `ready` asks the MDM about the new
+    # erase that stopped on a Setup Assistant pane instead of checking the box as if it were set up.
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[tuple[str, str | None]]:
+        await macs.erase("mini-01")
+        await macs.erase_pass()  # done and confirmed; the new key waits for its confirmation
+        first = confirmed(world)
+        world.erasers["mdm"].script = {"mini-01": ["setup"]}
+        await macs.erase("mini-01")  # the operator erases it again; the MDM erase stops on a pane
+        await macs.erase_pass()
+        found = await macs.ready("mini-01", on_the_box(world, "mini-01"))
+        assert first == [(None, True)]
+        return [(found.state, found.problem)]
+
+    assert world.run(body) == [("setup", "the MDM has not confirmed the erase yet: setup")]
+    assert world.erasers["mdm"].started == ["mini-01", "mini-01"]
+    assert confirmed(world) == [(None, False)]
+    assert "runner.mac ready_refused box=mini-01" in world.logs
 
 
 @pytest.mark.parametrize(

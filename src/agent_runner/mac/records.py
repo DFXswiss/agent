@@ -360,11 +360,13 @@ async def open_erase(db: Any, box_id: str) -> dict[str, Any] | None:
 
 
 async def set_erase_method(db: Any, box_id: str, method: str) -> None:
-    """Switch the running erase of the box to another method (the DFU restore after a failed MDM erase)."""
+    """Switch the running erase of the box to another method (the DFU restore after a failed MDM erase), or start it
+    again under its method. The erase that starts now is confirmed only by its own source: an earlier confirmation of
+    the row (`confirmed_at`) is cleared with the commands of the old one."""
     async with db.connection() as conn:
         await conn.execute(
-            "UPDATE runner.mac_erase SET method = %s, mdm_command = NULL, mdm_sent_at = NULL, package_command = NULL"
-            " WHERE box_id = %s AND ended_at IS NULL",
+            "UPDATE runner.mac_erase SET method = %s, mdm_command = NULL, mdm_sent_at = NULL, package_command = NULL,"
+            " confirmed_at = NULL WHERE box_id = %s AND ended_at IS NULL",
             (method, box_id),
         )
 

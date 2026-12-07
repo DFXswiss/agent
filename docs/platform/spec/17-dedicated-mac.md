@@ -147,8 +147,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   host key without the operator's confirmation leaves the box in `setup` instead (next point), with its erase still
   open until that check. Every erase is a row of `runner.mac_erase` (method, start, end, outcome, `confirmed_at`); an
   erase or restore of a box whose erase is still open (it waits in `setup`) continues that row under the new method,
-  its commands of the old one dropped and its `confirmed_at` kept (no task used the box in between), as the restore of
-  an `erasing` box does.
+  its commands of the old one and its `confirmed_at` dropped, as the restore of an `erasing` box and the fall-back to
+  the DFU restore do: only the source of the erase that runs now confirms it.
 - **Host key**: a key read with `ssh-keyscan` is pinned (`known_hosts/<box>`, `runner.mac_box.host_key`) only when it is
   the pinned key or its SHA256 fingerprint matches the one the operator read on the box itself and passed with
   `agent-runner mac ready <box> --host-key SHA256:...`. A new key the erase pass reads is not pinned: the box goes to
