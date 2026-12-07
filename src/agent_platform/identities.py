@@ -30,7 +30,10 @@ open).
 - Company accounts (`github connect --org`, `store_company`): a company account is a GitHub App (`github connect --org
   --app-id`, ADR-681) or the operator's account. Without `--app-id` the final answer of the device carries the
   credential body for the requesting admin; only a body with `source` `operator` (ADR-078 section 7) is stored, any
-  other - a person's token - is `github_app_refused` with reason `token_company` and nothing is stored. The tool
+  other - a person's token - is `github_app_refused` with reason `token_company` and nothing is stored. A device
+  ends the request for an organization that is not the operator's with `flow_unavailable` before any call to GitHub
+  (no device flow, no token, no key); the tool reports that as the same `github_app_refused` (`company_failure`),
+  and keeps the body check for an older device that still ran the flow. The tool
   writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7 (version 1) under a fresh
   32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest one the hub lists for
   the organization's records), wrapped (and each wrap signed) for every reader device of the organization (the
@@ -613,6 +616,14 @@ def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
 
 
 # --- the connect of a company account (`github connect --org`) ---
+
+
+def company_failure(found: dict[str, Any]) -> None:
+    """A company connect the device ended before any call to GitHub because the organization is not the operator's
+    (`flow_unavailable`, ADR-681): `github_app_refused` (`token_company`), as the answer of an older device that still
+    ran the flow (`connected_company`)."""
+    if found["step"] == "failed" and found["code"] == "flow_unavailable":
+        raise PlatformError("github_app_refused", reason="token_company")
 
 
 def connected_company(account: Account, args: Any, found: dict[str, Any]) -> dict[str, Any]:

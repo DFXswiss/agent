@@ -170,7 +170,8 @@ only" and "every line must be complete JSON"; the runner accepts archives with a
 7. Subagent sessions cannot upload (`400 request_invalid` at `/session_id`).
 8. A pull-request tag stays linked to the first task; the same tag from another task is `409 id_conflict`.
 9. `hub.pr_link` is the only table whose name matches the "no pull-request table" guards (ADR-014); the
-   tests allow it explicitly because it holds only an opaque HMAC tag.
+   tests allow it explicitly because it holds only an opaque HMAC tag. (Since ADR-650 `hub.pr_involvement` is the
+   second such table, allowed for the same reason: the same opaque tag with a task, session, role and time.)
 10. Review 1 decision 6: a chunk refused for a quota writes the hub audit row `session.context_refused {reason,
     scope, limit, used, requested}` (actor the device, result `denied`) in a transaction of its own after the refused
     one was rolled back; every refusal is one row (a runner keeps its local copy and does not retry a `413`).

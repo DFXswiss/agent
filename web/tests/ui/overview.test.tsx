@@ -246,7 +246,10 @@ describe('task overview', () => {
       const params = new URLSearchParams(target.split('?')[1]);
       asked.push(params);
       return params.get('category') === 'needs_decision'
-        ? { items: [{ task: taskRow(t, { task_id: 'd1' }), attention: attention('d1') }], next_before: null }
+        ? {
+            items: [{ task: taskRow(t, { task_id: 'd1' }), attention: attention('d1', { waits_for: t.me.id }) }],
+            next_before: null,
+          }
         : { items: [], next_before: null };
     });
     const router = mount(t, 'en', '?situation=mine');

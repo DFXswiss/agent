@@ -7,7 +7,8 @@
 // step: the hub's ranges of the monitoring, `agent_hub.monitoring.read.RANGES`, and `HISTORY_RANGES` of "My
 // subscriptions"), so the table stays a real table; points beyond that (a hub answering with more, up to its 20 000)
 // are not rendered and the table says how many it shows. The points of a preview come on top of that bound (ADR-091
-// section 3d: now and at most one per reset or release of the next 7 days).
+// section 3d: now and at most one per reset or release within the preview's length, the chart's range), and on a
+// centred axis (`ChartPreview.span`) the one step before it that holds its left end.
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';
@@ -22,8 +23,10 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
   const { x } = props.data;
   const { preview } = props;
   const rows = useMemo(() => {
-    // the bound counts the measured buckets: the points of a preview come on top of them
-    const most = TABLE_ROWS + x.filter((seconds) => pointKind(seconds, preview) !== 'measured').length;
+    // the bound counts the measured buckets: the points of a preview come on top of them, and on a centred axis the
+    // step that holds its left end
+    const edge = preview?.span === undefined ? 0 : 1;
+    const most = TABLE_ROWS + edge + x.filter((seconds) => pointKind(seconds, preview) !== 'measured').length;
     const newest: { seconds: number; index: number }[] = [];
     for (let index = x.length - 1; index >= 0 && newest.length < most; index -= 1) {
       newest.push({ seconds: x[index]!, index });
