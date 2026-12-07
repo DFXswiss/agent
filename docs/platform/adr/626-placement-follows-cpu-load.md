@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of 
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no
-- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last), then a device short of memory, and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
+- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last; since the note of 2026-12-07 also a device whose work starts wait, between the two), then a device short of memory, and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
 
 ## Context
 
@@ -89,12 +89,14 @@ adds nothing for its starts. A device a person chose (`placement`) is the only c
 the reasons for waiting, the refusal path (level 4, `refused`), the keys rule (`keys_pending`) and the inbox catch-up
 are unchanged, and the result still follows from the inputs alone (no clock, no randomness).
 
-So among the devices that are not the last resort and not catching up, level 1 never wins on a device over its CPU
+So among the devices that are not the last resort and not catching up (and, since the note of 2026-12-07, whose work
+starts do not wait), level 1 never wins on a device over its CPU
 bound while another such device is under its own. When every such device is over its bound, the CPU step still
 applies among them: the device with the most headroom (the least over its own bound) and every device within 20 points
-of it rank alike, and among those the RAM and the level decide. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged): a device that is catching
-up goes after every device with room that is not, also one over its CPU bound, and is still chosen when no other device
-has room; that window ends with the device's next pull after it connects.
+of it rank alike, and among those the RAM and the level decide. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged; since the note of 2026-12-07 the
+key of a device whose work starts wait stands between them): a device that is catching up goes after every device with
+room that is not and whose work starts do not wait, also one over its CPU bound, and is still chosen when no other such
+device has room; that window ends with the device's next pull after it connects.
 
 ### 2. The placement log
 
@@ -181,18 +183,27 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - **A weighted sum of CPU and RAM:** a weight is a number without a measured reason; the steps keep each resource
   explainable in the log.
 
+## Note (2026-12-07): a device whose work starts wait
+
+[ADR-471](471-platform-devices-serve-every-organization.md) addendum of 2026-12-07 adds one key right after the last
+resort: a device whose fresh VM start queue holds a work start that had waited longer than 60 s (`work_waits`) goes
+after every other device with room. The first keys are therefore last resort, work starts wait, catching up, CPU over,
+memory short, and the CPU and RAM steps are measured among the devices that tie on all of them; where this ADR says
+"the last resort and a device catching up" go last, a device whose work starts wait goes with them, between the two.
+
 ## Addendum (2026-12-07): no new session on a device over its capacity, also not into a running VM
 
 **Finding.** At 17:15 UTC a platform device of 12 cores and 32 GB reported `cpu_load_pct` 95 over its bound of 92,
 `memory_free_mib` 0, `vm_slots_free` 0 of 3 and `capacity_low` - and ran 55 sessions, while two larger devices ran 33
 and 87 sessions at 36-38 %. Tasks restarted that day landed on it three times.
 
-**Hub.** This ADR's order (section 1) already ranks such a device after every usable device that is not over its
-capacity, whatever their levels: keys 3 and 4 (`cpu_over`, `memory_short`) come before the level, so a running VM of
-the workgroup (level 1, whose room the hub counts as unbounded) does not win on a device over its capacity. It still
-ranks before a device that is the last resort (key 1, level 4: it refused the workgroup and has no free slot) or
-catches up on its inbox (key 2), so it wins when every other usable device is over its capacity too, is the last
-resort or catches up, when it is the only candidate, and when it is chosen (`placement`). Every path that chooses a device for a main session uses this order (`core.choose`): a new
+**Hub.** This ADR's order (section 1, with the key of the note above) already ranks such a device after every usable
+device that is not over its capacity, whatever their levels: `cpu_over` and `memory_short` (keys 4 and 5) come before
+the level, so a running VM of the workgroup (level 1, whose room the hub counts as unbounded) does not win on a device
+over its capacity. It still ranks before a device that is the last resort (key 1, level 4: it refused the workgroup
+and has no free slot), whose work starts wait (key 2) or that catches up on its inbox (key 3), so it wins when every
+other usable device is over its capacity too or is one of these, when it is the only candidate, and when it is chosen
+(`placement`). Every path that chooses a device for a main session uses this order (`core.choose`): a new
 task, a follow-up after a stop, the next attempt after a refusal (`sessions.retry`), re-scheduling
 (`scheduler.reschedule`, which books its starts in flight) and the device failover (`failover.sweep.target`); a
 subagent follows its parent's device and is not placed by it. `tests/platform/hub/scheduler/test_over_capacity.py`
@@ -212,7 +223,7 @@ so it is level 4 or needs a free slot. The promise (`promised`) and the queue (`
 running VM: they bound new VMs only, which the admission already judges. A start placed on a running VM holds a core
 like a boot (`Admission.booting`, `START_S`), so the check of the next new session counts it as a start in flight.
 
-**Every device over its capacity.** The hub still places the session (keys 3-5 rank the devices that are least over
+**Every device over its capacity.** The hub still places the session (keys 4-6 rank the devices that are least over
 first), and the runner refuses the task once per device. When the hub sends the task's next attempt back to a device
 whose newest earlier main session of that task was not placed (`vm.records.refused_before`: it ended `failed` without
 a VM), the hub found no better device: that is the last resort, and the runner places it as without the check and logs

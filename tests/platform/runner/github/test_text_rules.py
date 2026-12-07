@@ -632,6 +632,14 @@ def test_every_other_visible_section_is_still_refused() -> None:
     assert repeated.text.startswith("The section Depends on is visible more than once")
     # the labels belong to the summary before the sections, each refusal is named once
     assert pulled("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\nDE:\nZwei.\n") == ["summary_labels"]
+    (label,) = summary("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\n", REPO_RULE, pull=True)
+    assert label.text.startswith("An EN: or DE: label is visible after a section")
+    assert label.text.endswith("move the label and its text above the first section.")
+    # an unclosed <details> names the sections only for a pull request text
+    (unclosed,) = summary("One.\n<details>\n", TEAM, pull=True)
+    assert unclosed == text_rules.PULL_UNCLOSED
+    assert "sections (ADR-702)" in unclosed.text
+    assert "section" not in text_rules.UNCLOSED.text
     # a section is no summary, and the summary comes first
     (none,) = summary(IMPACT + DETAILS, TEAM, pull=True)
     assert none.code == "summary_missing"
@@ -652,7 +660,27 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     assert pulled(one + "\nNotes\n-----\nN.\n", TEAM) == ["section_unknown"]
     assert pulled("One.\n## Depends on\nnothing.\n---\n", TEAM) == ["section_unknown"]
     (setext,) = summary(one + "\nTesting\n=====\n", TEAM, pull=True)
-    assert setext.text.startswith("The heading Testing is visible after a section")
+    assert setext.text.startswith("The line of - or = under Testing makes it a heading after a section")
+    assert setext.text.endswith("put a blank line above the line of - or = or remove it.")
+    # a list item or block quote that is empty or holds a heading or a rule is no paragraph to continue
+    for opener in ("> ## Q", ">", "> ---", "- ## Q", "- * * *", "*"):
+        assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == ["section_unknown"], opener
+        # but the line directly below such an item or quote is a thematic break or text, as before
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+    # an indented paragraph after a blank line still belongs to such a list item, but not to such a quote
+    for underline in ("---", "==="):
+        assert pulled(f"{one}- ## Q\n\n  more\n{underline}\n", TEAM) == [], underline
+        assert pulled(f"{one}> ## Q\n\n  more\n{underline}\n", TEAM) == ["section_unknown"], underline
+    # an item or quote of inline code only, or of a line of `=`, is a paragraph the next lines continue
+    for opener in ("- `src/x.py`", "> `x`", "> ==="):
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+        assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == [], opener
+    # the empty quote line ends the quote, so the next line starts a section (else the summary has five lines)
+    assert pulled("EN:\nOne.\nTwo.\n> q\n>\nDepends on: #1.\n") == []
+    # only `1.` may start a list below a paragraph line: `10.` continues the paragraph, which `===` makes a heading
+    assert pulled(one + "\nText here.\n10. z\n===\n", TEAM) == ["section_unknown"]
+    assert pulled(one + "\nText here.\n1. z\n===\n", TEAM) == []
+    assert pulled(one + "1. A.\n2. B.\n===\n", TEAM) == []  # a sibling item, not a paragraph line
     # HTML: <h1> to <h6>, named without its tags
     (html,) = summary(one + "<h2>Testing</h2>\n", TEAM, pull=True)
     assert html.text.startswith("The heading Testing is visible after a section")

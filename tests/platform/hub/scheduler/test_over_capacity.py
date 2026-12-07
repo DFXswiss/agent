@@ -1,8 +1,9 @@
 """U-HUB-scheduler (over capacity, ADR-626 addendum 2026-12-07): a device over its capacity - its CPU load with its
 starts in flight over the admission's bound (`Candidate.cpu_over`) or short of memory (`Capacity.memory_short`) - gets
-no new session while another usable device is not, also when it is the only one with a running VM of the workgroup
-(level 1); with every usable device over its capacity the order still places the session (the last resort), and a
-chosen device keeps its rule (03-api.md section 4.6.2)."""
+no new session while another usable device is not (and is neither the last resort, nor waiting with work starts, nor
+catching up), also when it is the only one with a running VM of the workgroup (level 1); with every usable device over
+its capacity the order still places the session (the last resort), and a chosen device keeps its rule (03-api.md
+section 4.6.2)."""
 
 from __future__ import annotations
 
@@ -97,6 +98,16 @@ def test_with_every_device_over_its_capacity_the_session_is_still_placed() -> No
     assert decision.device_id == OTHER
     assert f"passed_over={SMALL}:memory_short" in decision.detail
     assert chosen(both).device_id == SMALL  # alone over its capacity: still placed, the platform never stops
+
+
+def test_only_the_first_keys_rank_after_a_device_over_its_capacity() -> None:
+    """The last resort, a device whose work starts wait and a device catching up rank after it (keys 1-3)."""
+    small = device(SMALL, reported(), vm=True)
+    waits = Candidate(device_id=LARGE, online=True, capacity=roomy(), work_waits=True)
+    late = Candidate(device_id=OTHER, online=True, capacity=roomy(), catching_up=True)
+    decision = chosen(small, waits, late)
+    assert decision.device_id == SMALL
+    assert f"passed_over={OTHER}:catching_up,{LARGE}:work_waits" in decision.detail
 
 
 def test_a_chosen_device_over_its_capacity_keeps_its_rule() -> None:

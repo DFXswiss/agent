@@ -74,6 +74,15 @@ def test_store_migrates_columns_without_losing_rows(tmp_path: Path) -> None:
                 "2026-11-05T10:02:00Z",
             ),
         )
+        connection.execute(
+            "CREATE TABLE pending_pair ("
+            "challenge TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_name TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, token TEXT, github_login TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO pending_pair (challenge, device_id, device_name, created_at) VALUES (?, ?, ?, ?)",
+            ("old-challenge-0001", "old-pending-device", "old box", "2026-11-05T10:00:00Z"),
+        )
         connection.commit()
     finally:
         connection.close()
@@ -102,6 +111,12 @@ def test_store_migrates_columns_without_losing_rows(tmp_path: Path) -> None:
         assert reservation["fingerprint"] == ""
         assert reservation["prior_write"] == 0
         assert reservation["created_at"] == ""
+        pending = store.query_one(
+            "SELECT device_id, pair_code FROM pending_pair WHERE challenge = ?", ("old-challenge-0001",)
+        )
+        assert pending is not None
+        assert pending["device_id"] == "old-pending-device"
+        assert pending["pair_code"] is None
     finally:
         store.close()
 
