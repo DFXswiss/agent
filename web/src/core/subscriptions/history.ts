@@ -100,7 +100,8 @@ export function historyWindow(range: HistoryRange, now: number): HistoryWindow {
 /** How old the newest measurement of a line may be at the end of a step for the step to have a point: two
  *  measurement rounds (the devices measure every 15 minutes), so a round that ends just after a step boundary or one
  *  missed report leaves no gap, and a time without any measurement is a gap after half an hour. A time window of its
- *  own: `STALE_MS` of `core/monitoring/overview.ts` (60 s) marks a live monitoring value as stale. */
+ *  own: the hub's `stale_at` of a monitoring sample (`agent_hub.monitoring.read.stale_at`, 60 s after it) marks a
+ *  live monitoring value as stale. */
 export const STALE_MS = 30 * 60 * 1000;
 
 /** One measurement of a subscription record: its time, its reading and the hub's states at that time. */

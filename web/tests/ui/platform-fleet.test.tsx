@@ -4,6 +4,7 @@
 // values that fit together, the live reads every 15 s and a failed read – in jsdom against the org world.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import figures from '../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -335,6 +336,23 @@ describe('platform overview of devices and VMs', () => {
     });
     await waitFor(() => expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable'));
     expect(screen.getByTestId('platform-fleet.device')).toBeVisible();
+  });
+
+  it('shows the hub’s shares of the shared fixture as they came', async () => {
+    // contracts/fixtures/api/platform-fleet.response/valid/figures.json: the hub tests produce it
+    const w = await orgWorld();
+    role(w, 'operator');
+    w.client.on('GET /v1/platform/fleet', () => figures);
+    mount(w, at, '/platform/fleet');
+    const device = await screen.findByTestId('platform-fleet.device');
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('(25%)');
+    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent('(25%)');
+    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent('(25%)');
+    const agent = within(within(device).getAllByTestId('platform-fleet.group')[0]!).getByTestId('platform-fleet.vm');
+    expect(within(agent).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('4.0 GiB of 8.0 GiB (50%)');
+    expect(within(agent).getByTestId('platform-fleet.vm.memory.inside')).toHaveTextContent(
+      '1.0 GiB of 8.0 GiB (12.5%)',
+    );
   });
 
   it('says when the first read fails and when there is no device', async () => {

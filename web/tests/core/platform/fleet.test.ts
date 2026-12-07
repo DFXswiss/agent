@@ -166,6 +166,10 @@ describe('parseFleet', () => {
     const device = fleet.devices[0]!;
     expect(device).toMatchObject({ cpu_share: 0.25, capacity_low_reasons: ['cpu'] });
     expect(netRates(device)).toEqual({ rx: 1000, tx: 2000 });
+    expect(device.latest).toMatchObject({ mem_share: 0.25, disk_share: 0.25, guest_mem_available_share: null });
+    const vm = fleet.vms[0]!;
+    expect(vm.memory_share).toBe(0.5);
+    expect(vm.latest).toMatchObject({ mem_share: 0.5, disk_share: 0.25, guest_mem_available_share: 0.125 });
     expect(groupsOf(fleet, device).map((entry) => [entry.group, entry.count, entry.vms.length])).toEqual([
       ['agent', 1, 1],
       ['pool', 1, 1],
