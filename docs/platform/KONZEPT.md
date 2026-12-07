@@ -1728,11 +1728,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   pro pr einstellbar“.
 - **Bezug:** ändert für Pull Requests mit Auto-Merge „Completion still requires human merge“ in
   `docs/pull-request-lifecycle.md` und „Merge stays human“ der Arbeitsweise `a38`
-  ([ADR-098](adr/098-working-modes.md) §2); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
-  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Release-Branches nach der Branch-Regel des Owners vom
-  2026-12-05: Pull Requests gehen nach `develop`, Releases gehen per Release-Pull-Request `develop` → `staging` →
-  `main`, und diese mergen Menschen.
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
+  Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
+  des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
   Entscheiden des Owners (§9).
 

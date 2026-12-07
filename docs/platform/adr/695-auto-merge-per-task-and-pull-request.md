@@ -17,10 +17,15 @@ Today a person merges every pull request into `develop`. The A38 guard already d
 ready: both review comments defect-free on its head, the full suite after Review 1 ([E-59](../KONZEPT.md#e-59),
 [ADR-655](655-full-suite-after-review-1.md)), the required checks green; it even leaves draft by itself
 (`lifecycle.auto_ready` in `.github/pr-guard.json`). The person's click after that adds no check the guard has not
-made, and with more than a hundred open pull requests of agents it is the bottleneck. On the same day the owner set the
-branch flow for every repository with a `develop` branch: pull requests go to `develop`, agents may merge into
-`develop` without a person's review once their reviews and CI pass, and the releases go by release pull request
-`develop` → `staging` → `main`, which people merge.
+made, and with more than a hundred open pull requests of agents it is the bottleneck.
+
+On the same day the owner ordered a new branch flow in an instruction on the platform (the task "Branch flow develop
+-> staging -> main"; "Stacking" there means the branch `staging`): "Neu deployen wir alles nach Develop und mergen alles
+nach Develop. Und neu erlauben wir auch Merges nach Develop direkt von KI-Agenten, ohne dass ein Mensch das überprüft
+hat. Danach gibt es einen Release Pull Request nach Stacking und danach gibt es einen Release Pull Request von Stacking
+nach Main." That flow is not yet recorded in this repository, and `docs/pull-request-lifecycle.md` still says that a
+person merges. This concept takes the flow as its premise: the rules that change with it are named in §8 point 4, and
+the owner confirms it with decision D6 (§9).
 
 What exists and what this concept builds on:
 
@@ -28,7 +33,7 @@ What exists and what this concept builds on:
 |---|---|---|
 | `github.merge` | [spec 03](../spec/03-api.md), [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6 | merges at exactly `head_sha`; head, criteria and duties are checked again right before the call |
 | Merge criteria, separate duties | [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6 | `passed_verdicts`, `checks_green`, `github_approvals`, `separate_duties` per workgroup |
-| Merge gate | [spec 16](../spec/16-ci-runners.md) §7 | the checks of the head `success` for gated repositories |
+| Merge gate | [spec 16](../spec/16-ci-runners.md) §18.1 step 7 | the checks of the head `success` for gated repositories |
 | Ready of the A38 guard | `docs/a38-guard.md`, `docs/pull-request-lifecycle.md` | reviews, local CI report or its waiver, required checks, human draft holds, auto-ready |
 | Working modes and drivers | [ADR-098](098-working-modes.md) §1–§4 | a mode adds a driver in the runner; only a person's words switch a mode on |
 | Pull requests of a task | K-41, [ADR-084](084-fix-conflicts-by-merge-commit.md) | linked pull requests with a fresh conflict state, "Fix conflicts" by merge commit |
@@ -130,6 +135,7 @@ content-free notice.
 | D3 | May a pull request from a fork be merged automatically? | no |
 | D4 | Who merges: a separate merge account of the organization, or the task owner's identity? | a separate merge account, so that author, reviewer and merger stay apart |
 | D5 | Build only after the owner accepted this ADR? | yes |
+| D6 | Is the branch flow of the Context (pull requests to `develop`, releases `develop` → `staging` → `main` merged by people) the premise of auto-merge? | yes |
 
 ## Consequences
 
