@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -99,18 +100,57 @@ def test_an_unreadable_file_fails(tmp_path: Path) -> None:
     assert TOOL.problems(root) == (2, ["hub: unreadable: m/hub"])
 
 
-@pytest.mark.parametrize(
-    "text", [None, "not json", "{}", '{"series": [{"dir": "m"}]}', '{"series": 3}', '{"series": []}']
-)
-def test_a_missing_or_malformed_declaration_fails(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str | None
-) -> None:
-    if text is not None:
-        (tmp_path / ".agent").mkdir()
-        (tmp_path / ".agent" / "migrations.json").write_text(text, encoding="utf-8")
-    assert TOOL.problems(tmp_path) == (0, [".agent/migrations.json is missing or malformed"])
+def test_a_file_in_place_of_the_directory_is_missing(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_r.sql"]})
+    shutil.rmtree(root / "m" / "runner")
+    (root / "m" / "runner").write_text("not a directory", encoding="utf-8")
+    assert TOOL.problems(root) == (2, ["runner: directory m/runner is missing"])
+
+
+def test_a_directory_that_cannot_be_searched_is_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`stat()` refused (missing rights on a parent): one line, never a traceback and never "missing"."""
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_r.sql"]})
+    locked = root / "m" / "hub"
+    real_stat = Path.stat
+
+    def refusing_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refusing_stat)
+    assert TOOL.problems(root) == (2, ["hub: unreadable: m/hub"])
+
+
+def test_a_missing_or_unreadable_declaration_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert TOOL.problems(tmp_path) == (0, [".agent/migrations.json is missing or unreadable"])
+    (tmp_path / ".agent" / "migrations.json").mkdir(parents=True)
+    assert TOOL.problems(tmp_path) == (0, [".agent/migrations.json is missing or unreadable"])
     assert TOOL.main(["--root", str(tmp_path)]) == 1
-    assert capsys.readouterr().err == ".agent/migrations.json is missing or malformed\n"
+    assert capsys.readouterr().err == ".agent/migrations.json is missing or unreadable\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "pointer"),
+    [
+        ("not json", "/"),
+        ("{}", "/"),
+        ('{"series": 3}', "/series"),
+        ('{"series": []}', "/series"),
+        ('{"series": [{"dir": "m"}]}', "/series/0"),
+        ('{"series": [{"name": "hub", "dir": "../m"}]}', "/series/0/dir"),
+    ],
+)
+def test_a_malformed_declaration_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, pointer: str
+) -> None:
+    """The declaration is read with the parser of the status `agent/migrations`; an empty list checks nothing."""
+    (tmp_path / ".agent").mkdir()
+    (tmp_path / ".agent" / "migrations.json").write_text(text, encoding="utf-8")
+    line = f".agent/migrations.json invalid at {pointer}"
+    assert TOOL.problems(tmp_path) == (0, [line])
+    assert TOOL.main(["--root", str(tmp_path)]) == 1
+    assert capsys.readouterr().err == f"{line}\n"
 
 
 def _copy_of_this_repository(root: Path) -> dict[str, Path]:

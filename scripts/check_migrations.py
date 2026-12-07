@@ -4,7 +4,8 @@ Every series that `.agent/migrations.json` declares must load after the rules of
 (the module the hub and the runner load their series with): names, encoding, no version twice, gapless numbers and
 valid requirements. A series that breaks one makes `agent-hub migrate` and the runner's store refuse to start
 (`failed files`) and every test that migrates a database fail; this check finds it without a database, in the cheap
-static job, also while the platform test workflow does not run.
+static job, also while the platform test workflow does not run. The declaration is read with the parser of the status
+`agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations.
 
     python scripts/check_migrations.py [--root <repository>]
 
@@ -15,41 +16,52 @@ It prints one line per broken series, `<series>: <rule>: <file or stem>`, and ex
 from __future__ import annotations
 
 import argparse
-import json
+import stat
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from agent_runner.github.migration_numbers import SERIES_PATH, SeriesError, parse_series
 from agent_runner.store.migration_files import MigrationFileError, load
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DECLARATION = ".agent/migrations.json"
 
 
 def problems(root: Path) -> tuple[int, list[str]]:
     """The number of declared series and one line per series that breaks a rule (or for a broken declaration).
 
-    A declaration without a series is malformed: the check would pass without checking anything. A file of a series
-    that cannot be read (a directory named `*.sql`, missing rights) is the rule `unreadable` of its series directory.
+    A declaration without a series does not fit `parse_series`: the check would pass without checking anything. A
+    series directory or file that cannot be read (missing rights, a directory named `*.sql`) is the rule `unreadable`
+    of its series directory; a path that does not exist or is no directory is `directory <dir> is missing`. The
+    directory is told from an unreadable one with `stat()`, the same on every supported Python version.
     """
     try:
-        document = json.loads((root / DECLARATION).read_text(encoding="utf-8"))
-        series = [(str(item["name"]), str(item["dir"])) for item in document["series"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        series = []
-    if not series:
-        return 0, [f"{DECLARATION} is missing or malformed"]
+        raw = (root / SERIES_PATH).read_bytes()
+    except OSError:
+        return 0, [f"{SERIES_PATH} is missing or unreadable"]
+    try:
+        series = parse_series(raw)
+    except SeriesError as error:
+        return 0, [str(error)]
     found = []
-    for name, directory in series:
-        if not (root / directory).is_dir():
-            found.append(f"{name}: directory {directory} is missing")
+    for item in series:
+        directory = root / item.dir
+        try:
+            mode = directory.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            mode = 0
+        except OSError:
+            found.append(f"{item.name}: unreadable: {item.dir}")
+            continue
+        if not stat.S_ISDIR(mode):
+            found.append(f"{item.name}: directory {item.dir} is missing")
             continue
         try:
-            load(root / directory)
+            load(directory)
         except MigrationFileError as error:
-            found.append(f"{name}: {error.rule}: {error.name}")
+            found.append(f"{item.name}: {error.rule}: {error.name}")
         except OSError:
-            found.append(f"{name}: unreadable: {directory}")
+            found.append(f"{item.name}: unreadable: {item.dir}")
     return len(series), found
 
 
