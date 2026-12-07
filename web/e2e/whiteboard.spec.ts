@@ -8,6 +8,7 @@ import { devices } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { uuid7 } from '../src/core/encoding/ids';
 import { boardEvent, navigateInApp, team } from './helpers/whiteboard.ts';
+import { openPage } from './helpers/nav.ts';
 
 const item = (page: import('@playwright/test').Page, text: string) =>
   page.getByTestId('whiteboard.item').filter({ hasText: text });
@@ -18,11 +19,11 @@ test('the admin writes the org board; a member reads it live without controls @R
   newContext,
 }) => {
   const { org, ada, bob } = await team(page, newContext, baseURL!);
-  await page.getByTestId('shell.nav.whiteboard').click();
+  await openPage(page, 'whiteboard');
   await expect(page).toHaveURL(new RegExp(`/o/${org}/whiteboard$`));
   await expect(page.getByTestId('whiteboard.title')).toHaveText('Organization whiteboard');
   await expect(page.getByTestId('whiteboard.empty')).toBeVisible();
-  await bob.page.getByTestId('shell.nav.whiteboard').click();
+  await openPage(bob.page, 'whiteboard');
   await expect(bob.page.getByTestId('whiteboard.readonly')).toBeVisible();
   await expect(bob.page.getByTestId('whiteboard.create')).toHaveCount(0);
   // create (cancel first, then with Markdown and a link)

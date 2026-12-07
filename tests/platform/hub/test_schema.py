@@ -647,6 +647,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
+    "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -1286,6 +1288,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
+        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
+        ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
+        ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

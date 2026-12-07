@@ -29,6 +29,5 @@
   "summary.skipped": "{count} übersprungen",
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
-  "log": "Log öffnen",
-  "panel.runs": "Testläufe ({count})"
+  "log": "Log öffnen"
 }

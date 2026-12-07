@@ -1,6 +1,7 @@
 # ADR-681: A GitHub App is the company identity of a team organization
 
 Status: Accepted (2026-12-05)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor, not the runner, holds the App's private key and mints the installation tokens (§4, P4), and the organization's `cred` scope is rotated at the strip (§5, P6); on devices of an organization the runner keeps doing it until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -91,7 +92,10 @@ both):
   refuses a pull request's number before `PATCH /issues/{n}`, so it never needs `pull_requests`);
   `github.list_issues`, `github.get_issue`: `issues` read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
   `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
-  `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
+  `checks` and `statuses` read; `github.get_job_logs`: `actions` read, for a pull request `number` also
+  `pull_requests` read and for a `ref` also `contents` read (the head commit whose runs it lists; ADR-552);
+  `github.rerun`: `actions` write and `pull_requests` read (the run, the task's pull requests, the re-run);
+  `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
   status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
   `pull_requests` read, the keeper's watch of a pull request from a fork and an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):

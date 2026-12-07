@@ -23,29 +23,13 @@ import struct
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
-from cryptography.hazmat.primitives.ciphers import Cipher, modes
-
+from agent_platform.vnc import REFUSED, VNC_AUTH, vnc_response
 from agent_runner.vnc.screen import Local, ScreenError
 
 VERSION = b"RFB 003.008\n"
-VNC_AUTH = 2
 PIXEL_FORMAT = struct.pack(">BBBBHHHBBBxxx", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
 NAME = b"agent-vnc-double"
-REFUSED = b"password refused"
 CLIENT_MESSAGE_SIZES = {0: 19, 4: 7, 5: 5}
-
-
-def vnc_key(password: str) -> bytes:
-    """The DES key of a VNC password: the first 8 bytes, padded with zero bytes, each with its bits reversed."""
-    raw = password.encode("latin-1")[:8].ljust(8, b"\0")
-    return bytes(int(f"{byte:08b}"[::-1], 2) for byte in raw)
-
-
-def vnc_response(password: str, challenge: bytes) -> bytes:
-    """The answer to a VNC authentication challenge."""
-    encryptor = Cipher(TripleDES(vnc_key(password) * 3), modes.ECB()).encryptor()  # DES of the RFB protocol
-    return encryptor.update(challenge) + encryptor.finalize()
 
 
 class VncServer:

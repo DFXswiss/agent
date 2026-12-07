@@ -13,8 +13,9 @@ export function activeTab(search: string, tabs: readonly TabLink[]): string {
   return tabs.find((tab) => tab.id === wanted)?.id ?? tabs[0]!.id;
 }
 
-/** The look of a tab bar: on a light page, or slim on the dark page of "Claude Code" (KONZEPT E-43). */
-const TONES = {
+/** The look of a tab bar: on a light page, or slim on the dark page of "Claude Code" (KONZEPT E-43). The light one is
+ *  also the look of the sub-navigation of a category (`shell/CategoryNav.tsx`). */
+export const TONES = {
   light: {
     bar: 'flex gap-1 overflow-x-auto border-b border-gray-200',
     // never narrower than its label: with many tabs the bar scrolls sideways (a touch target stays 44 px wide)

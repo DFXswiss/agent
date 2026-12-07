@@ -365,7 +365,9 @@ the VM (HOT-38 point 1), which the children prevented.
    and workspace, a cache rule of its own (the cache keeps the newest object per task; a child's object would push out
    its parent's), a resume of a child on another VM (`_stays` keeps it on its own VM today, `stay=subagent`), and new
    holds for its checkpoints. Keeps everything, but it is the largest change by far, touches the guest's export, the
-   cache and the placement, and a guest that cannot export (HOT-24) would still hold.
+   cache and the placement, and a guest that cannot export (HOT-24) would still hold. *Changed by ADR-364 addendum 1:
+   the stay is named `stay=subagent_resume`, and the child resumes on its own VM only with room for itself
+   (`Room.takes_resume`), else it waits (`vm_full`, `runner.alert vm_full_wait`).*
 2. **End a resting child of a resting parent when its VM moves**, the way its parent's end does: a mechanism that
    exists (`Turns.parent_ended`, `sessions.stop.stop_session`). Chosen.
 3. **A bounded wait, then the same end**: adds a clock and a persisted start time per hold for no gain - a suspended
@@ -425,6 +427,8 @@ the VM (HOT-38 point 1), which the children prevented.
 7. **A stopped VM.** With this the holds of a stopped VM are those of sessions that can still run on it - a child of a
    parent that works (it resumes on its own VM and restarts it, `stay=subagent`) - and the checkpoint holds of
    sections 1 and HOT-24; a resting child no longer keeps a stopped VM, and it is ended without starting the VM.
+   *Changed by ADR-364 addendum 1: the stay is named `stay=subagent_resume`; the restarted VM takes the child only
+   with room for itself, else it waits (`vm_full`).*
 
 ### Consequences
 - The VMs of the finding move in the pass after the update: their children rest with suspended parents.

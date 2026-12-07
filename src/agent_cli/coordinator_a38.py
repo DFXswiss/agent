@@ -310,6 +310,7 @@ def _run_cli(argv: list[str], *, worker: WorkerConfig, cwd: Path) -> Any:
         timeout=worker.check_timeout,
         cwd=str(cwd),
         clear_ambient_github=True,
+        inherit_environment=False,
     )
 
 
@@ -1744,6 +1745,7 @@ def phase_tests(
                 cwd=worktree,
                 env=env,
                 clear_ambient_github=True,
+                inherit_environment=worker.check_execution is not None,
             )
         pre_output = (precheck.stdout or "") + "\n" + (precheck.stderr or "")
         if infra_failure(precheck.returncode):

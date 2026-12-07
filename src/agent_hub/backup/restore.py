@@ -17,11 +17,16 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    with its header (the org's log head, the platform-log and audit heads);
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
-   rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: no org appears twice (`file:duplicate_org`); the rows of all files are merged by primary key -
-   identical rows are one row; for an append-only table two different rows with one key refuse the restore; for any
-   other table the row of the newest export (`exported_at`) wins (exports of one restore should come from one state of
-   the hub, see decision DR-01 1);
+   rollup cursor, the market prices of ADR-477 and the start of the time matching of prompts and steps,
+   `prompt_steps_by_time`) is empty; the seeded rows are replaced by the exported ones;
+7. `conflict`: no org appears twice (`file:duplicate_org`); no audited change and no unaudited deletion of a row
+   several files hold lies between the exports (decision DR-01 5) - all files name the same platform-log and audit
+   heads, and every file holds each row its export selects (its rule with the file's selection) that an older file or
+   one of the same moment holds, since a row deleted between two exports is missing only from the newer file and the
+   merge would bring it back (a row only one file selects has that file's state); the rows of all
+   files are merged by primary key - identical rows are one row; for an append-only table two different rows with one
+   key refuse the restore; for any other table the row of the newest export (`exported_at`) wins, so a row changed
+   between the exports without an audit row has its newer value;
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
@@ -53,6 +58,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -70,13 +76,15 @@ from agent_core.signing import b64url_decode
 from agent_hub.audit.chain import AuditRow, StoredAudit, verify_rows
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_signature_valid
 from agent_hub.backup import rebuild
-from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, line, signed_text
+from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, Selection, line, select, signed_text
 from agent_hub.backup.tables import (
     EXCLUDED,
     FORMAT,
+    OWN_ORG_ROWS,
     RULE_BY_TABLE,
     RULES,
     Table,
+    TableRule,
     ValueInvalid,
     decode_row,
     encode_row,
@@ -453,12 +461,149 @@ def _conflict_sql(table: Table, *, append_only: bool) -> str:
     )
 
 
+SELECTIONS = "pg_temp.restore_selection"
+"""One row per file: its position, its `exported_at` and the ID sets of its selection (`restore_<parameter>`)."""
+_PARAMETER = re.compile(r"%\((\w+)\)s")
+_HUB_TABLE = re.compile(r"\bhub\.(\w+)")
+
+
+_SUBQUERY = re.compile(r"(\w+) IN \(SELECT id FROM hub\.(\w+) WHERE ((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
+"""`<column> IN (SELECT id FROM hub.<table> WHERE <condition>)`, the condition with up to two levels of parentheses
+(`ANY(%(users)s)`)."""
+SUBSET = "pg_temp.restore_subset"
+"""Per subquery of a compared rule: the IDs it selects for each file (`restore_file`, `id`), filled once."""
+
+
+@dataclass(frozen=True)
+class _Selected:
+    """A rule's condition for the file of the selection row `f` (`where`), and the subqueries it reads from `SUBSET`
+    tables: per table index, the staged table and its condition for `f`."""
+
+    where: str
+    subsets: tuple[tuple[str, str], ...]
+
+
+def _for_file(condition: str) -> str:
+    """`condition` with its parameters as the ID sets of the selection row `f` and its tables staged."""
+    staged = _HUB_TABLE.sub(lambda found: staging_name(found.group(1)), condition)
+    return _PARAMETER.sub(lambda found: f"f.restore_{found.group(1)}", staged)
+
+
+def _selected_by(rule: TableRule) -> _Selected:
+    """The rule's condition for the file of the selection row `f`. A subquery `<column> IN (SELECT id FROM hub.<t>
+    WHERE ...)` becomes a test of `(file, column)` against a `SUBSET` table filled once for all files, so no part of
+    the condition is run again per row and file."""
+    subsets: list[tuple[str, str]] = []
+
+    def subset(found: re.Match[str]) -> str:
+        name = f"{SUBSET}_{len(subsets)}"
+        subsets.append((found.group(2), _for_file(found.group(3))))
+        return f"(f.restore_file, {_quoted(found.group(1))}) IN (SELECT restore_file, id FROM {name})"
+
+    return _Selected(where=_for_file(_SUBQUERY.sub(subset, rule.where)), subsets=tuple(subsets))
+
+
+def _fill_subsets(connection: Connection, selected: _Selected) -> None:
+    """Fill the `SUBSET` tables of one rule: one join of the staged table with all selection rows, analysed."""
+    for index, (table, condition) in enumerate(selected.subsets):
+        name = f"restore_subset_{index}"
+        connection.execute(f"DROP TABLE IF EXISTS pg_temp.{name}")
+        connection.execute(
+            f"CREATE TEMPORARY TABLE {name} ON COMMIT DROP AS SELECT DISTINCT f.restore_file, s.id"
+            f" FROM {staging_name(table)} s JOIN {SELECTIONS} f ON ({condition})"
+        )
+        connection.execute(f"ANALYZE pg_temp.{name}")
+
+
+def _missing_sql(table: Table, selected: _Selected) -> str:
+    """A query that returns a row when a file lacks a row its export would hold: per key the row of the oldest file
+    that holds it (`exported_at`), a file not older than that one whose selection the rule selects it with, and no
+    row of that key in that file. One pass over the keys of the table for all files."""
+    staging = staging_name(table.name)
+    keys = ", ".join(_key_expressions(table))
+    # `=`, so the database can hash the anti-join (as `_conflict_sql`)
+    same_key = " AND ".join(f"h.{_quoted(name)} = k.{_quoted(name)}" for name in table.key)
+    return (
+        f'WITH k AS (SELECT DISTINCT ON ({keys}) * FROM {staging} ORDER BY {keys}, {STAGING_STAMP} COLLATE "C")'
+        f' SELECT 1 FROM k JOIN {SELECTIONS} f ON f.restore_stamp COLLATE "C" >= k.{STAGING_STAMP} COLLATE "C"'
+        f" WHERE ({selected.where})"
+        f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = f.restore_file AND {same_key}) LIMIT 1"
+    )
+
+
+def _file_selection(connection: Connection, parsed: ExportFile, index: int) -> Selection:
+    """The selection of the file's org as its export made it (`agent_hub.backup.export.select`), read from the rows
+    the file holds."""
+
+    def relation(name: str) -> str:
+        return f"(SELECT * FROM {staging_name(name)} WHERE {STAGING_FILE} = {index:d}) AS {name}"
+
+    return select(connection, UUID(parsed.header["org_id"]), relation)
+
+
+def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> None:
+    """Fill `SELECTIONS`, once per file."""
+    connection.execute(
+        "CREATE TEMPORARY TABLE restore_selection (restore_file integer, restore_stamp text, restore_org uuid,"
+        " restore_wgs uuid[], restore_users uuid[], restore_devices uuid[], restore_principals uuid[]) ON COMMIT DROP"
+    )
+    for index, parsed in enumerate(files):
+        params = _file_selection(connection, parsed, index).params()
+        connection.execute(
+            f"INSERT INTO {SELECTIONS} VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[])",
+            (
+                index,
+                parsed.header["exported_at"],
+                params["org"],
+                params["wgs"],
+                params["users"],
+                params["devices"],
+                params["principals"],
+            ),
+        )
+    connection.execute(f"ANALYZE {SELECTIONS}")
+
+
+def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
+    """No audited change and no unaudited deletion of a row several files hold lies between the exports of the files
+    (decision DR-01 5), else `conflict`:
+
+    - equal platform-log and audit heads: every audited change (a revoked role, a deleted record, also of a row only
+      one file holds) moves the audit head, so files around such a change disagree;
+    - the rows more than one file would hold (hub-wide rows, rows of a principal of several orgs): a row a file
+      selects but lacks while an older file (or one of the same moment) holds it was deleted between the exports
+      without an audit row (an ended nonce, a removed push subscription), and the merge would bring it back. A row only
+      newer files hold was added after the older export and stays. Rules of `OWN_ORG_ROWS` select a row in one file
+      only and are not compared; the subqueries of the compared rules are filled once per rule (`_fill_subsets`).
+
+    Not checked here: an unaudited change of a row several files hold keeps the newest export's row in the merge
+    (`merged_sql`), its newer value; a row only one file selects has that file's state, also when it was changed or
+    deleted without an audit row after that export."""
+    if len(files) < 2:
+        return  # one file is one state
+    heads = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
+    if len(heads) > 1:
+        raise RestoreFailed("conflict")
+    _store_selections(connection, files)
+    for rule in RULES:
+        if rule.where in OWN_ORG_ROWS:
+            continue  # in one file only: the head comparison covers its audited changes
+        table = tables[rule.table]
+        connection.execute(f"ANALYZE {staging_name(table.name)}")  # temporary tables get no automatic statistics
+        selected = _selected_by(rule)
+        _fill_subsets(connection, selected)
+        if connection.execute(_missing_sql(table, selected)).fetchone() is not None:
+            raise RestoreFailed("conflict")
+
+
 def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """Step `conflict`: no org twice, and no two staged rows of one key that the merge refuses (module docstring);
-    the merged rows themselves are `merged_sql`."""
+    """Step `conflict`: no org twice, no audited change and no unaudited deletion of a row several files hold between
+    the files (`_check_one_state`), and no two staged rows of one key that the merge refuses (module docstring); the
+    merged rows themselves are `merged_sql`."""
     orgs = [parsed.header["org_id"] for parsed in files]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")
+    _check_one_state(connection, files, tables)
     for rule in RULES:
         table = tables[rule.table]
         keys = ", ".join(_key_expressions(table))
