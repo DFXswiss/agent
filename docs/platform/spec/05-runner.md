@@ -2613,7 +2613,9 @@ Pipeline for every `request_operation`:
    that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
    `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
-3. Runner formal checks (`03-api.md` §9) on plaintext: settings from the latest verified `settings.workgroup`
+3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
+   sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks
+   against the same contracts and hands the runner the outcome): settings from the latest verified `settings.workgroup`
    event (no event: the defaults, no repository list; a stored event that no longer opens: no repository allowed;
    ADR-054), repository list when set, GitHub credential of the acting user present, sizes, secret patterns. For `github.commit` the runner takes **one** workspace export
    snapshot into the scratch directory `tmp/op-<id>` here, before registration; scan, local tree SHA and the later
