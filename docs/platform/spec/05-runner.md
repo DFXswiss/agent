@@ -2708,7 +2708,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the turn its acceptance counted: one above the higher of the child's newest message turn and its last prompt's
   turn, `prompt_turn`, and below its `turn_ceiling`, the turn counted for the next prompt the child accepted; without
   one, the child's newest message when that prompt was accepted, `ceiling_message`, since the guest counts the turns
-  of one agent start only; runner migration `0070_subagent_result_message`), kept as
+  of one agent start only; runner migration `0072_subagent_result_message`), kept as
   `result_message` once its end is handled, and the parent's ping for it does not wait for a typed turn that
   followed at once.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next

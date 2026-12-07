@@ -756,7 +756,8 @@ class Deliverer:
             await guest.import_files(session_id, directory, attachments.stream(tar), replace=True, size=size)
 
     async def place_files(self, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
-        """Files a person dragged or pasted into the window of a main session (`terminal.attach` follow-up, ADR-544
+        """Files a person dragged or pasted into the window of a session, a main session's or a subagent's
+        (`terminal.attach` follow-up, ADR-544
         section "Files into the window"): fetched, checked and opened like the files of a prompt, imported into
         `directory` of the session's workspace; their paths in the session's sandbox, in the order of `refs`.
         `PromptRefused` for a file that is not complete at the hub or does not verify, `RunnerError` (also

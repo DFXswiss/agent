@@ -111,7 +111,7 @@ class LocalSession:
     ready_at: datetime | None
     ended_at: datetime | None
     resume_reason: str | None = None
-    """Why the last resume began (migration `0070_subagent_result_message`): `TERMINAL_WAKE` or None."""
+    """Why the last resume began (migration `0072_subagent_result_message`): `TERMINAL_WAKE` or None."""
     prompt_turn: int | None = None
     """A subagent's transcript turn of its last accepted prompt (`subagents.session_state`), None before."""
 

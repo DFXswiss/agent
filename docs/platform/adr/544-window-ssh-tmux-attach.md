@@ -207,7 +207,7 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the
    hub's watchdog ended the session after 20 minutes in `resuming`. Now the wake's `resuming` transition carries the
    reason `terminal_wake`, kept on the runner's row (`runner.session.resume_reason`, runner migration
-   `0070_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
+   `0072_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
    (`sessions.journal`) - also when the window that woke it closed meanwhile: the step `resuming` -> `idle` of a
    resumed agent without a prompt that the state machine already names (`agent_hub.sessions.derive`). A resume for a
    prompt or an instruction clears the reason and keeps its former course. An idle woken session is suspended again by
@@ -225,7 +225,7 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    (`runner.session.prompt_turn`: one above the higher of the turn of its newest message and the turn of the prompt
    before, so a late message never makes it count short); an instruction keeps that turn as its `turn_floor`, and the
    next prompt the child accepts, a typed one too, sets it as the `turn_ceiling` of the instructions accepted before
-   it (runner migration `0070_subagent_result_message`, `subagents.session_state`). The instruction's result is the
+   it (runner migration `0072_subagent_result_message`, `subagents.session_state`). The instruction's result is the
    newest message of a turn at or above its floor and below its ceiling (`results.final`), so the turn number may rise
    inside its turn, read once its end is handled (`Turns._turn_ended`, with the row read again there) and kept as its
    `message_id` (`result_message`; only numbers and IDs, never text), also after a restart of the daemon. An
@@ -236,7 +236,9 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    a resume that followed a `/clear` in the pane it counts from 1 again and the numbers lie below the floors; and one
    whose own turn wrote no text has no answer of its own. One limit remains: an instruction's last message that the
    guest writes only after a typed prompt was accepted is not taken when the turn number rose inside the instruction's
-   turn or the count began again; its result is then its message before it. A person who types at once after the end
+   turn or the count began again; its result is then its message before it. The same holds for such a message that the
+   guest reports in the same journal part as the acceptance, because a part writes its outbox items only when it commits
+   (`sessions/consume.py`, HOT-40). A person who types at once after the end
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
