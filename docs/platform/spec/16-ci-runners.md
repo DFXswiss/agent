@@ -1437,8 +1437,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
    owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
    room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`; target
-   of ADR-538 §4a, rule E-62, last steps of P7: sealing the head archive and the log with the workgroup key is a
-   function of that key and moves to the central executor, and the runners carry ciphertext). The
+   of ADR-538 §4a, rule E-62, last steps of P7: no runner seals or opens the head archive or the log with the
+   workgroup key; the log is sealed by the central executor under `k_log` (D-538-3), and where the archive is opened
+   for the CI VM is placed with the inventory of P7). The
    controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
    the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
    target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
