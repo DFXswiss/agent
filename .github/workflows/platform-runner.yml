@@ -218,9 +218,10 @@ jobs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
     # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (at most
     # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 463
-    # Markdown files under docs/platform took this path), without coverage. A run held for Review 1 skips it.
+    # Markdown files under docs/platform took this path), without coverage. A run held for Review 1 still starts it,
+    # and it fails at once (ADR-692).
     needs: [review-1, scope]
-    if: needs.scope.outputs.code == 'false'
+    if: ${{ !cancelled() && needs.scope.outputs.code == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     services:
@@ -239,6 +240,11 @@ jobs:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTHONPATH: scripts
     steps:
+      - name: The run is not held for Review 1
+        if: needs.review-1.result != 'success'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # test_legacy_untouched compares with origin/develop.
