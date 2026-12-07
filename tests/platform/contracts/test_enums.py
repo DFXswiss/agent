@@ -134,6 +134,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
+    " runner.task_wiped"  # ADR-724: a closed task wiped from a runner device (contracts/changes/ADR-724.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -249,6 +250,8 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+# ADR-724: a runner device wiped a closed task (or an attempt failed)
+TASK_WIPE_AUDIT = "runner.task_wiped"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

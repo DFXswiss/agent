@@ -1658,7 +1658,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile. The next prompt of a suspended one, or one that
   already waits, resumes it like any suspended session (its VM is started again, `--resume`).
-- Task closed → all sessions `stopping` → `stopped`.
+- Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
+  ADR-724).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
   file and user of a `stopped` or `failed` session are removed by control (`agent_guest.sessions.cleanup`, every
   minute) once the host holds its final state - for a main session a context export that began after its end and was
@@ -1672,7 +1673,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   oldest end first, measured again after each removal and only until 30 % are free again. A session whose final state
   the host does not hold - the runner's final checkpoint is still due, or the main orchestrator's session, which has
   none (§17.6) - is never removed for disk pressure, nor is one that runs or is `suspended` (its resume on the same VM
-  uses its directories). 7 days after its end every ended session goes, as before. An end the meta file cannot take
+  uses its directories). 7 days after its end every ended session goes, as before; the session of a closed task goes
+  at once when the runner wipes the task (control action `purge`, §6.8). An end the meta file cannot take
   (a full disk) is kept in memory, and an ended session without a known end counts as ended when the cleanup first
   sees it (written to the meta file once the disk takes it), so no ended session is left forever. Nothing else reads an ended session's directories: a later
   session of the task continues from the checkpoint (§6.6), never from the old sandbox, and a new request for an ended
@@ -1930,6 +1932,40 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
+
+### 6.8 Wipe of a closed task (ADR-724)
+
+- The reconcile step `task_wipe` (order 90, `agent_runner.taskwipe`) records every task the desired state names closed
+  (`task_closed: true`) in `runner.task_wipe` and drops the record of a task listed open again. As the desired state
+  lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
+  10 minutes about up to 20 tasks it holds sessions or checkpoints of without a listed session (`GET
+  /v1/device/tasks/{task}`, `taskwipe.hubstate`): `closed` and `404` (the device no longer serves the task's
+  workgroup, or the task does not exist) record the task; `open` and an unreachable hub change nothing.
+- It waits (`state` `waiting`, `reason` the precondition) while the desired state lists a session of the task
+  (`listed`) and while a session of it has not ended, one of its work, browser or test VMs or a workgroup VM made for
+  it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
+  (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, usage of its
+  sessions is not in the outbox, or a pull-request link or involvement of it is not registered (`taskwipe.wipe.GATES`).
+  The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
+  the final checkpoint is taken and uploaded, §6.6).
+- Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once
+  (control action `purge`, 03-api.md §7.1; a stopped VM or an older guest is counted `guest_left` and keeps the
+  ADR-539 cleanup above); every entry directly below `<home>/tmp/` and `<home>/contexts/` whose name holds an ID of the
+  task (its operations' scratch, its checkpoints and logs) is removed, never through a link, in the bulk-file pool;
+  in one transaction every row of every table of the schema `runner` but `outbox_held` (held items still have to
+  reach the hub) that names one of the task's IDs (task,
+  sessions, operations, checkpoints, events) in a `uuid` column or a `text` column `*_id`/`*_key` is deleted, the
+  record of `task_wipe` with it, and the outbox item `audit` `runner.task_wiped` with result `ok` and the counts
+  (`rows`, `entries`, `bytes`, `guest`, `guest_left`, `attempts`) is written.
+- A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
+  succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
+  `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
+  `agent_runner_device_task_wipe_failures_total` (rule `agent-runner-task-wipe-failed`, 08-monitoring.md §5); the
+  first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
+- What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
+  pushed, the shared blob store and git trees (keyed by content), the GitHub archives (one per token, repository and
+  commit, shared and trimmed least recently used), the daemon log (IDs and codes) and the sessions of `guest_left` until
+  their guest's cleanup (ADR-724 §4).
 
 ## 7. Terminal recording (ADR-016)
 
