@@ -40,8 +40,9 @@ const iso = (at: number) => new Date(at).toISOString();
 const HOURS = 'GET /v1/me/subscriptions/usage/hours';
 const HISTORY = 'GET /v1/me/subscriptions/history';
 const SUB = '0190f000-0000-7000-8000-000000000501';
-/** The span of the default range (24 h) at the app's clock (`T0`). */
-const DAY = hoursWindow(historyRange('24h'), T0, zoneMinute(T0));
+/** The span of the default range (24 h) at the app's clock (`NOW`, ten minutes into an hour: 24 hours and the one
+ *  that holds now). */
+const DAY = hoursWindow(historyRange('24h'), NOW, zoneMinute(NOW));
 
 /** The hub's hours of `span`: the tokens of the hour at each index, 0 for the others. */
 function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }) {
@@ -78,6 +79,8 @@ async function world(): Promise<CredWorld> {
   const record = await storedRecord(t, KIND, body, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   t.client.on(HISTORY, () => ({ since: iso(T0), until: iso(T0), step: 300, subscriptions: [], operator: [] }));
+  // the app's clock within an hour, so the span holds a started hour
+  t.clock.now = NOW;
   return t;
 }
 
@@ -137,7 +140,7 @@ describe('the token use per hour', () => {
     // the range switch of the course: the bars follow it
     fireEvent.click(screen.getByTestId('subscriptions.history.range.7d'));
     await waitFor(() => expect(section).toHaveAttribute('data-range', '7d'));
-    const week = hoursWindow(historyRange('7d'), T0, zoneMinute(T0));
+    const week = hoursWindow(historyRange('7d'), NOW, zoneMinute(NOW));
     await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(week)));
     await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '169'));
     // 30 days: 721 bars; the data table shows the newest 360 hours and says so
@@ -166,7 +169,7 @@ describe('the token use per hour', () => {
     expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
     fireEvent.click(within(section).getByTestId('subscriptions.hours.range.5h'));
     await waitFor(() => expect(section).toHaveAttribute('data-range', '5h'));
-    const five = hoursWindow(historyRange('5h'), T0, zoneMinute(T0));
+    const five = hoursWindow(historyRange('5h'), NOW, zoneMinute(NOW));
     await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(five)));
     expect(within(section).getByTestId('subscriptions.hours.range.5h')).toHaveAttribute('aria-checked', 'true');
   });
