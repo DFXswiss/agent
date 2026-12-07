@@ -19,10 +19,14 @@ DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
 TOKEN_FILE_NAME = "cli-bridge.token"
 TOKEN_ENV = "AGENT_CLI_BRIDGE_TOKEN"
-NO_CHALLENGE = "cli-bridge: the bridge sent no nonce in time; restart the agent daemon so it serves the current bridge"
-# The current bridge sends its nonce at once. The wait for it stays well below the 30 s a bridge from before the
-# request proof gives a connection, so the client gives up first and shows NO_CHALLENGE instead of an empty answer.
-CHALLENGE_TIMEOUT = 10
+NO_CHALLENGE = (
+    "cli-bridge: the bridge sent no nonce in time; it is busy with other requests, or it predates the request proof"
+    " (then restart the agent daemon so it serves the current bridge)"
+)
+# The current bridge sends its nonce as soon as it accepts the connection, which can wait behind other requests. The
+# wait for it stays below the 30 s a bridge from before the request proof gives a connection, so the client gives up
+# first and shows NO_CHALLENGE instead of an empty answer.
+CHALLENGE_TIMEOUT = 25
 ANSWER_TIMEOUT = 30
 
 

@@ -475,7 +475,7 @@ def test_stub_call_names_a_bridge_that_sends_no_nonce(monkeypatch: pytest.Monkey
         raise TimeoutError("timed out")
 
     monkeypatch.setattr(fake, "recv", silent)
-    with pytest.raises(SystemExit, match="restart the agent daemon"):
+    with pytest.raises(SystemExit, match=r"busy with other requests.*restart the agent daemon"):
         stub.call(["status"], endpoint="127.0.0.1:7846")
     assert fake.sent == b""
     assert fake.closed is True
