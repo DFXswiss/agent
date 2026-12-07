@@ -41,7 +41,7 @@ def _record(meter: Meter, owner: Actor) -> str:
     return record
 
 
-def _use(meter: Meter, record: str, owner: Actor, person: Actor, slot: datetime, tokens: int) -> None:
+def _use(meter: Meter, record: str, *, owner: Actor, person: Actor, slot: datetime, tokens: int) -> None:
     """A row of `hub.subscription_usage` (as `agent_hub.subscriptions.outbox` writes it) whose four token counts add
     up to `tokens`."""
     meter.execute(
@@ -94,16 +94,19 @@ def scene(meter: Meter) -> dict[str, Any]:
     by the stranger; and a row before and after the span of the tests."""
     writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
     mine, theirs, other = _record(meter, writer), _record(meter, reader), _record(meter, stranger)
-    _use(meter, mine, writer, writer, _at(7, 55), 5000)  # before the span
-    _use(meter, mine, writer, writer, _at(9, 5), 1000)
-    _use(meter, mine, writer, writer, _at(9, 5), 100)  # another session in the same slot
-    _use(meter, mine, writer, reader, _at(9, 55), 200)  # everybody's use of an own subscription counts
-    _use(meter, theirs, reader, writer, _at(10, 10), 7)  # the writer's own use of another owner's subscription
-    _use(meter, theirs, reader, reader, _at(10, 15), 9)  # not the writer's: another owner, another person
-    _use(meter, other, stranger, stranger, _at(10, 20), 13)  # neither the writer's subscription nor use
-    _use(meter, mine, writer, writer, _at(11, 25), 50)
-    _use(meter, mine, writer, writer, _at(11, 30), 70)
-    _use(meter, mine, writer, writer, _at(12, 0), 4)  # the slot that holds now
+    for record, owner, person, slot, tokens in (
+        (mine, writer, writer, _at(7, 55), 5000),  # before the span
+        (mine, writer, writer, _at(9, 5), 1000),
+        (mine, writer, writer, _at(9, 5), 100),  # another session in the same slot
+        (mine, writer, reader, _at(9, 55), 200),  # everybody's use of an own subscription counts
+        (theirs, reader, writer, _at(10, 10), 7),  # the writer's own use of another owner's subscription
+        (theirs, reader, reader, _at(10, 15), 9),  # not the writer's: another owner, another person
+        (other, stranger, stranger, _at(10, 20), 13),  # neither the writer's subscription nor use
+        (mine, writer, writer, _at(11, 25), 50),
+        (mine, writer, writer, _at(11, 30), 70),
+        (mine, writer, writer, _at(12, 0), 4),  # the slot that holds now
+    ):
+        _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens)
     return {"writer": writer, "reader": reader, "stranger": stranger}
 
 
