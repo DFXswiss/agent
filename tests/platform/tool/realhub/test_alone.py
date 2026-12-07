@@ -6,7 +6,6 @@ approval (concept idea 34)."""
 
 from __future__ import annotations
 
-import json
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -14,7 +13,7 @@ from urllib.parse import parse_qsl
 
 import pytest
 
-from agent_platform import alone, remote
+from agent_platform import remote
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.encoding import b64u_decode
 from tests.platform.tool.conftest import make_tool
@@ -57,12 +56,6 @@ def remote_pairing(real: RealHub, name: str) -> tuple[Any, dict[str, Any]]:
     tool = make_tool(real.root / name.lower())
     started = run_ok(tool, "pair", "--hub", real.origin, "--remote", "--name", "Bot", "--host", "new-box")
     return tool, started
-
-
-def journal(tool: Any) -> list[tuple[str, str, str]]:
-    """`(replaced, agent_id, reason)` of every line of the computer's `replacements.jsonl`."""
-    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
-    return [(line["replaced"], line["agent_id"], line["reason"]) for line in lines]
 
 
 def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -113,18 +106,22 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
         "recover", "--hub", real.origin, "--replace", "--reason", "the old code", stdin=made["recovery_code"]
     )[1]
     assert (stale["error"], stale["reason"]) == ("invalid_argument", "recovery_code_unknown")
-    # 4. it hands the account to the agent of a remote pairing on a third computer
+    # 4. it adds the agent of a remote pairing on a third computer next to itself (ADR-432: nobody is replaced)
     third, started = remote_pairing(real, "third")
     confirmed = run_ok(moved_tool, "agents", "confirm", "--link", started["connect_link"], "--code", started["code"])
     pairing_id = dict(parse_qsl(started["connect_link"].split("#")[1]))["p"]
-    assert (confirmed["agent_id"], confirmed["replaced"]) == (pairing_id, moved["agent_id"])
-    # the confirmation is the replacement on purpose and is journaled with its reason (ADR-082 section 9.14)
-    assert journal(moved_tool) == [(moved["agent_id"], pairing_id, alone.CONFIRM_REASON)]
+    # the confirming agent stays: nothing is replaced on its computer, so nothing is journaled (ADR-432)
+    assert (confirmed["agent_id"], confirmed["confirmed_by"], (moved_tool.home / "replacements.jsonl").exists()) == (
+        pairing_id,
+        moved["agent_id"],
+        False,
+    )
     connected = run_ok(third, "pair", "--wait", "--timeout", "5", "--return-code", confirmed["return_code"])
     assert (connected["state"], connected["user_id"]) == ("connected", made["user_id"])
-    assert moved_tool.run("status")[1]["error"] == "not_paired"
+    assert run_ok(moved_tool, "status")["user_id"] == made["user_id"]  # still connected
+    assert team in str(run_ok(moved_tool, "org", "list"))
     status = run_ok(third, "status")
-    # the successor holds the account's identity again (ADR-082 section 7) and works without a person
+    # the new agent holds the account's identity as well (ADR-082 section 7) and works without a person
     assert (status["user_id"], status["identity"]) == (made["user_id"], "user")
     assert run_ok(third, "recovery", "new")["secret_fields"] == ["recovery_code"]
 

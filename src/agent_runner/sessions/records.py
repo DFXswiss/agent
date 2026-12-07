@@ -71,6 +71,7 @@ FAILURE_REASONS = frozenset(
         "hook_unavailable",
         "device_failed",
         "stalled",
+        "device_short",
     }
 )
 """Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):

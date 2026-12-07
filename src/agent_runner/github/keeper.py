@@ -104,7 +104,11 @@ renamed in that round). A notice handed over in a later round (step
 which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
 whenever there is one).
 
-**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
+**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH` (with the imitation note
+when its text holds a look-alike of a sender line, `speaker.register`); each of its paragraphs - the outcome text with
+the branch names and conflicting paths, and every migration note (`keeper_migrations.note`, `merge_note`) - is one line
+with its control characters and backslashes escaped (`notice_text`, `speaker.inline`), whatever the paths hold; the
+rows and merge commit messages keep the notes as they are. It is stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
 that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
 prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
@@ -169,6 +173,7 @@ from agent_runner.github import (
     signing,
     snapshot,
     tarsafe,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -212,9 +217,11 @@ QUIET = "quiet"
 notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
 MESSAGE = (
-    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
-    " base."
+    "Merge {base} into pull request #{number}\n\nKept current by the platform: migrations of the branch were renamed"
+    " against the base."
 )
+"""The message of the keeper's merge commit. It names the pull request by its number, not by its branch: a branch name
+is chosen freely and may hold a word the rule of ADR-657 refuses in every text the platform writes to GitHub."""
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
@@ -382,10 +389,10 @@ def prompt_id(item: Candidate, base_sha: str, created_at: datetime) -> str:
     return uuid7(int(created_at.timestamp() * 1000), seed[:10])
 
 
-def notice_text(row: Row, item: Candidate, pull: Pull, migrations: str = "") -> str:
-    """The notice of a row, with the paragraph on migration numbers when there is one (module docstring)."""
-    text = _outcome_text(row, item, pull)
-    return f"{text}\n\n{migrations}" if migrations else text
+def notice_text(row: Row, item: Candidate, pull: Pull, *notes: str) -> str:
+    """The notice of a row, then each of `notes` that is not empty (the notes of earlier merges, the paragraph on
+    migration numbers) as a paragraph of its own; every paragraph is one line (`speaker.inline`, module docstring)."""
+    return "\n\n".join(speaker.inline(part) for part in (_outcome_text(row, item, pull), *notes) if part)
 
 
 def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
@@ -560,11 +567,24 @@ async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) ->
 
 
 async def merge_commit(
-    client: GitHubClient, repo: str, pull: Pull, found: Computed, signer: Signer, *, migrations: str = ""
+    client: GitHubClient,
+    repo: str,
+    pull: Pull,
+    found: Computed,
+    signer: Signer,
+    *,
+    migrations: str = "",
+    number: int = 0,
 ) -> str:
     """The signed merge commit at GitHub (module docstring, step 5); its SHA. The branch does not move here. The note
     of `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message
-    before it is signed."""
+    before it is signed. A message the rule of ADR-657 refuses (a base or migration name that holds such a word) is
+    `Skip("vendor_names")` before anything is uploaded; the log line names it for the operator."""
+    message = MESSAGE.format(base=pull.base_ref, number=number) + (f"\n\n{migrations}" if migrations else "")
+    # an App's commit carries the acting person as co-author: judged as written, before anything is uploaded
+    written = message if signer.seed is not None else commit.full_message(message, signer.co_authors)
+    if vendor_names.findings(written):
+        raise Skip("vendor_names")
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -579,12 +599,9 @@ async def merge_commit(
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
-    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     parents = [pull.head_sha, pull.base_sha]
-    created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
-    if signer.seed is None:  # a company account's App: the acting person as co-author (`commit.full_message`)
-        created["message"] = commit.full_message(message, signer.co_authors)
-    else:
+    created: dict[str, Any] = {"message": written, "tree": expected, "parents": parents}
+    if signer.seed is not None:  # else a company account's App: the acting person as co-author (`written`)
         person = signing.Person(signer.name, signer.email, int(client.wall()))
         text = signing.commit_text(expected, parents, person, person, message)
         created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}
@@ -754,7 +771,7 @@ async def act(
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
 
     async def merged(writer: GitHubClient) -> tuple[str, str | None, list[str], str]:
-        sha = await merge_commit(writer, item.repo, pull, found, signer, migrations=told)
+        sha = await merge_commit(writer, item.repo, pull, found, signer, migrations=told, number=item.number)
         outcome = await _merged(deliverer, session, item, client=writer, pull=pull, found=found, sha=sha, marker=marker)
         return outcome, sha, [], told
 
@@ -1029,9 +1046,8 @@ async def _hand_over(
         notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
         notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
     untold = [str(old.merge_sha) for old in earlier]
-    text = "\n\n".join(note for note in (*notes, migrations) if note)
     notice = prompt_id(item, pull.base_sha, row.created_at)
-    if not await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
+    if not await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, *notes, migrations)):
         return False
     await _told(env, item, pull)
     if row.outcome == FINDINGS:  # step 4b: told only once it reached the session

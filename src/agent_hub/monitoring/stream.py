@@ -69,7 +69,8 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
     network rates since the sample before it (`agent_hub.monitoring.read.net_rates`)."""
     width = len(LATEST_COLUMNS)
     rows = connection.execute(
-        f"SELECT n.*, prev.ts, prev.net_rx_bytes, prev.net_tx_bytes FROM (SELECT DISTINCT ON (entity_kind, entity_id)"
+        f"SELECT n.entity_kind, n.entity_id, n.ts, {', '.join(f'n.{name}' for name in LATEST_COLUMNS)},"
+        " prev.ts, prev.net_rx_bytes, prev.net_tx_bytes FROM (SELECT DISTINCT ON (entity_kind, entity_id)"
         f" entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)} FROM hub.metric_sample WHERE ts > %s"
         " ORDER BY entity_kind, entity_id, ts DESC) n"
         + PREVIOUS.format(kind="n.entity_kind", id="n.entity_id", ts="n.ts")

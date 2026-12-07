@@ -405,7 +405,8 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_hardware_only(
-            {**ctx.host.env, **daemon_env(config, ctx)},
+            # set in either source counts: an empty value of the plist does not hide the caller's
+            {**ctx.host.env, **{name: value for name, value in daemon_env(config, ctx).items() if value}},
             daemon_path(config, ctx),
             config.home,
             facts,

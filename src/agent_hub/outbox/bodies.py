@@ -41,6 +41,8 @@ ITEM_KINDS = (
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
+    "child_prompt",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -115,6 +117,7 @@ OPERATION_ERROR_CODES = (
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -134,6 +137,8 @@ ItemKind = Literal[
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
+    "child_prompt",
 ]
 Time = Annotated[
     str,
@@ -189,6 +194,7 @@ OperationErrorCode = Literal[
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 ]
 
 
@@ -260,6 +266,14 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    jobs: bool | None = None
+    """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
+    (`agent_hub.operations.remote.jobs`); absent: unchanged."""
+    cut: Literal[True] | None = None
+    """ADR-631 section 6 step 3: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn
+    the device cut."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cut` and only then: the queue prompt that started the cut turn."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -274,12 +288,22 @@ class SessionTransitionBody(Strict):
                 "dfx_choice",
                 "resync",
                 "restored_object",
+                "jobs",
             ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:
             raise ValueError("only a failed start names its restored checkpoint")
+        _absent_not_null(self, ("cut", "prompt_event_id"))
+        if (self.cut is None) != (self.prompt_event_id is None):
+            raise ValueError("a cut names its prompt, and a prompt only a cut")
+        if self.cut and (self.state not in ("stopping", "stopped") or self.reason != "device_short"):
+            raise ValueError("only the stopping and the end of a session with device_short name a cut")
+        if self.cut and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
+            raise ValueError("the stopping and the end of a cut session carry no wait, choice or resync")
+        if "jobs" in self.model_fields_set and (self.state == "failed" or self.cut):
+            raise ValueError("jobs goes with a child's state that has not failed, not with a cut")
         return self
 
 
@@ -560,6 +584,44 @@ class SessionWaitBody(Strict):
     dfx_choice: bool
     cause: Literal["model_quota", "github_quota"] = "model_quota"
     at: Time
+
+
+class SessionReleaseBody(Strict):
+    """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
+
+    session_id: Uuid7
+    outcome: Literal["releasing", "cutting", "busy"]
+    at: Time
+    requested_at: Time
+    """The release request's `requested_at`, echoed: the request this answer belongs to (ADR-631 section 3)."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
+
+    @model_validator(mode="after")
+    def _cut_prompt(self) -> SessionReleaseBody:
+        _absent_not_null(self, ("prompt_event_id",))
+        if (self.outcome == "cutting") != (self.prompt_event_id is not None):
+            raise ValueError("a cut names its prompt, and only a cut")
+        return self
+
+
+class ChildPromptBody(Strict):
+    """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
+    parent's device, or accepted or refused (with `code`) by the child's device (`agent_hub.operations.remote`)."""
+
+    operation_id: Uuid7
+    session_id: Uuid7
+    step: Literal["routed", "accepted", "refused"]
+    at: Time
+    code: OperationErrorCode | None = None
+    """Only with `refused`: why the child's device can never hand the instruction over."""
+
+    @model_validator(mode="after")
+    def _code_with_refused(self) -> ChildPromptBody:
+        _absent_not_null(self, ("code",))
+        if (self.step == "refused") != (self.code is not None):
+            raise ValueError("a code comes exactly with step refused")
+        return self
 
 
 class VmQueueCounts(Strict):
@@ -920,6 +982,8 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_issued": DfxKeyIssuedBody,
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
+    "session_release": SessionReleaseBody,
+    "child_prompt": ChildPromptBody,
 }
 
 

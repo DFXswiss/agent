@@ -1,6 +1,7 @@
 # ADR-103: Who used how much of my subscriptions – tokens per person and subscription, an estimated share of the quota
 
-Status: Accepted (2026-11-26)
+Status: Accepted (2026-11-26); amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
+caller's sessions may use is shown apart and named by its ID, never by its owner
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -67,9 +68,14 @@ The provider measures the quota per subscription only; nobody measures it per pe
   subscription records served it - their IDs and owners and the session's figures on each -, also a record of another
   person; the owner's task of that day sets this rule ("the task's readers see its sessions' subscription names and
   figures; never a token or credential"). The name of a record stays sealed: a reader's client names only the reader's
-  own records and calls another person's "subscription of <owner>". The overview of this section is unchanged; its
-  per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task title only where
-  the caller reads the workgroup.
+  own records and calls another person's "subscription of <owner>" (amended by
+  [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
+  ID, never by its owner; another person's primary one stays "subscription of <owner>"). The overview of this section
+  is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
+  title only where the caller reads the workgroup.
+- Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): every subscription of another owner the caller's
+  sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
+  not, with its measured use and the caller's own use and tasks - never its owner, nothing of other people's use.
 
 ### 4. Where
 
@@ -107,13 +113,17 @@ although `hub.subscription_usage` keeps every row per session.
   at most 500, the latest first, `by_session_truncated`) and the filters `session` and `task`, which narrow the
   breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
 - **Names**: the hub has none. The agent tool and the web client name an own record as "My subscriptions" /
-  `subscriptions list` do (opened only when an own record served), another person's by its owner, and say `none` with
+  `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
+  [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
+  another person's primary one stays named by its owner), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
   every session row of the tab "Consumption", on the session detail page and, below each person, the latest ten
   sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one). The tab
   "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
-  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19).
+  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19);
+  amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record is "Shared
+  subscription" with its ID, never its owner.
 - **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests

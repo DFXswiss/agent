@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-11-26, DOC-11; concept only – **not commissioned**: nothing is built until the owner decides,
 [E-38](../KONZEPT.md#e-38))
+Target of [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), 2026-12-03): for sessions on runner devices of the platform, "the execution device" that puts a secret in place and runs the tools that use an item (decision 2, Consequences) is the central executor, never a runner device (§4); devices of an organization are part of open decision D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no

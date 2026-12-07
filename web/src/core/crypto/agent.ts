@@ -30,8 +30,10 @@
 //
 // The agent's own identity (ADR-082 sections 1, 2 and 9.1): the agent never receives the user's identity.
 // - `certText`: the delegation certificate `P || "agent-cert\0" || canonical({"agent","gen","pub":{kem,sig},"user",
-//   "v":1})`, signed once by the user's identity (`signCert`); every verifier checks it under the user's signing key
-//   from its verified log (`verifyCert`). `gen` >= 1 is the generation the hub counts per user.
+//   "v"})`, signed once by the user's identity (`signCert`); every verifier checks it under the user's signing key
+//   from its verified log (`verifyCert`, `certVersion`). `gen` >= 1 is the generation the hub counts per user. `v` is
+//   2 (`CERT_VERSION`, ADR-432) for every certificate issued now, valid in a log only where its agent is added
+//   `alongside`; `v: 1` (`CERT_VERSION_REPLACING`, ADR-082) stays valid in both forms of the entry.
 // - `sealUser`/`openUser`: the agent's anchor, the user's public keys and the certificate, sealed like the identity
 //   (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer) with `info = P || "agent-user\0" || ids` and the
 //   plaintext `canonical({"cert","kem","sig"})` (exact keys, canonical, else `header_invalid`).
@@ -44,7 +46,7 @@ import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
 import * as aead from './aead';
 import { bundlePlaintext, parseBundlePlaintext } from './bundle';
-import { fail } from './errors';
+import { type CryptoError, type ErrorCode, fail } from './errors';
 import { b64uBytes, requireInt, requireKeys, uuid } from './fields';
 import * as hpke from './hpke';
 import { hkdf, hkdfAesKey } from './kdf';
@@ -398,8 +400,13 @@ export function verifyText(sigPub: Uint8Array, signature: unknown, text: Uint8Ar
   return ed25519VerifyB64u(sigPub, signature, text);
 }
 
-/** The version inside the certificate text. */
-export const CERT_VERSION = 1;
+/** The version inside the text of every certificate issued now (ADR-432): in a membership log only valid where its
+ *  agent is added `alongside`. */
+export const CERT_VERSION = 2;
+/** The form of ADR-082, still verified (in a log in either form of the entry). */
+export const CERT_VERSION_REPLACING = 1;
+/** Every known certificate version, the current one first. */
+export const CERT_VERSIONS: readonly number[] = [CERT_VERSION, CERT_VERSION_REPLACING];
 /** The highest certificate generation. */
 export const MAX_GEN = 2 ** 31 - 1;
 const PUB_KEYS = ['kem', 'sig'];
@@ -425,26 +432,55 @@ export interface CertFields {
   readonly gen: unknown;
 }
 
-/** The text the user's identity signs to make `pub` the keys of its agent (`header_invalid` if malformed). */
-export function certText(f: CertFields): Uint8Array<ArrayBuffer> {
+/** The text the user's identity signs to make `pub` the keys of its agent, in the form `version` (`header_invalid` if
+ *  malformed or of an unknown version). */
+export function certText(f: CertFields, version: number = CERT_VERSION): Uint8Array<ArrayBuffer> {
+  if (!CERT_VERSIONS.includes(version)) fail('header_invalid');
   const fields = {
     agent: uuid(f.agent),
     gen: requireInt(f.gen, 1, MAX_GEN),
     pub: publicKeysOf(f.pub),
     user: uuid(f.user),
-    v: CERT_VERSION,
+    v: version,
   };
   return concat(L.label(L.LABEL_AGENT_CERT), canonical(fields));
 }
 
-/** The certificate (b64u Ed25519 signature) by the user's signing key. */
-export async function signCert(userSig: CryptoKey, f: CertFields): Promise<string> {
-  return b64uEncode(await ed25519Sign(userSig, certText(f)));
+/** The certificate (b64u Ed25519 signature) by the user's signing key, in the current form unless `version`. */
+export async function signCert(userSig: CryptoKey, f: CertFields, version: number = CERT_VERSION): Promise<string> {
+  return b64uEncode(await ed25519Sign(userSig, certText(f, version)));
 }
 
-/** `signature_invalid` unless `cert` is the user's signature (`userSigPub`, raw) over `certText(f)`. */
-export function verifyCert(userSigPub: Uint8Array, cert: unknown, f: CertFields): Promise<void> {
-  return ed25519VerifyB64u(userSigPub, cert, certText(f));
+/** The first of `versions` under whose `certText` `cert` is the user's signature (`userSigPub`, raw);
+ *  `signature_invalid` for none, `header_invalid` for malformed fields or a malformed signature. */
+export async function certVersion(
+  userSigPub: Uint8Array,
+  cert: unknown,
+  f: CertFields,
+  versions: readonly number[] = CERT_VERSIONS,
+): Promise<number> {
+  const texts = versions.map((version) => [version, certText(f, version)] as const);
+  let code: ErrorCode = 'signature_invalid';
+  for (const [version, text] of texts) {
+    try {
+      await ed25519VerifyB64u(userSigPub, cert, text);
+      return version;
+    } catch (error) {
+      code = (error as CryptoError).code; // `ed25519VerifyB64u` refuses only with a `CryptoError`
+    }
+  }
+  return fail(code);
+}
+
+/** `signature_invalid` unless `cert` is the user's signature (`userSigPub`, raw) over `certText(f)` of one of
+ *  `versions` (by default either form: both name the same agent, keys and generation). */
+export async function verifyCert(
+  userSigPub: Uint8Array,
+  cert: unknown,
+  f: CertFields,
+  versions: readonly number[] = CERT_VERSIONS,
+): Promise<void> {
+  await certVersion(userSigPub, cert, f, versions);
 }
 
 /** The user anchor the agent receives: the user's public keys and the certificate. */

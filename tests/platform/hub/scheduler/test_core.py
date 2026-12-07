@@ -572,6 +572,145 @@ def test_optional_counters_and_settings_are_kept() -> None:
     assert capacity.room(20) == 0
 
 
+def busy(
+    device_id: str,
+    load: int | None,
+    *,
+    bound: int = 94,
+    cpus: int | None = 36,
+    starting: int = 0,
+    vm: str | None = None,
+    host_free: int = 200 * GIB,
+    budget: int = 488 * GIB,
+) -> Candidate:
+    """A device of the case of 2026-12-04 (ADR-626) with its CPU load, bound and starts in flight."""
+    optional = {"memory_free_mib": host_free, "cpu_load_max_pct": bound}
+    if load is not None:
+        optional["cpu_load_pct"] = load
+    if cpus is not None:
+        optional["cpus"] = cpus
+    capacity = Capacity(vm_memory_budget_mib=budget, vm_slots_total=59, vm_slots_free=8, optional=optional)
+    return Candidate(
+        device_id=device_id,
+        online=True,
+        capacity=capacity,
+        vms=(Vm("vm-0000000a", vm),) if vm is not None else (),
+        starting=starting,
+    )
+
+
+CPU_TABLE: list[tuple[str, list[Candidate], str]] = [
+    # ADR-626: level 1 does not win on a device over its CPU bound while another is under it
+    ("over the bound: the running VM loses", [busy(A, 97, vm="running"), busy(B, 72)], B),
+    ("over the bound: also to a stopped VM elsewhere", [busy(A, 97, vm="running"), busy(B, 90, vm="stopped")], B),
+    ("on the bound is not over it", [busy(A, 94, vm="running"), busy(B, 80)], A),
+    # within one step of CPU headroom from the best device the level decides (no flapping for a few points)
+    ("headroom within one step: the running VM wins", [busy(A, 80, vm="running"), busy(B, 61)], A),
+    ("headroom one step apart: the device with more", [busy(A, 80, vm="running"), busy(B, 60)], B),
+    (
+        "the idle small device first, its RAM notwithstanding",
+        [busy(A, 70, vm="running"), busy(C, 12, bound=92, cpus=12, host_free=8400, budget=28672)],
+        C,
+    ),
+    # starts in flight count: 3 starting sessions add 7 points on 36 cores (3 x 75 / 36, rounded up)
+    ("starts in flight push a device over", [busy(A, 88, vm="running", starting=3), busy(B, 50)], B),
+    ("starts in flight keep a device within", [busy(A, 87, vm="running", starting=1), busy(B, 75)], A),
+    ("starts without cores add nothing", [busy(A, 90, vm="running", starting=40, cpus=None), busy(B, 75)], A),
+    ("a device without a load report counts as on its bound", [busy(A, None, vm="running"), busy(B, 80)], A),
+    ("a device without a load report after one with a step more", [busy(A, None, vm="running"), busy(B, 70)], B),
+    # every device over its bound: the one least over its own bound, a step ahead of the others
+    ("all over: the least over", [busy(A, 140, vm="running"), busy(B, 99), busy(C, 120, bound=92, cpus=12)], B),
+    # every device over its bound and within one step: the CPU step ties them, the level decides
+    ("all over within one step: the running VM wins", [busy(A, 99, vm="running"), busy(B, 96)], A),
+    # the CPU over its bound ranks after a device short of memory
+    (
+        "CPU over before memory short",
+        [busy(A, 97, vm="running"), busy(B, 50, host_free=1000)],
+        B,
+    ),
+    ("memory short after a device that is not", [busy(A, 50, host_free=1000, vm="running"), busy(B, 55)], B),
+    # the steps are measured within the devices that tie on the keys before them: an idle device that already lost on
+    # memory or the catch-up does not split two close devices into two steps
+    (
+        "an idle device short of memory does not move the CPU step",
+        [
+            busy(A, 54, vm="running"),
+            busy(B, 53),
+            busy(C, 12, bound=92, cpus=12, host_free=1000, budget=28672),
+        ],
+        A,
+    ),
+    (
+        "an idle device catching up does not move the CPU step",
+        [busy(A, 54, vm="running"), busy(B, 53), replace(busy(C, 12, bound=92, cpus=12), catching_up=True)],
+        A,
+    ),
+    (
+        "a device catching up does not move the RAM step",
+        [
+            busy(A, 50, vm="running", host_free=100 * GIB),
+            busy(B, 50, host_free=101 * GIB),
+            replace(busy(C, 50, host_free=108 * GIB + GIB // 2), catching_up=True),
+        ],
+        A,
+    ),
+    (
+        "a device a CPU step behind does not move the RAM step",
+        [
+            busy(A, 50, vm="running", host_free=100 * GIB),
+            busy(B, 52, host_free=105 * GIB),
+            busy(C, 90, host_free=200 * GIB),
+        ],
+        A,
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "candidates", "expected"), CPU_TABLE, ids=[row[0] for row in CPU_TABLE])
+def test_the_cpu_order(name: str, candidates: list[Candidate], expected: str) -> None:
+    decision = choose(candidates)
+    assert isinstance(decision, Placement), name
+    assert decision.device_id == expected, name
+    assert {choose(list(permutation)) for permutation in itertools.permutations(candidates)} == {decision}
+
+
+def test_the_projected_load() -> None:
+    assert busy(A, 88, starting=3).cpu_load_pct() == 95
+    assert busy(A, 88, starting=3).cpu_headroom_pct() == -1
+    assert busy(A, 88, starting=3).cpu_over is True
+    assert busy(A, 88, starting=3, cpus=None).cpu_load_pct() == 88
+    assert busy(A, 88, cpus=0, starting=3).cpu_load_pct() == 88
+    assert busy(A, None).cpu_load_pct() is None
+    assert busy(A, None).cpu_headroom_pct() == 0
+    assert busy(A, None).cpu_over is False
+    # a load without its bound is no CPU figure either
+    no_bound = Candidate(A, True, Capacity(optional={"cpu_load_pct": 50, "cpus": 4}), starting=2)
+    assert (no_bound.cpu_load_pct(), no_bound.cpu_headroom_pct(), no_bound.cpu_over) == (None, 0, False)
+
+
+def test_the_placement_names_its_reasons() -> None:
+    """The placement log (ADR-626): the chosen device's facts and, per other device, the first key it lost on."""
+    decision = choose(
+        [
+            busy(A, 97, vm="running"),
+            busy(B, 60, starting=2),
+            busy(C, 40, bound=92, cpus=12, host_free=8400, budget=28672),
+            busy("01900000-0000-7000-8000-00000000000d", None),
+        ]
+    )
+    assert isinstance(decision, Placement)
+    assert decision.device_id == C
+    assert decision.detail == (
+        "level=3 new_vm=yes cpu=40+0/92 starting=0 memory_free_mib=8400"
+        f" passed_over={B}:cpu_step,01900000-0000-7000-8000-00000000000d:cpu_step,{A}:cpu_over"
+    )
+    alone = choose([busy(A, None, vm="running")])
+    assert isinstance(alone, Placement)
+    assert alone.detail == "level=1 new_vm=no cpu=unreported starting=0 memory_free_mib=204800 passed_over=-"
+    # the text is no part of the decision
+    assert alone == Placement(A, 2500)
+
+
 def test_capacity_counters_are_capped_and_memory_never_negative() -> None:
     capacity = Capacity.of({"vm_memory_budget_mib": 2**60, "vm_memory_used_mib": 2**61})
     assert capacity.vm_memory_budget_mib == 2**53 - 1

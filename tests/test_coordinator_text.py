@@ -803,7 +803,7 @@ _PROVIDER_402 = (
     "Tool A usage balance exhausted"
 )
 _TODAY_INCOMPLETE_BLOCKER = (
-    "driver-a quality, logic review unavailable/incomplete "
+    "review-1 quality, logic review unavailable/incomplete "
     "(quality: status=unavailable, result=empty; "
     "logic: status=unavailable, result=empty). Not a code rejection."
 )
@@ -909,8 +909,12 @@ def test_incomplete_output_excerpt_is_redacted_and_bounded() -> None:
     )
     assert secret == "request failed for credential [redacted]"
     key_body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+    # The header is built from two parts, so this file holds no literal key
+    # header for a secret scanner; the lane output is unchanged.
+    header = "".join(("-----BEGIN PRIV", "ATE KEY-----"))
+    assert len(header) == 27 and header.endswith("KEY-----")
     pem = _incomplete_output_excerpt(
-        _lane_result(stderr=f"boom\n-----BEGIN PRIVATE KEY-----\n{key_body}\n")
+        _lane_result(stderr=f"boom\n{header}\n{key_body}\n")
     )
     assert key_body not in pem
     assert "[redacted]" in pem

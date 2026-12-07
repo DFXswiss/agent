@@ -862,6 +862,21 @@ def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
     assert not [status for status in github.statuses if status[0] == other]  # the others wait for the next tick
 
 
+def test_a_leftover_whose_text_the_client_refuses_is_dropped(tmp_path: Path) -> None:
+    """A status text the client refuses (ADR-657) never changes: its leftover is dropped at once, not posted again
+    until `LEFTOVER_KEEP_S`."""
+    control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    repository = control.config.repositories[0]
+    refused = Leftover(repository, SHA, "agent/ci", "error", "superseded by a newer head", None, 100.0)
+    control.leftovers = [refused]
+    github.fail["status"] = ["vendor_names"]
+    asyncio.run(control._flush())
+    assert control.leftovers == []
+    assert github.statuses == []
+    assert "ci.github_failed call=status error=vendor_names" in logs
+    assert "ci.leftover_dropped reason=vendor_names" in logs
+
+
 def test_an_aggregate_github_did_not_take_is_posted_again(tmp_path: Path) -> None:
     control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
     github.fail["status"] = ["server_error", "server_error"]  # the queued and the running aggregate

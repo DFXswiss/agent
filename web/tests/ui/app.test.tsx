@@ -83,6 +83,9 @@ describe('boot', () => {
       languages: ['en'],
       ...platform,
       indexedDB: new IDBFactory(),
+      // without the page's own early warning: nothing stops its timers, and a tick after this file reads a window
+      // without `location` (tests/ui/shell.test.tsx starts the default, on timers it ends)
+      longTasks: () => undefined,
     });
     await waitFor(() => expect(container.querySelector('[data-testid="boot.loader"]')).not.toBeNull());
     respond(Response.json(config));
