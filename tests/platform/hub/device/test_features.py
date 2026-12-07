@@ -19,11 +19,23 @@ from tests.platform.hub.conftest import HubHarness
         (" log.admit , beta_1,log.admit ", ("beta_1", "log.admit")),
         ("Log.Admit,-x,.y,a b,é", ()),
         ("a" * 32 + "," + "b" * 33, ("a" * 32,)),
-        (",".join(f"f{i:02d}" for i in range(30)), tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES))),
+        (
+            ",".join(f"f{i:02d}" for i in range(features.MAX_FEATURES + 6)),
+            tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES)),
+        ),
     ],
 )
 def test_parse_features(value: str | None, expected: tuple[str, ...]) -> None:
     assert features.parse_features(value) == expected
+
+
+def test_every_token_of_a_fully_configured_runner_fits() -> None:
+    """A runner with every GitHub way and a CI area announces all its tokens; none is cut off by the bound."""
+    from agent_runner.sync import ws  # noqa: PLC0415 - the runner's own list of tokens
+
+    announced = (*ws.FEATURES, ws.DEVICE_FLOW, ws.OAUTH_APP, ws.OPERATOR_GITHUB, ws.CI_CHECKS)
+    assert len(set(announced)) == len(announced) < features.MAX_FEATURES
+    assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
 
 
 def test_connect_records_the_announced_features(hub: HubHarness) -> None:

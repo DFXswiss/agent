@@ -14,10 +14,11 @@ after it uploaded the sealed copy of the workspace the run uses as an object of 
    names no `handed_to`: the run starts on the session's device as today.
 
 The target device finds the run in `handed_runs` of its device state (`listing`) while the operation is `accepted`
-(booked until it starts). It reads the copy (`readable`), reports the operation's steps, writes the run's events and
-stores its log for the session as the session's device would (`reporter`, `handed_session`). The copy is deleted when
-the operation ends (`ended`). A restart of either runner changes nothing here: the target fails a run it lost as the
-pipeline fails one found `executing` (ADR-080), and the session's device reads the result from the operation.
+(booked on it until a heartbeat or connect of it came `target.SAMPLE`, 15 s, after the run started). It reads the
+copy (`readable`), reports the operation's steps, writes the run's events and stores its log for the session as the
+session's device would (`reporter`, `handed_session`). The copy is deleted when the operation ends (`ended`). A restart
+of either runner changes nothing here: the target fails a run it lost as the pipeline fails one found `executing`
+(ADR-080), and the session's device reads the result from the operation.
 """
 
 from __future__ import annotations

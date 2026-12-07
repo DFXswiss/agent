@@ -95,8 +95,8 @@ AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 CI_CHECKS = "ci.checks"
 """The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
-MAX_FEATURES = 24
-"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
+MAX_FEATURES = 32
+"""Room for every token a runner announces (23 with every GitHub way and a CI area since ADR-631) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

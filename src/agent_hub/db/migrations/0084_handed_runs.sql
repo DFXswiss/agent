@@ -5,10 +5,11 @@
 --
 -- On a `test.run` the hub handed to another device: `handed_to`, the device with room it chose; `handed_object`, the
 -- workspace object it runs from; `handed_mib`, the RAM of the run's VM the runner named. The run is booked on
--- `handed_to` while the operation is `accepted` (ADR-631 section 1: until it starts).
+-- `handed_to` while the operation is `accepted` and, once it started, until a heartbeat or connect of `handed_to` came
+-- 15 s after `started_at` (ADR-631 section 1 and addendum point 6).
 --
 -- `hub.ci_handover`: a CI check a short device handed to a device with room. `state` `booked` (listed to the target,
--- counted on it), `running`, `ended` (the target reported the result) or `gone` (the target lost it in a restart);
+-- counted on it), `running` (still counted until a heartbeat or connect of the target came 15 s after `started_at`), `ended` (the target reported the result) or `gone` (the target lost it in a restart);
 -- `cancel` is the controller's reason once the source asked to cancel it; `outcome` the result the target reported (the
 -- metadata of a CI result: state, exit code, times, counts, log object and work VM; no output); `started_at` the time
 -- the target reported `running` (a check that ran is never taken back by its source, D-14).

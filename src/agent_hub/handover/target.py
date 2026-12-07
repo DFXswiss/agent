@@ -11,8 +11,8 @@
   (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib` plus what is
   **booked** on it (`booked_mib`): every test run handed to it that has not started (`hub.operation.handed_to`, state
   `accepted`) and every CI check handed to it that has not started (`hub.ci_handover`, state `booked`) - and one that
-  started (`executing`, `running`) until a capacity sample of the device came at least `SAMPLE` after its start
-  (`hub.device_presence.last_heartbeat_at`): before, its VM is in no sample the hub has.
+  started (`executing`, `running`) until a heartbeat or connect of the device came at least `SAMPLE` after its start
+  (`hub.device_presence.last_heartbeat_at`, which both write): before, its VM is in no capacity sample the hub has.
 - A CI check is handed only to a device that announced a CI area (feature `ci.checks` of `hub.device.features`,
   `agent_hub.device.features.CI_CHECKS`): a device without one would bounce it at once.
 
@@ -157,7 +157,8 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
     """The RAM of the runs and checks handed to the device that are in no capacity sample of it yet: not started, or
-    started less than `SAMPLE` before its last heartbeat (module docstring; none started without a heartbeat row)."""
+    started less than `SAMPLE` before its last heartbeat or connect (module docstring; none started without a
+    presence row)."""
     row = connection.execute(
         "WITH sampled AS (SELECT MAX(last_heartbeat_at) - %(sample)s AS at FROM hub.device_presence"
         " WHERE device_id = %(device)s)"
