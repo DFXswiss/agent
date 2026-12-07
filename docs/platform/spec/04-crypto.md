@@ -944,8 +944,8 @@ self-wrap; the hub stores what §5.1 step 4 stores; the unfinished registration 
   fresh proof of §5.14.5; at registration by the session of gesture 2, whose login is that proof.
 - **Unlock** (a login without PRF and without a device key): `POST /v1/passphrase/unlock/begin {credential_id, ke1}`
   → `{ceremony_id, ke2}`; `POST /v1/passphrase/unlock/finish {ceremony_id, ke3}` → `{bundle_ct}`; both signed by the
-  session that this passkey created (another credential → `403 forbidden`). Limits: 5 per hour per source address and
-  20 per day per credential (every `begin` counts, a successful `finish` returns its count).
+  session that this passkey created (another credential → `403 forbidden`). Limits: 5 per hour per source (an IPv4
+  address or an IPv6 /64 network, `03-api.md` §1) and 20 per day per credential (every `begin` counts, a successful `finish` returns its count).
 - The notice of ADR-563 §6.3 stands next to the passphrase field; it never blocks.
 
 #### 5.14.5 Adding, replacing and removing a method; fresh proof
