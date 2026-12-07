@@ -187,9 +187,21 @@ def test_the_login_goes_to_the_device_the_hub_prefers(monkeypatch: pytest.Monkey
         assert refused.value.fields["reason"] == "device_outdated"
     assert asked[-1].startswith("/v1/me/devices?purpose=subscription_screen&")
     monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: None)  # the logs do not confirm it
-    with pytest.raises(PlatformError) as unconfirmed:
+    for given in (None, DEVICE):
+        with pytest.raises(PlatformError) as unconfirmed:
+            subscriptions._device(stub, given)
+        assert unconfirmed.value.fields["reason"] == "device_not_assigned"
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, device: keys if device == DEVICE else None)
+    # a device can serve the login but is offline: the hub prefers none, as the web shows "no device"
+    answer["devices"][0]["online"] = False
+    answer["preferred"] = None
+    with pytest.raises(PlatformError) as offline:
         subscriptions._device(stub, None)
-    assert unconfirmed.value.fields["reason"] == "device_outdated"
+    assert (offline.value.code, offline.value.fields["reason"]) == ("no_device", "device_offline")
+    assert subscriptions._device(stub, DEVICE) == (DEVICE, keys, True)  # named, it is still asked
+    with pytest.raises(PlatformError) as outdated:  # no device can serve a login with a screen
+        subscriptions._device(stub, None, screen=True)
+    assert outdated.value.fields["reason"] == "device_outdated"
     answer.update(devices=[], preferred=None)  # no device at all
     with pytest.raises(PlatformError) as missing:
         subscriptions._device(stub, None)

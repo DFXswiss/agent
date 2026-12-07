@@ -344,7 +344,7 @@ def test_malformed_and_refused_records_end_with_their_code(
     assert len(state_of(hub).puts) == 1
     # a device the verified logs give no keys for is not used, also when the hub prefers it
     monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: None)
-    assert tool.run("subscriptions", "add", "--name", "x")[1]["reason"] == "device_outdated"
+    assert tool.run("subscriptions", "add", "--name", "x")[1]["reason"] == "device_not_assigned"
 
 
 FULL: dict[str, Any] = {
