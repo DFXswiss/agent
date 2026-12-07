@@ -12,7 +12,8 @@ ADR-563 supersedes its distinction between accounts of persons and accounts of a
 agent alone" (§1, §5.5) becomes an ordinary account whose sign-in method is an access key; every check on whether an
 account has a passkey goes; a pairing is confirmed by a fresh proof of any sign-in method of the account (a passkey
 gesture, a password login or an access-key signature), never by the delegated agent key alone. Delegated agents, their
-keys, their scope (§6) and the one main orchestrator stay. The changes per section are in §13.
+keys and their scope (§6) stay, and so do the user's orchestrators (any number since ADR-432). The changes per section
+are in §13.
 
 ## 1. Terms
 
@@ -161,7 +162,7 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    the invalid state before anything is created ("This link is not valid" / "Connection request expired"). Without
    parameters the invitation is unchanged; without `u` the name field is shown as before.
 3. The registration (`04-crypto.md` §5.1, the KOR-22 screens) shows the agent block – name and computer as the link
-   states them, the agent's request message if the link has one, full access, main orchestrator, the warning of §5.1 step 2 – and uses `u` as display name (no name
+   states them, the agent's request message if the link has one, full access, one of the user's orchestrators (the others stay connected, ADR-432), the warning of §5.1 step 2 – and uses `u` as display name (no name
    field; changeable later in the settings). The sign-in after the new passkey (gesture 2) is the pairing-tagged
    ceremony. An org invitation does the same, for a new user and for an existing account signing in from the page.
    If the pairing expired before the sign-in (`pairing_unknown`), the page says so and the next sign-in finishes the
@@ -269,8 +270,9 @@ never falls back from loopback to remote.
    state to `/connect`, which confirms with the identity the registration unlocked, sends `handover_ct` and shows the
    return code.
 
-Banner: while the user's main orchestrator (`confirmed` or `active`) is a remote one, every web client shows in the
-shell "Your main orchestrator runs on another computer (<host>), connected <time>" with "Disconnect"; it comes from
+Banner: while one of the user's orchestrators (`confirmed` or `active`) is a remote one, every web client shows in the
+shell "One of your orchestrators runs on another computer (<host>), connected <time>" with "Disconnect" (the newest
+remote one; the settings list shows every one, ADR-432); it comes from
 the row (`remote` of `GET /v1/me/agents`), so no read state of a notification hides it; a client that is open while
 the pairing is confirmed elsewhere loads the list again when the notification `agent_paired_remote` (or
 `agent_revoked`) arrives, so the banner appears there at once. Both notification and banner
@@ -573,10 +575,10 @@ browser step, no passkey, plus the person's web view of the agent's membership a
 
 ## 11. Orchestrator on platform hardware (KOR-57 stage b, ADR-082 §6 and §9.6-§9.9)
 
-Concept idea 34: the main orchestrator may run on DFX hardware. A running **main session** of the user's own task in
-the user's **private organization** on a **platform device** becomes the main orchestrator. Same rights (§6), same
-revocation (§5.3), same audit (§7), same rule as every pairing (ADR-432: a session pairing is added next to the
-person's local orchestrators and other platform orchestrators and replaces none of them). Hub:
+Concept idea 34: an orchestrator may run on DFX hardware. A running **main session** of the user's own task in
+the user's **private organization** on a **platform device** becomes one of the user's orchestrators. Same rights
+(§6), same revocation (§5.3), same audit (§7), same rule as every pairing (ADR-432: a session pairing is added next
+to the person's local orchestrators and other platform orchestrators and replaces none of them). Hub:
 `agents/orchestrator.py`; web: `core/agents/orchestrator.ts`, `ui/screens/session/OrchestratorAction.tsx` and
 `OrchestratorDialog.tsx`; runner, guest and tool: 05-runner.md and §8.
 
@@ -656,8 +658,10 @@ computes it (ADR-320 §1a: "Orchestrator wird gestartet …" only while it start
    `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`); a longer list adds `truncated: true` and the page says that
    only the newest 100 are shown. `number` is the smallest number no other open hosted orchestrator of the user held
    at its creation; the page names the entry by it ("Orchestrator", "Orchestrator 2", ...) and shows the sealed title
-   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page shows per entry the task's title, its state, the session's device and the agent's last
-   use, with **Open** and **Close**, and the button **New orchestrator**.
+   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page
+   shows per entry the task's title, its state, the session's device and when it was created, with **Open** and
+   **Close**, and the button **New orchestrator**; the last use of each one's agent stands only in the settings list
+   "Connected agents" (§5.3, ADR-642).
 2. **New orchestrator**: `POST /v1/tasks` in the default workgroup of the user's private organization (the verified
    log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores one more row of
    `hub.hosted_orchestrator_task` (one per task, with its number; `hub.hosted_orchestrator` names the newest one for the

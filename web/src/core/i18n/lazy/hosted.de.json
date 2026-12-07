@@ -10,8 +10,6 @@
   "created": "Angelegt {time}",
   "device": "Gerät: {device}",
   "device.none": "Gerät: noch nicht zugewiesen",
-  "last-used": "Zuletzt genutzt {time}",
-  "never-used": "Noch nicht genutzt",
   "state.scheduling": "Wartet auf ein Gerät",
   "state.starting": "Startet",
   "state.working": "Arbeitet",

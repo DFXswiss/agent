@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, created; a hint when the hub cut the list at 100; the last use of each one's agent stands only in the settings list "Connected agents", ADR-642) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
@@ -1500,12 +1500,13 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   output, at most 16 MiB: "Load earlier output" reads the previous page newest first; a time slider replays up to the
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
-- Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
-  (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
-  my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
-  organization, a platform device); a session that is the orchestrator already says so. The dialog (loaded when it
+- An orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6, ADR-432): for the task owner of a
+  running (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this
+  session an orchestrator" / "Diese Session als Orchestrator" only when the hub says `available` (the owner's private
+  organization, a platform device); a session that is an orchestrator already says so. The dialog (loaded when it
   opens) asks for the session's keys, checks `device_sig` and the fingerprint under the device key of the verified
-  platform log (`pairing_mismatch` otherwise), names the session, its device, "Replaces “X”" and the full access, runs
+  platform log (`pairing_mismatch` otherwise), names the session, its device and the full access, says "It becomes one
+  of your orchestrators. Your other orchestrators stay connected." (it names no orchestrator to replace, ADR-432), runs
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
