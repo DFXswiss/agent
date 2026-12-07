@@ -19,7 +19,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import op_prechecks, public_ci
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from .kit import SESSION, TASK, TASK_B, VM_ID, WG, World, session
+from .kit import SESSION, TASK, TASK_B, VM_ID, WG, World, bundled, reviewed, session
 
 PUBLIC = "Example-Org/Public-App"
 PRIVATE = "example-org/private-api"
@@ -198,6 +198,23 @@ def test_is_a38_run(command: str, a38: bool) -> None:
     assert public_ci.is_a38_run(command) is a38
 
 
+@pytest.mark.parametrize(
+    ("command", "subcommands", "found"),
+    [
+        ("agent a38 job x", public_ci.RUN, False),  # the public rule holds the report only
+        ("agent a38 job x", frozenset({"run", "job"}), True),
+        ("python3 -m agent_cli.a38 job x", frozenset({"job"}), True),
+        ("python3 -m agent_cli a38 job x", frozenset({"job"}), True),
+        ("python a38.py job", frozenset({"job"}), True),
+        ("bash -c 'agent a38 job x'", frozenset({"job"}), True),
+        ('echo "$(agent a38 job x)"', frozenset({"job"}), True),
+        ("agent a38 run", frozenset({"job"}), False),
+    ],
+)
+def test_is_a38_run_with_other_subcommands(command: str, subcommands: frozenset[str], found: bool) -> None:
+    assert public_ci.is_a38_run(command, subcommands=subcommands) is found
+
+
 # -- the decision ------------------------------------------------------------------------------------------------------
 
 KNOWN = {"example-org/public-app": True, "example-org/private-api": False}
@@ -360,6 +377,9 @@ def test_other_commands_and_private_a38_runs_go_on(world: World) -> None:
         await guest(vms)
         await fetched(vms, PUBLIC, True)
         await fetched(vms, PRIVATE, False)
+        # ADR-655: a private A38 run needs the Review 1 comment of the head it measures (`test_full_suite.py`)
+        await bundled(vms, PRIVATE, "1" * 40)
+        await reviewed(vms, PRIVATE, "1" * 40)
         found = []
         for command in (
             "agent a38 run --repository example-org/private-api",

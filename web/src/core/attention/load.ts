@@ -3,8 +3,7 @@
 // - `loadGroup` / `loadGroupMore`: the pages of one group (`GET /v1/orgs/{org}/attention?category=…&limit=50`, then
 //   `before` = the previous page's `next_before`); "Recently finished" asks for the last 7 days (`since`). A narrowed
 //   group (`GroupFilter`) asks for the user's own tasks (`mine=1`, its owner is the signed-in user) and for the records
-//   since its bound (`since`). The task rows of a page enter the `tasks` slice like the rows of a task list, their
-//   owners the group's slice. Failures are recorded in the group, never thrown. `refresh` (after a reconnect, KOR-11)
+//   since its bound (`since`). The task rows of a page enter the `tasks` slice like the rows of a task list. Failures are recorded in the group, never thrown. `refresh` (after a reconnect, KOR-11)
 //   loads the first page again and keeps the further pages. The list `no_agent` of the start page's overview asks with
 //   `overview=no_agent` instead of a category.
 // - `refreshSummary`: the counters (`…/attention/summary?since=<local midnight>`), at most once per `SUMMARY_MS` per
@@ -128,9 +127,8 @@ export async function loadGroup(
       items.map((item) => item.task),
     );
     const rows = items.map((item) => item.attention);
-    const owners = Object.fromEntries(items.map((item) => [item.task.task_id, item.task.owner_id]));
     const nextBefore = body.next_before as string | null;
-    groupPage(store, { org, category, filter, rows, owners, nextBefore, first: !more, refresh });
+    groupPage(store, { org, category, filter, rows, nextBefore, first: !more, refresh });
     return rows.length;
   } catch (error) {
     if (store.generation === generation && !refresh) groupFailed(store, org, category, sendErrorCode(error), filter);

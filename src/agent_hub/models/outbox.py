@@ -90,8 +90,7 @@ def switch_notice(item: ItemContext, body: AuditBody) -> None:
         return
     row = item.connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
     task = cast(tuple[UUID], row)[0]  # the base handler checked that the session runs on this device
-    rows = rules.switch_rule(item.connection, task, body.detail, item.now)
-    item.after.append(lambda: rules.publish_rows(rows))
+    item.notices.extend(rules.switch_rule(item.connection, task, body.detail, item.now))
 
 
 def session_wait(item: ItemContext, body: SessionWaitBody) -> None:

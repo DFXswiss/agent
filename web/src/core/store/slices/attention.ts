@@ -14,14 +14,15 @@
 //   `changes`, which the counters follow (refetched at most once per second, `core/attention/load.ts`).
 // - A group may be narrowed by a `GroupFilter` (the lists behind the counters: "Waiting for me" is the decisions of the
 //   user's own tasks, "Finished today" the tasks closed since local midnight, list `closed`). A narrowed group is a group of its
-//   own; a changed record enters it only when it matches the filter (its owner known from a page and the same, its
-//   `since` not before the bound) and leaves it otherwise.
+//   own; a changed record enters it only when it matches the filter (the person the hub says it waits for, `waits_for`,
+//   is the filter's; its `since` not before the bound) and leaves it otherwise.
 //
 // - The start page's overview of the open tasks (`OVERVIEWS`, contracts/changes/HOME-COUNTS.md): the counters carry
 //   its three numbers, and the list `no_agent` (`GET …/attention?overview=no_agent`) is a group like a category's,
-//   ordered newest first; a record belongs to it by `overviewOf` (frames move it in and out like between categories).
-//   The start page's tiles are the situations (HOT-53, `SITUATIONS`): the list `situation:<name>` is a group as well,
-//   a record belongs to it by `situationOf`.
+//   ordered newest first; a record belongs to it by the `overview` the hub names on it (frames move it in and out like
+//   between categories). The start page's tiles are the situations (HOT-53, `SITUATIONS`): the list
+//   `situation:<name>` is a group as well, a record belongs to it by its `situation`. The client derives neither, nor
+//   the state word, the next step or the person a record waits for (contracts/changes/ATTENTION-STATE.md).
 //
 // The slice also exports `frames` (the live-channel frames it applies, `core/net/frames.ts`).
 import { parseTime } from '../../encoding/time';
@@ -33,31 +34,15 @@ export const CATEGORIES = ['needs_decision', 'blocked', 'working', 'done'] as co
 export type Category = (typeof CATEGORIES)[number];
 
 /**
- * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md; the hub counts them,
- * `agent_hub.attention.derive.OVERVIEW`): "Running" are the records of `working`, "Needs a decision" those of
- * `needs_decision`, "No agent" those of `blocked` and `done` except `done/closed` (a closed task is not open).
+ * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md): "Running", "Needs a decision"
+ * and "No agent". The hub names the overview of every record (`overview`, null for a closed task) and counts them.
  */
 export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
 export type Overview = (typeof OVERVIEWS)[number];
-export const OVERVIEW_CATEGORIES: Readonly<Record<Overview, readonly Category[]>> = {
-  working: ['working'],
-  waiting: ['needs_decision'],
-  no_agent: ['blocked', 'done'],
-};
-
-/** The overview a record counts in; null for a closed task (and a category this release does not know). */
-export function overviewOf(row: Pick<AttentionRow, 'category' | 'reason'>): Overview | null {
-  if (row.category === 'done' && row.reason === 'closed') return null;
-  return OVERVIEWS.find((name) => OVERVIEW_CATEGORIES[name].includes(row.category as Category)) ?? null;
-}
 
 /**
- * The situation of an open task (HOT-53; the hub counts them, `agent_hub.attention.derive.SITUATIONS`): what really is
- * the matter, one per record – a question or approval waits for its person (`answer`), a task assigned to a person who
- * has not begun (`person`), a pull request waits for the merge (`merge`), another decision of a person (`decision`),
- * stuck (`stuck`, every other `blocked` record), it waits for model quota (`paused`, `blocked/quota_wait`), the
- * agent's result is ready and nobody booked it done (`result`,
- * `done/idle`), nobody started an agent on it (`todo`, `done/unstarted`), an agent works (`working`). In the order of the start page's tiles.
+ * The situations of the open tasks (HOT-53), in the order of the start page's tiles. The hub names the situation of
+ * every record (`situation`, null for a closed task) and counts them.
  */
 export const SITUATIONS = [
   'answer',
@@ -71,34 +56,50 @@ export const SITUATIONS = [
   'working',
 ] as const;
 export type Situation = (typeof SITUATIONS)[number];
-/** The reasons of a situation inside its category; null: every other reason of the category. */
-const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly string[] | null]>> = {
-  answer: ['needs_decision', ['question', 'approval']],
-  person: ['needs_decision', ['assigned']],
-  merge: ['needs_decision', ['merge']],
-  decision: ['needs_decision', null],
-  stuck: ['blocked', null],
-  paused: ['blocked', ['quota_wait']],
-  result: ['done', null],
-  todo: ['done', ['unstarted']],
-  working: ['working', null],
-};
 
-/** The situation a record counts in; null for a closed task and a category this release does not know. */
-export function situationOf(row: Pick<AttentionRow, 'category' | 'reason'>): Situation | null {
-  if (row.category === 'done' && row.reason === 'closed') return null;
-  let fallback: Situation | null = null;
-  for (const name of SITUATIONS) {
-    const [category, reasons] = SITUATION_RULES[name];
-    if (category !== row.category) continue;
-    if (reasons === null) fallback = name;
-    else if (reasons.includes(row.reason)) return name;
-  }
-  return fallback;
-}
+/** The situations whose list is ordered like `needs_decision` (longest waiting first; the hub's list order). */
+const WAITING_SITUATIONS: ReadonlySet<Situation> = new Set(['answer', 'person', 'merge', 'decision']);
 
-/** The category a situation lies in (its list order). */
-export const situationCategory = (situation: Situation): Category => SITUATION_RULES[situation][0];
+/** The category whose list order a situation's list has. */
+export const situationCategory = (situation: Situation): Category | 'no_agent' =>
+  WAITING_SITUATIONS.has(situation) ? 'needs_decision' : 'no_agent';
+
+/**
+ * The one state word of a task (06-web.md section 4.0, "One state per card"), derived by the hub
+ * (`agent_hub.attention.derive.AGENT_STATES`); the words are the client's (`attention.state.*`).
+ */
+export const AGENT_STATES = [
+  'working',
+  'result',
+  'question',
+  'merge',
+  'assigned',
+  'starting',
+  'failed',
+  'paused',
+  'closed',
+  'none',
+] as const;
+export type AgentState = (typeof AGENT_STATES)[number];
+
+/** The words of the "since" line of a state (`attention.since.*`): `done` and `none` name a time, the others a
+ *  duration. */
+export const SINCE_KINDS = ['working', 'done', 'needs_decision', 'starting', 'blocked', 'paused', 'none'] as const;
+export type SinceKind = (typeof SINCE_KINDS)[number];
+
+/** The next step a person may take on a record (ADR-076 section 8; `agent_hub.attention.derive.next_action`). */
+export const NEXT_ACTIONS = [
+  'answer',
+  'approve',
+  'connect',
+  'assign',
+  'model',
+  'continue',
+  'consent',
+  'automatic',
+  'retry',
+] as const;
+export type NextAction = (typeof NEXT_ACTIONS)[number];
 
 /**
  * A list of the view: one category, `no_agent` (the open tasks of the overview "No agent"; "In progress" and
@@ -129,12 +130,15 @@ export const OVERVIEW_LIST: Readonly<Record<Overview, ListKind>> = {
   no_agent: 'no_agent',
 };
 
-/** Whether a record belongs to the list `kind`. */
-export function inList(kind: ListKind, row: Pick<AttentionRow, 'category' | 'reason'>): boolean {
-  if (kind === 'no_agent') return overviewOf(row) === 'no_agent';
+/** Whether a record belongs to the list `kind` (by the overview and the situation the hub names on it). */
+export function inList(
+  kind: ListKind,
+  row: Pick<AttentionRow, 'category' | 'reason' | 'overview' | 'situation'>,
+): boolean {
+  if (kind === 'no_agent') return row.overview === 'no_agent';
   if (kind === 'closed') return row.category === 'done' && row.reason === 'closed';
   const situation = kindSituation(kind);
-  return situation === null ? row.category === kind : situationOf(row) === situation;
+  return situation === null ? row.category === kind : row.situation === situation;
 }
 
 /** `attention_row` of the contracts (03-api.md section 4.6.0). */
@@ -153,6 +157,15 @@ export interface AttentionRow {
   /** When a `quota_wait` / `quota_choice` / `github_wait` record continues by itself (ADR-081 section 5, HOT-52);
    *  absent otherwise. */
   readonly wait_until?: string | null;
+  /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,
+   *  the words of its "since" line, the overview and the situation of an open task (null for a closed one), the next
+   *  step (null: none but "Open task") and the person the record waits for (the filter "mine"). */
+  readonly agent_state: AgentState;
+  readonly since_kind: SinceKind;
+  readonly overview: Overview | null;
+  readonly situation: Situation | null;
+  readonly next_action: NextAction | null;
+  readonly waits_for: string | null;
 }
 
 /** The counters of `GET /v1/orgs/{org}/attention/summary`. */
@@ -226,8 +239,6 @@ export interface AttentionState {
   readonly rows: Readonly<Record<string, AttentionRow>>;
   /** Task ID → the org it belongs to (from the page that brought it, else the active org of its frame). */
   readonly orgs: Readonly<Record<string, string>>;
-  /** Task ID → its owner (from the pages that brought it; a narrowed group needs it). */
-  readonly owners: Readonly<Record<string, string>>;
   /** `groupKey(org, category, filter)` → the group. */
   readonly groups: Readonly<Record<string, AttentionGroup>>;
   /** Org → its counters (null until the first answer). */
@@ -246,7 +257,7 @@ declare module '../store' {
 
 export const slice: Slice<'attention'> = {
   name: 'attention',
-  initial: () => ({ rows: {}, orgs: {}, owners: {}, groups: {}, summaries: {}, across: null, changes: 0 }),
+  initial: () => ({ rows: {}, orgs: {}, groups: {}, summaries: {}, across: null, changes: 0 }),
 };
 
 // --- validation (malformed rows are ignored, never half-applied) ---
@@ -281,9 +292,17 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     isCount(value.subagents_total) &&
     isCount(value.subagents_active) &&
     isTime(value.updated_at) &&
-    (value.wait_until === undefined || value.wait_until === null || isTime(value.wait_until))
+    (value.wait_until === undefined || value.wait_until === null || isTime(value.wait_until)) &&
+    oneOf(AGENT_STATES, value.agent_state) &&
+    oneOf(SINCE_KINDS, value.since_kind) &&
+    (value.overview === null || oneOf(OVERVIEWS, value.overview)) &&
+    (value.situation === null || oneOf(SITUATIONS, value.situation)) &&
+    (value.next_action === null || oneOf(NEXT_ACTIONS, value.next_action)) &&
+    (value.waits_for === null || isText(value.waits_for))
   );
 }
+
+const oneOf = (values: readonly string[], value: unknown): boolean => values.includes(value as string);
 
 const SUMMARY_FIELDS = [
   'needs_decision',
@@ -325,18 +344,12 @@ export const groupKey = (org: string, category: ListKind, filter: GroupFilter = 
 /** The reason of a task captured for another person: it waits for that person, its `ref_id` (ADR-351). */
 export const ASSIGNED = 'assigned';
 
-/** Whether `row` waits for `user` (the hub's `mine`): of a task `user` owns, except one captured for another person,
- *  or of a task captured for `user` by another person (ADR-351). */
-export function waitsFor(row: AttentionRow, user: string, owners: AttentionState['owners']): boolean {
-  if (row.reason === ASSIGNED) return row.ref_id === user;
-  return owners[row.task_id] === user;
-}
-
-/** Whether `row` belongs into `group` (its list, and its filter with the known `owners`). */
-export function matches(group: AttentionGroup, row: AttentionRow, owners: AttentionState['owners']): boolean {
+/** Whether `row` belongs into `group` (its list, and its filter: the person the hub names as the one the record waits
+ *  for, the filter "mine"). */
+export function matches(group: AttentionGroup, row: AttentionRow): boolean {
   if (!inList(group.category, row)) return false;
   const { owner, after } = group.filter;
-  if (owner !== null && !waitsFor(row, owner, owners)) return false;
+  if (owner !== null && row.waits_for !== owner) return false;
   return after === null || parseTime(row.since) >= parseTime(after);
 }
 
@@ -393,7 +406,7 @@ function place(state: AttentionState, changed: readonly AttentionRow[]): Attenti
     for (const [key, group] of Object.entries(groups)) {
       if (group.org !== org) continue;
       const present = group.ids.includes(row.task_id);
-      const own = matches(group, row, state.owners);
+      const own = matches(group, row);
       if (!own) {
         if (present) groups = { ...groups, [key]: { ...group, ids: group.ids.filter((id) => id !== row.task_id) } };
         continue;
@@ -441,7 +454,12 @@ function applyRows(
  * page's record – an older one is ignored – and placed into the loaded groups it belongs to.
  */
 export function putAttention(store: Store, org: string, row: AttentionRow): void {
-  store.update('attention', (state) => applyRows(state, [row], org, null));
+  putAttentionRows(store, org, [row]);
+}
+
+/** The records of a page of a task list of `org` (each row carries its record): one store update for the page. */
+export function putAttentionRows(store: Store, org: string, rows: readonly AttentionRow[]): void {
+  store.update('attention', (state) => applyRows(state, rows, org, null));
 }
 
 /** A group starts loading. */
@@ -456,7 +474,7 @@ export function groupLoading(store: Store, org: string, category: ListKind, filt
 /**
  * A loaded page of a group: its records are stored and the group continues with them (`first`: the group starts over
  * with this page; `refresh`: the first page again after a reconnect – records of further pages already loaded that
- * sort after the page stay with their paging position, KOR-11). `owners` names the owners of the page's tasks.
+ * sort after the page stay with their paging position, KOR-11).
  */
 export function groupPage(
   store: Store,
@@ -465,7 +483,6 @@ export function groupPage(
     category: ListKind;
     filter?: GroupFilter;
     rows: readonly AttentionRow[];
-    owners?: Readonly<Record<string, string>>;
     nextBefore: string | null;
     first: boolean;
     refresh?: boolean;
@@ -475,14 +492,12 @@ export function groupPage(
     const filter = page.filter ?? NO_FILTER;
     const key = groupKey(page.org, page.category, filter);
     const own = page.rows.filter((row) => inList(page.category, row));
-    // the owners first: the page's records then also find the narrowed groups they belong to
-    const known = { ...state, owners: { ...state.owners, ...page.owners } };
     // the page's records are stored and leave the other groups of the org they were in
-    const applied = applyRows(known, own, page.org, null);
+    const applied = applyRows(state, own, page.org, null);
     const rows = applied.rows;
     const group = state.groups[key] ?? emptyGroup(page.org, page.category, filter);
     // a record a newer frame moved to another category (or out of the filter) meanwhile stays out
-    const ids = own.map((row) => row.task_id).filter((id) => matches(group, rows[id]!, applied.owners));
+    const ids = own.map((row) => row.task_id).filter((id) => matches(group, rows[id]!));
     const last = own.at(-1);
     let older: string[] = [];
     if (page.refresh && page.nextBefore !== null && last !== undefined) {

@@ -1627,7 +1627,11 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         { path: '/subscriptions', element: <SubscriptionsScreen /> },
         { path: '/settings', element: <p data-testid="settings">settings</p> },
       ],
-      notificationTarget({ ref: `manual:${id(3)}:token_refused`, kind: 'subscription.attention' } as never),
+      notificationTarget({
+        kind: 'subscription.attention',
+        org_id: null,
+        target: { kind: 'subscriptions', subscription: id(3) },
+      } as never),
     );
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.pathname).toBe('/settings');
@@ -1676,6 +1680,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         wg_id: null,
         task_id: null,
         ref: `human_check:${id(1)}:token_expired`,
+        detail: { blocker: 'human_check', subscription: id(1), cause: 'token_expired' },
+        target: { kind: 'subscriptions', subscription: id(1) },
+        unread: 0,
         created_at: iso(NOW),
         read_at: null,
       }),
