@@ -40,7 +40,8 @@ function useTime(): (at: string) => string {
   return (at) => formatEventTime(Date.parse(at), { locale, timeZone, now });
 }
 
-function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect: () => void }) {
+/** `onDisconnect` only for the main orchestrator the hub marks `main`; an earlier agent offers no "Disconnect". */
+function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect?: () => void }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const time = useTime();
@@ -96,7 +97,7 @@ function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly on
           {t(`agents.state.${entry.state}`)}
         </span>
       </div>
-      {entry.main && (
+      {onDisconnect !== undefined && (
         <button type="button" className={BUTTON} onClick={onDisconnect} data-testid="agents.item.disconnect">
           {t('agents.disconnect')}
         </button>
@@ -183,7 +184,7 @@ export function AgentsSection() {
           <h3 className="font-semibold">{t('agents.history.title')}</h3>
           <ul className="flex flex-col divide-y divide-gray-200">
             {history.map((entry) => (
-              <Item key={entry.agentId} entry={entry} onDisconnect={() => setTarget(entry)} />
+              <Item key={entry.agentId} entry={entry} />
             ))}
           </ul>
         </section>
