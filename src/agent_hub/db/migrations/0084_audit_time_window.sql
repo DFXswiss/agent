@@ -1,4 +1,4 @@
--- 0083_audit_time_window: indexes for the time window of the audit lists (rule E-58, `agent_hub.audit.period`).
+-- 0084_audit_time_window: indexes for the time window of the audit lists (rule E-58, `agent_hub.audit.period`).
 --
 -- `GET /v1/orgs/{{org}}/audit` and `GET /v1/me/audit` take `from`/`to` (`since <= at < before`). The existing indexes
 -- order by `seq`, so a narrow window in the past walked every newer row of the org or user. These indexes find the
