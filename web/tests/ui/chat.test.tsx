@@ -46,6 +46,8 @@ async function taskPage(
     ...(options.attention === undefined ? {} : { attention: options.attention }),
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // the tab "Details" shows the task's links (ADR-455); a hub with the route needs no extra read of the task
+  t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   const search = options.search ?? '?tab=chat';
   const mounted = mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}${search}`, options.locale);
   await screen.findByTestId('task.screen');
@@ -464,7 +466,7 @@ describe('chat timeline and items', () => {
     });
     const card = screen.getByTestId('chat.model-access');
     expect(card).toHaveTextContent('Connect your Claude subscription');
-    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/settings');
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent('Connect Claude subscription');
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');

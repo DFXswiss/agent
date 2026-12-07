@@ -316,6 +316,26 @@ tests:
         alertname: agent-runner-agent-start-timeout
         exp_alerts: []
 
+  # Requests waiting for the device's admission (ADR-364 addendum 1): no `for`, fires once the longest wait of a kind
+  # is above 120 s, per server and kind, and clears once the wait is 0 again; a kind that never waits never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_admission_wait_seconds{server="test-device",kind="work"}'
+        values: '0x4 30+15x10 0x20'
+      - series: 'agent_runner_admission_wait_seconds{server="test-device",kind="session"}'
+        values: '0x36'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: agent-runner-admission-wait
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-admission-wait
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, kind: work }
+      - eval_time: 5m
+        alertname: agent-runner-admission-wait
+        exp_alerts: []
+
   # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
   # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s
@@ -374,6 +394,26 @@ tests:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
       - eval_time: 12m
         alertname: agent-runner-workvm-boundary
+        exp_alerts: []
+
+  # Work VM volume (HOT-25): the volume goes away at minute 3 and the runner cannot mount it back (the gauge goes to
+  # 0); the rule fires after its two minutes and clears when the volume is back. A device whose volume stays never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_workvm_volume_ok{server="test-device"}'
+        values: '1x8 0x40 1x40'
+      - series: 'agent_runner_workvm_volume_ok{server="ok-device"}'
+        values: '1x88'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-workvm-volume
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-workvm-volume
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 14m
+        alertname: agent-runner-workvm-volume
         exp_alerts: []
 
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
@@ -640,5 +680,69 @@ tests:
         exp_alerts: []
       - eval_time: 19m
         alertname: agent-runner-threads-high
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Memory of the runner daemon (2026-12-04): test-device grows from 400 MB by 0.6 MB/s (the incident's rate),
+  # passes 2 GiB at minute 48.6 and fires after the 15 minutes of `for`; burst-device holds 3 GB for 10 minutes
+  # (shorter than `for`) and ok-device stays at 500 MB: neither fires, also while the burst lasts (minutes 10 to 20)
+  # and right after it.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_process_memory_bytes{server="test-device"}'
+        values: '400000000+9000000x400'
+      - series: 'agent_runner_process_memory_bytes{server="burst-device"}'
+        values: '500000000x40 3000000000x40 500000000x320'
+      - series: 'agent_runner_process_memory_bytes{server="ok-device"}'
+        values: '500000000x400'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: agent-runner-memory-high
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: agent-runner-memory-high
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: agent-runner-memory-high
+        exp_alerts: []
+      - eval_time: 63m
+        alertname: agent-runner-memory-high
+        exp_alerts: []
+      - eval_time: 64m
+        alertname: agent-runner-memory-high
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Stalls of the runner's event loop (2026-12-04): test-device stalls 10 times a minute from minute 10 (the
+  # incident: 329 in 25 minutes), passes 25 within 5 minutes at minute 13 and fires after the 5 minutes of `for`;
+  # burst-device stalls 30 times within one minute and then no more, ok-device once a minute: neither fires, also
+  # while burst-device's count over 5 minutes is above 25 (about minutes 11 to 15).
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_loop_stalls_total{server="test-device"}'
+        values: '0x40 0+2.5x160'
+      - series: 'agent_runner_device_loop_stalls_total{server="burst-device"}'
+        values: '0x40 0+7.5x4 30x156'
+      - series: 'agent_runner_device_loop_stalls_total{server="ok-device"}'
+        values: '0+0.25x200'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: agent-runner-loop-stalls
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: agent-runner-loop-stalls
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: agent-runner-loop-stalls
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: agent-runner-loop-stalls
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-loop-stalls
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 30m
+        alertname: agent-runner-loop-stalls
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }

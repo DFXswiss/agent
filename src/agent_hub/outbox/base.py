@@ -9,8 +9,9 @@ refuses as data is a content refusal as well (`request_invalid`, `agent_hub.outb
 item's content never blocks the device's outbox. A `5xx` refusal or any other exception - also a plain `ValueError`
 from the hub's own state - fails the whole push, which the runner retries. Effects after the
 commit are recorded, never sent directly: frames, hints and signals in `item.effects`
-(`agent_hub.sessions.effects.Effects`), other calls in `item.after`. A refused item's recorded effects are dropped with
-its savepoint.
+(`agent_hub.sessions.effects.Effects`), other calls in `item.after`, the notification rows it wrote in `item.notices`
+(published after the commit with their recipients' unread counts, `agent_hub.notifications.rules.publish_rows`). A
+refused item's recorded effects are dropped with its savepoint.
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
@@ -65,6 +66,8 @@ class ItemContext:
     """For an `event` item: the stored (or found again) event of the push's event phase."""
     effects: Effects = field(default_factory=Effects)
     after: list[Callable[[], None]] = field(default_factory=list)
+    notices: list[Any] = field(default_factory=list)
+    """Notification rows (`agent_hub.notifications.rules.Notification`) the item wrote."""
 
     @property
     def connection(self) -> Connection:

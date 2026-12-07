@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
+| `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
 | `GET /v1/me/subscriptions/history` | `user`: the course of the readings ("net free", `history.answer`, ADR-091 §3c) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
@@ -53,7 +53,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
@@ -112,9 +112,9 @@ def _path(text: str, *, write: bool = False) -> UUID:
     return found
 
 
-def _after(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -126,7 +126,15 @@ def _primary(connection: Any, record_id: UUID) -> bool:
 async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user = user_id(principal)
     now = context.clock()
-    return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user, now))}
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return {
+            "subscriptions": store.rows_for(connection, user, now),
+            **usage.shared_rows(connection, user, now, platform),
+        }
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/me/subscriptions/usage", auth="browser", right="user", read_resource="me.subscriptions.usage")
@@ -195,7 +203,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {"version": change.version}
 
 
@@ -212,7 +220,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {}
 
 

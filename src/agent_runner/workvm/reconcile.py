@@ -13,6 +13,9 @@ On every desired state of the hub:
 - **platform browser** (KOR-44): the browser sessions of a closed task close (`task_closed`) and those of an
   organization without credit close (`credit_exhausted`); their VMs go with them (`browser.Browsers`).
 
+Both credit passes wait while the volume of the slot homes is away (`WorkVms.volume_away`, HOT-25): the next desired
+state after it is back stops and closes them.
+
 The hub is untrusted (00-overview.md section 3): it can only make the device give up its own VMs early.
 """
 
@@ -45,7 +48,11 @@ def closed_tasks(desired: Mapping[str, Any]) -> list[str]:
 
 
 async def credit_pass(workvms: WorkVms) -> list[str]:
-    """Stop the running work VMs of exhausted organizations (module docstring); returns their IDs."""
+    """Stop the running work VMs of exhausted organizations (module docstring); returns their IDs. Nothing while the
+    volume of the slot homes is away (`WorkVms.volume_away`): a stop that fails there deletes the VM, and that
+    deletion counts as done while the disk stays; the next desired state stops them."""
+    if await workvms.volume_away():
+        return []
     stopped: list[str] = []
     for vm in await records.live(workvms.deps.db, "running"):
         if (

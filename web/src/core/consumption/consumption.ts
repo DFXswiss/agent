@@ -4,8 +4,12 @@
 // time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row
 // per session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are
 // never priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
-// capacity, a comparison value never shown as money spent. Every session row carries the Claude subscriptions that
-// served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of `agent_platform/consumption.py`.
+// capacity, a comparison value never shown as money spent; its `vcpu` and `memory` quantities are the task's one
+// reserved-capacity figure, shown once, in the equivalent. The summary also carries the figures of the chat's usage
+// strip - the cache tokens and the main session's context-window share, the hub's `usage_totals` - and `sizes` the cores
+// and memory of each work VM size: the hub computes all of them, the web only shows them. Every session row carries
+// the Claude subscriptions that served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of
+// `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -80,6 +84,10 @@ export interface Priced {
 }
 
 export interface Total extends Ai, Measured, Priced {
+  /** Cache read plus cache write tokens, as the hub sums them. */
+  readonly cacheTokens: number;
+  /** The share of its context window the current main session's last request filled (0…1), null when not known. */
+  readonly contextShare: number | null;
   readonly sessions: number;
   readonly workvms: number;
   readonly valueMicroUsd: number;
@@ -154,8 +162,18 @@ export interface TaskConsumption {
   readonly models: readonly ModelRow[];
   readonly sessions: readonly SessionRow[];
   readonly workvms: readonly WorkvmRow[];
+  /** Cores and MiB each work VM size reserves (the hub's table): a test run's size is shown with them. */
+  readonly sizes: Sizes;
   readonly truncated: boolean;
 }
+
+/** The capacity of a work VM size. */
+export interface SizeCapacity {
+  readonly cpus: number;
+  readonly memoryMib: number;
+}
+
+export type Sizes = Readonly<Record<string, SizeCapacity>>;
 
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -299,16 +317,22 @@ function total(value: unknown): Total | null {
     'charged_micro_usd',
     'runtime_ms',
     'workvm_measured_ms',
+    'cache_tokens',
   ].map((name) => count(value[name]));
   const bases = value.value_bases;
   const basesOk = Array.isArray(bases) && bases.every((item) => typeof item === 'string');
   const priced = equivalent(value.equivalent);
+  const contextShare = value.context_share === null ? null : finite(value.context_share);
   if (tokens === null || figures === null || numbers.includes(null) || !basesOk || priced === null) return null;
-  const [sessions, workvms, valueMicroUsd, chargedMicroUsd, runtimeMs, workvmMeasuredMs] = numbers as number[];
+  if (contextShare === null && value.context_share !== null) return null;
+  const [sessions, workvms, valueMicroUsd, chargedMicroUsd, runtimeMs, workvmMeasuredMs, cacheTokens] =
+    numbers as number[];
   return {
     ...tokens,
     ...figures,
     equivalent: priced,
+    cacheTokens: cacheTokens!,
+    contextShare,
     sessions: sessions!,
     workvms: workvms!,
     valueMicroUsd: valueMicroUsd!,
@@ -383,9 +407,32 @@ export function taskConsumption(body: unknown, task: string): TaskConsumption | 
   const models = rows(body.models, model);
   const sessions = rows(body.sessions, session);
   const workvms = rows(body.workvms, workvm);
+  const capacities = sizes(body.sizes);
   if (summary === null || measuredAt === undefined || models === null || sessions === null || workvms === null)
     return null;
-  return { taskId: task, measuredAt, total: summary, models, sessions, workvms, truncated: body.truncated === true };
+  if (capacities === null) return null;
+  return {
+    taskId: task,
+    measuredAt,
+    total: summary,
+    models,
+    sessions,
+    workvms,
+    sizes: capacities,
+    truncated: body.truncated === true,
+  };
+}
+
+function sizes(value: unknown): Sizes | null {
+  if (!isRecord(value)) return null;
+  const found: Record<string, SizeCapacity> = {};
+  for (const [size, capacity] of Object.entries(value)) {
+    const cpus = isRecord(capacity) ? count(capacity.cpus) : null;
+    const memoryMib = isRecord(capacity) ? count(capacity.memory_mib) : null;
+    if (cpus === null || memoryMib === null) return null;
+    found[size] = { cpus, memoryMib };
+  }
+  return found;
 }
 
 export async function loadTaskConsumption(context: RequestsContext, task: string): Promise<TaskConsumption> {

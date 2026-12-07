@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_hub.notifications import rules
 from agent_hub.push import jobs, sender, store, webpush
+from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.push.test_webpush import _decrypt
@@ -152,7 +153,10 @@ def test_only_pushed_kinds_and_the_recipients_browsers(
     assert request.headers["urgency"] == "normal"
 
 
-def test_the_unread_count_is_the_badge(hub: HubHarness, user: Actor, requests: list[httpx.Request]) -> None:
+def test_the_unread_count_is_the_badge_and_the_frames(
+    hub: HubHarness, user: Actor, requests: list[httpx.Request], bound: None
+) -> None:
+    """`publish_rows` reads the count after the commit, once: the push payload and the frame carry the same number."""
     browser = Browser(hub, user)
     with hub.pool.connection() as connection:
         connection.execute(
@@ -160,9 +164,15 @@ def test_the_unread_count_is_the_badge(hub: HubHarness, user: Actor, requests: l
             " VALUES (%s, %s, 'invite.accepted', %s, 'x', %s)",
             (new_id(), user.id, new_id(), hub.clock()),
         )
-    with _client(requests) as client:
-        sender.send(hub.app.state.hub, [_row(user.id, "task.failed")], client)
+    recorder = publish.MemoryPublisher()
+    previous = publish.set_publisher(recorder)
+    try:
+        rules.publish_rows([_row(user.id, "task.failed")], hub.pool)
+    finally:
+        publish.set_publisher(previous)
+    sender.wait()
     assert browser.read(requests[0])["unread"] == 1
+    assert [item.data["unread"] for item in recorder.items()] == [1]
 
 
 @pytest.mark.parametrize(("status", "kept"), [(404, False), (410, False), (429, True), (500, True), (400, True)])
@@ -229,8 +239,9 @@ def test_published_rows_are_pushed_after_the_commit(
     hub: HubHarness, user: Actor, requests: list[httpx.Request], bound: None
 ) -> None:
     browser = Browser(hub, user)
-    rules.publish_rows([_row(user.id, "task.failed"), _row(user.id, "invite.accepted")])
-    rules.publish_rows([_row(user.id, "invite.accepted")])  # nothing pushed, nothing queued
+    rules.publish_rows([_row(user.id, "task.failed"), _row(user.id, "invite.accepted")], hub.pool)
+    rules.publish_rows([_row(user.id, "invite.accepted")], hub.pool)  # nothing pushed, nothing queued
+    rules.publish_rows([], hub.pool)  # nothing at all
     sender.wait()
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(201))) as client:
         assert sender.send(hub.app.state.hub, [_row(user.id, "invite.accepted")], client) == 0
@@ -252,7 +263,7 @@ def test_the_job_binds_the_context(hub: HubHarness, user: Actor, requests: list[
 def test_nothing_is_pushed_before_a_context_is_bound(hub: HubHarness, user: Actor) -> None:
     Browser(hub, user)
     sender.bind(None)
-    rules.publish_rows([_row(user.id, "task.failed")])
+    rules.publish_rows([_row(user.id, "task.failed")], hub.pool)
     sender.wait()
     assert _rows(hub, "SELECT last_used_at FROM hub.push_subscription") == [(None,)]
 

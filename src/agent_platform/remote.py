@@ -48,7 +48,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_platform.errors import PlatformError
-from agent_platform.hub import AgentClient, anon_request, refused, segment
+from agent_platform.hub import AgentClient, anon_request, lookup_body, refused, segment
 from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, Handover, Pairing, parse_invite
 from agent_platform.state import KEYCHAIN, Home
 from agent_runner.crypto import agent as agent_crypto
@@ -157,9 +157,7 @@ def start_register(
     member = display_name.strip(JS_TRIM)
     if not 1 <= len(member) <= DISPLAY_NAME_MAX:
         raise PlatformError("invalid_argument")
-    lookup = anon_request(
-        origin, "POST", "/v1/invites/lookup", {"invite_id": invite_format.invite_secrets(code).invite_id}
-    )
+    lookup = anon_request(origin, "POST", "/v1/invites/lookup", lookup_body(invite_format.invite_secrets(code)))
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
     pairing = Pairing(home, origin, name, host, remote=True, message=message, reason=reason)

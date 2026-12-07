@@ -13,18 +13,16 @@
 // org is ever read.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// the page is visible; values older than 60 s are greyed with their age, counted every second in their own cells.
+// the page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
+// own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
+// hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/vm-memory';
 import { useEffect, useMemo, useState } from 'react';
 import { meOrgs } from '../../../core/account/session';
-import { alarmed } from '../../../core/monitoring/memory';
 import { netRates } from '../../../core/monitoring/overview';
-import { share } from '../../../core/monitoring/units';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE } from '../../../core/org/devices';
 import {
-  carryFleet,
-  cpuShare,
   type Fleet,
   type FleetDevice,
   type FleetVm,
@@ -42,6 +40,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { CapacityBadge } from '../devices/CapacityBadge';
 import { NotAvailable } from '../errors/pages';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
 import { Age, Metric, orNone } from '../monitoring/parts';
@@ -95,7 +94,7 @@ function useFleet(enabled: boolean): Loaded {
     const load = () => {
       if (document.visibilityState === 'hidden') return;
       readFleet(app.client).then(
-        (next) => alive && setLoaded((before) => ({ fleet: carryFleet(before.fleet, next), code: null })),
+        (next) => alive && setLoaded({ fleet: next, code: null }),
         (failure: unknown) => alive && setLoaded((before) => ({ ...before, code: actionErrorCode(failure) })),
       );
     };
@@ -128,10 +127,15 @@ function OrgLabel(props: { readonly fleet: Fleet; readonly names: KnownNames; re
   );
 }
 
-/** `used of total (share)`; the share only between values that fit together (`share`). */
-function usedOf(units: Units, t: ReturnType<typeof useI18n>['t'], used: number | null, total: number | null): string {
+/** `used of total (share)` with the hub's share (null when the values do not fit together: none shown). */
+function usedOf(
+  units: Units,
+  t: ReturnType<typeof useI18n>['t'],
+  used: number | null,
+  total: number | null,
+  part: number | null,
+): string {
   const text = t('platform-fleet.memory.value', { used: orNone(used, units.bytes), total: orNone(total, units.bytes) });
-  const part = share(used, total);
   return part === null ? text : t('platform-fleet.share', { value: text, percent: units.percent(part) });
 }
 
@@ -196,7 +200,7 @@ function VmView(props: { readonly vm: FleetVm; readonly fleet: Fleet; readonly n
         </Metric>
         <MemoryInside sample={latest} prefix="platform-fleet.vm.memory" />
         <Metric label={t('vm-memory.host')} testId="platform-fleet.vm.memory">
-          {usedOf(units, t, latest?.mem_used_bytes ?? null, memory)}
+          {usedOf(units, t, latest?.mem_used_bytes ?? null, memory, vm.memory_share)}
         </Metric>
         <Metric label={t('platform-fleet.vm.uptime')} testId="platform-fleet.vm.uptime">
           {orNone(latest?.uptime_seconds ?? null, units.duration)}
@@ -227,7 +231,7 @@ function VmView(props: { readonly vm: FleetVm; readonly fleet: Fleet; readonly n
 function Group(props: { readonly entry: VmGroupEntry; readonly fleet: Fleet; readonly names: KnownNames }) {
   const { entry } = props;
   const { t } = useI18n();
-  const count = entry.vms.length;
+  const count = entry.count;
   return (
     <details
       className="rounded border border-gray-200 px-3 py-1"
@@ -261,12 +265,12 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
   const latest = device.latest;
   const reachable = latest?.reachable ?? null;
   const cores = device.capacity.cpus ?? null;
-  const cpu = cpuShare(device);
+  const cpu = device.cpu_share;
   const cpuText = t('platform-fleet.cpu.value', {
     used: orNone(latest?.cpu_ratio ?? null, (value) => units.number(Math.round(value * 100) / 100)),
     total: orNone(cores, units.number),
   });
-  const groups = groupsOf(fleet, device.device_id);
+  const groups = groupsOf(fleet, device);
   const name = names.devices.get(device.device_id) ?? device.name_hint ?? null;
   return (
     <>
@@ -294,12 +298,12 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           </span>
         )}
         {device.capacity_low && (
-          <span
-            className="rounded bg-red-50 px-2 text-sm text-red-900"
-            data-testid="platform-fleet.device.capacity-low"
-          >
-            {t('monitoring.capacity-low')}
-          </span>
+          <CapacityBadge
+            capacity={device.capacity}
+            reasons={device.capacity_reasons}
+            plain="monitoring.capacity-low"
+            testId="platform-fleet.device.capacity-low"
+          />
         )}
         <Age item={device} testId="platform-fleet.device.age" />
       </div>
@@ -318,10 +322,16 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
         </Metric>
         <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-          {usedOf(units, t, latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null)}
+          {usedOf(units, t, latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null, latest?.mem_share ?? null)}
         </Metric>
         <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-          {usedOf(units, t, latest?.disk_used_bytes ?? null, latest?.disk_limit_bytes ?? null)}
+          {usedOf(
+            units,
+            t,
+            latest?.disk_used_bytes ?? null,
+            latest?.disk_limit_bytes ?? null,
+            latest?.disk_share ?? null,
+          )}
         </Metric>
         <Network item={device} testId="platform-fleet.device.network" />
         <Metric
@@ -378,8 +388,9 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
   const { t } = useI18n();
   const units = useUnits();
   const { orgs, names } = useKnownNames();
-  const online = fleet.devices.filter((item) => item.online).length;
-  const pressed = alarmed(fleet.vms).length;
+  // the hub's counts over the whole platform, before any cap
+  const { summary } = fleet;
+  const pressed = summary.memory_alarms;
   const entries = useMemo(() => fleet.devices.map((device): DeviceEntry => ({ device, fleet, names })), [fleet, names]);
   return (
     <>
@@ -388,9 +399,9 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
       ))}
       <p className="text-sm text-gray-700" data-testid="platform-fleet.summary">
         {t('platform-fleet.summary', {
-          devices: units.number(fleet.devices.length),
-          online: units.number(online),
-          vms: units.number(fleet.vms.length),
+          devices: units.number(summary.devices),
+          online: units.number(summary.online),
+          vms: units.number(summary.vms),
         })}
       </p>
       {pressed > 0 && (

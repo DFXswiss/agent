@@ -12,7 +12,7 @@ import { listPage, putTasks, type TaskRow, taskList } from '../../../src/core/st
 import { comesAfter, figureOf, filterKey, orderOf } from '../../../src/core/tasks/filters';
 import { taskRow, taskWorld } from '../tasks/world';
 import { TASK, verified } from '../../ui/chat-world';
-import { CHILD, consumptionBody, CPU, MAIN, MAIN_EQUIVALENT, MEMORY, TOTAL_EQUIVALENT } from './world';
+import { CHILD, consumptionBody, CPU, MAIN, MAIN_EQUIVALENT, MEMORY, SHOWN, TOTAL_EQUIVALENT } from './world';
 
 describe('the answer', () => {
   it('reads every figure of a well-formed answer', () => {
@@ -49,6 +49,28 @@ describe('the answer', () => {
       truncated: true,
       measuredAt: null,
     });
+    // the figures of the usage strip and the hub's table of sizes
+    expect([found.total.cacheTokens, found.total.contextShare]).toEqual([5300, 0.25]);
+    expect(found.sizes.large).toEqual({ cpus: 8, memoryMib: 16384 });
+    const unknown = { ...(consumptionBody(TASK).total as object), context_share: null, equivalent: MAIN_EQUIVALENT };
+    expect(taskConsumption(consumptionBody(TASK, { total: unknown }), TASK)!.total.contextShare).toBeNull();
+  });
+
+  it('reads the shared fixture as the hub answers it', () => {
+    const found = taskConsumption(SHOWN, SHOWN.task_id)!;
+    expect(found.total).toMatchObject({
+      inputTokens: 13_000,
+      outputTokens: 1000,
+      cacheTokens: 400,
+      contextShare: 0.25,
+      valueMicroUsd: 2_001_300,
+      valueBases: ['provider', 'subscription_equivalent'],
+    });
+    // the reserved capacity is the equivalent's vCPU-hours and GiB-hours, shown there once
+    expect(found.total.equivalent.resources.map((item) => [item.resource, item.quantity])).toEqual([
+      ['vcpu', 2],
+      ['memory', 4],
+    ]);
   });
 
   it('refuses every malformed part', () => {
@@ -67,6 +89,13 @@ describe('the answer', () => {
       { ...body, total: { ...total, memory: 7 } },
       { ...body, total: { ...total, value_bases: [1] } },
       { ...body, total: { ...total, runtime_ms: 1.5 } },
+      { ...body, total: { ...total, cache_tokens: -1 } },
+      { ...body, total: { ...total, context_share: 'x' } },
+      { ...body, total: { ...total, context_share: -0.5 } },
+      { ...body, sizes: null },
+      { ...body, sizes: { standard: 4 } },
+      { ...body, sizes: { standard: { cpus: 4, memory_mib: 'x' } } },
+      { ...body, sizes: { standard: { cpus: -1, memory_mib: 8192 } } },
       { ...body, measured_at: 5 },
       { ...body, models: null },
       { ...body, models: [{ ...model, model_id: 3 }] },
