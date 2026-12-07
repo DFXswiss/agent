@@ -14,7 +14,7 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
 The `orchestrator` flag comes from the profile snapshot of the agent's own task, the same marker the runner's relay
 filters by (`agent_runner.orchestrator.scope`). Only the hosted orchestrator's task gets that snapshot, at its
 creation, and it never loses it (`hosted.locked`), so the limit holds for the agent's whole life, also after the
-user's `hub.hosted_orchestrator` row names a newer task. Hub migration `0078_orchestrator_profile_hosted_only` aligned
+user's `hub.hosted_orchestrator` row names a newer task. Hub migration `0083_orchestrator_profile_hosted_only` aligned
 the stored snapshots with this rule: a task created as a hosted orchestrator whose snapshot a previous hub let a writer
 change or clear has the built-in `orchestrator` again, and every other task or child session with that snapshot has it
 renamed to `orchestrator_assigned`.

@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0078_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
+"""MIG-01 for migration 0083_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, also one
 whose row of `hub.hosted_orchestrator` a newer hosted task replaced, or one that row names) keeps its snapshot of the
 built-in profile `orchestrator`, or gets it back when a writer changed or cleared it; any other task with that
