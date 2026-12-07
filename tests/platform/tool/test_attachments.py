@@ -25,16 +25,30 @@ OBJECT = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/attachments/(?P<object>[0-9a-f-]+)"
 
 
 class Store:
-    """The attachment routes of the hub double: chunks by object and index, the commits as received."""
+    """The attachment routes of the hub double: chunks by object and index, the commits as received; an upload needs
+    the right to write the workgroup (`task:write` of `agent_hub.attachments.routes`, `403 forbidden` otherwise)."""
 
     def __init__(self, hub: HubFake) -> None:
+        self.hub = hub
         self.chunks: dict[tuple[str, int], str] = {}
         self.commits: dict[str, dict[str, Any]] = {}
         hub.add_route("PUT", OBJECT + r"/chunks/(?P<index>[0-9]+)", self.put)
         hub.add_route("GET", OBJECT + r"/chunks/(?P<index>[0-9]+)", self.get)
         hub.add_route("POST", OBJECT + r"/commit", self.commit)
 
+    def writes(self, request: Request, wg: str) -> bool:
+        """Whether the caller (or the user of the calling agent) may write the workgroup."""
+        for org in self.hub.orgs.values():
+            state = org.log.state
+            found = state.member(str(request.user))
+            acting = found.parent if found is not None and found.parent else str(request.user)
+            if state.can_write_wg(acting, wg):
+                return True
+        return False
+
     def put(self, request: Request, body: Any, wg: str, object: str, index: str) -> tuple[int, Any]:
+        if not self.writes(request, wg):
+            return 403, {"error": "forbidden"}
         self.chunks[(object, int(index))] = body["ct"]
         return 200, {}
 
@@ -42,6 +56,8 @@ class Store:
         return 200, {"ct": self.chunks[(object, int(index))]}
 
     def commit(self, request: Request, body: Any, wg: str, object: str) -> tuple[int, Any]:
+        if not self.writes(request, wg):
+            return 403, {"error": "forbidden"}
         assert body["chunks"] == len([key for key in self.chunks if key[0] == object])
         self.commits[object] = body
         return 200, {"object": object}

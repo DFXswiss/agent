@@ -58,7 +58,7 @@ export function IdentityChoice({
   const id = useId();
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
-  const text = useIdentityText(state.knownLogins, orgName);
+  const text = useIdentityText(orgName);
   const usable = useUsableIdentities(org, wg, ownerId);
   if (usable.length === 0 && !always) return null;
   const company = usable.some((item) => item.id === value && item.status === 'company');

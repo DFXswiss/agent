@@ -372,6 +372,26 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   request from a fork wait for the repository's approval. Never run them in a work VM instead.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
+## The full test suite runs only after Review 1
+
+The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no
+defect (`docs/a38.md` of DFXswiss/agent, "Full suite after Review 1"). Before that, run only targeted tests: the tests
+of the changed files, named by file or test ID. A new head needs a new Review 1 comment before its next full run.
+
+- The order: quick checks and targeted tests; Review 1 until it finds no defect, then its comment for the final head
+  (`github.comment` with `"a38_review": true`); only then the full suite and the local CI report of that head. Review 2
+  may run in parallel to the full suite or after it.
+- The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
+  them under any file name, and the CI checks of the pull request. A whole test directory is no targeted test.
+- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
+  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own CI
+  checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
+  pull request's author on exactly that head that the A38 guard counts, whichever device posted it. The A38 guard
+  refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
+  release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
+  hold, because each of its commits was reviewed in its own pull request.
+- A pull request that changes only markdown files runs no suite at all.
+
 ## A task that changes a repository
 
 A task that will change a repository opens its draft pull request before it writes any code. Its first steps, before

@@ -42,7 +42,10 @@ subscription.
   switched on "use DFX access when my own access is used up" (`fallback.own_to_dfx`, default **off**) or a person
   allowed it for this task (§5, the card). This also holds for the explicit `subscription` preference: the operator
   pool after the owner's own subscription is a `dfx` step. The rule "no silent fallback for an explicit preference" of
-  `model.access` stays: an explicit `api_key` or `platform` preference has no fallback at all.
+  `model.access` stays: an explicit `api_key` or `platform` preference has no fallback at all. Exception (ADR-320,
+  change of 2026-12-04, the owner's decision "nichts privates Abo"): the user's hosted orchestrator never uses the own
+  class - its main session takes only the operator pool of an organization of its owner (`agent_runner.model.hosted`),
+  so the crossing rule does not apply to it.
 - Inside `dfx` the move from the operator's subscriptions to `platform` follows `fallback.operator_to_platform`
   (default **on**). Both settings belong to the user (`PUT /v1/me/settings`), are delivered with every session of the
   owner in the device state (`fallback`), and an older hub that does not deliver them means the defaults.

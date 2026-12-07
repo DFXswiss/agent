@@ -38,7 +38,8 @@ exits 1 without storing. Otherwise it probes with ``security -i`` with empty inp
 exit 0 stores nothing (the real program writes the keychain); a refused write or an exception from either probe writes
 ``$CLAUDE_CONFIG_DIR/.credentials.json`` (``claudeAiOauth`` with ``accessToken``, ``refreshToken``, ``expiresAt`` in ms,
 ``scopes``, ``subscriptionType`` ``max``, ``rateLimitTier``) and ``oauthAccount.emailAddress`` into ``.claude.json``,
-shows "Login successful." and exits 0. Variant ``no-profile`` asks for the scopes without ``user:profile``. Without
+shows "Login successful." and exits 0. Variant ``no-profile`` asks for the scopes without ``user:profile``; variant
+``other-account`` stores `OTHER_ACCOUNT` as the account's address instead of the one that signed in. Without
 ``CLAUDE_CONFIG_DIR`` nothing is stored.
 
 Variants (``--variant``): ``ok`` (default); ``no-url`` never opens a browser nor shows a URL and gives up after
@@ -84,7 +85,9 @@ DEFAULT_COLUMNS = 1000
 PROMPT = "Paste code here if prompted"
 ERROR_HINT = "Press Enter to retry"
 TOKEN_MARKER = "Your OAuth token (valid for 1 year):"
-VARIANTS = ("ok", "no-url", "timeout", "no-profile")
+VARIANTS = ("ok", "no-url", "timeout", "no-profile", "other-account")
+OTHER_ACCOUNT = "other-account@example.test"
+"""The address variant ``other-account`` stores: a login of another account than the one that signed in."""
 VISIT = "If the browser didn't open, visit:"
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
@@ -547,5 +550,7 @@ class Flow:
         target.chmod(0o600)
         account = answer.get("account")
         email = account.get("email_address") if isinstance(account, Mapping) else None
+        if self.args.variant == "other-account":
+            email = OTHER_ACCOUNT
         settings = {"double": "login_cli", "oauthAccount": {"emailAddress": email}}
         (config_dir / ".claude.json").write_text(json.dumps(settings) + "\n", encoding="utf-8")

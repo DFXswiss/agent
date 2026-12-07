@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
+from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -24,7 +24,7 @@ from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from ..workvm.kit import START, World
+from ..workvm.kit import START, World, review_body
 from .kit import ORG, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
@@ -100,7 +100,9 @@ async def _ended(area: Area, check_id: str) -> dict[str, Any]:
     return dict(await area.handle("result", {"check_id": check_id}))
 
 
-async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1) -> None:
+async def _pull_operation(
+    area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1, existing: bool = False
+) -> None:
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
@@ -113,7 +115,10 @@ async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "s
                 ORG,
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
-                Jsonb({"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}),
+                Jsonb(
+                    {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
+                    | ({"existing": True} if existing else {})
+                ),
             ),
         )
 
@@ -139,6 +144,79 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
             await area.handle("format_disk", {})
 
     _run(world, body)
+
+
+def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:
+    """Spec 16 section 18.6: the device's own record first, else the hub's link (`ci.links.HubPulls`)."""
+    other = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": "0193000c-0000-7000-8000-0000000000e4"}
+    asked: list[tuple[str, int, str | None]] = []
+
+    class Pulls:
+        async def find(self, repo: str, number: int, org_id: str | None = None) -> Any:
+            asked.append((repo, number, org_id))
+            if number == 9:
+                raise LinkRefused("hub_unavailable")
+            return owner_of(other) if number == 8 else None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        await _pull_operation(area, REPO, 7)
+        await _pull_operation(area, REPO, 12, n=2, existing=True)  # adopted: open already, no creation (D-12)
+        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 8, "org_id": ORG}))["owner"] == other
+        assert (await area.handle("pull", {"repo": REPO, "number": 10}))["owner"] is None
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] is None
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await area.handle("pull", {"repo": REPO, "number": 9})
+        for bad in ("not-a-uuid", 5):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("pull", {"repo": REPO, "number": 8, "org_id": bad})
+
+    _run(world, body, pulls=Pulls())
+    # the device's own record needs no hub; an adopted pull request is asked at the hub like any other
+    assert asked == [(REPO, 8, ORG), (REPO, 10, None), (REPO, 12, None), (REPO, 9, None)]
+
+
+async def _review_comment(
+    area: Area, repo: str, *, run: str = "first", head: str = SHA, state: str = "succeeded", n: int = 1
+) -> None:
+    """A `github.comment` with `a38_review` of the platform whose result names `run` on `head` (ADR-655)."""
+    async with area.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, %s, 'github.comment', %s, %s, %s)",
+            (
+                f"0193000d-0000-7000-8000-{n:012d}",
+                PR_SESSION,
+                PR_TASK,
+                WG,
+                ORG,
+                state,
+                Jsonb({"repo": repo, "number": 7, "body": review_body(head), "a38_review": True}),
+                Jsonb({"comment_id": n, "url": "https://github.test/c", "a38": {"run": run, "head": head}}),
+            ),
+        )
+
+
+def test_review_answers_whether_the_defect_free_review_1_comment_of_the_head_was_posted(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[bool]:
+        found = [(await area.handle("review", {"repo": REPO, "sha": SHA}))["first"]]
+        await _review_comment(area, REPO, run="second", n=1)
+        await _review_comment(area, REPO, state="failed", n=2)
+        await _review_comment(area, REPO, head="c" * 40, n=3)
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        await _review_comment(area, "Example-Org/Example-Repo", n=4)  # the repository in any case
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        for bad in (
+            {"repo": REPO, "sha": "abc"},
+            {"repo": REPO, "sha": SHA.upper()},
+            {"repo": REPO},
+            {"repo": "no-slash", "sha": SHA},
+        ):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("review", bad)
+        return found
+
+    assert _run(world, body) == [False, False, True]
 
 
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:

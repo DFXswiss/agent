@@ -11,12 +11,14 @@
    receipt, required for any personal connection, whose own account is used only when that person is the owner), the
    task's commits, then the formal checks (`checks.check`), the type enabled on this device (an executor, and a
    pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check (`extensions.PRECHECKS`;
-   any error other than `CheckFailed` is `upstream_error`; every `github.*` pre-check first resolves the identity the
-   operation acts with, `github.identity`) and the attribution (`register.attribution`: the identity of a
+   any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` - the company account's
+   GitHub App is not installed on the repository, ADR-681 - which is `repo_not_accessible` with the next step to
+   install it, `ops.not_installed`, held like every access refusal; every `github.*` pre-check first resolves the
+   identity the operation acts with, `github.identity`) and the attribution (`register.attribution`: the identity of a
    `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. An operation that needs
    a personal connection (`acting.needs`) without an acting user (prompts of more than one person in the turn, or none
-   known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`: it never uses anybody's connection
-   and is never held.
+   known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`, and one of a session without a known
+   task owner with `identity.OWNER_UNKNOWN`: it never uses anybody's connection and is never held.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
@@ -72,7 +74,8 @@
    `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. A retryable failure while the
    GitHub account's quota is used up (noted by the client, HOT-52) waits until the quota's reset and runs again,
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
-   once; an executor that raises anything else is `upstream_error`. An operation found `executing` when the pipeline
+   once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
+   with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice.
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
@@ -90,7 +93,15 @@
    (`guest_features.older_answer`: no `fork`, `repo_read_only` named `repo_not_accessible` with the same message).
    If the MCP call had already returned `pending` (19 s or more since the request reached the runner; the guest waits
    20 s), the `operation.finished` notifier (RUN-14, `extensions.finished_notifier`) is
-   called for a final answer; without a notifier it is logged.
+   called for a final answer; without a notifier it is logged. An answer whose guest is gone for good is not tried at
+   all and ends at once (`answer_undeliverable operation_id= vm_id= reason=`): the VM is not running (`vm_stopped`,
+   `vm_stopping`, `vm_deleted`, ...; its agents ended with it), the session ended (`session_ended`) or moved to
+   another VM (`session_moved`) - no agent waits for it there any more. A running VM whose guest stays unreachable
+   ends the answer after `ANSWER_GIVE_UP_S` of failed rounds (`answer_abandoned operation_id= vm_id=
+   reason=guest_unreachable seconds=`) instead of every scan for `ANSWER_WINDOW_S` (the loop of 2026-12-04), and at
+   once when that time would fall beyond the last scan of `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which
+   no scan comes back to the answer. Both
+   count as answered; a late final answer still gets its `operation.finished` notice.
 
 `answer(operation_id)` and `wait_answer(operation_id, seconds)` give the current MCP outcome of an operation for
 `get_operation` (RUN-08).
@@ -111,7 +122,8 @@ from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, quota, reach
+from agent_runner.github import app as github_app
+from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
@@ -175,6 +187,9 @@ DUPLICATE_POLL_S = 1.0
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
 ANSWER_WINDOW_S = 900.0
+ANSWER_GIVE_UP_S = 120.0
+"""How long an answer is tried against a running VM whose guest does not answer before it is abandoned (`_deliver`):
+long enough for a short hang of the guest's control process, short of the loop of `ANSWER_WINDOW_S`."""
 ACCEPTED_EXPIRY_S = 1740.0
 """The hub expires an operation 30 min in `accepted` without `executing` (03 §12); acceptance is never earlier than
 the request, so an operation whose request is older than this (with a minute of margin) is not executed any more."""
@@ -324,6 +339,8 @@ class Pipeline:
         """Operations whose `operation.finished` notifier ran in this daemon (at most once each)."""
         self.picked: dict[str, tuple[float, float]] = {}
         """operation ID -> (pipeline clock when picked up, seconds since the request at that time)."""
+        self.unanswered: dict[str, float] = {}
+        """operation ID -> pipeline clock of its first delivery round that failed (`_deliver`, `ANSWER_GIVE_UP_S`)."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -476,6 +493,8 @@ class Pipeline:
                 found = await precheck(PrecheckRequest(env.context, op, session, current, params))
             except CheckFailed:
                 raise
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                raise ops.not_installed(env.context, missing) from None
             except Exception as exc:
                 self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}{_detail(exc)}")
                 raise CheckFailed("upstream_error", message=precheck_message(exc)) from None
@@ -1045,6 +1064,9 @@ class Pipeline:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
                 failure = failed
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                message = ops.not_installed(self.env.context, missing).message
+                return None, OperationFailed("repo_not_accessible", message=message)
             except Exception as exc:
                 self.line(f"executor_failed operation_id={op.id} error={type(exc).__name__}")
                 return None, OperationFailed("upstream_error")
@@ -1192,13 +1214,16 @@ class Pipeline:
     async def _deliver(self, op: Operation) -> None:
         assert op.answer is not None
         row = await vm_records.get(self.env.db, op.vm_id)
-        delivered = row is None
+        gone = None if row is None else await self._gone(op, row)
+        delivered = row is None or gone is not None
         if row is None:
             self.line(f"answer_unroutable operation_id={op.id} vm_id={op.vm_id}")
+        elif gone is not None:
+            self.line(f"answer_undeliverable operation_id={op.id} vm_id={op.vm_id} reason={gone}")
         sent = op.answer
-        if row is not None:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
+        if not delivered:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
             sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
-        for attempt in range(0 if row is None else ANSWER_ATTEMPTS):
+        for attempt in range(0 if delivered else ANSWER_ATTEMPTS):
             assert row is not None
             try:
                 async with await self.env.client(row) as client:
@@ -1213,7 +1238,20 @@ class Pipeline:
                     await self.sleep(ANSWER_BACKOFF_S * 2**attempt)
                 continue
             break
+        if not delivered:
+            first = self.unanswered.setdefault(op.id, self.env.clock())
+            waited = self.env.clock() - first
+            # also when the scan would no longer come back to it (`ANSWER_WINDOW_S`, less the `PERIOD_S` until the next
+            # scan): nothing is left behind
+            deadline = self.elapsed(op) + ANSWER_GIVE_UP_S - waited
+            if waited >= ANSWER_GIVE_UP_S or deadline >= ANSWER_WINDOW_S - PERIOD_S:
+                self.line(
+                    f"answer_abandoned operation_id={op.id} vm_id={op.vm_id} reason=guest_unreachable"
+                    f" seconds={int(waited)}"
+                )
+                delivered = True
         if delivered:
+            self.unanswered.pop(op.id, None)
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, answered_at=self.now())
         # an MCP call answered `pending` with `waiting` before (`_tell_waiting`) learns the end like a late one
@@ -1224,6 +1262,18 @@ class Pipeline:
             if op.local_error is None and op.id not in self.finished:
                 self.finished.add(op.id)
                 await self._notify(op)
+
+    async def _gone(self, op: Operation, row: vm_records.VmRow) -> str | None:
+        """Why no agent on the VM `row` can take the answer of `op` any more (module docstring, step 7), None while one
+        may: the VM does not run, the session ended or runs on another VM now."""
+        if row.state != "running":
+            return f"vm_{row.state}"
+        session = await self._session(op)
+        if session is None or session.state in session_records.FINAL:
+            return "session_ended"
+        if session.vm_id != op.vm_id:
+            return "session_moved"
+        return None
 
     async def _notify(self, op: Operation) -> None:
         if self.notify is None:

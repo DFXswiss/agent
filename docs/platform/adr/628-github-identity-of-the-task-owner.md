@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-04)
 
-- [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37)
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37)
 - Deviates from DESIGN.md: no
 - Summary: The human whose GitHub identities a `github.*` step may use (H of ADR-078 section 2) is the task owner, no longer the person who gave the instruction of the turn. A personal GitHub record opens only for its owner's tasks; a task's or session's choice of another person's own account is refused before anything reaches GitHub, counted and alerted; the hub refuses such a choice and such a registration as well. Amends ADR-070 and ADR-078 section 2 for GitHub; the instructing person is still required (`NO_ACTOR`) and still named as `triggered_by`.
 
-The owner, 2026-12-04 ([E-57](../KONZEPT.md#e-57)): "Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die
+The owner, 2026-12-04 ([E-58](../KONZEPT.md#e-58)): "Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die
 einer anderen Person. Fehlt die richtige, bricht der Schritt mit klarer Meldung ab." (Numbered after its pull request,
 `adr/README.md`.)
 
