@@ -189,12 +189,14 @@ def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch:
         guest(rig, monkeypatch)
         rig.bot.updates = [message(1, "x", user=9999, chat=9999)]
         assert await poll(rig) == 0.0
+        # the poller asked before its poll and before the batch (`serving`), with the state `getMe` left: `ok`
+        assert rig.hub.statuses == [(ALICE, {"state": "ok", "refused": 0, "blocked": 0})] * 2
         assert await bridge.report(rig.context, ALICE)
-        assert rig.hub.statuses == [(ALICE, {"state": "ok", "refused": 1, "blocked": 0})]
+        assert rig.hub.statuses[2:] == [(ALICE, {"state": "ok", "refused": 1, "blocked": 0})]
         assert await bridge.report(rig.context, ALICE)  # unchanged: not sent again
-        assert len(rig.hub.statuses) == 1
+        assert len(rig.hub.statuses) == 3
         assert await bridge.report(rig.context, ALICE, force=True)  # after a start
-        assert len(rig.hub.statuses) == 2
+        assert len(rig.hub.statuses) == 4
         assert await bridge.report(rig.context, BOB)  # no row of that owner
         rig.hub.status_refusals = [(404, {"error": "not_found"})]
         async with rig.env.pool.connection() as conn:
@@ -231,6 +233,112 @@ async def _retire(rig: Rig) -> None:
     await rig.record(version=2)  # a new record version: served again
     assert await poll(rig) == 0.0
     assert not (await row(rig)).retired
+
+
+FORBIDDEN = (403, {"error": "forbidden"})
+
+
+def test_a_device_whose_session_moved_takes_no_update(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub names another device for the owner while this device's state stays `ok` (no state change, no restart):
+    before the poll, or during the long poll, this device asks the hub, stops at its `403` and neither takes nor
+    confirms an update, so Telegram keeps every update for the device that serves (05-runner.md section 17.8)."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0  # served: `ok`
+        assert (await row(rig)).state == "ok"
+        # the session moved before the poll: nothing polled at all
+        waiting = [message(1, "for the orchestrator")]
+        rig.bot.updates = list(waiting)
+        rig.hub.status_refusals = [FORBIDDEN]
+        polls = rig.bot.calls.count("getUpdates")
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.calls.count("getUpdates") == polls
+        found = await row(rig)
+        assert (found.retired, found.state, found.update_offset) == (True, "ok", 0)
+        assert await poll(rig) == bridge.IDLE_S  # retired: not asked again, not polled
+        assert rig.bot.calls.count("getUpdates") == polls
+        # served again (a new record version), and the session moves during the long poll: the batch is neither
+        # handled nor confirmed
+        await rig.record(version=2)
+        rig.hub.status_refusals = [(200, {}), FORBIDDEN]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.calls.count("getUpdates") == polls + 1
+        found = await row(rig)
+        assert (found.retired, found.state, found.update_offset) == (True, "ok", 0)
+        assert await rig.rows("SELECT * FROM runner.telegram_update") == []
+        assert delivery.env.handed == []
+        assert rig.bot.sent == []
+        assert rig.bot.updates == waiting  # still at Telegram for the device that serves
+        assert "status_refused owner=" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_without_the_hubs_word_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody serves (`404`: no open hosted orchestrator, or its newest session has no device yet) or the hub cannot be
+    reached: the poll is skipped (the wait, or the backoff), nothing is retired, and the next pass asks again."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "hello")]
+        rig.hub.status_refusals = [(404, {"error": "not_found"})]
+        assert await poll(rig) == bridge.IDLE_S
+        assert "getUpdates" not in rig.bot.calls
+        assert not (await row(rig)).retired
+        client = rig.env.sync.client
+        original = client.request
+        monkeypatch.setattr(client, "request", _unreachable)
+        wait = backoff()
+        assert await poll(rig, wait=wait) == 1.0
+        assert await poll(rig, wait=wait) == 2.0
+        assert "getUpdates" not in rig.bot.calls
+        monkeypatch.setattr(client, "request", original)
+        assert await poll(rig, wait=wait) == 0.0  # the hub took the status: polled and handled
+        assert rig.bot.calls.count("getUpdates") == 1
+        assert (await row(rig)).update_offset == 2
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "unchecked")
+        assert await bridge.serving(rig.context, ALICE, wait) == bridge.IDLE_S  # no status to send
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_another_bot_starts_its_updates_afresh(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram numbers updates per bot: a record with another bot sets the offset back to 0 and forgets the update
+    rows of the former bot, so no update of the new bot is skipped or taken for an old one; a new version of the same
+    bot keeps both."""
+
+    async def body(rig: Rig) -> None:
+        other = rig.telegram.add(OTHER_TOKEN, OTHER_BOT_ID)
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(7, "x", user=9999, chat=9999)]
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).update_offset == 8
+        assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(7, store.REFUSED)]
+        other.updates = [message(3, "to the new bot")]
+        await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
+        assert await poll(rig) == 0.0
+        assert other.offsets == [0]
+        assert delivery.env.handed == [(MAIN, "to the new bot")]
+        found = await row(rig)
+        assert (found.bot_id, found.update_offset) == (OTHER_BOT_ID, 4)
+        assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(3, store.ACCEPTED)]
+        await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=3)  # the same bot again
+        assert await poll(rig) == 0.0
+        assert other.offsets[-1] == 4
+        assert (await row(rig)).update_offset == 4
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_a_second_owners_bot_and_chats_are_never_served_with_the_first_owners_session(

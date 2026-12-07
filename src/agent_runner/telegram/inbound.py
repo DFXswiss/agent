@@ -8,8 +8,10 @@ video, an `edited_message`, any message without text) gets the fixed text-only a
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
 `refused`.
 
-`handle(context, poll, bot, client, update)` - True when the update is settled (the poller confirms its offset), False
-when it must wait (the poller stops the batch there and offers it again):
+`handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
+`LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
+next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
+offers it again):
 
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer
   known on this device, or running without a claimed orchestrator (`runner.orchestrator` not relaying) - : the fixed
@@ -51,6 +53,8 @@ from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT = "refuse", "text_only", "start", "prompt"
+SETTLED, LINKED, WAIT = "settled", "linked", "wait"
+"""The outcomes of `handle` (module docstring)."""
 MAX_HOLDS = 60
 """Passes an update waits for the orchestrator (a resume, a start, a guest that is not ready) before the fixed "not
 delivered" text; the poller offers a kept update again every `bridge.HOLD_S` seconds."""
@@ -192,7 +196,8 @@ def _event_id(answer: object) -> str | None:
         return None
 
 
-async def _start(item: _Item, bot: Bot) -> bool:
+async def _start(item: _Item, bot: Bot) -> str:
+    """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, else `SETTLED`."""
     context, owner, verdict = item.context, item.owner, item.verdict
     outcome = await linking.on_start(context, owner, verdict.text, verdict.user_id, verdict.chat_id)
     if outcome == linking.LINKED:
@@ -201,10 +206,12 @@ async def _start(item: _Item, bot: Bot) -> bool:
             first = await store.noticed(conn, owner, verdict.user_id)
         if first:
             await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
-        return True
+        return LINKED
     if outcome == linking.FAILED or (outcome == linking.NO_REQUEST and bot.account(verdict.user_id) is not None):
-        return await _settle(context, owner, item.update_id, store.ANSWERED)
-    return await _settle(context, owner, item.update_id, store.REFUSED, refused=1)
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+    else:
+        await _settle(context, owner, item.update_id, store.REFUSED, refused=1)
+    return SETTLED
 
 
 async def _prompt(item: _Item) -> bool:
@@ -282,24 +289,26 @@ async def _act(item: _Item, bot: Bot) -> bool:
     action = item.verdict.action
     if action == REFUSE:
         return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
-    if action == START:
-        return await _start(item, bot)
     if action == TEXT_ONLY:
         return await _answer(item, texts.TEXT_ONLY)
     return await _prompt(item)
 
 
-async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> bool:
-    """Handle one update (module docstring); True when settled."""
+async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, update_id)
     if found is not None and found[0] in store.SETTLED:
-        return True  # a duplicate delivery of an update handled before
+        return SETTLED  # a duplicate delivery of an update handled before
     item = _Item(context, poll, client, update_id, 0 if found is None else found[1], classify(update, bot))
     if found is None or found[0] != store.DELIVERING:
-        return await _act(item, bot)
+        if item.verdict.action == START:
+            return await _start(item, bot)
+        return SETTLED if await _act(item, bot) else WAIT
     # handed over before the daemon stopped: the outcome is unknown (an account removed meanwhile gets nothing)
     if item.verdict.action != PROMPT:
-        return await _settle(context, owner, update_id, store.UNCERTAIN)
-    return await _uncertain(item)
+        await _settle(context, owner, update_id, store.UNCERTAIN)
+    else:
+        await _uncertain(item)
+    return SETTLED

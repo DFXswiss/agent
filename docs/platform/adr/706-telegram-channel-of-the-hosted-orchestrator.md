@@ -84,8 +84,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   version itself: it reads and verifies the current record, adds the account to that body and seals it at version + 1
   with `expected_version`; after a `version_conflict` it adds the account to the new body, so a change the user made in
   between is never lost (the credential cache's own write, which seals one body for every attempt, is not used). The
-  open request and its wrong attempts are kept in the runner's memory only. Five wrong codes or the expiry end the
-  request; an answered request never links again. A code sent by a group, a channel or a bot never links.
+  open request and its wrong attempts are kept in the runner's memory only. Wrong codes are counted per sender (the
+  Telegram user ID): a sender's fifth wrong code bars that sender from the request, never the request itself, so a
+  stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. An answered
+  request never links again. A code sent by a group, a channel or a bot never links. After a link the runner ends the
+  batch of updates it is handling: the rest is judged at the next pass with the record that names the new account.
 - Removing an account is a new record version written in the browser; the next reconcile of the device stops
   answering that account.
 
@@ -95,6 +98,15 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
   text at the hub). It takes only `message` updates with text from a private chat whose sender is a linked account
   and not a bot.
+- The hub decides which device polls: right before every `getUpdates`, and again before it handles the updates a long
+  poll returned, the runner sends its status (`PUT /v1/device/telegram/{owner}`, §6; an unchanged status writes
+  nothing) and goes on only when the hub took it. The hub answers `403` to every device but the one of the newest main
+  session of the user's newest hosted orchestrator (`agents.hosted.newest_main_device`), `404` when no device serves;
+  then nothing is polled, handled or confirmed, and Telegram keeps the updates for the device that serves. So a device
+  whose orchestrator session moved stops at its next pass, whatever its own state. The rule stays the same for any
+  executor that runs the bridge.
+- Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
+  former bot.
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path; the update waits
   meanwhile) and then hands the text to the guest (`POST /v1/sessions/{id}/orchestrator/telegram {text}`, only for the
   claimed, running orchestrator session). An ended orchestrator gets the fixed "not running" text instead: the bridge
@@ -153,7 +165,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
-- The device reports the state as metadata: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
+- The device reports the state as metadata, when it changed and before every poll (§4): `PUT
+  /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
   device of the newest main session of the user's newest hosted orchestrator (§10); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
@@ -189,7 +202,8 @@ orchestrators or of orchestrators in general, and changes no rule of agents.
   state and its counters, and the device request kind `telegram.link` (`04-crypto.md` §7) – never the token, an
   account, a chat ID, a code, a code hash or a text. Texts travel inside sealed `prompt` and session events as before.
 - **Authorization** is the explicit link of a numeric Telegram account by a one-time code that only the signed-in user
-  sees, compared on the device in constant time, at most 5 attempts and 10 minutes. A message of any other account is
+  sees, compared on the device in constant time, at most 5 attempts per Telegram account and 10 minutes. A message of
+  any other account is
   dropped without an answer.
 - **The prompt is the user's.** It is signed by the user's own agent inside the orchestrator's session, so every reader
   checks it as every prompt (E1–E6), and it is marked as coming over Telegram in the sealed body and in the sender line.

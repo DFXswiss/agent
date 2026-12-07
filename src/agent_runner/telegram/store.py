@@ -96,12 +96,18 @@ async def serve(conn: AsyncConnection[Any], owner: str, session_id: str, created
 
 async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_id: int) -> None:
     """A new version of the owner's record: the state starts again at `unchecked` (a revoked or mismatched token is
-    checked again once the record changed) and a retired owner is served again (the status tells the hub)."""
+    checked again once the record changed) and a retired owner is served again (the status tells the hub). Another bot
+    starts its updates afresh: Telegram numbers the updates per bot, so the offset goes back to 0 and the rows of the
+    former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old)."""
+    found = await poll(conn, owner)
+    other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
     await conn.execute(
         "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, state = 'unchecked', retired = false,"
-        " updated_at = now() WHERE owner_id = %s",
-        (version, bot_id, owner),
+        " update_offset = CASE WHEN %s THEN 0 ELSE update_offset END, updated_at = now() WHERE owner_id = %s",
+        (version, bot_id, other_bot, owner),
     )
+    if other_bot:
+        await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
 
 
 async def set_state(conn: AsyncConnection[Any], owner: str, state: str) -> None:

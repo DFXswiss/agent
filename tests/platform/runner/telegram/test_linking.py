@@ -22,7 +22,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bot, bridge, linking, store, texts
 
 from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
-from .support import CHAT, LINKED_AT, USER, Rig, bot_body, guest, message, run
+from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, run
 
 CODE = "ABCD2345"
 NEW_USER = 6001
@@ -62,6 +62,13 @@ def accounts(rig: Rig) -> list[dict[str, Any]]:
     return cast(list[dict[str, Any]], body["accounts"])
 
 
+async def row(rig: Rig) -> store.Poll:
+    async with rig.env.pool.connection() as conn:
+        found = await store.poll(conn, ALICE)
+    assert found is not None
+    return found
+
+
 async def states(rig: Rig) -> dict[int, str]:
     rows = await rig.rows("SELECT update_id, state FROM runner.telegram_update")
     return {int(r[0]): str(r[1]) for r in rows}
@@ -70,13 +77,14 @@ async def states(rig: Rig) -> dict[int, str]:
 def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        delivery = guest(rig, monkeypatch)
         request_id = await open_link(rig)
         rig.bot.updates = [
             message(1, f"/start {CODE[:4]}-{CODE[4:].lower()}", user=NEW_USER, chat=NEW_USER, chat_type="group"),
             message(2, f"/start {CODE}", user=NEW_USER, chat=NEW_USER, is_bot=True),
             message(3, f"/start {CODE[:4]}-{CODE[4:].lower()}", user=NEW_USER, chat=NEW_USER),
             message(4, f"/start {CODE}", user=NEW_USER, chat=NEW_USER),  # the same code again: links nothing
+            message(5, "now linked", user=NEW_USER, chat=NEW_USER),  # in the same batch as the link
         ]
         assert await poll(rig) == 0.0
         assert rig.hub.bodies(request_id) == [{"step": "done"}]
@@ -86,16 +94,21 @@ def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPat
             {"user_id": NEW_USER, "chat_id": NEW_USER, "linked_at": time_text(WALL)},
         ]
         assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
-        # the same code again links nothing (the pass still reads the record it began with: a stranger's `/start`)
-        assert await states(rig) == {1: store.REFUSED, 2: store.REFUSED, 3: store.ANSWERED, 4: store.REFUSED}
+        # the link ended the batch: the rest waits, unconfirmed, for the pass that reads the record with the account
+        assert await states(rig) == {1: store.REFUSED, 2: store.REFUSED, 3: store.ANSWERED}
+        assert (await row(rig)).update_offset == 4
         assert ALICE not in linking.links(rig.context)
-        # the new account writes to the orchestrator at once (the device's cache holds the new version)
-        rig.bot.updates = [message(5, "now linked", user=NEW_USER, chat=NEW_USER)]
+        # the next pass judges them with the new account: the same code again links nothing and is answered with
+        # nothing (a linked account's `/start`), and the text reaches the orchestrator
         assert await poll(rig) == 0.0
-        assert (await states(rig))[5] == store.ACCEPTED
+        found = await states(rig)
+        assert (found[4], found[5]) == (store.ANSWERED, store.ACCEPTED)
+        assert delivery.env.handed == [(MAIN, "now linked")]
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
         # linked again (a new chat of the same account): the notice is not sent a second time
         request_id = await open_link(rig)
         rig.bot.updates = [message(6, f"/start {CODE}", user=NEW_USER, chat=NEW_USER + 1)]
+        assert ALICE in linking.links(rig.context)
         assert await poll(rig) == 0.0
         assert rig.hub.bodies(request_id) == [{"step": "done"}]
         assert [a["chat_id"] for a in accounts(rig) if a["user_id"] == NEW_USER] == [NEW_USER + 1]
@@ -104,24 +117,50 @@ def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPat
     run(store_dsn, monkeypatch, body)
 
 
-def test_five_wrong_codes_end_the_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+STRANGER, OWNERS_ACCOUNT = 6001, 6002
+
+
+def test_wrong_codes_bar_their_sender_and_never_end_the_request(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Misses are counted per Telegram account: a stranger's fifth wrong code bars that stranger (also with the right
+    code afterwards), never the request, so the owner's own account still links with the code (ADR-706 section 3)."""
+
     async def body(rig: Rig) -> None:
         await ready(rig)
         guest(rig, monkeypatch)
         request_id = await open_link(rig)
-        rig.bot.updates = [message(n, "/start WRONG234", user=NEW_USER, chat=NEW_USER) for n in range(1, 4)]
-        rig.bot.updates += [message(4, "/start", user=NEW_USER, chat=NEW_USER)]  # no code at all: a miss as well
-        rig.bot.updates += [message(5, "/start not-a-code!", user=NEW_USER, chat=NEW_USER)]
-        rig.bot.updates += [message(6, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]  # too late
+        rig.bot.updates = [message(n, "/start WRONG234", user=STRANGER, chat=STRANGER) for n in range(1, 4)]
+        rig.bot.updates += [message(4, "/start", user=STRANGER, chat=STRANGER)]  # no code at all: a miss as well
+        rig.bot.updates += [message(5, "/start not-a-code!", user=STRANGER, chat=STRANGER)]
+        rig.bot.updates += [message(6, f"/start {CODE}", user=STRANGER, chat=STRANGER)]  # barred: never compared
+        # the owner's account: four misses of its own leave it its fifth attempt, which has the right code
+        rig.bot.updates += [
+            message(n, "/start WRONG234", user=OWNERS_ACCOUNT, chat=OWNERS_ACCOUNT) for n in range(7, 11)
+        ]
+        rig.bot.updates += [message(11, f"/start {CODE}", user=OWNERS_ACCOUNT, chat=OWNERS_ACCOUNT)]
         assert await poll(rig) == 0.0
-        assert rig.hub.bodies(request_id) == [{"step": "failed", "code": "code_invalid"}]
-        assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 1
-        assert set((await states(rig)).values()) == {store.REFUSED}
-        async with rig.env.pool.connection() as conn:
-            found = await store.poll(conn, ALICE)
-        assert found is not None
-        assert found.refused == 6
-        assert rig.bot.sent == []
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 2
+        assert [a["user_id"] for a in accounts(rig)] == [USER, OWNERS_ACCOUNT]
+        found = await states(rig)
+        assert {found[n] for n in range(1, 11)} == {store.REFUSED}
+        assert found[11] == store.ANSWERED
+        assert (await row(rig)).refused == 10
+        assert rig.bot.sent == [(OWNERS_ACCOUNT, texts.NOTICE)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_barred_sender_is_not_compared_any_more(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        request_id = await open_link(rig)
+        for _ in range(linking.MAX_MISSES):
+            assert await linking.on_start(rig.context, ALICE, "/start WRONG234", STRANGER, STRANGER) == linking.MISSED
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", STRANGER, STRANGER) == linking.BARRED
+        assert linking.links(rig.context)[ALICE].misses == {STRANGER: linking.MAX_MISSES}
+        assert rig.hub.bodies(request_id) == []  # the request stays open
 
     run(store_dsn, monkeypatch, body)
 

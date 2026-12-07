@@ -3467,16 +3467,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    runner holds no order of the owner's hosted orchestrators: of several on this device it serves the one with the
    newest main session, and the agent tool refuses a prompt of a session that is not the one `orchestrator` names
    (`not_orchestrator`, the fixed "not running" text). The session stays in `telegram_poll` after it ended, so the fixed "not running" text can answer, until a newer one
-   replaces it. When the hub refuses the device's status with `403` (another device runs the newest session), the
-   owner is retired on this device until a newer session or a new record version comes. An owner without a
+   replaces it. The hub decides whether this device serves the owner: right before every `getUpdates`, and again
+   before the updates a long poll returned are handled, the poller sends its status (item 6) and goes on only when
+   the hub took it, so a device whose session moved stops at its next pass whatever its own state, and neither takes
+   nor confirms an update (Telegram keeps it for the device that serves). When the hub refuses the status with `403`
+   (another device runs the newest session), the owner is retired on this device until a newer session or a new
+   record version comes; a `404` (no device serves) or an unreachable hub skips the poll. An owner without a
    `telegram_bot` record is not polled.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
-   starts at `unchecked`. `getMe` (after every start of the daemon and every new record version) must answer the
-   record's `bot_id`, else the state is `mismatch`; `mismatch` and `token_revoked` stop polling and sending until the
-   record changes. Then one long poll `getUpdates(offset, 25 s)`.
+   starts at `unchecked`; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
+   `telegram_update` rows (Telegram numbers updates per bot). `getMe` (after every start of the daemon and every new
+   record version) must answer the record's `bot_id`, else the state is `mismatch`; `mismatch` and `token_revoked`
+   stop polling and sending until the record changes; the record's bot is `ok`. Then the hub's check (item 1) and one
+   long poll `getUpdates(offset, 25 s)`.
 3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
-   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s.
+   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s. A link (below)
+   ends the batch as well: the rest is judged at the next pass with the record that names the new account.
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
      any other update gets no answer (counted `refused`). A voice message, an audio, a photo, a file, a sticker, a
@@ -3485,7 +3492,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
      also from an account that is not linked yet: the code is parsed and its hash compared with `code_hash` in
      constant time. The open request and its wrong attempts are kept in the daemon's memory only (one per owner; a
-     newer request replaces it); the fifth wrong code ends it `code_invalid`, its expiry (10 minutes) `timeout`. On a
+     newer request replaces it). Wrong codes are counted per sender (the Telegram user ID): a sender's fifth wrong code
+     bars that sender from the request (counted `refused`, nothing compared any more), never the request itself, so a
+     stranger cannot end the owner's link; its expiry (10 minutes) ends it `timeout`. On a
      match the device writes the record's next version itself with the account (`user_id`, `chat_id`, `linked_at`)
      added: it reads and verifies the current record, adds the account to that body (a known `user_id` gets the new
      chat; at most 10 accounts) and seals it at version + 1 under the newest `CK` epoch
@@ -3535,8 +3544,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A fixed text is
    sent once, best effort.
 6. Status: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` (`03-api.md` §6.1) when it changed since the
-   last report and once after every start of the daemon, never while `unchecked` (the hub's own state until a device
-   reports). A `403` retires the owner on this device (item 1); a `404` (no record at the hub) retires nothing.
+   last report, once after every start of the daemon and before every poll (item 1; an unchanged status writes
+   nothing at the hub), never while `unchecked` (the hub's own state until a device reports). A `403` retires the
+   owner on this device (item 1); a `404` (no record at the hub, or no device serves) retires nothing.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text messages reach the orchestrator;

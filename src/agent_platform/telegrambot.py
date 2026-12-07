@@ -21,8 +21,9 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   b64u(SHA-256("telegram-link\\0" || code))` to that device (`devicereq.submit`: sealed to the device's keys from the
   verified logs) and answers the code, the deep link `https://t.me/<username>?start=<code>` (null without a username:
   send `/start <code>` to the bot) and the request's expiry. `--request ID [--wait N]` follows a link request: `state`
-  `linked` (the device wrote the record's next version with the account), `waiting`, `expired` or `code_invalid`
-  (five wrong codes); another failure of the device is `device_request_failed`.
+  `linked` (the device wrote the record's next version with the account), `waiting` or `expired`; another failure of
+  the device is `device_request_failed`. Wrong codes never end the request: the device bars a Telegram account after
+  five of them, so no stranger who writes to the bot ends the user's link.
 - `telegram unlink TELEGRAM_USER_ID`: the stored record opened, the account left out and sealed again as the next
   version (`not_found` with reason `account_not_linked` when it is not linked); a record that changed meanwhile is read
   again, so a concurrent link is never lost.
@@ -62,7 +63,7 @@ LINK_PHASES = ("running", "connecting", "paused")
 """The phases of the hosted orchestrator whose main session takes a link (`status.phase` of
 `GET /v1/me/orchestrator`)."""
 LINK_ENDS = frozenset({"done", "failed"})
-LINK_FAILURES = {"timeout": "expired", "code_invalid": "code_invalid"}
+LINK_FAILURES = {"timeout": "expired"}
 STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
 NOTICE = (
     "Telegram bot chats are not end-to-end encrypted. Everything written to the bot and every answer of the "

@@ -281,7 +281,11 @@ def test_a_token_given_on_the_command_line_is_refused_without_repeating_it(
 
 def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account: User) -> None:
     assert connect(tool, "--confirm-notice")[0] == 0
-    hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] = uuid7()
+    header = hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]
+    author = header["author"]
+    header["author"] = uuid7()  # nobody the reader's rule admits
+    assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "unverifiable"}
+    header["author"], header["epoch"] = author, 99  # an admitted author, but the signature no longer verifies
     assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "unverifiable"}
 
 
@@ -444,19 +448,19 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     no_token_anywhere(hub, started)
 
 
-@pytest.mark.parametrize(("failure", "state"), [("timeout", "expired"), ("code_invalid", "code_invalid")])
-def test_a_link_that_expired_or_got_wrong_codes(
-    tool: Tool, hub: HubFake, account: User, failure: str, state: str
-) -> None:
+def test_a_link_that_expired_or_failed(tool: Tool, hub: HubFake, account: User) -> None:
+    """`timeout` is the state `expired`; every other failure of the device is `device_request_failed` - also
+    `code_invalid`, which no device answers a link with any more (wrong codes bar their sender, never the request)."""
     _org, _wg, device = assign_device(tool, hub, account)
     assert tool.run("telegram", "connect", "--confirm-notice", stdin=TOKEN)[0] == 0
     hosted(hub, account, device, "paused")
-    relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": failure}, True)]]
+    relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": "timeout"}, True)]]
     code, done = tool.run("telegram", "link")
-    assert (code, done["state"], done["link"]) == (0, state, None)
-    relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": "busy"}, True)]]
-    code, failed = tool.run("telegram", "link")
-    assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", "busy")
+    assert (code, done["state"], done["link"]) == (0, "expired", None)
+    for failure in ("busy", "code_invalid"):
+        relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": failure}, True)]]
+        code, failed = tool.run("telegram", "link")
+        assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", failure)
 
 
 def test_link_waits_for_the_device_and_names_the_code_on_stderr(
@@ -507,7 +511,7 @@ def test_link_needs_the_bot_room_and_the_hosted_orchestrator_on_a_known_device(
 def test_the_device_answer_of_a_link_is_checked() -> None:
     assert devicereq.response_body("telegram.link", {"step": "done"}) == {"step": "done"}
     assert devicereq.response_body("telegram.link", {"step": "done", "user_id": 5}) is None
-    assert devicereq.response_body("telegram.link", {"step": "failed", "code": "code_invalid"}) is not None
+    assert devicereq.response_body("telegram.link", {"step": "failed", "code": "upstream_error"}) is not None
 
 
 # --- the hosted orchestrator ----------------------------------------------------------------------------------------
