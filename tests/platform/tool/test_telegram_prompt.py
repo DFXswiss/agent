@@ -197,7 +197,8 @@ REFUSED_PHASES = ("ended", "stopping", "closed", "waiting", "starting")
 
 def test_the_phases_split_the_contracts_phases() -> None:
     schema = json.loads((REPO_ROOT / "contracts" / "api" / "me-orchestrator-get.response.json").read_text())
-    found = schema["properties"]["orchestrator"]["oneOf"][1]["properties"]["status"]["properties"]["phase"]["enum"]
+    assert schema["properties"]["orchestrator"]["oneOf"][1] == {"$ref": "#/$defs/hosted"}
+    found = schema["$defs"]["hosted"]["properties"]["status"]["properties"]["phase"]["enum"]
     assert set(telegrambot.LINK_PHASES) == {"running", "connecting", "paused"}
     assert set(telegrambot.LINK_PHASES) | set(REFUSED_PHASES) == set(found)
     assert set(telegrambot.LINK_PHASES).isdisjoint(REFUSED_PHASES)

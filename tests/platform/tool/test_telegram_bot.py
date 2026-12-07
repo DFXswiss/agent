@@ -364,6 +364,7 @@ def hosted(hub: HubFake, user: User, device: str | None, phase: str = "running")
     session = None if device is None else {"session_id": uuid7(), "state": "idle", "device_id": device}
     fake.state(hub).hosted[user.id] = {
         "task_id": uuid7(),
+        "number": 1,
         "org_id": uuid7(),
         "wg_id": uuid7(),
         "task_state": "open",

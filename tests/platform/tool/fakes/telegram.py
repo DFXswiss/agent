@@ -106,7 +106,9 @@ def install(hub: HubFake) -> None:
         user = cast(str, request.user)
         if user in found.raw_hosted:
             return 200, found.raw_hosted[user]
-        answer = {"orchestrator": found.hosted.get(user)}
+        # the newest hosted orchestrator and the list of them, newest first (`agent_hub.agents.hosted.view`)
+        newest = found.hosted.get(user)
+        answer = {"orchestrator": newest, "orchestrators": [] if newest is None else [newest]}
         contracts().validate(ORCHESTRATOR_RESPONSE, answer)
         return 200, answer
 
