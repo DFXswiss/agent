@@ -35,9 +35,8 @@ per link (`hub.pr_link_notice`), so every session on a conflicting pull request 
 device read for a recent settled state (`pr show` neither, except for a kept `conflict`, which it reads through a
 device because "Fix conflicts" needs the pull request). Both tables name a link only by its opaque tag and epoch; the hub still holds
 no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state of a
-link without an outcome is still read fresh through a device (a link with an outcome shows it, and no client reads it by itself: agent-platform never, the web only on a
-person's "Check again";
-contracts/changes/PR-LINKS.md). The detailed model of §11 Punkt 7 stays deferred.
+link without an outcome is still read fresh through a device (a link with an outcome shows it, and no client reads
+it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md). The detailed model of §11 Punkt 7 stays deferred.
 ## Addendum (ADR-650, 2026-12-04)
 [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) adds `hub.pr_involvement`: per operation that
 touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and

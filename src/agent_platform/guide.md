@@ -633,6 +633,8 @@ fresh from an execution device that reads GitHub with your user's connection - t
 task's device, else one of the workgroup, online first (`state_source: device`). A link the platform
 already knows as merged or closed is never read, also with `--fresh`: its `outcome` (with `outcome_at`,
 GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
+Only a read through a device gives `pull` with its details, among them `migrations` (the migration numbers to take,
+ADR-386): use `--fresh` to see them for a pull request whose kept state is current.
 `merge_state` is
 `conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
 `status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
