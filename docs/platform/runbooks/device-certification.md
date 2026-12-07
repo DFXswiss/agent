@@ -70,7 +70,7 @@ enough) runs, from a computer paired with `agent-platform`:
 
 ```sh
 agent-platform platform fleet                                        # find the device; its `pause` is null while open
-agent-platform device pause --device <device_id> --reason "<why, one line of at most 200 characters>"
+agent-platform device pause --device <device_id> --reason "<why, one line of 1-200 characters, not only spaces>"
 agent-platform platform fleet                                        # `pause`: since when, by whom, why
 ```
 

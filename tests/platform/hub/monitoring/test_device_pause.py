@@ -53,9 +53,7 @@ def test_only_platform_operators_close_a_device(watch: Watch) -> None:
     assert close(operator, device)["changed"] is True
     watch.fleet.platform.post({"type": "role_revoke", "subject": operator.id, "role": "operator"})
     assert put(operator, device, {"paused": False}).status_code == 403
-    assert watch.desk.rows("SELECT placement_paused_by FROM hub.device WHERE id = %s", device) == [
-        (UUID(operator.id),)
-    ]
+    assert watch.desk.rows("SELECT placement_paused_by FROM hub.device WHERE id = %s", device) == [(UUID(operator.id),)]
 
 
 def test_close_and_open_are_idempotent_audited_and_shown(watch: Watch) -> None:

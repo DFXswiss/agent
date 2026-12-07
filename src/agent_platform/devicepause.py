@@ -4,7 +4,8 @@ the web - the command line is the operator's way, the platform overview `platfor
 
 - `device pause --device <id> --reason <text>`: the device takes no new session from then on (a new task, a follow-up
   after a stop, the next attempt after a refusal, a move after a device failure); what runs on it goes on. The reason
-  is one line of 1-200 characters the overview shows beside the device.
+  is one line of 1-200 characters without control characters and not only spaces (U+0020), the rule of the hub,
+  checked here before the hub is asked; the overview shows it beside the device.
 - `device resume --device <id>`: the device takes new sessions again.
 
 Only a user with the platform role `operator` is served (the hub answers anyone else `forbidden`). Both are
@@ -29,8 +30,12 @@ def set_pause(account: Account, device: str, reason: str | None) -> dict[str, An
     """Close the device (`reason` given) or open it (`reason` None); the hub's answer, checked."""
     if not is_uuid7(device):
         raise PlatformError("invalid_argument", reason="device")
+    # the hub's rule (`common.json#/$defs/placement_pause_reason`): 1-200 characters, no control character, and at
+    # least one that is not the space U+0020 (other Unicode spaces count as characters, as at the hub)
     if reason is not None and not (
-        0 < len(reason) <= REASON_MAX and reason.strip() and all(ord(c) >= 0x20 and ord(c) != 0x7F for c in reason)
+        0 < len(reason) <= REASON_MAX
+        and any(c != " " for c in reason)
+        and all(ord(c) >= 0x20 and ord(c) != 0x7F for c in reason)
     ):
         raise PlatformError("invalid_argument", reason="reason")
     body: dict[str, Any] = {"paused": True, "reason": reason} if reason is not None else {"paused": False}

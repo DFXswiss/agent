@@ -1,4 +1,4 @@
--- 0088_device_placement_pause: a platform operator closes a device for new sessions (ADR-087 addendum 2,
+-- 0088_device_placement_pause: a platform operator closes a device for new sessions (ADR-075 addendum 11,
 -- 02-data-model.md section 2.1, 03-api.md sections 4.6.2 and 4.11).
 --
 -- `placement_paused_at` is set while the device is closed for new placements, with the platform operator who closed

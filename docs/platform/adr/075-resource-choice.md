@@ -340,6 +340,9 @@ counts as "no limit" (the behaviour before this ADR).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
+> - **The reason travels with the device row.** The backup export of an organization takes whole `hub.device` rows,
+>   so the operator's reason is part of every organization's export of that device; an operator writes no
+>   confidential text into it (04-crypto.md §7 lists it as plaintext the hub sees).
 > - **No drain.** The switch stops and moves nothing. To evacuate a device the operator stops its runner service; after
 >   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` the move of ADR-087 continues its tasks elsewhere (runbook
 >   `device-certification.md` §5).

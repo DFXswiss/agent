@@ -3,8 +3,8 @@
 Subscribers of `device.presence` (`device_id`, `online`) and `device.capacity` (`device_id`) from the stream area
 (HUB-07) and of `wraps.stored` (`device_id`, a key reached a device: ADR-075 `keys_pending`) re-run the scheduler
 for the waiting sessions of the device's workgroups, and so does `device.pause` (`device_id`: a platform operator
-opened a closed device again, `agent_hub.platform.pause`); `log.appended` (`org_id`, `seq`) from the orgs area does it for
-the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
+opened a closed device again, `agent_hub.platform.pause`); `log.appended` (`org_id`, `seq`) from the orgs area does it
+for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
 the billing area (credit used up or added, KOR-31, ADR-062). Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
