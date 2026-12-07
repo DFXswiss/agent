@@ -140,6 +140,12 @@ exactly like `topic.profile`. The body is the full set:
   import by such a writer can create a second task instead of updating the first. A key list such as `SEC-NNN` is
   therefore kept in one workgroup (or written only by people who read every workgroup that uses the topic); the import
   and the task page then see every holder.
+  **Never reused:** the check compares the values tasks hold now; a key that was changed or cleared is free again for
+  the check. That a key such as `SEC-012` is never given out a second time stays the convention of the list that
+  assigns the keys (the next number is the highest ever given plus one), as before in the Markdown table; the history
+  of every task shows each key it ever held, so an earlier holder can always be found. A check against every value
+  ever held would have to read every `task.fields` event of the topic before each write and was left out (E-25: the
+  order asks for uniqueness among the tasks; the numbering is the list's).
 
 Web: the task page shows the fields of the task's topic with "Edit" per field; "Capture task" shows them once a topic
 is chosen; the topic's fields are defined in a dialog "Fields of this topic". Agent tool: `topic field list --org
