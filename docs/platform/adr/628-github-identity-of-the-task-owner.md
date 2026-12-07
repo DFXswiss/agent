@@ -34,7 +34,8 @@ last instruction, not on whose task it is.
    `agent-runner-github-identity-foreign` (critical, no `for`) fires on any increase within 15 minutes. The rounds of
    the branch keeper and the outcome reads act for a task and count as well; only a person's own read on their own
    device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm. These
-   rounds are never registered at the hub, so H2 does not back them: besides the person of the turn
+   rounds and the conflict check of the moved-target rule (`moved_target._github`, which reads with the keeper's
+   identity) are never registered at the hub, so H2 does not back them: besides the person of the turn
    (`actor_gone`, ADR-089), the task owner must still write in the session's workgroup
    (`credentials.acting.still_acting`); otherwise the round uses nobody's connection (`owner_gone`).
 5. **Hub** (backstop): H2a of the operation registration checks `github_identity` against the task owner, not
