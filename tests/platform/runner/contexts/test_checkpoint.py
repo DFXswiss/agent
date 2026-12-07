@@ -426,8 +426,8 @@ def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_d
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
+        assert Checkpointer(ck.contexts).object_limit is None  # a new worker knows no limit
         worker = Checkpointer(ck.contexts)
-        assert worker.object_limit is None
         puts = _object_limit(ck, 1)
         ck.hub.errors = [transport_error()]  # keep the object sealed while it is taken
         assert await taken(ck, sid) == "taken"
