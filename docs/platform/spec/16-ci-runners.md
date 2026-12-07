@@ -1511,10 +1511,13 @@ for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repo
 and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
 The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
 the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log line
-`ci.audit` ties a target to its pull request number on the device. A restart of the controller draws a new key: a
-head it follows again gets a second `accepted` row, and a check that had already ended a second `ended` row, each
-under a new target that nothing at the hub ties to the earlier one (the rows share the task; only the `ci.audit` lines
-of the device's log tie both targets to the pull request). Roll-out of this form: first `agent-ci` on every device
+`ci.audit` ties a target to its pull request number on the device (the line names no repository, as every log line
+of the controller: where one controller serves several repositories, the number alone does not name the pull request).
+A restart of the controller draws a new key and forgets the heads it accepted and refused: a head it follows again
+gets a second `accepted` row, a check that had already ended a second `ended` row, and an open pull request it had
+refused a second `refused` row (once its wait for a link, `LINK_WAIT_S`, is over again), each under a new target that
+nothing at the hub ties to the earlier one (the rows share the task; only the `ci.audit` lines of the device's log
+tie both targets to the pull request number). Roll-out of this form: first `agent-ci` on every device
 that runs it, updated with `install --source <release commit> --start` (a restart keeps its program environment and
 with it the old controller), before the hub and at the latest together with that device's runner; then the hub; then
 the runners (the hub before the runners, as for every contract change, §18.6). An older runner and an older hub take

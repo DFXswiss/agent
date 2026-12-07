@@ -451,7 +451,7 @@ def test_audit_items(outbox: Outbox) -> None:
 
 def test_a_ci_job_row_names_its_head_or_check_by_an_opaque_id_only(outbox: Outbox) -> None:
     """Spec 16 section 18.1: the target of `ci.job` is `ci:<24 hex>` or `ci:<24 hex>:<8 hex>`; a pull request number,
-    commit or check name is refused and not stored."""
+    commit or check name is refused and not stored, and so is the run and request ID of the first stage."""
     task, _session = outbox.session()
     detail = {
         "stage": "refused",
@@ -464,18 +464,18 @@ def test_a_ci_job_row_names_its_head_or_check_by_an_opaque_id_only(outbox: Outbo
         "workvm_id": None,
     }
     head, check = "ci:" + "0a" * 12, "ci:" + "0a" * 12 + ":1b2c3d4e"
-    targets = [head, check, "pull:7:aaaaaaaaaaaa", "pull:7:aaaaaaaaaaaa:unit", head + ":unit", "x"]
+    targets = [head, check, "pull:7:aaaaaaaaaaaa", "pull:7:aaaaaaaaaaaa:unit", head + ":unit", "x", "run:4711:42"]
     items = [
         outbox.audit(seq, "ci.job", detail, result="denied", task_id=task, target_kind="ci_job", target_id=target)
         for seq, target in enumerate(targets, start=1)
     ]
-    # the targets 3-6 break the contract: the hub refuses them by itself
+    # the targets 3-7 break the contract: the hub refuses them by itself
     response = outbox.push(*items, extensions=NOT_CONTRACT)
     assert response.status_code == 200, response.text
     assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
         (1, "ok", None),
         (2, "ok", None),
-    ] + [(seq, "rejected", "request_invalid") for seq in range(3, 7)]
+    ] + [(seq, "rejected", "request_invalid") for seq in range(3, 8)]
     rows = outbox.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'ci.job' ORDER BY seq")
     assert rows == [(head,), (check,)]
 

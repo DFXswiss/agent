@@ -109,8 +109,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import hashlib
-import hmac
 import os
 import secrets
 import sys
@@ -122,6 +120,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
+
+from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
 from agent_runner.ci.area import NOT_READY, Owner
@@ -362,16 +362,23 @@ class Metrics:
         return render(metrics)
 
 
+def _keyed_digest(key: bytes, text: str) -> str:
+    """HMAC-SHA-256 of `text` under `key` in hex, with the platform's one crypto library (04-crypto.md)."""
+    mac = hmac.HMAC(key, hashes.SHA256())
+    mac.update(text.encode())
+    return mac.finalize().hex()
+
+
 def target_of(key: bytes, repository: str, number: int, sha: str, name: str | None = None) -> str:
     """The audit target of a head (`ci:<24 hex>`) or of one of its checks (`ci:<24 hex>:<8 hex>`): HMAC-SHA-256 under
     the controller's own random key (`Controller.audit_key`, kept in memory only), so the hub learns no repository,
     pull request number, commit or check name. The controller's log line `ci.audit` names the target next to the pull
-    request number."""
+    request number (no repository: log lines carry IDs and codes only)."""
     head = f"{repository}#{number}@{sha}"
-    target = "ci:" + hmac.new(key, head.encode(), hashlib.sha256).hexdigest()[:24]
+    target = "ci:" + _keyed_digest(key, head)[:24]
     if name is None:
         return target
-    return target + ":" + hmac.new(key, f"{head}/{name}".encode(), hashlib.sha256).hexdigest()[:8]
+    return target + ":" + _keyed_digest(key, f"{head}/{name}")[:8]
 
 
 def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:

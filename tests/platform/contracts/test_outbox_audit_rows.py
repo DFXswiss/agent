@@ -72,6 +72,11 @@ def test_a_ci_job_target_that_is_not_opaque_is_refused_by_the_outbox_model() -> 
     old = load_json(CONTRACTS / "fixtures" / "outbox" / "audit" / "invalid" / "ci-job-target-not-opaque.json")
     assert audit_refusal(old) == "outbox model: request_invalid"
     assert audit_refusal({**old, "target_id": "ci:" + "0a" * 12 + ":1b2c3d4e"}) is None
+    # the run and request ID of the first stage (spec 16 section 17.6) is refused as well
+    first = load_json(CONTRACTS / "fixtures" / "outbox" / "audit" / "invalid" / "ci-job-target-run-and-request.json")
+    assert first["target_id"] == "run:4711:42"
+    assert audit_refusal(first) == "outbox model: request_invalid"
+    assert audit_refusal({**first, "target_id": "ci:" + "0a" * 12}) is None
 
 
 def test_every_audit_action_with_a_detail_schema_has_keys_the_chain_accepts() -> None:

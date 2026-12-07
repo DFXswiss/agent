@@ -683,6 +683,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
             {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}:unit", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": f"{target}:unit", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": "run:4711:42", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "maybe", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**detail, "repo": REPO}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": "x"},

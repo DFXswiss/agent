@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -984,6 +985,10 @@ def test_a_target_is_a_keyed_digest_of_repository_head_and_check() -> None:
     assert len(head) == 27
     assert TARGET.fullmatch(check)
     assert check.startswith(head + ":")
+    # HMAC-SHA-256 of `<repository>#<number>@<sha>` and of that text with `/<check>`, cut to 24 and 8 hex digits
+    text = f"{REPO}#7@{SHA}"
+    assert head == "ci:" + hmac.new(key, text.encode(), hashlib.sha256).hexdigest()[:24]
+    assert check == head + ":" + hmac.new(key, f"{text}/unit".encode(), hashlib.sha256).hexdigest()[:8]
     assert target_of(key, REPO, 7, SHA) == head
     assert len({head, target_of(other, REPO, 7, SHA), target_of(key, REPO, 8, SHA), target_of(key, REPO, 7, NEW)}) == 4
     assert target_of(key, "example-org/other", 7, SHA) != head
@@ -1337,6 +1342,19 @@ def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path)
     accepted = [audit["target_id"] for audit in link.audits if audit["detail"]["stage"] == "accepted"]
     assert accepted == [target_of(control.audit_key, REPO, 7, SHA), target_of(restarted.audit_key, REPO, 7, SHA)]
     assert accepted[0] != accepted[1]
+
+
+def test_a_restarted_controller_refuses_an_open_pull_request_again_under_a_new_target(tmp_path: Path) -> None:
+    """A restart forgets what the controller refused: the pull request is refused and audited again, and the new key
+    gives that row another opaque target (spec 16 section 18.1)."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    github.open = [Pull(9, NEW, "develop")]
+    _tick(control)
+    restarted = Controller(control.config, link, github, logs.append, clock=lambda: clock[0], wall=lambda: 1_000_000.0)
+    _tick(restarted)
+    refused = [audit["target_id"] for audit in link.audits if audit["detail"]["stage"] == "refused"]
+    assert refused == [target_of(control.audit_key, REPO, 9, NEW), target_of(restarted.audit_key, REPO, 9, NEW)]
+    assert refused[0] != refused[1]
 
 
 def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> None:

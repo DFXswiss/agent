@@ -255,7 +255,10 @@ After the service was loaded, the same run removes every environment except `<ne
 (the fallback; `+ remove the program environment ...`). Environments are removed only by a run with `--start`: an
 install without `--start` builds and points the plist at the new environment but removes none, because launchd runs
 whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then. A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
-Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
+Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites, with
+one exception: the release that makes the audit target of `ci.job` opaque (spec 16 §18.1,
+`contracts/changes/CI-01.md`) updates `agent-ci` on every device before the hub, because a hub of that release
+refuses the `ci.job` rows of an older controller and they are lost; the runners still follow the hub.
 An install from before the program was recorded (`service_program` in `/var/db/agent-ci/install.json`) records it
 with its first run of this version; until then a run without `--source` and `--program` keeps the recorded program
 environment, as before.
@@ -289,9 +292,10 @@ no live log. Who may read the task reads the page; nobody else.
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
-  draws a new key of the audit targets: the head gets a second `accepted` row and a check that had already ended a
-  second `ended` row under new `ci:` targets; only the `ci.audit` lines of `agent-ci.log` tie the targets of before
-  and after the restart to the same pull request.
+  draws a new key of the audit targets and forgets the heads the controller accepted and refused: the head gets a
+  second `accepted` row, a check that had already ended a second `ended` row and an open pull request it had refused a
+  second `refused` row, each under a new `ci:` target; only the `ci.audit` lines of `agent-ci.log` tie the targets of
+  before and after the restart to the same pull request number.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
@@ -316,7 +320,9 @@ no live log. Who may read the task reads the page; nobody else.
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
   target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`); the controller's log line
-  `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request; a pull request no session
+  `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request number (it names no
+  repository; next to it stand the lines `ci.head_accepted`, `ci.head_refused` and `ci.check_ended` of the same
+  number); a pull request no session
   created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
   (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
   pull request leaves a read row `read.device.pr_link` of this device.
@@ -366,7 +372,8 @@ Preconditions before any repository is switched to `aggregate`:
   precondition is met once it is deployed: the hub first (it must accept the event `ci.check`; an older hub refuses
   each report with `kind_not_allowed`), then the runner and the controller of every pool device that serves the
   repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
-  task, not to the page). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
+  task, not to the page; this is the order of that release - the release of the opaque audit target updates the
+  controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
   checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
 - The merge gate accepts `agent/ci`: for every check of `.agent/ci.json` on the base branch it needs the app's newest
