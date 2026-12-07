@@ -132,7 +132,25 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     ],
     reason:
       'the action "Connect GitHub" where a step needs the connection (KOR-25, ADR-066); the state of the ' +
-      'connection is shown on the page "Connections" only',
+      'connection and its controls are on the page "Connections"',
+  },
+  CredentialList: {
+    modules: ['src/ui/settings/sections/credentials/index.tsx'],
+    reason:
+      "the one list of the account's sealed credential records as records (kind, version, change time, " +
+      '"not verifiable", delete) on "Model access"; the sections where a record is used show its use',
+  },
+  Mailbox: {
+    modules: ['src/ui/settings/sections/credentials/index.tsx'],
+    reason:
+      'the mailbox the automatic login of the own subscription reads, set where that login is set up; ' +
+      '"Mailboxes" on "Connections" lists every mailbox of the account',
+  },
+  SessionServed: {
+    modules: ['src/ui/screens/session/SessionScreen.tsx'],
+    reason:
+      'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
+      'of all its sessions (ADR-103 section 5)',
   },
   PullLine: {
     modules: ['src/ui/screens/home/AttentionItem.tsx'],

@@ -172,7 +172,19 @@ also opens that page of the chosen one.
   the breakdown of the tab "Consumption" is the account per session.
 - "Connect GitHub" (`GithubConnect`) stands where a step needs the connection – the composer, a pull request's row,
   the waiting card of the conversation in both looks – and on the page "Connections" (KOR-25, ADR-066): an action at
-  the place of need; the state of the connection is shown on "Connections" only.
+  the place of need; the state of the connection and its controls are on "Connections" (the register of stored
+  credentials below lists its record among the account's sealed records).
+- The register of stored credentials (`CredentialList`) and the form of the mailbox of the automatic login (`Mailbox`)
+  on the page "Model access", and the sections where a record is used (GitHub and "Mailboxes" on "Connections", the
+  personal rules on "Preferences", the own subscription on the overview): the register is the one list of the
+  account's sealed credential records as records – kind, version, change time, "not verifiable", delete – beside the
+  credentials of model access it was built for (06-web.md §8.2); the form sets the mailbox the automatic login of the
+  own subscription reads, where that login is set up, while "Mailboxes" lists every mailbox of the account for its
+  subscriptions. Removing either would take the register or the setup of the automatic login away.
+- The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
+  (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
+  (its chat, its work VM, what served it); the tab is the task's account of all its sessions. The same facts at
+  another scope, each at the place of its scope.
 - The line of an entry's pull requests on Home (`PullLine`) and the tab "Pull requests" of the task: the situation
   view (HOT-53) names per entry the state of its linked pull requests and offers "Fix conflicts" where the next step
   is decided (at most three lines, "N more" leads to the tab); the tab is the task's list of its pull requests with
