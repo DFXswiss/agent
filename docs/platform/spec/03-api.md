@@ -282,7 +282,7 @@ status ignore `status` and those per urgency ignore `urgency` (facets), `total` 
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-58) takes the same filters
 and gives the same answer over the readable workgroups of every organization the caller is an active member of except
 the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the few
-organizations a client does not list, an unverified log; a client that lists every organization of the user names
+organizations a client does not list, an unverified log or one a saved view did not choose; a client that lists every organization of the user names
 none, so any number of organizations fits the address), or with `wg` (repeated, 1-100 IDs; `400 request_invalid`
 `/wg` for more, a malformed ID or together with `exclude_org`) over exactly these workgroups, the ones a saved view
 chose in one or several organizations (each readable by the caller in an organization of its active memberships, an

@@ -22,8 +22,9 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over every organization of the user
-  `GET /v1/me/tasks/counts`, counted by the hub, HOME-TOTALS; without an organization none). ADR-455: `--label`
+  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts`, counted by the
+  hub, HOME-TOTALS; without an organization none; a saved view's counters over its organizations and workgroups,
+  `view_counts`, as the web client asks them). ADR-455: `--label`
   filters here on the opened `task.fields`; every row carries its `number`, and a saved view's dashboard
   (`Dashboard.details`) also the sealed GitHub fields, custom field values and labels of each row. Each workgroup's
   list is read for at most `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further
@@ -35,6 +36,7 @@ from __future__ import annotations
 import math
 import time
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
@@ -365,22 +367,42 @@ def _org_rows(
     return rows
 
 
-def _counts(account: Account, orgs: list[str], query: Dashboard) -> dict[str, Any]:
-    """The hub's counters of the listed organizations `orgs` for the hub filters: of one
-    `GET /v1/orgs/{org}/tasks/counts`; several are every organization of the user (`_places` without `--org` and
-    `--wg`), which `GET /v1/me/tasks/counts` counts without a filter, also beyond 100 organizations (HOME-TOTALS, rule
-    E-58: the tool adds nothing up); none lists no task and counts none."""
-    if not orgs:
+EXCLUDED_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, the hub's bound)."""
+WG_MAX = 100
+"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, the hub's bound)."""
+
+
+def _counts(
+    account: Account, places: list[tuple[str, list[str]]], query: Dashboard, chosen: list[str] | None = None
+) -> dict[str, Any]:
+    """The hub's counters for the hub filters of the listed `places` (each organization with its workgroups), or of
+    the workgroups a saved view chose (`chosen`), asked as the web client asks (HOME-TOTALS, rule E-58: the tool adds
+    nothing up): one organization with at most one workgroup by its `GET /v1/orgs/{org}/tasks/counts`, more by
+    `GET /v1/me/tasks/counts` naming the chosen workgroups (`wg`) or leaving out the organizations of the user that are
+    not listed (`exclude_org`; more than `EXCLUDED_MAX` of them: the listed workgroups as `wg` instead); more than
+    `WG_MAX` workgroups to name are `invalid_argument`. No listed workgroup counts none."""
+    if not any(found for _org, found in places):
         return {
             "by_status": dict.fromkeys(tickets.STATUSES, 0),
             "by_urgency": dict.fromkeys(tickets.URGENCIES, 0),
             "by_overview": dict.fromkeys(OVERVIEW_KEYS, 0),
             "total": 0,
         }
-    params = dict(parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&")))
+    orgs = [org for org, _wgs in places]
+    params = parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&"))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
-    params.update({**({"state": state} if state else {}), **({"wg": query.wg} if query.wg else {})})
-    path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 else "/v1/me/tasks/counts"
+    wgs = list(chosen or ([query.wg] if query.wg else []))
+    left: list[str] = []
+    if len(orgs) > 1 and not wgs:
+        left = [str(item["org_id"]) for item in account.me()["orgs"] if str(item["org_id"]) not in orgs]
+        if len(left) > EXCLUDED_MAX:
+            wgs, left = [wg for _org, found in places for wg in found], []
+    if len(wgs) > WG_MAX:
+        raise PlatformError("invalid_argument")
+    params += [("state", state)] if state else []
+    params += [("exclude_org", org) for org in left] + [("wg", wg) for wg in wgs]
+    path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 and len(wgs) <= 1 else "/v1/me/tasks/counts"
     # no bare "?" without parameters: the signed target must be the path alone then
     answer = account.call("GET", path + (f"?{urlencode(params)}" if params else ""))
     if not all(isinstance(answer.get(name), dict) for name in ("by_status", "by_urgency")):
@@ -411,6 +433,18 @@ GROUP_HELP = (
 )
 
 
+def view_counts(account: Account, query: Dashboard, orgs: Sequence[str], wgs: Sequence[str]) -> dict[str, Any]:
+    """The counters of a saved view's dashboard (`task view apply`, ADR-455 section 6) as the web client counts them:
+    of the view's organizations `orgs` among the listed ones (every listed one when none of them is listed), and of
+    them only the view's workgroups `wgs` they hold, when there are some (`_counts`)."""
+    places = _places(account, query)
+    shown = [place for place in places if place[0] in orgs] or places
+    picked = [(org, chosen) for org, found in shown if (chosen := [wg for wg in found if wg in wgs])]
+    if picked:
+        return _counts(account, picked, query, [wg for _org, found in picked for wg in found])
+    return _counts(account, shown, query)
+
+
 def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     """`task overview` (module docstring)."""
     if query.order not in tickets.ORDERS or query.state not in (None, OPEN, *TASK_STATES):
@@ -436,7 +470,7 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
         "workgroups": [wg for _org, wgs in places for wg in wgs],
-        "counts": _counts(account, [org for org, _wgs in places], query),
+        "counts": _counts(account, places, query),
         "tasks": rows,
         # with "not unique" also false when a task of a topic could not be checked (`unchecked` counts those tasks)
         "complete": reading.complete and reading.checked and not reading.unchecked,

@@ -36,7 +36,7 @@ const PENDING: Loaded = { counts: null, failed: false };
 /**
  * The counters of the shown `orgs` for the list key `filter`, as the hub counts them (`loadCounts`): of the chosen
  * workgroups when `picked` names some, else of one org its own, of several the hub's count over every org of the user
- * but the ones not shown (`excluded`), of none zero; null until the first answer, and pending without a request while
+ * but the ones not listed (`excluded`), of none zero; null until the first answer, and pending without a request while
  * one address cannot carry the list (`countsPending`).
  */
 export function useTaskCounts(

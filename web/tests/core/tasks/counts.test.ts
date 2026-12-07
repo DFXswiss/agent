@@ -8,6 +8,7 @@ import { createStore } from '../../../src/core/store';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   countsPending,
+  countsScope,
   countsTarget,
   EXCLUDED_MAX,
   loadCounts,
@@ -101,6 +102,18 @@ describe('counters', () => {
     expect(countsPending(['a'], [], chosen(WG_MAX))).toBe(false);
     // chosen workgroups carry no list of organizations left out
     expect(countsPending(['a', 'b'], left, chosen(2))).toBe(false);
+  });
+
+  it('names what the dashboard does not list, or its workgroups while that list is too long (rule E-58)', () => {
+    const many = Array.from({ length: EXCLUDED_MAX + 1 }, (_, index) => `x${index}`);
+    expect(countsScope(['a', 'b'], ['p'], ['w1', 'w2'], ['c'])).toEqual({ picked: ['p'], excluded: [] });
+    expect(countsScope(['a', 'b'], [], ['w1', 'w2'], ['c'])).toEqual({ picked: [], excluded: ['c'] });
+    expect(countsScope(['a', 'b'], [], ['w1', 'w2'], many)).toEqual({ picked: ['w1', 'w2'], excluded: [] });
+    // one organization keeps its own route; too many workgroups (or none): the list stays and the counters wait
+    expect(countsScope(['a'], [], ['w1'], many)).toEqual({ picked: [], excluded: many });
+    const wide = Array.from({ length: WG_MAX + 1 }, (_, index) => `w${index}`);
+    expect(countsScope(['a', 'b'], [], wide, many)).toEqual({ picked: [], excluded: many });
+    expect(countsScope(['a', 'b'], [], [], many)).toEqual({ picked: [], excluded: many });
   });
 
   it('changes what it depends on only when a row of the workgroups appears or changes state, status or urgency', () => {

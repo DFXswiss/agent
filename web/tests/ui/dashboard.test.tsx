@@ -266,6 +266,56 @@ describe('task dashboard', () => {
     expect(choices).toEqual(named);
   });
 
+  it('counts only the organizations a saved view chose, leaving out the other organizations (rule E-58)', async () => {
+    const { t, beta } = await world();
+    // a third verified organization the view does not choose
+    const gamma = new World(await idOf('gamma org'), await idOf('gamma wg'));
+    gamma.add(t.me);
+    await gamma.batch(t.me, [
+      { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: gamma.defaultWg, private: false },
+    ]);
+    ensureOrg(t.store, gamma.org);
+    setLog(t.store, gamma.org, gamma.log!);
+    t.store.update('me', (me) => ({
+      ...me,
+      profile: {
+        orgs: [
+          ...((me.profile?.orgs as unknown[]) ?? []),
+          { org_id: gamma.org, role: 'admin', private: false, default_wg: gamma.defaultWg },
+        ],
+      },
+    }));
+    t.client.on(`GET /v1/workgroups/${gamma.defaultWg}/tasks`, () => ({ tasks: [], next_before: null }));
+    for (const scope of [gamma.org, gamma.defaultWg]) {
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    }
+    const VIEW = '0190f000-0000-7000-8000-0000000000d8';
+    putEvents(t.store, t.org, [
+      event(
+        t.org,
+        t.org,
+        9,
+        { kind: 'view.profile', ref: VIEW, author: t.me.id },
+        {
+          name: 'Two',
+          shared: false,
+          mode: 'list',
+          filters: { orgs: [t.org, beta.org], workgroups: [] },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
+    // the hub counts the two chosen organizations: the third is left out like an unverified one
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma.org}`),
+    );
+    await waitFor(() => expect(count('status.todo')).toBe('2'));
+  });
+
   it('applies a saved view of several organizations and workgroups (ADR-455 section 6)', async () => {
     const { t, beta } = await world();
     const VIEW = '0190f000-0000-7000-8000-0000000000d9';

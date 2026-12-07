@@ -378,8 +378,9 @@ async def task_counts(
 
 
 EXCLUDED_MAX = 100
-"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated): the few a client
-does not show (an unverified log); a client that shows every org of the user names none."""
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated): the ones a client
+does not list (an unverified log, or one a saved view did not choose); a client that lists every org of the user
+names none."""
 
 
 def _excluded(exclude_org: list[str] | None) -> set[UUID]:
@@ -442,7 +443,7 @@ async def task_counts_across(
     situation: str | None = None,
 ) -> dict[str, Any]:
     """The counters of the task dashboard over the readable workgroups of every org of the caller except those
-    `exclude_org` names (the orgs a client does not show), or over the readable workgroups `wg` names (the ones a
+    `exclude_org` names (the orgs a client does not list), or over the readable workgroups `wg` names (the ones a
     dashboard view chose) - E-58: the hub counts them once instead of each client summing one answer per org or
     workgroup."""
     excluded = _excluded(exclude_org)

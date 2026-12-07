@@ -1,7 +1,8 @@
 // The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per situation of the open tasks
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
 // readable workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from
-// `GET /v1/me/tasks/counts` leaving out the organizations not shown (`exclude_org`); of the workgroups a view chose
+// `GET /v1/me/tasks/counts` leaving out the organizations not listed (`exclude_org`: not verified or not chosen by a
+// view, `countsScope`); of the workgroups a view chose
 // one workgroup from its organization's route, several from `GET /v1/me/tasks/counts?wg=…` – always counted by the hub
 // (HOME-TOTALS, rule E-58). The hub filters of the list apply (state, person, topic); each group of counters ignores
 // its own filter, so a click on a counter gives that many rows. The sealed filters (title search, "only mine", GitHub
@@ -51,10 +52,28 @@ export const countsPending = (
   wgs: readonly string[] = [],
 ): boolean => (wgs.length > 0 ? wgs.length > WG_MAX : orgs.length > 1 && excluded.length > EXCLUDED_MAX);
 
+/** What the dashboard's counters name (rule E-58: the hub counts them): the workgroups a view chose, `picked`, when
+ *  there are some; else every organization of the user it does not list, `unlisted` (a log not yet verified, or one a
+ *  view did not choose), left out – and while more than `EXCLUDED_MAX` are, over several listed organizations `orgs`
+ *  their listed workgroups `listed` instead, when there are at most `WG_MAX` (else the counters wait:
+ *  `countsPending`). */
+export function countsScope<T>(
+  orgs: readonly string[],
+  picked: readonly T[],
+  listed: readonly T[],
+  unlisted: readonly string[],
+): { readonly picked: readonly T[]; readonly excluded: readonly string[] } {
+  if (picked.length > 0) return { picked, excluded: [] };
+  if (orgs.length > 1 && unlisted.length > EXCLUDED_MAX && listed.length > 0 && listed.length <= WG_MAX) {
+    return { picked: listed, excluded: [] };
+  }
+  return { picked: [], excluded: unlisted };
+}
+
 /** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter`: of
  *  the chosen workgroups `wgs` when there are some – one by its organization's route (`wg`), several by the hub's count
  *  over them (`wg` repeated, at most `WG_MAX`) –, else one organization's route, or for several the hub's count over
- *  every organization of the user but the ones not shown, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`:
+ *  every organization of the user but the ones not listed, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`:
  *  see `countsPending`; none once every log is verified). */
 export function countsTarget(
   orgs: readonly string[],

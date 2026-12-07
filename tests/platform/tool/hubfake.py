@@ -1028,22 +1028,38 @@ class HubFake:
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
 
-    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
-        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds (rows of an older hub without
-        ticket fields count as inProgress/completed and normal)."""
-        if self._member(request, org) is None:
-            return 404, {"error": "not_found"}
-        rows = [t["task"] for t in self.tasks.values() if self.org_of_wg(t["task"]["wg_id"]) == org]
+    @staticmethod
+    def _tally(rows: list[Json]) -> Json:
+        """The dashboard counters of `rows` (rows of an older hub without ticket fields count as
+        inProgress/completed and normal)."""
         by_status = {"todo": 0, "inProgress": 0, "completed": 0}
         by_urgency = {"low": 0, "normal": 0, "high": 0, "urgent": 0}
         for row in rows:
             by_status[row.get("status", "completed" if row["state"] == "closed" else "inProgress")] += 1
             by_urgency[row.get("urgency", "normal")] += 1
-        return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+        return {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+
+    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
+        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds, of one workgroup with `wg`."""
+        if self._member(request, org) is None:
+            return 404, {"error": "not_found"}
+        wg = request.query.get("wg")
+        rows = [
+            t["task"]
+            for t in self.tasks.values()
+            if self.org_of_wg(t["task"]["wg_id"]) == org and wg in (None, t["task"]["wg_id"])
+        ]
+        return 200, self._tally(rows)
 
     def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
         """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
-        `exclude_org` names, as the hub counts them."""
+        `exclude_org` names, or over the workgroups `wg` names (each in an org of the user, else 404), as the hub
+        counts them."""
+        chosen = request.lists.get("wg", [])
+        if chosen:
+            if any(self._member(request, self.org_of_wg(wg) or "") is None for wg in chosen):
+                return 404, {"error": "not_found"}
+            return 200, self._tally([t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen])
         excluded = request.lists.get("exclude_org", [])
         each = [
             self.r_task_counts(request, body, org.id)[1]

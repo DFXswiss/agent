@@ -70,8 +70,9 @@ workgroup there the user can read – captured tasks and agent tasks in one list
 row when there are several organizations. On top the counters of the three groups of the open tasks (§1a), per
 status and per urgency over exactly the organizations listed (of one its `…/tasks/counts`, of several
 `GET /v1/me/tasks/counts`, counted by the hub over every organization of the user but the ones named in
-`exclude_org`: an organization whose log is not verified is neither listed nor counted; one request names at most 100,
-so while more are not verified the counters stay pending without a request; the workgroups a saved view chose
+`exclude_org`: an organization whose log is not verified, or that a saved view did not choose, is neither listed nor
+counted; one request names at most 100, so while more are not listed the hub counts the listed workgroups (`wg`, at
+most 100), else the counters stay pending without a request; the workgroups a saved view chose
 (ADR-455 section 6) are counted by the hub alike: one by its organization's route, several by
 `GET /v1/me/tasks/counts?wg=…`, at most 100); a click on one sets that
 filter, a second click clears
