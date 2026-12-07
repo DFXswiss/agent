@@ -302,7 +302,8 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   expect(await readerRefusal(ada.user, before, namedAda)).toBe('log_agent');
   expect((await ada.user.log(org)).head).toEqual(before.head);
 
-  // 5. The agent stores an API key of Ada's under the credential key it rotated after replacing the first agent.
+  // 5. The agent stores an API key of Ada's under the credential key it rotated after revoking the first agent
+  // (`agents revoke --id`).
   await agentTool(orchestrator, HOME, ['credentials', 'set-api-key'], 60_000, testApiKey());
   const credential = async () =>
     (
