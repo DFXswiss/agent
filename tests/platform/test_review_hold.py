@@ -358,7 +358,7 @@ def test_the_release_re_runs_the_held_runs_of_the_reviewed_head() -> None:
         run(1, TEST, at=BEFORE),  # an older attempt of the same workflow and head: the newest decides
         run(2, TEST),
         run(3, STATIC),
-        run(4, WEB, status="in_progress"),  # still running: its completion calls the release again
+        run(4, WEB, status="in_progress"),  # still running: left to the next sweep
         run(5, RUNNER, attempt=hold.MAX_ATTEMPTS),  # held after two re-runs: left failed
         run(6, ".github/workflows/other.yml"),  # not held by this rule
         run(7, STATIC, sha=OLD),  # another head
@@ -410,7 +410,7 @@ def test_the_release_re_runs_nothing_without_the_comment_or_for_a_closed_pull_re
     [run(2, TEST, status="queued", conclusion=""), run(2, TEST, attempt=2)],
 )
 def test_a_run_another_release_already_started_is_not_an_error(now: dict[str, Any]) -> None:
-    """A comment and a run's completion can release the same head at once; GitHub refuses the second re-run."""
+    """A review comment and the schedule can release the same head at once; GitHub refuses the second re-run."""
     github = released([run(2, TEST)])
     held_jobs(github, 2)
     github.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {"message": "This workflow is already running"})

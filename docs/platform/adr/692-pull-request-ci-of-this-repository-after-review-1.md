@@ -145,10 +145,12 @@ guard.
   starts afresh with every merge into `develop`. `.github/pr-guard.json` lists the workflow in
   `lifecycle.ignored_workflows`, like the guard itself, so the guard never counts a release run, and its `ci_state`
   reads up to 1000 check runs. A release run ends red only in the cases of section 4 and is never cancelled, so the
-  platform's own check summary of that head (`github.get_checks`), which has no ignore list, does not turn red through
-  it; that summary reads the first 100 check runs only, so on a tip that collected more of them a check of the release
-  pull request may be on a later page. A `workflow_run` trigger, as the guard has, would add one check run there for
-  every suite run of the repository (about a thousand a day) and is therefore left out.
+  platform's own check summary of that head (`github.get_checks`, the brief `github.get_pull_request` and the gate of
+  `github.merge`, `agent_runner.github.merge.checks_of`), which has no ignore list, does not turn red through it.
+  That summary read only the first 100 check runs of a commit; it now reads every page up to 1000 and refuses a commit
+  with more (`invalid_response`), so a failed check of the release pull request on a later page is never missed. A
+  `workflow_run` trigger, as the guard has, would add one check run there for every suite run of the repository (about
+  a thousand a day) and is therefore left out.
 - Sessions of the platform read in `images/harness/RULES.md` ("The full test suite runs only after Review 1") that a
   failed `review 1` in this repository means a held run, not a defect of the change.
 - Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the

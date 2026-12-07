@@ -277,7 +277,7 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
 
 
 def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
-    """Whether another release already started the run again: a comment and a run's completion can release the same
+    """Whether another release already started the run again: a review comment and the schedule can release the same
     head at once, and GitHub refuses the second re-run of a run that is no longer completed."""
     run = _object(api.get_json(f"/repos/{repo}/actions/runs/{run_id}"), "workflow run")
     newer = run.get("run_attempt")
