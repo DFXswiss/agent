@@ -74,8 +74,10 @@ any other workgroup the tag names nothing (`404 not_found`).
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
 rows with an opaque cursor (the position of the last row; a malformed cursor is `400 request_invalid` at `/cursor`).
-A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at}`, exactly one of
-`session_id` and `linked_by` set; nothing about the pull request is in clear.
+A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, watch}`, exactly one of
+`session_id` and `linked_by` set; `watch` is the merge state the conflict watch keeps for the link (ADR-608,
+`agent_hub.contexts.watch.watches`, null before its first report) - the only thing in clear about it; nothing about
+the pull request itself (repository, number, title, URL) is.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md) is derived from the links (`agent_hub.sessions.rows`, `no_pr_at`), so
 every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome

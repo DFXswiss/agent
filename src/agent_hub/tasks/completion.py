@@ -68,7 +68,7 @@ import psycopg
 
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import MAIN_AGENT
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.contexts.store import mark_frame, own_session
 from agent_hub.crypto.encoding import format_time
@@ -346,14 +346,9 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
 def report(
     connection: Connection, view: DeviceView, device: UUID, items: Sequence[Item], *, now: datetime, effects: Effects
 ) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes` in one transaction (module docstring). The audit lock comes before the task rows
-    (an outcome and a completion audit under the task lock), the order of `tasks.service.add_prompt` and of the
-    conflict watch's report (`agent_hub.contexts.watch._lock`, ADR-608), so neither waits for the other's lock while
-    it holds its own."""
+    """`POST /v1/device/pr-outcomes` in one transaction (module docstring)."""
     scopes = [_link(connection, view, device, item) for item in items]
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
-    if tasks:
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     moved: set[UUID] = set()
     for task_id in tasks:  # one lock order for every request: by task ID
         lock_task(connection, task_id)

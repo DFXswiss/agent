@@ -546,6 +546,90 @@ def test_a_writer_that_locks_the_link_first_never_deadlocks_with_the_report(chec
     assert found["answer"]["items"][0]["wake"] == "live"
 
 
+def _beside(checkpoints: Checkpoints, lock: str, args: tuple[Any, ...], *items: dict[str, Any]) -> tuple[bool, Any]:
+    """Run a report while another transaction holds `lock`: whether it finished without waiting for that lock, and its
+    answer (the other transaction ends before the answer is read)."""
+    import threading  # noqa: PLC0415
+
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        found["answer"] = report(checkpoints, *items)
+
+    with checkpoints.outbox.desk.hub.pool.connection() as blocker:
+        with blocker.transaction():
+            blocker.execute(lock, args)
+            worker = threading.Thread(target=run)
+            worker.start()
+            worker.join(5)
+            finished = not worker.is_alive()
+        worker.join(10)
+    return finished, found.get("answer")
+
+
+def test_a_report_without_a_conflict_takes_the_links_before_any_watch_row(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 12: also a report without a conflict takes its key shares of the links' rows first -
+    while a writer holds a link's row (`pr unlink`, `link_pr`), the report holds no watch row of another link (which
+    that writer's other half may need after its audit)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    other = sealed(task, f"device:{session}", tag=OTHER)
+    assert device_link(checkpoints, session, sealed=other, tag=OTHER)[0] == 200
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})  # the first link's watch row exists
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        found["answer"] = report(checkpoints, item("clean"), item("checking", tag=OTHER))
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute(
+            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE",
+            (checkpoints_wg[0], OTHER),
+        )
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(tuple[int], probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone())[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting  # the report waits for the other link's row ...
+        with probe.transaction():  # ... and holds no watch row
+            probe.execute(
+                "SELECT 1 FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE NOWAIT",
+                (checkpoints_wg[0], TAG),
+            )
+        probe.autocommit = kept
+    worker.join(10)
+    assert found["answer"] == (200, {"items": [answer(), answer(tag=OTHER)]})
+
+
+def test_a_task_row_another_writer_holds_is_never_waited_for(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 12: a session's transition and `pr-outcomes` lock the task row first and audit
+    afterwards; the report holds the audit lock by the time it needs the task row, so it never waits for it - the
+    notice waits for the next report: no notice kept while a writer holds the row, no start while one holds a share."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    held = "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE"
+    assert _beside(checkpoints, held, (task,), item(notice=NOTICE)) == (True, (200, {"items": [answer("waits")]}))
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    failed(checkpoints, session, "guest_unreachable")
+    shared = "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE"
+    assert _beside(checkpoints, shared, (task,), item(key=NEWER, notice=NOTICE)) == (
+        True,
+        (200, {"items": [answer("waits")]}),
+    )
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+
+
 def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

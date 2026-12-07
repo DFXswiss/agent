@@ -639,9 +639,15 @@ def test_a_merge_too_large_to_compute_is_told_without_its_files(
         [(_to, _id, text, _line)] = files.prompts
         assert f"Conflicting files: {watch.UNNAMED}." in text
         assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
-        # a new head on the same tip that still conflicts: files the merge did not name are no proof of the same
-        # conflict - it is told again (defect 2 of review 1 round 11)
+        # a new head on the same tip while the notice still waits for the agent: no second copy of the same text
+        # (defect 3 of review 1 round 12) ...
         advance(github, "feature", {"docs/more.md": "more\n"})
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        # ... once the agent took it, a new head that still conflicts is told again: files the merge did not name are
+        # no proof of the same conflict (defect 2 of review 1 round 11)
+        await taken(r)
+        advance(github, "feature", {"docs/most.md": "most\n"})
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         # ... and a new tip in the turn is no notice of the same files the session holds

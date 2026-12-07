@@ -1,7 +1,9 @@
 # ADR-084: Pull requests at a glance and "Fix conflicts" – the same session merges the base into the branch with a merge commit, no automatic merge
 
 Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): with a GitHub
-App company record GitHub signs the merge commit (section 4).
+App company record GitHub signs the merge commit (section 4); amended by
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub keeps the merge state
+of each link (amendment below).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -246,3 +248,12 @@ type and code; parameters and results stay sealed.
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the
 pull request).
+
+## Amendment (2026-12-04, ADR-608)
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) changes "no repository, number, title or
+state" of section "Decision": the hub now keeps the merge state the device of the task's newest main session last read
+for each link (`hub.pr_link_watch`: `clean`, `conflict`, `checking`, `merged` or `closed`, when it was read, an opaque
+conflict key, since when it is in a conflict and when a session was told) and at most one sealed conflict notice per
+link, and the link row of `GET /v1/workgroups/{wg}/pr-links` carries it as `watch`. Still nothing about the pull
+request itself is in clear: no repository, number, branch, path, title or URL; a stale or `checking` state is read
+fresh through a device as before.

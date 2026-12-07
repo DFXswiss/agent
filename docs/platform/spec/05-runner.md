@@ -2345,7 +2345,7 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and its base tip. A new conflict - a base tip without a keeper
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
 row, or a new head whose conflicting files differ or are not named (a fork's, or too many to compute) - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it

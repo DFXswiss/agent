@@ -1,7 +1,8 @@
 # ADR-608: Every session working on a pull request learns of its merge conflict
 
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) (the hub keeps the merge state of
-each link, addendum KOR-48), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
+each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (the merge state of a link
+is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
@@ -59,7 +60,7 @@ that task is not started again for it; the task that holds the link is told as a
 ### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
 
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
-unchanged, under the keeper's quota rules of HOT-52) and its base tip, with the identity of the person of the
+unchanged, under the keeper's quota rules of HOT-52) and, for a conflict, its base tip, with the identity of the person of the
 session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the person sealed
 into a notice the hub relays for the link while that person does (a session the hub started has no turn of its own
 until it takes a prompt) - never the task's owner as such, because a personal connection is used only for the person a turn acts
@@ -123,11 +124,11 @@ for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch` - one of the hub's attempts
 (`prompts.RETRY_REASONS`): like HOT-51's attempt it takes over the prompts its predecessor did not deliver, and
 HOT-51's count of attempts goes on across it, so the watch and HOT-51 never restart a task in turn without end - in the
-lock order of a follow-up (the task's prompt lock first, then the audit lock, then the task row and the link's rows;
-the report takes both locks before any row - after a key share of the reported links' rows, which `link_pr` and
-`pr unlink` lock before they audit - and starts sessions only for the tasks whose prompt lock it took first;
-`POST /v1/device/pr-outcomes` now also takes the audit lock before its task rows, so no writer of these rows waits for
-the report's lock while it holds one the report needs)
+lock order of a follow-up (the report takes the task's prompt lock, then a key share of the reported links' rows -
+which `link_pr` and `pr unlink` lock before they audit -, then the audit lock, before any other row; it never waits
+for a task row, because a session's transition and `POST /v1/device/pr-outcomes` lock the task row before they audit:
+a task row another writer holds makes the notice wait for the next report; and it starts sessions only for the tasks
+whose prompt lock it took first)
 and at least one tick after the task's newest main session, so a person who writes into the task at that moment has
 the prompt received by the new session. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
@@ -203,5 +204,5 @@ whose device takes the watch over at its next read. It is visible: the link's `w
   its predecessor did not deliver, each turn acting for its prompt's author (as HOT-51's attempt); the notice is a
   platform prompt (`platform_prompt`) acting for the person sealed into it - the person of the last turn of its
   predecessor - while that person still writes in the workgroup.
-- The GitHub cost is one conditional pull-request read and one ref read per assigned link and tick (both `304` while
-  unchanged) and one merge computation per new conflict.
+- The GitHub cost is one conditional pull-request read per assigned link and tick (`304` while unchanged), one ref
+  read of the base tip per link in a conflict and tick, and one merge computation per new conflict.

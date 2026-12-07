@@ -29,7 +29,8 @@ differently on the same tip was never told.
    the person sealed into a notice the hub relays for the link while that person does (`_reader`; never the task's
    owner as such, HOT-14; neither: `actor_gone`, no connection is used), scoped to the
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
-   (`GET /pulls/{n}`, answered `304` while unchanged) and of its base tip: `merged` or `closed` when it ended,
+   (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
+   it ended,
    `conflict` when GitHub reports that it no longer merges (`mergeable` false or `mergeable_state` `dirty`),
    `checking` while GitHub has not computed it, else `clean`. The conflict's opaque key binds the base tip and the
    head (`crypto.prnotice.conflict_key`).
@@ -493,6 +494,11 @@ async def _conflict_row(
     paths: list[str] | None = [] if item.fork else await _paths(env, client, item)
     if paths is None:
         return None
+    held = (
+        row is not None
+        and row[4] is not None
+        and await _held(env, item.session_id, keeper.prompt_id(item, base_sha, row[3]))
+    )
     async with env.transaction() as conn:
         if row is None:
             await conn.execute(
@@ -500,9 +506,11 @@ async def _conflict_row(
                 " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 (*item.key(), base_sha, head_sha, keeper.CONFLICT, json.dumps(paths)),
             )
-        elif row[0] == keeper.CONFLICT and _named(paths) and sorted(row[2]) == paths:
-            # the same conflict on a new head: the session knows it, only the head moves (only for files the merge
-            # named - two unknown lists, a fork's or `UNNAMED`, are no proof of the same conflict)
+        elif row[0] == keeper.CONFLICT and sorted(row[2]) == paths and (_named(paths) or held):
+            # the same conflict on a new head: the session knows it, only the head moves - for files the merge named;
+            # two unknown lists (a fork's or `UNNAMED`) are no proof of the same conflict, so such a conflict is told
+            # again on a new head, but not while the notice handed for it still waits for the agent (`held`: the same
+            # text again would only be a second copy of it)
             await conn.execute(
                 f"UPDATE runner.branch_keeper SET head_sha = %s WHERE {keeper.ROW_WHERE}",
                 (head_sha, *item.key(), base_sha),
@@ -573,6 +581,21 @@ REHAND_S = 600
 """How long a notice handed to an idle or suspended session may stay untaken before it is handed again (step 4): the
 guest withdraws a held prompt it could not deliver (a pause that suspended the session, a start that took too long) and
 never brings it back itself; an idle session takes a notice within seconds."""
+
+
+HANDED_UNTAKEN = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = %s"
+    " AND accepted_at IS NULL)"
+)
+
+
+async def _held(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
+    """The notice of a row was handed to the session (`acting.continuation` stored its platform prompt) and its agent
+    has not taken it yet: the guest holds it for the next step, or withdrew it (`_lost` then hands it again)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(HANDED_UNTAKEN, (session_id, prompt_id))
+        row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:

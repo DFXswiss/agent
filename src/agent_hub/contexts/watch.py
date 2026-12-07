@@ -35,9 +35,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   HOT-51's attempt it takes over the prompts its predecessor did not deliver - each turn acts for its prompt's author,
   the notice for the person sealed into it - and HOT-51's count of attempts goes on across it
   (`prompts.RETRY_REASONS`: the watch and HOT-51 never restart a task in turn without end); the report takes the prompt
-  lock of such a task before any other lock, then the audit lock before any row (the lock order of the hub's writers,
-  `_lock`), so a person's follow-up written at the same moment is received after the new session, and starts sessions
-  only for the tasks it locked so (a session that ended later waits for the next report); the device it is placed on
+  lock of such a task before any other lock, then a key share of the reported links' rows, then the audit lock, before
+  any other row, and never waits for a task row (`_lock`, `_task_free`), so a person's follow-up written at the same
+  moment is received after the new session, and starts sessions only for the tasks it locked so (a session that ended
+  later, or a task row another writer holds, waits for the next report); the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
@@ -258,11 +259,26 @@ def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetim
     )
 
 
+def _task_free(connection: Connection, task_id: UUID, mode: str) -> bool:
+    """Lock the task row (`FOR UPDATE` or `FOR KEY SHARE`, the lock a start or a kept notice needs) without waiting:
+    False when another writer holds it. The report holds the audit lock by then, and the hub's writers that lock a task
+    row first and audit afterwards (a session's transition, `POST /v1/device/pr-outcomes`) would otherwise wait for it
+    while the report waits for their row (a deadlock); the device reports the conflict again with its next tick."""
+    found = connection.execute(
+        f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED",  # mode: "UPDATE" or "KEY SHARE"
+        (task_id,),
+    ).fetchone()
+    return found is not None
+
+
 def _wake(
     connection: Connection, task_id: UUID, session: UUID, *, now: datetime, online_seconds: int, effects: Effects
 ) -> str:
     """`started` when a new main session of the task was started for the notice, `waits` otherwise (module docstring,
-    "A conflict without a live session"); the task row is locked and the newest main session read again under it."""
+    "A conflict without a live session"); the task row is locked and the newest main session read again under it -
+    only when no other writer holds it (`_task_free`), else the notice waits for the next report."""
+    if not _task_free(connection, task_id, "UPDATE"):
+        return "waits"
     task = cast(TaskRow, lock_task(connection, task_id))
     newest = connection.execute(NEWEST_MAIN.format(task="%s"), (task_id,)).fetchone()
     if task.state == "closed" or newest is None or newest[0] != session or newest[1] not in ENDING:
@@ -388,6 +404,8 @@ def _conflict(
     if told_key == item.conflict_key:
         _drop_notice(connection, item)
         return "told"
+    if not _task_free(connection, scope.task_id, "KEY SHARE"):
+        return "waits"  # a writer holds the task row (a session's transition): the device reports it again next tick
     _keep_notice(connection, item, scope.task_id, now)
     return "live" if scope.session_state not in ENDING else cast(str, wake(scope.task_id, scope.session_id))
 
@@ -437,19 +455,22 @@ def _one(
 
 
 def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
-    """The locks of the report, taken before any row lock of the transaction, in the lock order of the hub's writers
-    (`agent_hub.tasks.service._prompt_time`, the watchdog, the sweep: prompt lock, audit lock, then rows):
+    """The locks of the report, taken before any other lock of the transaction: the prompt locks, then a key share of
+    the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
+    _prompt_time` takes the prompt lock, then the audit lock, then rows):
 
     - the prompt lock of every task the report may start a main session for (an item with a notice of a task whose
       newest main session ended), in the order of the task IDs, so a person's follow-up of that task waits for the start
       and is received after the new session (never before it); these tasks are returned - no other task gets a start;
-    - when an item is a conflict (only a conflict audits, `pr.conflict`): a key share of every reported link's row
-      (`hub.pr_link`, in the order of the links) and then the audit lock - the order of `contexts.store.link_pr` and
-      `pr unlink`, which lock the link's row and then audit; the key share is what the report's inserts would take for
-      their foreign key after the audit lock otherwise. So the report never holds a link's watch row or a task row while
-      it waits for the audit lock, and never waits for a link's row while it holds the audit lock (no deadlock with a
-      writer that audits first or locks the link first); the task rows come after the audit lock, as in
-      `tasks.service.add_prompt` and `tasks.completion.report`."""
+    - a key share of every reported link's row (`hub.pr_link`, in the order of the links), in every report: the lock
+      the report's inserts take for their foreign key, taken before any watch row - `contexts.store.link_pr` and
+      `pr unlink` lock the link's row, then audit, then touch its watch row, so the report never holds a watch row
+      while it waits for a link's row;
+    - when an item is a conflict (only a conflict audits, `pr.conflict`), then the audit lock, so the report never
+      holds a link's watch row while it waits for the audit lock.
+
+    Task rows come after the audit lock and are never waited for (`_task_free`): a session's transition and
+    `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
     tasks = frozenset(
@@ -461,12 +482,12 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     )
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    for wg_id, epoch, tag in sorted({(item.wg_id, item.epoch, item.tag) for item in items}):
+        connection.execute(
+            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
+            (wg_id, epoch, tag),
+        )
     if any(item.state == "conflict" for item in items):
-        for wg_id, epoch, tag in sorted({(item.wg_id, item.epoch, item.tag) for item in items}):
-            connection.execute(
-                "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
-                (wg_id, epoch, tag),
-            )
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
 
