@@ -1,0 +1,319 @@
+"""The runner's Telegram Bot API client (I10): the only code that talks to `<API_URL>/bot<token>/<method>`.
+
+Three methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling) and `sendMessage`
+(`send_message`, plain text: no parse mode, no link preview). Every request is a `POST` with a JSON body through one
+`httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never followed; no proxy
+or certificate variables of the environment). The long poll's HTTP timeout is its poll timeout plus `POLL_MARGIN_S`;
+it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse every other kind.
+
+The token is checked against `TOKEN_RE` once, kept in the client until `aclose` and used only to build the request URL.
+It never reaches an exception (`str`, `repr`, `args`, `__cause__`, `__context__`: a transport error is classified
+after its `except` block, so no httpx exception with the URL is chained), a log line or a `repr`. This module forces
+the `httpx` and `httpcore` loggers to WARNING (httpx logs every request URL at INFO) and logs only the method, the
+HTTP status and the error kind.
+
+Answers are classified into `TelegramError` with a closed `kind`; the client never calls `raise_for_status`:
+
+| Answer | `kind` |
+|---|---|
+| timeout, connection or protocol error | `unreachable` |
+| `400` | `bad_request` |
+| `401` (token revoked or unknown) | `unauthorized` |
+| `403` (e.g. the bot was blocked by the user) | `forbidden` |
+| `409` (another `getUpdates` or a webhook) | `conflict` |
+| `429` | `rate_limited` with `retry_after` (below) |
+| `5xx` | `server` |
+| any other status (also a redirect), a body that is no JSON object, `ok` missing, no `result` | `invalid` |
+| a `2xx` whose `result` is not of the form the method returns | `invalid` |
+
+A `2xx` with `ok: false` takes the kind of its `error_code` (`invalid` when it names none of the table). `retry_after`
+is the body's `parameters.retry_after`, else the `Retry-After` header (`quota.reader.retry_after`: seconds or an HTTP
+date), else `DEFAULT_RETRY_AFTER_S`, and at most `MAX_RETRY_AFTER_S`. A body larger than `MAX_BODY_BYTES` is
+`invalid`. `description` is Telegram's description with everything that looks like a bot token
+replaced, printable characters only, at most `MAX_DESCRIPTION_CHARS`.
+
+`split_text` cuts a long text into parts Telegram accepts (`TEXT_MAX_UNITS` UTF-16 code units each).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from agent_runner.httpshare import tls_context
+from agent_runner.quota.reader import retry_after as header_retry_after
+
+API_URL = "https://api.telegram.org"
+METHODS = frozenset({"getMe", "getUpdates", "sendMessage"})
+"""The Bot API methods this client can call; there is no other."""
+ALLOWED_UPDATES = ("message", "edited_message", "channel_post")
+"""The update kinds the long poll asks for (step 1: text messages)."""
+USER_AGENT = "agent-runner"
+TIMEOUT_S = 30.0
+"""Timeout of `getMe` and `sendMessage`."""
+POLL_MARGIN_S = 10.0
+"""What the HTTP timeout of a long poll adds to its poll timeout."""
+MAX_POLL_TIMEOUT_S = 50
+"""Upper bound of the poll timeout `get_updates` accepts."""
+MAX_BODY_BYTES = 4 * 1024 * 1024
+"""Upper bound of an answer: at most 100 updates of short texts."""
+TEXT_MAX_UNITS = 4096
+"""Telegram's bound of one message text, in UTF-16 code units."""
+DEFAULT_RETRY_AFTER_S = 30.0
+MAX_RETRY_AFTER_S = 3600.0
+MAX_DESCRIPTION_CHARS = 300
+TOKEN_RE = re.compile(r"^[0-9]{1,20}:[A-Za-z0-9_-]{30,100}$")
+"""A bot token: the bot's numeric ID, a colon and the secret."""
+TOKEN_LIKE_RE = re.compile(r"[0-9]{3,}:[A-Za-z0-9_-]{20,}")
+"""Anything in a description that looks like a bot token."""
+REDACTED = "[redacted]"
+KINDS = frozenset(
+    {"rate_limited", "unauthorized", "forbidden", "conflict", "bad_request", "server", "unreachable", "invalid"}
+)
+_STATUS_KINDS = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 409: "conflict", 429: "rate_limited"}
+_PARAGRAPH, _LINE, _SPACE = "\n\n", "\n", " "
+
+logger = logging.getLogger(__name__)
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)  # httpx logs every request URL, with the token, at INFO
+
+
+class TelegramError(Exception):
+    """A refused or failed Bot API request: closed `kind`, `retry_after` seconds of `rate_limited` and Telegram's
+    `description` without anything that looks like a token. `args` holds the kind only."""
+
+    def __init__(self, kind: str, retry_after: float | None = None, description: str | None = None) -> None:
+        if kind not in KINDS:
+            raise ValueError(f"unknown Telegram error kind: {kind!r}")
+        super().__init__(kind)
+        self.kind = kind
+        self.retry_after = retry_after
+        self.description = description
+
+
+@dataclass(frozen=True)
+class Bot:
+    """The answer of `getMe`."""
+
+    id: int
+    username: str
+    is_bot: bool
+
+
+@dataclass(frozen=True)
+class TelegramOptions:
+    """Test injection: the HTTP transport (None: the network), the timeouts and the wall clock that reads an HTTP date
+    of `Retry-After`."""
+
+    transport: httpx.AsyncBaseTransport | None = None
+    timeout: float = TIMEOUT_S
+    poll_margin: float = POLL_MARGIN_S
+    wall: Callable[[], float] = time.time
+
+
+def units(text: str) -> int:
+    """The length of `text` in UTF-16 code units, as Telegram counts it: a character outside the BMP counts 2."""
+    return len(text) + sum(1 for char in text if ord(char) > 0xFFFF)
+
+
+def _cut(window: str) -> int:
+    """Where to end a part that is at most `window`: after the last blank line, else after the last line break, else
+    after the last space, each only when text comes before it; else the whole window (a hard cut)."""
+    for separator in (_PARAGRAPH, _LINE, _SPACE):
+        index = window.rfind(separator)
+        if index > 0 and window[:index].strip():
+            return index + len(separator)
+    return len(window)
+
+
+def split_text(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
+    """`text` in parts of at most `limit` UTF-16 code units, in order; joined they give `text` again. A part ends
+    preferably after a blank line, then after a line break, then after a space, else at the limit; a character is never
+    cut (no surrogate pair is split), no part is empty, and an empty text has no part."""
+    if limit < 2:
+        raise ValueError("the limit must hold a character outside the BMP")
+    parts: list[str] = []
+    rest = text
+    while units(rest) > limit:
+        used = end = 0
+        while used + units(rest[end]) <= limit:
+            used += units(rest[end])
+            end += 1
+        cut = _cut(rest[:end])
+        parts.append(rest[:cut])
+        rest = rest[cut:]
+    if rest:
+        parts.append(rest)
+    return parts
+
+
+def _redacted(description: object, token: str) -> str | None:
+    if not isinstance(description, str):
+        return None
+    clean = TOKEN_LIKE_RE.sub(REDACTED, description.replace(token, REDACTED))
+    return "".join(char for char in clean if char.isprintable())[:MAX_DESCRIPTION_CHARS]
+
+
+def _integer(value: object) -> int | None:
+    """`value` when it is a JSON integer (not a boolean), else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _status_kind(code: object) -> str:
+    number = _integer(code)
+    if number is None:
+        return "invalid"
+    if 500 <= number <= 599:
+        return "server"
+    return _STATUS_KINDS.get(number, "invalid")
+
+
+class TelegramClient:
+    """One bot's requests to the Bot API; close it with `aclose` or `async with`."""
+
+    def __init__(self, token: str, options: TelegramOptions | None = None) -> None:
+        if not TOKEN_RE.fullmatch(token):
+            raise ValueError("not a Telegram bot token")
+        self._token: str | None = token
+        self.bot_id = int(token.split(":", 1)[0])
+        """The bot's ID: the token's numeric prefix (the credential's `bot_id`)."""
+        self._options = options or TelegramOptions()
+        self._client = httpx.AsyncClient(
+            transport=self._options.transport,
+            follow_redirects=False,
+            timeout=self._options.timeout,
+            trust_env=False,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
+        )
+
+    def __repr__(self) -> str:
+        return f"TelegramClient(bot_id={self.bot_id})"
+
+    async def aclose(self) -> None:
+        self._token = None
+        await self._client.aclose()
+
+    async def __aenter__(self) -> TelegramClient:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
+
+    async def get_me(self) -> Bot:
+        """The bot of the token (`getMe`); `is_bot` as Telegram says it, the caller refuses an account that is none."""
+        result = await self._call("getMe", None, self._options.timeout)
+        if not isinstance(result, dict):
+            raise TelegramError("invalid")
+        bot_id, username, is_bot = _integer(result.get("id")), result.get("username"), result.get("is_bot")
+        if bot_id is None or not isinstance(username, str) or not username or not isinstance(is_bot, bool):
+            raise TelegramError("invalid")
+        return Bot(id=bot_id, username=username, is_bot=is_bot)
+
+    async def get_updates(self, offset: int | None, timeout: int) -> list[dict[str, Any]]:
+        """The next updates after confirming those below `offset` (`getUpdates`, long polling for `timeout` seconds,
+        only `ALLOWED_UPDATES`); every update is an object with an integer `update_id`."""
+        if not 0 <= timeout <= MAX_POLL_TIMEOUT_S:
+            raise ValueError(f"the poll timeout must be 0 to {MAX_POLL_TIMEOUT_S} seconds")
+        params: dict[str, object] = {"timeout": timeout, "allowed_updates": list(ALLOWED_UPDATES)}
+        if offset is not None:
+            params["offset"] = offset
+        result = await self._call("getUpdates", params, timeout + self._options.poll_margin)
+        if not isinstance(result, list):
+            raise TelegramError("invalid")
+        updates: list[dict[str, Any]] = []
+        for update in result:
+            if not isinstance(update, dict) or _integer(update.get("update_id")) is None:
+                raise TelegramError("invalid")
+            updates.append(update)
+        return updates
+
+    async def send_message(self, chat_id: int, text: str) -> int:
+        """Send `text` as plain text without a link preview (`sendMessage`); the message's ID. A text that is empty or
+        longer than `TEXT_MAX_UNITS` UTF-16 code units is refused before any request (`split_text` cuts it)."""
+        if not text or units(text) > TEXT_MAX_UNITS:
+            raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
+        params = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
+        result = await self._call("sendMessage", params, self._options.timeout)
+        message_id = _integer(result.get("message_id")) if isinstance(result, dict) else None
+        if message_id is None:
+            raise TelegramError("invalid")
+        return message_id
+
+    async def _call(self, method: str, params: Mapping[str, object] | None, timeout: float) -> object:
+        """One method call and its `result` (module docstring)."""
+        if method not in METHODS:
+            raise ValueError(f"not a method of this client: {method!r}")
+        if self._token is None:
+            raise RuntimeError("the Telegram client is closed")
+        token = self._token
+        answer = await self._exchange(method, params, timeout)
+        if answer is None:
+            logger.info("telegram %s: unreachable", method)
+            raise TelegramError("unreachable")
+        status, headers, raw = answer
+        body = _object(raw)
+        if 200 <= status <= 299 and body is not None and body.get("ok") is True and "result" in body:
+            logger.debug("telegram %s: status %s", method, status)
+            return body["result"]
+        error = self._refusal(status, headers, body, token)
+        logger.info("telegram %s: status %s, %s", method, status, error.kind)
+        raise error
+
+    async def _exchange(
+        self, method: str, params: Mapping[str, object] | None, timeout: float
+    ) -> tuple[int, httpx.Headers, bytes | None] | None:
+        """The status, headers and body of one request (body None: larger than `MAX_BODY_BYTES`); None when the request
+        failed in transport. The httpx exception, which holds the URL, ends inside this function."""
+        content = None if params is None else dict(params)
+        url = f"{API_URL}/bot{self._token}/{method}"
+        request = self._client.build_request("POST", url, json=content, timeout=timeout)
+        try:
+            response = await self._client.send(request, stream=True)
+            try:
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    raw += chunk
+                    if len(raw) > MAX_BODY_BYTES:
+                        return response.status_code, response.headers, None
+                return response.status_code, response.headers, bytes(raw)
+            finally:
+                await response.aclose()
+        except httpx.HTTPError:
+            return None
+
+    def _refusal(self, status: int, headers: httpx.Headers, body: dict[str, Any] | None, token: str) -> TelegramError:
+        if 200 <= status <= 299:
+            kind = _status_kind(body.get("error_code")) if body is not None and body.get("ok") is False else "invalid"
+        else:
+            kind = _status_kind(status)
+        description = _redacted(body.get("description"), token) if body is not None else None
+        wait = self._retry_after(headers, body) if kind == "rate_limited" else None
+        return TelegramError(kind, retry_after=wait, description=description)
+
+    def _retry_after(self, headers: httpx.Headers, body: dict[str, Any] | None) -> float:
+        parameters = body.get("parameters") if body is not None else None
+        named = _integer(parameters.get("retry_after")) if isinstance(parameters, dict) else None
+        if named is not None and named > 0:
+            seconds = float(named)
+        else:
+            seconds = header_retry_after(headers.get("retry-after"), self._options.wall()) or DEFAULT_RETRY_AFTER_S
+        return min(seconds, MAX_RETRY_AFTER_S)
+
+
+def _object(raw: bytes | None) -> dict[str, Any] | None:
+    """The answer's JSON object; None for a body that is too large, not JSON or no object."""
+    if raw is None:
+        return None
+    try:
+        found = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return found if isinstance(found, dict) else None
