@@ -135,7 +135,7 @@ describe('organization lists at volume', () => {
     const context = { admin: false, toOrg: false, names, onOpen: () => undefined };
     show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
     expect(shown('devices.list').rows).toBe(2 * PAGE);
-    expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more devices – show');
+    expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more entries – show');
     showAll('devices.list');
     expect(shown('devices.list').rows).toBe(MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;

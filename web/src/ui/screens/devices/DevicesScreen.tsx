@@ -159,6 +159,10 @@ export const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
 
 const listRowKey = (item: DeviceListRow): string => item.key;
 
+/** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
+ *  rows of the open cards (the list counts entries, a card and each row below it). */
+export const listTotal = (devices: number, shown: number, items: number): number => devices + (items - shown);
+
 /** The device cards with the rows of the open ones, newest device first, windowed; a poll re-renders only rows whose
  *  content changed. */
 export function DeviceList(props: {
@@ -287,7 +291,7 @@ export function DevicesScreen() {
         items={items}
         actions={monitoring.actions}
         paging={hub.paging}
-        {...(hub.more && { total: all.length })}
+        {...(hub.more && { total: listTotal(all.length, rows.length, items.length) })}
       />
       {open?.kind === 'assign' && (
         <AssignPlatformDialog org={org} state={state} directory={directory} onClose={close} />

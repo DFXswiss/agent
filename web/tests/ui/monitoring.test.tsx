@@ -320,18 +320,38 @@ describe('monitoring screen', () => {
       body: (w) => {
         const body = overview(w, Date.now());
         const [first, second] = body.devices;
+        // a sample without the hub's disk share (an older hub): the bar takes the share of the two byte counts; an
+        // unreachable VM without the hub's network rates
+        const disk = { disk_used_bytes: 25 * GIB, disk_limit_bytes: 100 * GIB, disk_share: null };
         return {
           ...body,
-          devices: [{ ...first, latest: { ...first!.latest, state: 'sync_fatal' }, session_limit: 16 }, second],
+          devices: [
+            { ...first, latest: { ...first!.latest, ...disk, state: 'sync_fatal' }, session_limit: 16 },
+            second,
+          ],
+          vms: body.vms.map((item) =>
+            item.vm_id === 'vm-00000001'
+              ? { ...item, latest: sample(Date.now(), { reachable: false }), stale: false }
+              : item.vm_id === 'vm-00000002'
+                ? { ...item, latest: sample(Date.now(), { net_rx_rate: 1000, net_tx_rate: 2048 }), stale: false }
+                : item,
+          ),
         };
       },
     });
     await cards();
     expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveTextContent('Synchronisation stopped');
+    const disk = within(device(DEV)).getByTestId('devices.item.disk');
+    expect(disk).toHaveTextContent('25 GiB of 100 GiB disk space in use');
+    expect(disk.querySelector<HTMLElement>('[role="meter"] > div')!.style.width).toBe('25%');
     fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
-    expect(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent(
-      'Sessions (1 of 16)',
-    );
+    const vm1 = within(vm('vm-00000001'));
+    expect(vm1.getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent('Sessions (1 of 16)');
+    expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveTextContent('Unreachable');
+    expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveAttribute('data-reachable', 'false');
+    expect(vm1.getByTestId('monitoring.vm.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
+    // with the hub's rates of the newest sample
+    expect(within(vm('vm-00000002')).getByTestId('monitoring.vm.network')).toHaveTextContent('↓ 1,000 B/s ↑ 2.0 KiB/s');
   });
 
   it('shows the hub figures of the shared overview fixture: warnings and unassigned', async () => {

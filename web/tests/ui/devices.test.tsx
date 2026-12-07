@@ -310,6 +310,13 @@ describe('hub paging', () => {
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(1));
     // the size of the list is every device of the log
     expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
+    // an open card adds its rows to the entries of the list (the overview lists no VM of it: "No VMs")
+    await waitFor(() => expect(within(item(dev2.id)).getByTestId('devices.item.vms-toggle')).toBeVisible());
+    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
+    expect(screen.getByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev2.id);
+    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '3');
+    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
+    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
     fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
     expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Online');

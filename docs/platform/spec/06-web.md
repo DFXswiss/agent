@@ -1779,8 +1779,10 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
   memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
-  badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
+  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
+  (only while there is no CPU bar, which names the cores; §12.3b), memory (only while the memory line cannot name it),
+  free disk (only while there is no disk bar), running
   VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
@@ -2124,14 +2126,16 @@ stored credentials (§8.2) shows the record with its length.
   link back. The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
   `monitoring.unassigned`.
-- Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+- Volume (ADR-086 §1): the tree is flattened into rows. On "Devices" the VMs of an open card and their sessions while
+  opened, each session's work VM rows right after it, follow the card in the device list `devices` (§7.3; its labels
+  count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
+  log plus the rows of the open cards). On the subpage the unassigned VMs and sessions are shown the same way as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered. Rows are memoized on their
   content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
-  devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)

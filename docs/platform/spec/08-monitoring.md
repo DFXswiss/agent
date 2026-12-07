@@ -300,14 +300,14 @@ no alert rule watches the others, which are read in the audit log and the runner
 
 | Viewer | Device level | VM level | Session level |
 |---|---|---|---|
-| Org member | devices of the org and platform devices assigned to the org's workgroups: online, CPU, RAM, disk, free capacity, `capacity_low` badge naming what is short (`capacity_reasons`) | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
+| Org member | devices of the org and platform devices assigned to the org's workgroups, each once as its card on the page "Devices" (ADR-760): online, the hub's memory and CPU bars, disk, network, uptime, prepared VMs, `capacity_low` badge naming what is short (`capacity_reasons`); the monitoring page counts the warnings | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
 | Org admin | same | same | same + audit links |
 | Task reader | – | – | sessions of the task (task screen) |
 | Quota owner | – | – | own subscription quotas (`GET /v1/me/quotas`) |
 
 A platform device is shared between orgs: other orgs' VMs and sessions are never shown, only device totals.
 API: `GET /v1/monitoring/overview`, `GET /v1/monitoring/series` (`03-api.md` §4.11), SSE `metrics` frames while the
-monitoring screen is open. Ranges offered: 15 min, 1 h, 6 h (raw), 24 h, 7 d, 30 d, 90 d (rollups); the client asks
+monitoring page, its subpage of the unassigned entries or the page "Devices" is open. Ranges offered: 15 min, 1 h, 6 h (raw), 24 h, 7 d, 30 d, 90 d (rollups); the client asks
 by range (`range=`) and the hub answers the window, its step and its source (`agent_hub.monitoring.read.RANGES`);
 the further metric of a chart is read with that window, so both metrics have the same buckets.
 Every figure the screen shows is the hub's: the capacity reasons and use of a device (`03-api.md` §4.6.2), the
