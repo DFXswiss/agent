@@ -12,7 +12,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
-"""The bridge states the hub is told (`PUT /v1/device/telegram/{owner}`)."""
+"""The bridge's states; every one but `unchecked` is reported to the hub (`PUT /v1/device/telegram/{owner}`)."""
 STOPPED = frozenset({"token_revoked", "mismatch"})
 """States that end polling and sending until the owner's record changes."""
 HELD, DELIVERING, ACCEPTED, UNCERTAIN, REFUSED, ANSWERED = (
