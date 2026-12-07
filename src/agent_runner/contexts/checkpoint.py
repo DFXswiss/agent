@@ -521,19 +521,23 @@ class Checkpointer:
         except HubTransportError as failed:
             return await self._retry(obj, failed.describe())
         except HubRefusal as refused:
-            if refused.code in UPLOAD_RETRY_CODES:
-                return await self._retry(obj, f"code={refused.code}")
-            async with env.sessions.transaction() as conn:
-                current = await store.get_object(conn, oid)
-            started = (current.uploaded if current is not None else obj.uploaded) > 0
-            if _expired(refused, commit=commit, started=started):
-                return await self._expired(obj, refused.code)
-            limit = _object_limit(refused)
-            if limit is not None:
-                self.object_limit = limit
-                return await self._finish(obj, "refused", f"upload_refused {_too_large(limit, size)}")
-            return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
+            return await self._refused(obj, refused, commit=commit)
         return await self._finish(obj, "committed", "checkpoint_committed")
+
+    async def _refused(self, obj: StoredObject, refused: HubRefusal, *, commit: bool) -> str:
+        """A refusal of a chunk or of the commit: retried, expired or refused for good (module docstring)."""
+        if refused.code in UPLOAD_RETRY_CODES:
+            return await self._retry(obj, f"code={refused.code}")
+        async with self.env.sessions.transaction() as conn:
+            current = await store.get_object(conn, obj.object_id)
+        started = (current.uploaded if current is not None else obj.uploaded) > 0
+        if _expired(refused, commit=commit, started=started):
+            return await self._expired(obj, refused.code)
+        limit = _object_limit(refused)
+        if limit is None:
+            return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
+        self.object_limit = limit
+        return await self._finish(obj, "refused", f"upload_refused {_too_large(limit, int(obj.manifest['size']))}")
 
     async def _expired(self, obj: StoredObject, code: str) -> str:
         """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again; a log
