@@ -70,11 +70,20 @@ def starts(argv: list[str], prefix: str) -> bool:
 
 
 PF_INFO = "No ALTQ support in kernel\nStatus: Enabled for 0 days 00:00:03           Debug: Urgent\n"
-PF_RULES = "".join(
+SERVICES = {"rfb": 5900, "net-assistant": 3283}  # the names of /etc/services of macOS
+PF_RULES = "".join(  # as macOS `pfctl -s rules` prints the anchor: a port by its service name
     f"block drop in quick on ! lo0 proto {proto} from any to any port = {port}\n"
     for proto in ("tcp", "udp")
-    for port in ("5900", "3283")
+    for port in SERVICES
 )
+PF_RULES_NUMERIC = PF_RULES.replace("= rfb", "= 5900").replace("= net-assistant", "= 3283")
+
+
+def getservbyname(name: str, proto: str) -> int:
+    assert proto == "tcp"
+    if name not in SERVICES:
+        raise OSError("service/proto not found")
+    return SERVICES[name]
 
 
 def guarded(info: str = PF_INFO, rules: str = PF_RULES) -> dict[str, str]:
@@ -118,6 +127,7 @@ def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(module, "SUDOERS", str(sudoers))
     monkeypatch.setattr(module, "HELPER", str(tmp_path / "workvm-job"))
     monkeypatch.setattr(module, "CORE", str(tmp_path / "workvm-job-core"))
+    monkeypatch.setattr(module.socket, "getservbyname", getservbyname)
     return module
 
 
@@ -178,9 +188,11 @@ def test_the_probe_reports_a_screen_sharing_listener_off_the_loopback(
     ("pf", "local"),
     [
         (guarded(), True),  # the anchor in force keeps a listener on every address on the loopback
+        (guarded(rules=PF_RULES_NUMERIC), True),  # ports printed as numbers
         (guarded(info="Status: Disabled for 0 days 00:00:03\n"), False),  # pf not enabled
         (guarded(rules=""), False),  # the anchor is empty
-        (guarded(rules=PF_RULES.replace("port = 3283", "port = 3284")), False),  # a port missing
+        (guarded(rules=PF_RULES.replace("= net-assistant", "= 3284")), False),  # a port missing
+        (guarded(rules=PF_RULES.replace("= net-assistant", "= unknown-name")), False),  # a name of no port
         (guarded(rules=PF_RULES.replace("on ! lo0", "on en0")), False),  # not every interface
     ],
 )

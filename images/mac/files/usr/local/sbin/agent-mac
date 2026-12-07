@@ -36,6 +36,7 @@ import os
 import pwd
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -60,7 +61,8 @@ PFCTL = "/sbin/pfctl"
 PF_ANCHOR = "com.apple/agent-mac.screen"
 GUARDED_PORTS = (SCREEN_PORT, "3283")  # Screen Sharing and Remote Management
 GUARD_RULES = "block drop in quick on ! lo0 proto { tcp udp } from any to any port { 5900 3283 }\n"
-GUARD_RULE_RE = re.compile(r"^block drop in quick on ! ?lo0 proto tcp from any to any port = ([0-9]+)$")
+# `pfctl -s rules` prints a port by its name of /etc/services where it has one (5900 `rfb`, 3283 `net-assistant`).
+GUARD_RULE_RE = re.compile(r"^block drop in quick on ! ?lo0 proto tcp from any to any port = (\S+)$")
 LISTEN_TRIES = 10
 LISTEN_PAUSE = 1.0
 
@@ -123,8 +125,18 @@ def guarded() -> bool:
     for line in run([PFCTL, "-a", PF_ANCHOR, "-s", "rules"]).splitlines():
         match = GUARD_RULE_RE.match(line.strip())
         if match:
-            ports.add(match.group(1))
+            ports.add(port_number(match.group(1)))
     return ports >= set(GUARDED_PORTS)
+
+
+def port_number(port: str) -> str:
+    """The number of a TCP port as `pfctl` prints it, a number or a service name; "" for an unknown name."""
+    if port.isdigit():
+        return port
+    try:
+        return str(socket.getservbyname(port, "tcp"))
+    except OSError:
+        return ""
 
 
 def contained(hosts: list[str]) -> bool:
