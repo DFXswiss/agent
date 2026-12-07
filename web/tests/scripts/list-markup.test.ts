@@ -165,13 +165,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/tasks/fieldkit.tsx': {
     count: 2,
     reason:
-      'the options of one single choice field (at most 100 per field; a multiple choice is a searchable Picker) and ' +
+      'the options of one single choice field (at most 50 per field; a multiple choice is a searchable Picker) and ' +
       'the labels of one task (at most 20)',
   },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
     count: 5,
     reason:
-      'the fields of one topic (at most 50) with their options (at most 100 per field), the six field types (closed ' +
+      'the fields of one topic (at most 50) with their options (at most 50 per field), the six field types (closed ' +
       'list, twice) and the two bounds of a number',
   },
   'src/ui/screens/tasks/LabelsDialog.tsx': {
@@ -185,7 +185,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
       'columns to choose (the twelve built-ins and the fields of one ' +
       'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
-      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 100 ' +
+      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 50 ' +
       'options of a field), the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
       '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
   },

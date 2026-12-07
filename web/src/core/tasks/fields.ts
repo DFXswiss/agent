@@ -176,7 +176,7 @@ const optionComplete = (value: unknown): boolean =>
 /**
  * Whether a field definition fits the contract whole, as the agent tool reads it (`checked_field` without `strict`):
  * a UUIDv7, a name of 1–60 characters on one line, a known type with only the keys of that type, a range of safe
- * integers only on an integer field, `unique` only on a text field, 1–50 complete options only on a choice field,
+ * integers only on an integer field, `unique` only on a text field, at most 50 complete options (none is allowed) only on a choice field,
  * the flags booleans.
  */
 function fieldComplete(value: unknown): boolean {
