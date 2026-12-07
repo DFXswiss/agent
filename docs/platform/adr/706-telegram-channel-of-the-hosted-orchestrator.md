@@ -144,8 +144,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   timeouts – backoff (`unreachable`), a message that still fails after 8 attempts is given up for that chat; a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
-  device of the hosted orchestrator's newest main session; states `unchecked`, `ok`, `token_revoked`, `conflict`,
-  `unreachable`, `mismatch`. The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
+  device of the hosted orchestrator's newest main session; states `ok`, `token_revoked`, `conflict`, `unreachable`,
+  `mismatch` (the hub shows `unchecked` until a device reports). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
 ### 7. The web
