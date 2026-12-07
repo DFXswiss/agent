@@ -46,7 +46,7 @@ who got several before keep their rows (§4), so no unique index on `user_id` is
 - **`GET /v1/me/orchestrator`**: `orchestrator` names the user's hosted orchestrator, also when its task is closed
   (`status.phase` `closed`), or null while the user has none. `orchestrators` keeps its form for the web client of
   ADR-432 §7 during a rollout: the same entry while its task is not closed, else empty; `truncated` is no longer sent;
-  `number` is 1. The route keeps its read audit `read.me.orchestrator`.
+  `number` is 1 for one created since this decision; an older one keeps its number. The route keeps its read audit `read.me.orchestrator`.
 - **The page** has no list and no "New orchestrator" any more. Opening it runs the start of ADR-320 §1 for the one:
   read it; without one create it (the sealed title "Orchestrator"); a `409 orchestrator_unavailable` (`exists`) of a
   creation that raced with another tab or a retry reads it again and goes on with that one; then follow its status,

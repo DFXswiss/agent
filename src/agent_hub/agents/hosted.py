@@ -311,14 +311,12 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
     }
 
 
-def _waiting(connection: Connection, task_ids: list[UUID]) -> frozenset[str]:
-    """The main sessions of the tasks a prompt waits for undelivered (`sessions.prompts.holders`)."""
-    if not task_ids:
-        return frozenset()
+def _waiting(connection: Connection, task_id: UUID) -> frozenset[str]:
+    """The main sessions of the task a prompt waits for undelivered (`sessions.prompts.holders`)."""
     # the prompt routing imports the session transitions, which import this module
     from agent_hub.sessions import prompts  # noqa: PLC0415
 
-    held = prompts.holders(prompts.routing(connection, task_ids))
+    held = prompts.holders(prompts.routing(connection, [task_id]))
     return frozenset(item.session_id for _prompt, item in held.values())
 
 
@@ -331,5 +329,5 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     row = connection.execute(_view_sql(), (user,)).fetchone()
     if row is None:
         return {"orchestrator": None, "orchestrators": []}
-    found = _entry(row, now, _waiting(connection, [row[0]]))
+    found = _entry(row, now, _waiting(connection, row[0]))
     return {"orchestrator": found, "orchestrators": [] if found["task_state"] == "closed" else [found]}

@@ -658,7 +658,7 @@ list and no way to create a second one. The page shows the orchestrator's state 
    `closed|ended|stopping|waiting|starting|paused|connecting|running`, the `step` of a start, `since`, `reason`,
    `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`). `orchestrators` holds the
    same entry while its task is not closed, else nothing (the web client of ADR-432 §7 during a rollout); `number` is
-   1. A user who got several before ADR-763 keeps them; the hub names the newest whose task is not closed, else the
+   1 for one created since ADR-763 (an older one keeps its number). A user who got several before ADR-763 keeps them; the hub names the newest whose task is not closed, else the
    newest (ADR-763 §4).
 2. **Creation** (only without one): `POST /v1/tasks` in the default workgroup of the user's private organization (the
    verified log, `privateOf`) with a fixed first prompt, the sealed title "Orchestrator" and `orchestrator: true`. The

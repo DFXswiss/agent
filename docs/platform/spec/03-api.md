@@ -244,7 +244,7 @@ the task gets the built-in profile `orchestrator`, which is never changed.
 `GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, number, org_id, wg_id, task_state,
 created_at, session, agent, status}, orchestrators: [...]}`: `orchestrator` is the user's hosted orchestrator, also
 when its task is closed; `orchestrators` holds the same entry while its task is not closed, else nothing (for the web
-client of ADR-432 §7 during a rollout); `number` is 1; `agent` carries `last_used_at`; `status` is the state the hub
+client of ADR-432 §7 during a rollout); `number` is 1 for one created since ADR-763 (an older one keeps its number); `agent` carries `last_used_at`; `status` is the state the hub
 computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a; `closed` is `resumable`: a
 prompt reopens the task).
 
