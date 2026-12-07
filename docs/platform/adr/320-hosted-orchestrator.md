@@ -154,11 +154,14 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   billing, GitHub, test or community command and no generic `api` call (`not_in_session`).
 - **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
-  task's state and messages needs its user's logs, keys and rows. The hub recognizes that agent by the profile snapshot
-  of the agent's own task (the built-in `orchestrator`, which this task never loses), not by `hub.hosted_orchestrator`,
-  which names only the user's newest hosted task; so the agent keeps its limit until it is revoked
-  (`agent_hub.agents.keys.resolve_agent`). Only this creation gives a task that snapshot (below), so it marks exactly
-  the tasks created as a hosted orchestrator.
+  task's state and messages needs its user's logs, keys and rows. The client end of a VNC tunnel
+  (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent with its own identity, which the hosted
+  orchestrator's always is (only a browser confirms its pairing, and only in the new form: ADR-082 sections 6.4 and
+  9.10); only the person takes over a screen (ADR-106 section 1, E-39). The hub recognizes that agent by the profile
+  snapshot of the agent's own task (the built-in `orchestrator`, which this task never loses), not by
+  `hub.hosted_orchestrator`, which names only the user's newest hosted task; so the agent keeps its limit until it is
+  revoked (`agent_hub.agents.keys.resolve_agent`). Only this creation gives a task that snapshot (below), so it marks
+  exactly the tasks created as a hosted orchestrator.
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.

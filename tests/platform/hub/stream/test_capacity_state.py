@@ -68,7 +68,9 @@ def test_the_m6_waits_for_its_queue_and_is_not_short_of_memory(scene: Scene, hub
     for name, row in _lists(scene).items():
         assert (row["capacity_low"], row["capacity_reasons"]) == (True, ["queued"]), name
         assert row["capacity"] == HEARTBEAT["capacity"], name
-    served = {key: SERVED[key] for key in ("capacity_low", "capacity_reasons")}
+    # the warning, its reasons and the figures the web card draws (`Capacity.fields`)
+    figures = ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit")
+    served = {key: SERVED[key] for key in figures}
     # the served fixture is the hub's answer for this heartbeat, apart from the counters it does not need
     org_row = _lists(scene)["org"]
     assert {key: org_row[key] for key in served} == served
