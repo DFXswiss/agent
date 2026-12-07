@@ -18,7 +18,7 @@ from agent_runner.ci.area import DEFER_S, Area, owner_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover import objects
-from agent_runner.handover.ci import CiHandover, Forbidden
+from agent_runner.handover.ci import KEPT_S, CiHandover, Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -301,8 +301,8 @@ class CommittingHub:
         self.bookings: dict[str, Mapping[str, Any]] = {}
         self.sent: list[tuple[str, Mapping[str, Any]]] = []
         self.lose = True
-        self.refuse: HubRefusal | None = None
-        """Refuses a handover without booking it."""
+        self.refuse: HubRefusal | HubTransportError | None = None
+        """Fails a handover without booking it."""
         self.target: str | None = HANDOVER
 
     async def request(self, _method: str, target: str, body: Mapping[str, Any]) -> dict[str, object]:
@@ -440,6 +440,66 @@ def test_a_lost_handover_the_hub_lists_is_joined_without_a_request(
         assert len(hub.targets("/v1/device/ci-handovers")) == 1  # joined: not sent again
         assert (asked, hub.targets("/cancel")) == ([], [])
         assert (await area.handle("result", {"check_id": check_id}))["state"] == "running"
+
+    _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_lost_handover_listed_ended_before_the_next_check_is_joined_and_answers_the_targets_result(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-1: the hub lists the booking of a lost answer already ended before the controller's next `check` of the key
+    (the target ran it in between). The kept handover stays joinable: that `check` joins it, with `can_start` true, and
+    finishes with the target's result - no second run, no VM here, no request, no cancel."""
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, _uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        asked = _no_vm_asked(area)
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        [booked] = hub.bookings
+        result = {"state": "passed", "exit_code": 0, "duration_ms": 900, "reason": None, "workvm_id": "vm-target"}
+        ended = {"handover_id": booked, "target_id": HANDOVER, "state": "ended", "result": result}
+        await handover.reconcile({**desired, "ci_handovers_out": [ended]}, area)
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # kept until the key's check
+        await _room_here(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].handover_id == booked
+        assert await area.handle("result", {"check_id": check_id}) == result
+        assert area.checks[check_id].ended_at is not None  # pruned like an ended check
+        assert len(hub.targets("/v1/device/ci-handovers")) == 1  # joined: not sent again
+        assert (asked, hub.targets("/cancel"), handover.pending) == ([], [], {})
+
+    _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_lost_handover_the_hub_never_lists_is_dropped_after_the_hubs_hour(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handover whose answer was lost, which the hub never lists and whose key the controller never asks again (the
+    check superseded), goes after `KEPT_S` (the hub's hour): `capacity` then answers from the hint again, and no
+    request is sent for it."""
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, _uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+    now = [5000.0]
+    handover.clock = lambda: now[0]
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        hub.refuse = HubTransportError("hub_unreachable", cause="ReadTimeout")  # lost before the hub booked it
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        assert hub.bookings == {}
+        desired["handover_room"] = False
+        await handover.reconcile({**desired, "ci_handovers_out": []}, area)
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
+        now[0] += KEPT_S
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # dropped: the hint again
+        assert handover.pending == {}
+        assert len(hub.targets("/v1/device/ci-handovers")) == 1
 
     _run(world, body, spool=spool, handover=handover)
 

@@ -17,11 +17,14 @@ for it (`unanswered`), its capacity probe answers `fits` for that size whatever 
 `check` of the key sends the same body again (`repeat`, before the admission decides: the same handover ID and object
 ID, no new room request or upload), and the hub answers a repeated `handover_id` as the first one
 (`agent_hub.handover.checks`), so a booking it made is handed once and never booked a second time. Once the hub lists
-the handover in `ci_handovers_out` (`reconcile`), the next `check` of the key joins it without a request; once it lists
-it ended or gone, the entry goes. The source gives up on a kept handover only when the hub refuses the repeat with a
-`4xx` (the first send may have booked it: recorded as handed away - `outgoing`, `fresh` - and cancelled,
-`superseded`, sent again like every cancel until the hub took it; a `404` answers that the hub never booked it, and
-the record goes) or answers it with `target: null` (nothing booked). `pending` lives in memory only: after a restart
+the handover in `ci_handovers_out` (`reconcile`), the next `check` of the key joins it without a request - also once it
+is listed ended (the check takes the target's result) or gone (`never_ran` or `not_found`, as for any handed check) -
+and the entry goes when that `check` took it or the hub no longer lists it (it forgets a check `KEPT_S` after its
+end). One the hub never lists goes after `KEPT_S` (`_expire`), and its size no longer `fits`. The source gives up on
+a kept handover only when the hub refuses the repeat with a `4xx` (the first send may have booked it: recorded as
+handed away - `outgoing`, `fresh` - and cancelled, `superseded`, sent again like every cancel until the hub took it; a
+`404` answers that the hub never booked it, and the record goes) or answers it with `target: null` (nothing booked).
+`pending` lives in memory only: after a restart
 of the runner a booking whose answer was lost is not known here (as D-14). A check `gone` with `started_at` (the
 target lost it in a restart after it started) and a handover the hub forgot answer `None` (`not_found`), as a check
 this runner lost in a restart does: the controller marks the status `error` (decision D-14 stays open). One `gone`
@@ -45,6 +48,7 @@ Every step is a log line with IDs only (`runner.handover ...`).
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,8 +67,12 @@ NOT_FOUND = 404
 SERVER_ERROR = 500
 GIVEN_UP = "superseded"
 """The reason of the cancel forwarded for a kept handover whose repeat the hub refused (`_abandon`)."""
-OVER = ("ended", "gone")
-"""States of `ci_handovers_out` after which a kept handover is dropped (`reconcile`)."""
+KEPT_S = 3600.0
+"""How long a kept handover the hub never lists is kept (`CiHandover._expire`). It is the hub's `checks.KEEP` (1 h),
+which a runner module cannot import: a booking the hub committed is listed at the next device state, a `booked` check
+no target took up ends `gone` after that hour, and an ended one is listed for that hour - so one unlisted for an hour
+was never booked. The same hour as `agent_runner.ci.area.KEEP_S`, which this module cannot import either (the area
+imports it)."""
 ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
 UNREADABLE = frozenset({"restore_failed", "context_unavailable"})
@@ -106,8 +114,10 @@ class Kept:
     """The check's size: the area's capacity probe answers `fits` for it (`CiHandover.waiting`)."""
     body: dict[str, Any]
     """The body sent again as it was."""
+    at: float
+    """The clock when its first answer was lost (`CiHandover._expire`)."""
     listed: bool = False
-    """The hub lists it in `ci_handovers_out`: the next `check` of the key joins it without a request."""
+    """The hub lists it in `ci_handovers_out`, in any state: the next `check` of the key joins it without a request."""
 
 
 @dataclass
@@ -124,6 +134,8 @@ class CiHandover:
     """Forwarded cancels the hub has not taken yet: handover ID -> reason (sent again by `reconcile`)."""
     pending: dict[str, Kept] = field(default_factory=dict)
     """Check key -> a handover whose answer was lost: sent again (or joined) by the next `check` of the key."""
+    kept_s: float = KEPT_S
+    clock: Callable[[], float] = time.monotonic
     _hint: bool = False
 
     def line(self, text: str) -> None:
@@ -141,14 +153,14 @@ class CiHandover:
         """Hand the check of `key` over (module docstring); the handover ID, None when it stays here, `Forbidden`
         (raised by `has_room`) when the hub never hands a check of the owner's session from this device. A handover of
         the key whose answer was lost is sent again as it was (`repeat`)."""
-        if key in self.pending:
+        if self.unanswered(key):
             return await self.repeat(key)
         if not enabled(self.desired()):
             return None  # nothing packed, uploaded, booked or deleted
         body = await self._fresh_body(owner, spec, archive, memory_mib)
         if body is None:
             return None
-        return await self._send(key, Kept(str(spec.get("size")), body))
+        return await self._send(key, Kept(str(spec.get("size")), body, self.clock()))
 
     async def repeat(self, key: str) -> str | None:
         """The kept handover of `key` (module docstring): joined once the hub lists it, else sent again as it was -
@@ -202,12 +214,23 @@ class CiHandover:
 
     def unanswered(self, key: str) -> bool:
         """A handover of the check's key lost its answer: the area backs off no size, the next `check` repeats it."""
+        self._expire()
         return key in self.pending
 
     def waiting(self, size: str) -> bool:
         """A handover of a check of `size` lost its answer: the area's capacity probe answers `fits` for that size
         whatever the hint, so the controller sends the `check` that repeats it (`repeat`)."""
+        self._expire()
         return any(kept.size == size for kept in self.pending.values())
+
+    def _expire(self) -> None:
+        """Drop a kept handover the hub has not listed within `kept_s` (`KEPT_S`): it was never booked, and a key the
+        controller no longer asks for (the check superseded) holds no size `fits` for ever."""
+        now = self.clock()
+        for key, kept in list(self.pending.items()):
+            if not kept.listed and now - kept.at >= self.kept_s:
+                del self.pending[key]
+                self.line(f"kept_dropped handover_id={kept.body['handover_id']} reason=unlisted")
 
     async def _abandon(self, handover: str) -> None:
         """Record a handover the hub may have booked as handed away and forward its cancel (`cancels` repeats it)."""
@@ -329,18 +352,17 @@ class CiHandover:
                 await self._take(item, area)
 
     def _list_kept(self, listed: Mapping[str, Mapping[str, Any]]) -> None:
-        """A kept handover the hub lists was booked: it is in `outgoing` now and the next `check` of its key joins it;
-        one listed ended or gone is dropped (module docstring)."""
+        """A kept handover the hub lists was booked: it is in `outgoing` now (with its state and result) and the next
+        `check` of its key joins it, whatever its state; one the hub listed and no longer lists (it forgot it `KEPT_S`
+        after its end) goes, and so does one never listed within `kept_s` (`_expire`, module docstring)."""
         for key, kept in list(self.pending.items()):
             handover = str(kept.body["handover_id"])
-            found = listed.get(handover)
-            if found is None:
-                continue
-            if found.get("state") in OVER:
-                del self.pending[key]
-                self.line(f"kept_dropped handover_id={handover} state={found.get('state')}")
-            else:
+            if handover in listed:
                 kept.listed = True
+            elif kept.listed:
+                del self.pending[key]
+                self.line(f"kept_dropped handover_id={handover} reason=forgotten")
+        self._expire()
 
     async def _known(self, item: Mapping[str, Any], area: Any) -> None:
         """A check this device runs or ran: a listed cancel ends it, and a step the hub missed (its report failed) is

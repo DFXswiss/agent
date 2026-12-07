@@ -502,46 +502,79 @@ def test_a_lost_handover_the_source_gives_up_is_cancelled(rig: Rig, tmp_path: Pa
     run(rig, body)
 
 
-def test_a_kept_handover_the_hub_lists_is_joined_and_one_listed_ended_or_gone_is_dropped(
+def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_one_expires(
     rig: Rig, tmp_path: Path
 ) -> None:
     """L-1: a kept handover holds its check's size (`waiting`: the area's capacity probe answers fits for it). Once the
-    hub lists it in `ci_handovers_out` it was booked: the next `hand` of its key joins it without a request; one the
-    hub lists ended or gone is dropped (N-1), and a listing without it changes nothing."""
+    hub lists it in `ci_handovers_out` it was booked: the next `hand` of its key joins it without a request, in any
+    state - one listed ended answers the target's result. A listed one the hub no longer lists goes (it forgot it); a
+    listing without an unlisted one changes nothing."""
 
     async def body(env: Any) -> None:
         ck, owner = await setup(env)
         archive = head(tmp_path / "in.tar.gz")
         lossy = LostAnswers(ck, owner, archive)
         handover, sent = lossy.handover, lossy.sent
+        now = [1000.0]
+        handover.clock = lambda: now[0]
         other = "o/r#7@0123456789abcdef0123456789abcdef01234567/lint"
-        lossy.outcomes.extend([transport_error(), transport_error(), transport_error()])
+        lossy.outcomes.extend([transport_error()] * 3)
         assert await lossy.hand() is None
         assert await handover.hand(owner, {**SPEC, "size": "large"}, archive, 16384, key=other) is None
         assert handover.waiting("standard")
         assert handover.waiting("large")
         assert not handover.waiting("small")
-        kept, dropped = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
+        kept, forgotten = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
         listed = {"handover_id": kept, "target_id": TARGET, "state": "running", "result": None}
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # not listed: kept as it was
         assert handover.unanswered(KEY)
         assert not handover.pending[KEY].listed
-        gone = {**listed, "handover_id": dropped, "state": "gone"}
+        gone = {**listed, "handover_id": forgotten, "state": "gone"}
         await handover.reconcile({**MOVE, "ci_handovers_out": [listed, gone]}, Area())
-        assert not handover.unanswered(other)  # listed gone: dropped
-        assert not handover.waiting("large")
         assert handover.pending[KEY].listed
+        assert handover.pending[other].listed  # listed gone: still joined by its key (`never_ran` or `not_found`)
         assert await lossy.hand() == kept  # joined: nothing sent, the hub's listing answers
         assert len(sent) == 2
         assert state(handover, kept) == "running"
         assert not handover.waiting("standard")
+        await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())  # the hub forgot the gone one
+        assert not handover.unanswered(other)
+        assert not handover.waiting("large")
         assert await lossy.hand() is None  # a new handover of the key: lost again, kept
         again = str(sent[-1]["handover_id"])
-        ended = {**listed, "handover_id": again, "state": "ended"}
+        result = {**ci.WAITING, "state": "passed", "exit_code": 0}
+        ended = {**listed, "handover_id": again, "state": "ended", "result": result}
         await handover.reconcile({**MOVE, "ci_handovers_out": [ended]}, Area())
-        assert not handover.unanswered(KEY)
+        assert handover.unanswered(KEY)  # listed ended: kept until the key's check takes it
+        assert await lossy.hand() == again
+        assert handover.answer(again) == result  # the target's result, no second run
+        assert len(sent) == 3
         assert any(line.endswith(f"joined handover_id={kept}") for line in ck.lines)
-        assert sum("kept_dropped handover_id=" in line for line in ck.lines) == 2
+        assert any(line.endswith(f"kept_dropped handover_id={forgotten} reason=forgotten") for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_kept_handover_the_hub_never_lists_goes_after_its_hour(rig: Rig, tmp_path: Path) -> None:
+    """A kept handover the hub never lists within `KEPT_S` (the hub's hour) was never booked: it goes, its size no
+    longer fits and its key is decided anew."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        lossy = LostAnswers(ck, owner, head(tmp_path / "in.tar.gz"))
+        handover = lossy.handover
+        now = [1000.0]
+        handover.clock = lambda: now[0]
+        lossy.outcomes.append(transport_error())
+        assert await lossy.hand() is None
+        unlisted = lossy.sent[-1]["handover_id"]
+        now[0] += ci.KEPT_S - 1
+        await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())
+        assert handover.waiting("standard")
+        now[0] += 1  # the hub's hour passed unlisted: never booked
+        assert not handover.waiting("standard")
+        assert not handover.unanswered(KEY)
+        assert any(line.endswith(f"kept_dropped handover_id={unlisted} reason=unlisted") for line in ck.lines)
 
     run(rig, body)
 

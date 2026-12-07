@@ -1443,7 +1443,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `5xx`) is kept with its check's size: the capacity probe answers fits for that size whatever the hint, and the next
    `check` of its key sends it again with the same handover ID and object ID before the admission decides, which the
    hub answers as the first one, so a booking it made is never booked twice; once the hub lists it in
-   `ci_handovers_out` that `check` joins it without a request, and once it lists it ended or gone the source drops it.
+   `ci_handovers_out` that `check` joins it without a request - also once it is listed ended, so the check takes the
+   target's result and never runs a second time - and the source keeps it until that `check` took it or the hub no
+   longer lists it; one the hub never lists goes after an hour (the hub's `checks.KEEP`), and its size no longer fits.
    The source gives it up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the
    hub) or answers it with `target: null`. The kept handover lives in the runner's memory only: after a restart of the
    runner a lost answer can let the check run twice (as D-14). Without a device with room (`target: null`) the check

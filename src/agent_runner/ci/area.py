@@ -51,10 +51,11 @@ the controller's head archive through the hub to a device with room (the owner r
 `fits: False` for that size for `DEFER_S` seconds or until the hint comes on again - except after a handover whose
 answer was lost (`CiHandover.unanswered`): no back-off, `capacity` answers `fits` for its size whatever the hint
 (`CiHandover.waiting`), and the next `check` of the key sends it again with the same handover ID before the admission
-decides (`CiHandover.repeat`), or joins it once the hub lists it; only a repeat the hub refuses (`4xx`, then cancelled)
-or answers without a target ends it, and the check is then decided as a new one - so it never runs twice. Another
-check of that size, which `capacity` lets through while such a handover is kept, is not handed while the hint is off
-or its size backs off (`handover_deferred`, no request). A check whose owner's
+decides (`CiHandover.repeat`), or joins it once the hub lists it, also ended (it takes the target's result); one the
+hub never lists is dropped after `handover.ci.KEPT_S`, and its size no longer fits; only a repeat the hub refuses
+(`4xx`, then cancelled) or answers without a target ends it, and the check is then decided as a new one - so it never
+runs twice. Another check of that size, which `capacity` lets through while such a handover is kept, is not handed
+while the hint is off or its size backs off (`handover_deferred`, no request). A check whose owner's
 session is not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved
 through the hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner
 while the controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions
