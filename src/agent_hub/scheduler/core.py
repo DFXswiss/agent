@@ -557,7 +557,8 @@ def _cpu_text(item: Candidate) -> str:
 
 def explain(rows: list[tuple[tuple[Any, ...], Candidate, Fit]]) -> str:
     """The placement log's text for the first of `rows` (scheduler order): its level, CPU (reported load, what its
-    starts in flight add, bound), starting sessions and free host RAM, then every other usable device with the first
+    starts in flight add, bound), starting sessions and free host RAM (`memory_free_mib=`: `Capacity.host_free_mib`,
+    the reported `memory_free_mib` less `memory_queued_mib`), then every other usable device with the first
     key of `KEY_NAMES` it ranked lower on (`passed_over=<device>:<key>,...`, `-` for none)."""
     key, item, fit = rows[0]
     passed = [

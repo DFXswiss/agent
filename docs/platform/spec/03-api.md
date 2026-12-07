@@ -373,7 +373,8 @@ another such device is under its own, and within 20 points of headroom
 and one VM of RAM the level decides (no new VM elsewhere, no flapping, for a small difference). Every placement writes
 the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<reported>+<starts_pct>/<bound> starting=
 memory_free_mib= passed_over=<device>:<key>,…` (`<starts_pct>`: the percentage points the starts in flight add,
-`starting`: their number) naming, for every other usable device, the first key it lost on (INFO on the logger `agent_hub.scheduler`, which the hub's log configuration writes to stderr).
+`starting`: their number, `memory_free_mib`: the free host RAM the order uses, the reported `memory_free_mib` less
+`memory_queued_mib`) naming, for every other usable device, the first key it lost on (INFO on the logger `agent_hub.scheduler`, which the hub's log configuration writes to stderr).
 Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
 No candidate: task stays `scheduling` with reason `device_offline` or `capacity_exhausted`; the hub re-runs the
 scheduler when a device of the workgroup connects or reports capacity, and the browser shows the real reason.

@@ -103,7 +103,8 @@ has room; that window ends with the device's next pull after it connects.
 Every placement writes `scheduler.placed session=<id> device=<id> level=<n> new_vm=yes|no
 cpu=<reported>+<starts_pct>/<bound> starting=<n> memory_free_mib=<n> passed_over=<device>:<key>,...`
 (`Placement.detail`, `agent_hub.sessions.lifecycle.place`): `<starts_pct>` is the percentage points the device's starts
-in flight add (`starting` is their number), and for every other usable device the first key of section 1 it lost on
+in flight add (`starting` is their number), `memory_free_mib` the free host RAM the order uses
+(`Capacity.host_free_mib`: the reported `memory_free_mib` less `memory_queued_mib`), and for every other usable device the first key of section 1 it lost on
 (`cpu_over`, `memory_short`, `cpu_step`, `ram_step`, `level`, ...). The text is not part of the decision. The line
 is written at INFO on the logger `agent_hub.scheduler`; uvicorn's logging configuration sets up only its own loggers,
 so the hub adds that logger at INFO on uvicorn's `default` handler (stderr) to the configuration it passes to uvicorn
@@ -162,7 +163,8 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - No operator step balances the devices any more; `vm cordon` stays for a VM that must drain.
 - A workgroup may get a VM on a second device when the first device is a step of CPU headroom behind: one VM of 8 GiB
   for at least 20 points of CPU, the same trade as the RAM step of ADR-471.
-- The hub reads the starts in flight of the candidate devices with one more query per placement (`load.starting`),
+- The hub reads the starts in flight of the candidate devices with one more query each time it reads the candidates
+  (`load.candidates` calls `load.starting`),
   and routes the prompts of the tasks whose main session waits in `prompt_delivering` to leave out one waiting at its
   terminal.
 - A lag remains after the start: a session counts as starting only until it reaches `working`; the 1-minute load
