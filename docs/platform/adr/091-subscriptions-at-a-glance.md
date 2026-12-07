@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
 (preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle);
+§3d changed 2026-12-07 (the switch is called "Preview");
 amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts the subscriptions of other
 owners the user's sessions may use, from the hub's new `shared` of the list and of the history
 
@@ -245,8 +246,8 @@ subscriptions of the operator, records measured by the central executor, and end
      short form "Preview" where the area is too narrow, nothing where even that does not fit). Each line continues
      there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
      100 %. A switch "Preview" ("Vorschau"; until 2026-12-07 "Preview as long as the range", "Vorschau gleich lang wie
-     der Zeitraum"; until 2026-12-04 "Preview next 7 days") next to the range switch, on by default; off, the chart is exactly the chart of §3c. While it is
-     on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
+     der Zeitraum"; until 2026-12-04 "Preview next 7 days") next to the range switch, on by default; off, the chart is
+     exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
      is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
      within the next 7 days, whatever the range – the time and the time to it as the page writes a release (`formatClock`:
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
@@ -281,8 +282,8 @@ subscriptions of the operator, records measured by the central executor, and end
      (`leadRange`), the step that holds `now − R`, and draws it cut at the left end; without the preview that step is
      left out (`withoutLead`), so the chart is the range as before. The axis moves with the page's
      clock, so "now" stays in the middle; the chart takes the new axis without being built again. The switch is called
-     "Preview" ("Vorschau"; 2026-12-07: "'Vorschau gleich lang wie der Zeitraum' ersetzen mit 'Vorschau'"). The axis ticks are uPlot's for the
-     whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;
+     "Preview" ("Vorschau"; 2026-12-07: "'Vorschau gleich lang wie der Zeitraum' ersetzen mit 'Vorschau'").
+     The axis ticks are uPlot's for the whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;
      the line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
      shrinks as above. The milestones below the chart keep the next 7 days, whatever the range. Switching the preview
      off gives the past the whole width again, "now" at the right end, as before. No second scale.
