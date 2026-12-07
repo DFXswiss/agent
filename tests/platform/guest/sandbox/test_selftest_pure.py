@@ -206,6 +206,23 @@ def test_unshare_runs_in_a_child_that_exits_with_the_errno(monkeypatch: pytest.M
     assert ended.value.code == errno.EPERM
 
 
+def test_the_child_of_unshare_ends_also_when_the_attempt_fails_unexpectedly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The child never goes on with the probe's checks: an attempt that raises ends it with 255."""
+
+    def exit_(code: int) -> None:
+        raise SystemExit(code)
+
+    def broken() -> int:
+        raise OSError("no libc")
+
+    monkeypatch.setattr(os, "fork", lambda: 0)
+    monkeypatch.setattr(os, "_exit", exit_)
+    monkeypatch.setattr(probe, "_unshare_errno", broken)
+    with pytest.raises(SystemExit) as ended:
+        probe._unshare()
+    assert ended.value.code == 255
+
+
 @pytest.mark.parametrize(
     ("status", "outcome"),
     [(0, "ok"), (errno.EPERM << 8, "errno:EPERM"), (9, "errno:-9")],  # exit 0, exit EPERM, ended by SIGKILL
