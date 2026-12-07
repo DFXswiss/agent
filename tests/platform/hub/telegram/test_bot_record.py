@@ -129,7 +129,7 @@ def test_concurrent_writes_of_one_bot_store_exactly_one(world: World, fleet: Fle
 def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
     """Only the `bot_id` constraint answers `bot_in_use`; any other violation is no content error of the write."""
     record = bot.created()
-    with bot.hub.pool.connection() as connection, connection.transaction():
+    with bot.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         stray = uuid7()
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -139,7 +139,6 @@ def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
         # a second row of the same owner breaks `owner_id UNIQUE`, not the bot's constraint
         with pytest.raises(psycopg.errors.UniqueViolation):
             store.mirror(connection, uuid.UUID(stray), uuid.UUID(bot.user.id), 42)
-        raise psycopg.Rollback
     assert [row[0] for row in bot.stored()] == [record["header"]["id"]]
 
 

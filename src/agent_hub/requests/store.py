@@ -7,7 +7,8 @@ the envelope form and the sender's signature (`agent_hub.crypto.request`), the a
 States (`device_request.state`): `pending` (stored) → `delivered` (the device fetched it) → `answered` (a response
 with `final:true` arrived; success or error is inside the ciphertext); `expired` 15 min after creation without a final
 response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `TTL_BY_KIND`); `failed` when a newer request
-of the same kind replaced it or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
+of the same kind replaced it or the device is no longer eligible. Every transition is audited as
+`device_request.<state>`.
 
 A **chain** is a request with `follows = ""` (its root) and the follow-up requests that name it in `follows` (e.g. the
 authorization code typed during `claude.login`). Rules:
@@ -23,10 +24,10 @@ authorization code typed during `claude.login`). Rules:
   admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent only by the user's
-  own browser (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the user's
-  hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`; any other device is `403 device_not_assigned`);
-  its slot is the user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device
-  write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
+  own browser (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the
+  user's hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`; any other device is
+  `403 device_not_assigned`); its slot is the user, so a new link replaces the open one; it lives 10 minutes
+  (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;

@@ -41,8 +41,8 @@ with the version that names it (removed by a version without it, gone with the r
 **Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
 `/bot_id`). `put_record` keeps it in the mirror `hub.telegram_bot_use` in the record's transaction
-(`agent_hub.telegram.store.mirror`: one bot per user and one user per bot, `409 id_conflict` with reason `bot_in_use`); a
-repeat of the stored bytes under another `bot_id` is `request_invalid` (pointer `/bot_id`).
+(`agent_hub.telegram.store.mirror`: one bot per user and one user per bot, `409 id_conflict` with reason
+`bot_in_use`); a repeat of the stored bytes under another `bot_id` is `request_invalid` (pointer `/bot_id`).
 
 `delete_record` removes the row (hard delete: nothing of the record remains; the audit keeps kind and version). `rotate`
 applies a `CK` rotation atomically: the new epoch (current + 1, else `409 version_conflict`), its wraps (W3 of

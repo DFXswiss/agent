@@ -163,15 +163,24 @@ class Bot:
         owner, epoch = self.user, max(self.keys) + 1
         header = record["header"]
         rotated = self.record(version=header["version"] + 1, record_id=header["id"], epoch=epoch)
-        slot = {"scope": "cred", "scope_id": owner.id, "epoch": epoch, "recipient": owner.id}
-        sealed = wrap_format.wrap_key(owner.identity.kem_public(), key=self.keys[epoch], **slot)
+        sealed = wrap_format.wrap_key(
+            owner.identity.kem_public(),
+            scope="cred",
+            scope_id=owner.id,
+            epoch=epoch,
+            recipient=owner.id,
+            key=self.keys[epoch],
+        )
+        signature = wrap_format.sign_wrap(
+            owner.identity.sig, scope="cred", scope_id=owner.id, epoch=epoch, recipient=owner.id, wrap=sealed
+        )
         wrap = {
             "scope": "cred",
             "scope_id": owner.id,
             "epoch": epoch,
             "recipient_id": owner.id,
             "wrap": sealed,
-            "sig": wrap_format.sign_wrap(owner.identity.sig, wrap=sealed, **slot),
+            "sig": signature,
         }
         sent = {"epoch": epoch, "wraps": [wrap], "records": [rotated]}
         return owner.browser.post("/v1/me/credentials/rotate", json=sent)

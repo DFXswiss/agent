@@ -2,18 +2,19 @@
 
 | Route | Right |
 |---|---|
-| `PUT /v1/device/telegram/{owner}` | `device:session`: the device of the newest main session of the owner's hosted orchestrator |
+| `PUT /v1/device/telegram/{owner}` | `device:session` of the newest main session of the owner's hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
 
 The bridge of the runner that runs the owner's hosted orchestrator talks to Telegram and reports here what the page
 "Telegram" shows: the state of the bot (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`) and
 the counters of refused and blocked updates (`agent_hub.telegram.store.report`). Only the device of the newest main
 session of the owner's hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`) reports: an owner without a
-hosted orchestrator with such a session (also an unknown or malformed ID) is `404 not_found`, another device `403
-forbidden`, an owner without a `telegram_bot` record `404 not_found`. A change is audited as `telegram.status` (state and
-counters); an unchanged report writes nothing. `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else
-`{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of
-the hosted orchestrator's agent (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
+hosted orchestrator with such a session (also an unknown or malformed ID) is `404 not_found`, another device
+`403 forbidden`, an owner without a `telegram_bot` record `404 not_found`. A change is audited as `telegram.status`
+(state and counters); an unchanged report writes nothing. `GET /v1/me/telegram` answers `{"telegram": null}` without
+a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit `read.me.telegram`). The routes
+add no write of the hosted orchestrator's agent (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open
+as for every agent.
 """
 
 from __future__ import annotations
