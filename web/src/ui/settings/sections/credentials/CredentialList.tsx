@@ -1,8 +1,10 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
 // sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
-// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches).
+// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). The Telegram
+// bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
 import { formatEventTime } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -156,14 +158,25 @@ export function CredentialList({
                   })}
                 </span>
               </div>
-              <button
-                type="button"
-                className={BUTTON}
-                onClick={() => setDeleting(entry.kind)}
-                data-testid={`credentials.item.${entry.kind}.delete`}
-              >
-                {t('credentials.list.delete')}
-              </button>
+              {entry.kind === 'telegram_bot' ? (
+                // the bot's one place is the section "Telegram", which disconnects it: a link there, no second control
+                <Link
+                  className="text-blue-700 underline"
+                  to="/settings/connections#settings-telegram"
+                  data-testid="credentials.item.telegram_bot.manage"
+                >
+                  {t('credentials.list.telegram')}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className={BUTTON}
+                  onClick={() => setDeleting(entry.kind)}
+                  data-testid={`credentials.item.${entry.kind}.delete`}
+                >
+                  {t('credentials.list.delete')}
+                </button>
+              )}
             </li>
           );
         })}

@@ -12,7 +12,7 @@
 //   /v1/me/credentials/telegram_bot` with the plaintext `bot_id` next to the record (the hub keeps one user per bot);
 //   another user's bot is `409 id_conflict` with `detail.reason` `bot_in_use`, refused here as `bot_in_use`.
 // - `removeAccount`: the stored record opened, the account left out and sealed again as the next version.
-// - `disconnectTelegram`: `DELETE /v1/me/credentials/telegram_bot` (`404` counts as done).
+// - Disconnecting is `deleteCredential` of `records.ts` with this kind, as for every record.
 // - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record.
 // - `loadTelegramStatus`: `GET /v1/me/telegram` - the state the hub keeps of the bot, shown as it is (E-58).
 // - The link of a Telegram account (`telegram.link`, a device request to the device of the hosted orchestrator's main
@@ -51,8 +51,6 @@ export const KIND = 'telegram_bot';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 /** The link code: 8 Crockford-32 characters (40 random bits). */
 export const LINK_CODE_LENGTH = 8;
-/** How long the link request lives at the hub (`telegram.link`). */
-export const LINK_TTL_MS = 10 * 60_000;
 /** The phases of the hosted orchestrator whose main session can take the link. */
 export const LINK_PHASES: readonly string[] = ['running', 'connecting', 'paused'];
 /** The states of `GET /v1/me/telegram` (`contracts/api/me-telegram-get.response.json`). */
@@ -241,15 +239,6 @@ export async function removeAccount(context: RequestsContext, telegramUserId: nu
     const accounts = opened.body.accounts.filter((item) => item.user_id !== telegramUserId);
     await put(context, opened.header, { ...opened.body, accounts });
   });
-}
-
-/** Deletes the record (`404` counts as done). */
-export async function disconnectTelegram(context: RequestsContext): Promise<void> {
-  try {
-    await context.client.request('DELETE', `/v1/me/credentials/${KIND}`);
-  } catch (error) {
-    if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
-  }
 }
 
 // --- the hub's state of the bot ---

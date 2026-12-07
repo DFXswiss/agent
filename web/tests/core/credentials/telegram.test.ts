@@ -9,12 +9,12 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
 import { CROCKFORD32 } from '../../../src/core/crypto/agent';
+import { deleteCredential } from '../../../src/core/credentials/records';
 import { botIdOf, isTelegramBotBody, MAX_ACCOUNTS, TOKEN_RE } from '../../../src/core/credentials/telegram-body';
 import {
   codeHash,
   connectTelegram,
   deepLink,
-  disconnectTelegram,
   KIND,
   LINK_CODE_LENGTH,
   linkDevice,
@@ -331,21 +331,16 @@ describe('removeAccount', () => {
   });
 });
 
-describe('disconnectTelegram', () => {
-  it('deletes the record; a missing one counts as done, any other failure is reported', async () => {
+describe('disconnecting', () => {
+  it('is deleteCredential of the kind: a missing record counts as done, any other failure is reported', async () => {
     const { t, hub } = await telegramWorld();
     await hub.seed(botBody());
-    await disconnectTelegram(t.context);
+    await deleteCredential(t.context, KIND);
     expect(hub.stored).toBeNull();
-    await disconnectTelegram(t.context);
+    await deleteCredential(t.context, KIND);
     expect(hub.deleted).toBe(1);
     hub.failDelete = new HubError('forbidden', 403);
-    await expect(disconnectTelegram(t.context)).rejects.toMatchObject({ code: 'forbidden' });
-    const broken = new Error('broken');
-    t.client.on(`DELETE /v1/me/credentials/${KIND}`, () => {
-      throw broken;
-    });
-    await expect(disconnectTelegram(t.context)).rejects.toBe(broken);
+    await expect(deleteCredential(t.context, KIND)).rejects.toMatchObject({ code: 'forbidden' });
   });
 });
 

@@ -25,6 +25,8 @@ import {
 import { mount } from './chat-world';
 
 const SECRET = TOKEN.split(':')[1]!;
+/** The hub's expiry of every link request: the flow shows it, never a window of its own. */
+const EXPIRES = '2026-11-21T12:07:00.000Z';
 
 interface Sent {
   id: string;
@@ -73,7 +75,7 @@ function device(t: CredWorld) {
         device_id: t.device.id,
         state: request.state,
         created_at: '2026-11-21T12:00:00.000Z',
-        expires_at: '2026-11-21T12:10:00.000Z',
+        expires_at: EXPIRES,
         responses,
       };
     });
@@ -117,6 +119,26 @@ async function confirmNotice() {
   fireEvent.click(go);
 }
 
+/** The notice and its confirmation in English and German, whatever the language of the interface (ADR-706 §5). */
+function bilingualNotice() {
+  const en = screen.getByTestId('telegram.notice.en');
+  expect(en).toHaveAttribute('lang', 'en');
+  expect(en).toHaveTextContent('Before you connect a bot');
+  expect(en).toHaveTextContent('Telegram bot chats are not end-to-end encrypted.');
+  expect(en).toHaveTextContent('The end-to-end protection of this platform ends at Telegram.');
+  const de = screen.getByTestId('telegram.notice.de');
+  expect(de).toHaveAttribute('lang', 'de');
+  expect(de).toHaveTextContent('Bevor du einen Bot verbindest');
+  expect(de).toHaveTextContent('Chats mit Telegram-Bots sind nicht Ende-zu-Ende-verschlüsselt.');
+  expect(de).toHaveTextContent('Der Ende-zu-Ende-Schutz dieser Plattform endet bei Telegram.');
+  expect(screen.getByTestId('telegram.notice.confirm.en')).toHaveTextContent(
+    'I understand that my chat with the bot is not end-to-end encrypted.',
+  );
+  expect(screen.getByTestId('telegram.notice.confirm.de')).toHaveTextContent(
+    'Ich habe verstanden, dass mein Chat mit dem Bot nicht Ende-zu-Ende-verschlüsselt ist.',
+  );
+}
+
 const linked = (hub: TelegramHub, t: CredWorld) => hub.seed(botBody(), { author: t.device });
 
 describe('TelegramView', () => {
@@ -136,9 +158,8 @@ describe('TelegramView', () => {
   it('asks for the confirmation of the notice before the token and connects the bot', async () => {
     const { t, hub } = await page();
     expect(screen.getByTestId('telegram.reading')).toBeVisible();
-    const notice = await screen.findByTestId('telegram.notice');
-    expect(notice).toHaveTextContent('Telegram bot chats are not end-to-end encrypted.');
-    expect(notice).toHaveTextContent('The end-to-end protection of this platform ends at Telegram.');
+    await screen.findByTestId('telegram.notice');
+    bilingualNotice();
     await confirmNotice();
     const token = screen.getByTestId('telegram.token');
     expect(token).toHaveAttribute('type', 'password');
@@ -210,8 +231,11 @@ describe('TelegramView', () => {
     const code = (await within(flow).findByTestId('tglink.code')).textContent!.split('/start ')[1]!;
     expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
     expect(within(flow).getByTestId('tglink.deep')).toHaveAttribute('href', `https://t.me/fake_test_bot?start=${code}`);
-    expect(within(flow).getByTestId('tglink.expires')).toHaveTextContent('The code is valid until');
     expect(await within(flow).findByTestId('tglink.waiting')).toHaveTextContent('Waiting for the bot');
+    // the expiry is the hub's `expires_at` of the request, shown once its view was read
+    const expires = await within(flow).findByTestId('tglink.expires');
+    expect(expires).toHaveTextContent('The code is valid until');
+    expect(expires).toHaveAttribute('data-at', String(Date.parse(EXPIRES)));
     expect(d.sent[0]!.posted).toMatchObject({ envelope: { header: { kind: 'telegram.link', device: t.device.id } } });
     expect(JSON.stringify(d.sent[0]!.posted)).not.toContain(code);
     // a failed read of the request is said and read again on the next hint
@@ -402,9 +426,10 @@ describe('TelegramView', () => {
     expect(screen.getByTestId('telegram.failed')).toHaveTextContent('Dein Telegram-Bot konnte nicht gelesen werden');
     hub.failGet = null;
     fireEvent.click(screen.getByTestId('telegram.retry'));
-    expect(await screen.findByTestId('telegram.notice')).toHaveTextContent(
-      'Chats mit Telegram-Bots sind nicht Ende-zu-Ende-verschlüsselt.',
-    );
+    await screen.findByTestId('telegram.notice');
+    // a German interface shows the notice in English and German as well; the control stays in German
+    bilingualNotice();
+    expect(screen.getByTestId('telegram.notice.continue')).toHaveTextContent('Weiter');
   });
 });
 

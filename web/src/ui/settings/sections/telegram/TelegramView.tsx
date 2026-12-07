@@ -1,5 +1,6 @@
 // Settings section "Telegram": the user's own Telegram bot for the hosted orchestrator, the one place of it (rule E-61).
-// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, which the user confirms first, then
+// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, in English and German whatever the
+//   language of the interface (`NOTICE_LOCALES`), which the user confirms first, then
 //   the token (a password field; its text lives only in this form until the sealing call and is cleared after it) and
 //   the optional username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
 // - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as it
@@ -10,9 +11,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import '../../../../core/i18n/lazy/telegram-bot';
 import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
+import { deleteCredential } from '../../../../core/credentials/records';
 import {
   connectTelegram,
-  disconnectTelegram,
+  KIND,
   loadTelegramStatus,
   parseToken,
   parseUsername,
@@ -21,7 +23,7 @@ import {
   type TelegramRecord,
   type TelegramStatus,
 } from '../../../../core/credentials/telegram';
-import { formatEventTime } from '../../../../core/i18n';
+import { catalogs, formatEventTime, type Locale, translate } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -38,6 +40,10 @@ interface Ready {
   readonly record: TelegramRecord;
   readonly status: Status;
 }
+
+/** The notice on end-to-end encryption and its confirmation are shown in English and German, whatever the language of
+ *  the interface (ADR-706 section 5). */
+const NOTICE_LOCALES: readonly Locale[] = ['en', 'de'];
 
 type State =
   // the shown bot stays while it is read again, so an open link flow and its outcome stay visible
@@ -69,8 +75,12 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
         className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
         data-testid="telegram.notice"
       >
-        <p className="font-medium">{t('telegram-bot.notice.title')}</p>
-        <p>{t('telegram-bot.notice.body')}</p>
+        {NOTICE_LOCALES.map((locale) => (
+          <div key={locale} lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
+            <p className="font-medium">{translate(catalogs, locale, 'telegram-bot.notice.title')}</p>
+            <p>{translate(catalogs, locale, 'telegram-bot.notice.body')}</p>
+          </div>
+        ))}
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
@@ -78,7 +88,13 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
             onChange={(event) => setUnderstood(event.target.checked)}
             data-testid="telegram.notice.confirm"
           />
-          <span>{t('telegram-bot.notice.confirm')}</span>
+          <span className="flex flex-col gap-1">
+            {NOTICE_LOCALES.map((locale) => (
+              <span key={locale} lang={locale} data-testid={`telegram.notice.confirm.${locale}`}>
+                {translate(catalogs, locale, 'telegram-bot.notice.confirm')}
+              </span>
+            ))}
+          </span>
         </label>
         <button
           type="button"
@@ -280,7 +296,7 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
   const confirm = async () => {
     setFailure(null);
     try {
-      await disconnectTelegram(app.tasks);
+      await deleteCredential(app.tasks, KIND);
       onDone();
     } catch (error) {
       setFailure(requestErrorCode(error));

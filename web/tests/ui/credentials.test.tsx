@@ -185,6 +185,12 @@ describe('credentials list', () => {
     // the Telegram bot is named only: its one place is the section "Telegram"
     expect(await screen.findByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
     expect(screen.queryByTestId('credentials.item.telegram_bot.detail')).toBeNull();
+    // no second control of the bot here: a link to the section "Telegram", which disconnects it
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    const manage = screen.getByTestId('credentials.item.telegram_bot.manage');
+    expect(manage).toHaveAttribute('href', '/settings/connections#settings-telegram');
+    expect(manage).toHaveTextContent('Manage it in the section Telegram');
+    expect(screen.getByTestId('credentials.item.mailbox.delete')).toBeVisible();
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();

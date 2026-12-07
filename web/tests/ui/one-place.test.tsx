@@ -144,7 +144,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
     reason:
       "the account's credential records one per kind (kind, version, change time, " +
-      '"not verifiable", delete) on "Model access"; the sections where a record is used show its use',
+      '"not verifiable", delete) on "Model access"; the sections where a record is used show its use; the Telegram ' +
+      'bot only with a link to the section "Telegram", its one place',
   },
   Mailbox: {
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
@@ -214,7 +215,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
-  '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
+  // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
+  // section "Telegram" (the list offers no second control of the bot)
+  '/settings/connections': [
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/settings/sections/credentials/CredentialList.tsx',
+  ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
