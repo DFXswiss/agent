@@ -1214,8 +1214,11 @@ with "The platform is not reachable right now" (2026-12-04). A `prompt.check` th
 process stayed away longer (the client marks it `apisock.NOT_SENT`) accepted nothing: Claude Code has its `block` and
 the session goes on, like a refusal; an `unavailable` the control process answered itself may come after the
 acceptance was committed and still ends the session. A turn's end tries its calls again (`hooks._again`,
-`TURN_RETRY_SECONDS`) and waits no further once its attempts and waits took `TURN_RETRY_BUDGET_SECONDS`, since each
-attempt may itself wait for the control process.
+`TURN_RETRY_SECONDS`) and waits no further after an attempt that found the control process away (`NOT_SENT`) once its
+attempts and waits took `TURN_RETRY_BUDGET_SECONDS`, since each such attempt may itself wait for it; a control process
+that is there but slow (`SENT`) keeps every wait (HOT-51 stage 2). A `pending.wait` whose connection broke when its
+time was over is no answer in time (the tool's `timeout`), not "not reachable". The change is a guest version of its
+own (`contract_changes/GUEST-OUTAGE.json`, no contract part), so the runner builds the golden image that carries it.
 
 ### 5.2 Hook events
 

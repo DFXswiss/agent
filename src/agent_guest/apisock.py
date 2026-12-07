@@ -301,7 +301,9 @@ class ApiClient:
 
     def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
         """The runner's answer to a pending call, None after `timeout`. A wait whose connection broke after it was sent
-        (the control process ended under it) is asked again for the rest of `timeout`: it only reads."""
+        (the control process ended under it) is asked again for the rest of `timeout`: it only reads. One that broke
+        when its time was over is None as well (no answer in time): the time a wait for the control process took
+        before the send may have made the client stop reading before the control process answered."""
         end = self.clock() + timeout
         while True:
             left = max(end - self.clock(), 0.0)
@@ -312,7 +314,9 @@ class ApiClient:
                     timeout=left + WAIT_MARGIN,
                 )
             except ApiSockError as error:
-                if error.code == "unavailable" and SENT in error.detail and self._wait_for_control(end):
+                if error.code != "unavailable" or SENT not in error.detail:
+                    raise
+                if self._wait_for_control(end):
                     continue
-                raise
+                return None
             return None if result["state"] == "waiting" else dict(result["answer"])

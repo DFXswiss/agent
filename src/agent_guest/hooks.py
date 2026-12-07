@@ -402,16 +402,17 @@ always `{}` and has left, so the call is tried again instead of ending the sessi
 the calls' own time, long enough for a control process busy with large file transfers."""
 SLEEP: Callable[[float], None] = time.sleep
 TURN_RETRY_BUDGET_SECONDS = sum(TURN_RETRY_SECONDS)
-"""No further wait of `_again` once its attempts and waits took this long: each attempt may itself wait up to
-`apisock.RECONNECT_SECONDS` for a control process that is away (before anything is sent), so the waits would otherwise
-stack to about 90 s of a hook worker; with the bound a turn's end gives up within about a minute. Attempts that fail at
-once keep every wait of `TURN_RETRY_SECONDS` (about half a minute, HOT-51 stage 2)."""
+"""No further wait of `_again` after an attempt that found the control process away (`apisock.NOT_SENT`) once its
+attempts and waits took this long: each such attempt may itself wait up to `apisock.RECONNECT_SECONDS` before anything
+is sent, so the waits would otherwise stack to about 90 s of a hook worker; with the bound a turn's end gives up within
+about a minute. Attempts that fail at once keep every wait of `TURN_RETRY_SECONDS`, and so does a control process that
+is there but slow (`apisock.SENT`, the busy control process of HOT-51 stage 2: up to about two minutes)."""
 
 
 def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) -> T:
     """`call`, for a turn's end (`TURN_EVENTS`) again after each wait of `TURN_RETRY_SECONDS` while the control
-    process cannot be reached (`ApiSockError` `unavailable`), no further wait once attempts and waits took
-    `TURN_RETRY_BUDGET_SECONDS` (then one last attempt); other events once. A call that was sent but not answered in
+    process cannot be reached (`ApiSockError` `unavailable`), no further wait after an attempt that found it away
+    (`NOT_SENT`) once attempts and waits took `TURN_RETRY_BUDGET_SECONDS` (then one last attempt); other events once. A call that was sent but not answered in
     time (`apisock.SENT`) is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end
     `session.turn_ended`); else a repeat could write its record twice. This repeats after a failed call, after Claude
     Code already has the turn's `{}`; the wait of `ApiClient.call` (`apisock.RECONNECT_SECONDS`) comes before the
@@ -425,7 +426,8 @@ def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) ->
         except ApiSockError as error:
             if error.code != "unavailable" or (SENT in error.detail and not repeatable):
                 raise
-        if MONOTONIC() - started >= TURN_RETRY_BUDGET_SECONDS:
+            away = NOT_SENT in error.detail
+        if away and MONOTONIC() - started >= TURN_RETRY_BUDGET_SECONDS:
             break
         SLEEP(wait)
     return call()

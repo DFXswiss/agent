@@ -102,9 +102,11 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane i
   A `prompt.check` marked `NOT_SENT` (the control process stayed away longer than the wait) accepted nothing: Claude
   Code has its `block` and the session goes on, like the refusal above; a check that was sent, or one the control
   process answered `unavailable` itself (possibly after the acceptance was committed), still ends the session. The
-  retries of a turn's end wait no further once their attempts and waits used `hooks.TURN_RETRY_BUDGET_SECONDS` (the
-  31 s of the waits), since each attempt may itself wait for the control process: within about a minute instead of
-  the two minutes above; attempts that fail at once keep every wait. Both guest services are protected from the OOM
+  retries of a turn's end wait no further after an attempt that found the control process away (`NOT_SENT`) once
+  their attempts and waits used `hooks.TURN_RETRY_BUDGET_SECONDS` (the 31 s of the waits), since each such attempt may
+  itself wait for the control process: within about a minute; attempts that fail at once keep every wait, and a
+  control process that is there but slow (`SENT`) keeps the two minutes above. A `pending.wait` whose connection
+  broke when its time was over is no answer in time, not "not reachable". Both guest services are protected from the OOM
   killer of a VM short of memory (`OOMScoreAdjust=-900`) and bounded on their own (`MemoryMax`, 05-runner.md §5.1).
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.

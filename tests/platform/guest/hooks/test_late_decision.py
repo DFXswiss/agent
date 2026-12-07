@@ -276,7 +276,7 @@ def test_the_attempts_of_a_turns_end_stop_waiting_within_their_budget(monkeypatc
 
     def away() -> None:
         now[0] += 10.0  # the attempt waited RECONNECT_SECONDS for the control process
-        raise ApiSockError("unavailable")
+        raise ApiSockError("unavailable", [NOT_SENT])
 
     monkeypatch.setattr(hooks, "MONOTONIC", lambda: now[0])
     monkeypatch.setattr(hooks, "SLEEP", sleep)
@@ -292,6 +292,16 @@ def test_the_attempts_of_a_turns_end_stop_waiting_within_their_budget(monkeypatc
     with pytest.raises(ApiSockError):
         hooks._again("Stop", at_once)
     assert waits == list(hooks.TURN_RETRY_SECONDS)  # attempts that fail at once keep every wait
+
+    def slow() -> None:
+        now[0] += 15.0  # the control process is there but busy: the request left and got no answer in time
+        raise ApiSockError("unavailable", [SENT])
+
+    now[0], waits[:] = 0.0, []
+    with pytest.raises(ApiSockError):
+        hooks._again("Stop", slow, repeatable=True)
+    assert waits == list(hooks.TURN_RETRY_SECONDS)  # a slow control process keeps every wait (HOT-51 stage 2)
+    assert now[0] == 6 * 15.0 + sum(hooks.TURN_RETRY_SECONDS)
 
 
 def test_a_prompt_check_that_never_reached_the_control_process_leaves_the_session_alone(

@@ -428,15 +428,24 @@ def test_a_wait_that_broke_after_its_send_is_asked_again(short_tmp: Path) -> Non
 
 
 def test_a_wait_whose_time_is_over_is_not_asked_again(short_tmp: Path) -> None:
+    """Broken after the send when the time is over: no answer in time (None, the caller's timeout), not 'unavailable'
+    - a wait for the control process before the send may have left the client too little time to read the answer."""
     path = str(short_tmp / "o.sock")
     thread = fake_server(path, b"")
     time = Clock()
     client = ApiClient(path, timeout=5, clock=time.clock, sleep=time.sleep)
-    with pytest.raises(ApiSockError) as error:
-        client.pending_wait("p-1", "s-1", 0)
+    assert client.pending_wait("p-1", "s-1", 0) is None
     thread.join(5)
-    assert (error.value.code, error.value.detail) == ("unavailable", [apisock.SENT])
     assert time.slept == []
+
+
+def test_a_wait_that_finds_no_control_process_is_unavailable(short_tmp: Path) -> None:
+    """Nothing was sent (no control process for the whole wait): `unavailable`, never taken for an empty answer."""
+    time = Clock()
+    client = ApiClient(str(short_tmp / "none.sock"), timeout=5, clock=time.clock, sleep=time.sleep)
+    with pytest.raises(ApiSockError) as error:
+        client.pending_wait("p-1", "s-1", 3)
+    assert (error.value.code, error.value.detail) == ("unavailable", [apisock.NOT_SENT])
 
 
 def test_token_sha256() -> None:
