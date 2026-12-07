@@ -4,6 +4,7 @@ either task, the refusals of an older hub and the entries of the history."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -712,6 +713,24 @@ def _join() -> taskhistory.Join:
 
 def _row(at: str, action: str, detail: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return {"at": at, "action": action, "detail": detail, "actor_kind": "user", "actor_id": "u1", **extra}
+
+
+def test_the_day_ranges_use_the_local_day_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A moment near midnight UTC falls on another local day east and west of UTC (the web's `localDay` alike)."""
+    late, early = "2026-06-15T23:30:00.000Z", "2026-06-15T00:30:00.000Z"
+    row = {"number": 7, "created_at": late, "last_activity_at": early}
+    zones = (("Europe/Zurich", ("2026-06-16", "2026-06-15")), ("America/New_York", ("2026-06-15", "2026-06-14")))
+    for zone, days in zones:
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+        try:
+            assert (taskviews.local_day(late), taskviews.local_day(early)) == days, zone
+            assert taskviews.row_matches(row, {"created": {"from": days[0], "to": days[0]}}), zone
+            assert taskviews.row_matches(row, {"activity": {"from": days[1], "to": days[1]}}), zone
+            assert not taskviews.row_matches(row, {"created": {"to": "2026-06-14"}}), zone
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
 
 def test_history_from_the_audit_rows() -> None:
