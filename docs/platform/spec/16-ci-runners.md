@@ -1261,9 +1261,12 @@ read by the sidecar from the key file of the controller's account and never leav
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
 pull request a person opened on GitHub or merely linked to a task is not taken - except, in the controller of §18,
-the release pull request a release rule names (§18.2, since 2026-12-06). The lookup is the runner's own record
-of the operation and, for a pull request created on another device, the hub's opaque link (04-crypto.md section
-4.11a), as §18.6 decided and built. A job that is not taken is not acquired and stays at GitHub.
+the release pull request a release rule names (§18.2, since 2026-12-06). Neither is one a request only found already
+open (its result `existing`), and such a request never takes it over. The lookup is the runner's own record of the
+operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
+deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
+created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
+before the hub's link. A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
@@ -1388,8 +1391,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
-   request (`github.create_pull_request` succeeded: the runner's own `runner.operation`, else the link the creating
-   device registered at the hub, read and opened with the workgroup key, §18.6). Every other
+   request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
+   `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
+   key, §18.6). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's

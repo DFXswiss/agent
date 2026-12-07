@@ -1,5 +1,6 @@
 // U-WEB-monitoring-slices: the `monitoring` slice (overview, live samples, series by range, the VM of a session from
-// `session` frames) and the `audit` slice (pages with the time filter, verification) against a scripted signed client.
+// `session` frames) and the `audit` slice (pages of the hub's filters and time window, verification) against a
+// scripted signed client.
 import { describe, expect, it } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
 import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
@@ -7,16 +8,7 @@ import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
-import {
-  AUTO_PAGES,
-  auditView,
-  canLoadMore,
-  loadAudit,
-  verifyAudit,
-  verifyState,
-  viewKey,
-  visibleRows,
-} from '../../../src/core/store/slices/audit';
+import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import {
   dropSeries,
   frames,
@@ -408,8 +400,22 @@ describe('monitoring slice', () => {
 
 describe('audit slice', () => {
   const page = (rows: unknown[], next: string | null) => ({ rows, next_before: next });
-  const AGENT_1 = { task_id: TASK, number: 4, agent_path: null, parent_session_id: null };
-  const AGENT_2 = { task_id: TASK, number: 4, agent_path: '1', parent_session_id: S1 };
+  const AGENT_1 = {
+    task_id: TASK,
+    number: 4,
+    agent_path: null,
+    parent_session_id: null,
+    handle: '#4',
+    main_handle: '#4',
+  };
+  const AGENT_2 = {
+    task_id: TASK,
+    number: 4,
+    agent_path: '1',
+    parent_session_id: S1,
+    handle: '#4.1',
+    main_handle: '#4',
+  };
 
   it('loads the first page and the next one, newest first', async () => {
     const t = setup();
@@ -424,7 +430,6 @@ describe('audit slice', () => {
     let view = auditView(t.store.getState().audit, key);
     expect(view).toMatchObject({ status: 'ready', next: 'c2' });
     expect(view.rows.map((row) => row.seq)).toEqual([3, 2]);
-    expect(canLoadMore(view, NO_FILTERS)).toBe(true);
     await loadAudit(t.context, ORG, NO_FILTERS, true);
     view = auditView(t.store.getState().audit, key);
     expect(view.rows.map((row) => row.seq)).toEqual([3, 2, 1]);
@@ -435,34 +440,24 @@ describe('audit slice', () => {
     expect(t.client.calls).toHaveLength(2);
   });
 
-  it('pages on its own until the time range shows up, bounded', async () => {
+  it('sends the time window to the hub and shows the rows it answers, one page per load (rule E-58)', async () => {
     const t = setup();
-    const filters = { ...NO_FILTERS, to: T0 };
-    let served = 0;
-    t.client.on(`GET /v1/orgs/${ORG}/audit`, () => {
-      served += 1;
-      return page([auditRow(100 - served, T0 + 1000 * (10 - served))], `c${served}`);
-    });
+    const filters = { ...NO_FILTERS, from: T0, to: T0 + 999 };
+    t.client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) =>
+      target.includes('before=') ? page([auditRow(1, T0)], null) : page([auditRow(2, T0 + 500)], 'c1'),
+    );
     await loadAudit(t.context, ORG, filters);
-    expect(served).toBe(AUTO_PAGES);
-    const view = auditView(t.store.getState().audit, viewKey(ORG, filters));
-    expect(visibleRows(view, filters)).toEqual([]);
-    expect(view.rows).toHaveLength(AUTO_PAGES);
-    // the next load reaches the range (rows at or before `to`)
+    const query = new URL(t.client.calls[0]!.target, 'http://x').searchParams;
+    expect([query.get('from'), query.get('to')]).toEqual([iso(T0), iso(T0 + 999)]);
+    // one view per filter set, the time window too
+    expect(viewKey(ORG, filters)).not.toBe(viewKey(ORG, NO_FILTERS));
+    expect(auditView(t.store.getState().audit, viewKey(ORG, filters)).rows.map((row) => row.seq)).toEqual([2]);
     await loadAudit(t.context, ORG, filters, true);
-    expect(served).toBe(AUTO_PAGES + 5);
-    const more = auditView(t.store.getState().audit, viewKey(ORG, filters));
-    expect(visibleRows(more, filters).map((row) => row.seq)).toEqual([90]);
-  });
-
-  it('stops paging once the rows are older than the range', async () => {
-    const t = setup();
-    const filters = { ...NO_FILTERS, from: T0 + 5000 };
-    t.client.on(`GET /v1/orgs/${ORG}/audit`, () => page([auditRow(1, T0)], 'more'));
-    await loadAudit(t.context, ORG, filters);
+    expect(t.client.calls).toHaveLength(2);
+    expect(new URL(t.client.calls[1]!.target, 'http://x').searchParams.get('before')).toBe('c1');
     const view = auditView(t.store.getState().audit, viewKey(ORG, filters));
-    expect(t.client.calls).toHaveLength(1);
-    expect(canLoadMore(view, filters)).toBe(false);
+    expect(view.rows.map((row) => row.seq)).toEqual([2, 1]);
+    expect(view.next).toBeNull();
   });
 
   it('keeps loaded rows on a failure and drops late answers', async () => {

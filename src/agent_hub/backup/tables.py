@@ -47,6 +47,24 @@ ALL_ROWS = "TRUE"
 TASK_ROWS = "task_id IN (SELECT id FROM hub.task WHERE org_id = %(org)s)"
 SESSION_ROWS = "session_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s)"
 OPERATION_ROWS = "operation_id IN (SELECT id FROM hub.operation WHERE org_id = %(org)s)"
+CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"
+ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"
+GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"
+OWN_ORG_ROWS = frozenset(
+    {
+        ORG_ROWS,
+        WG_ROWS,
+        TASK_ROWS,
+        SESSION_ROWS,
+        OPERATION_ROWS,
+        CONTEXT_CHUNK_ROWS,
+        ATTACHMENT_CHUNK_ROWS,
+        GITHUB_APP_ROWS,
+    }
+)
+"""Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
+objects and company records): such a row is in one file of a restore. Every other condition may select a row in
+several files (hub-wide rows, rows of a principal of several orgs), which the restore compares across the files."""
 SCOPE_ROWS = (
     "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"
     " OR (scope = 'cred' AND (scope_id = ANY(%(users)s) OR scope_id = %(org)s))"
@@ -147,7 +165,7 @@ RULES: tuple[TableRule, ...] = (
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
-    TableRule("github_app", "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"),
+    TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -217,7 +235,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("platform_cred_wrap", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
-    TableRule("context_chunk", "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"),
+    TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
@@ -225,7 +243,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
-    TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),
+    TableRule("attachment_chunk", ATTACHMENT_CHUNK_ROWS),
     # withdrawals of waiting prompts reference their task (KOR-46, ADR-083 section 3)
     TableRule("prompt_withdrawal", TASK_ROWS),
     TableRule("audit", ALL_ROWS, append_only=True),
