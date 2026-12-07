@@ -5,7 +5,7 @@
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
-  for the task (`task.model_id`, KONZEPT E-63, ADR-641 section 2), then also `model_required: true` (the session runs
+  for the task (`task.model_id`, KONZEPT E-64, ADR-641 section 2), then also `model_required: true` (the session runs
   only on an access whose catalog allows it), else the owner's default model. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused

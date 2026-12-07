@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-641 (KONZEPT E-63): the model of a task and the list of models one may choose for a task of an organization (03-api.md sections 4.3 and 4.6).",
+  "description": "Endpoints added by ADR-641 (KONZEPT E-64): the model of a task and the list of models one may choose for a task of an organization (03-api.md sections 4.3 and 4.6).",
   "rights": [
     "task:write",
     "org:member"
