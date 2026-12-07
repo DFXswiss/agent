@@ -511,7 +511,7 @@
     },
     "output_list_workgroups": {
       "type": "object",
-      "description": "my_access null: the task owner has no access to that workgroup",
+      "description": "my_access null: the session does not read that workgroup (a session reads only its own, ADR-636)",
       "properties": {
         "workgroups": {
           "type": "array",

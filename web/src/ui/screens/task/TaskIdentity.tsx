@@ -4,11 +4,18 @@
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
 // the task owner's released own account; a company account whose newest version a replaced or disconnected agent wrote with the
-// line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use (the task owner's own accounts and the enabled company accounts, ADR-636) or
-// "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
-// `403 identity_forbidden` is refused by the hub).
+// line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may
+// "Change" it to "Automatic" or an identity the task may use (ADR-636: the owner is offered their own accounts and the
+// enabled company accounts; another writer, whose browser lists only the writer's own records, the enabled company
+// accounts; no "Change" when there is nothing to choose) – saved with `PUT /v1/tasks/{task}/github-identity`
+// (`409 peer_outdated` names the devices to update, `403 identity_forbidden` is refused by the hub).
 import { useState } from 'react';
-import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
+import {
+  automaticIdentity,
+  setTaskIdentity,
+  usableIdentities,
+  type GithubIdentity,
+} from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
 import { useStore } from '../../hooks/useStore';
@@ -43,6 +50,12 @@ export function TaskIdentity({
     private: isPrivate,
   });
   const acting = chosen ?? automatic;
+  const choosable =
+    usableIdentities(identities.identities, identities.enablement, row.owner_id, {
+      org: row.org_id,
+      wg: row.wg_id,
+      private: isPrivate,
+    }).length > 0;
   const company = acting !== null && isCompany(identities.identities, acting);
   // a replaced or disconnected agent wrote it: the devices refuse it, so the task page says so (ADR-082 section 9.14)
   const refused = acting !== null && isRevokedCompany(identities.identities, acting);
@@ -73,7 +86,7 @@ export function TaskIdentity({
           // until the organization's log is known the browser cannot tell which account "Automatic" names
           log !== null && <span data-testid="task.identity.own">{t('identities.task.own')}</span>
         )}
-        {writer && !editing && (
+        {writer && !editing && choosable && (
           <button
             type="button"
             className={BUTTON}
