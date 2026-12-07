@@ -129,7 +129,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/pulls/status.ts:156,163` | asks a device even for merged/closed links | `hub.pr_link.outcome`, served since #699 as `outcome` and `outcome_at` on the link rows; the stored state of a link without an outcome is served since ADR-608 as `watch` on the link rows (state, `current`), once a link has a report | `cli/pulls.py`: it takes the outcome and reads no device for it, and follows `watch` while `current` is true | `outcome`, `outcome_at` on link rows |
+| `core/pulls/status.ts` | asked a device even for merged/closed links (until #699); still reads the state of a link without an outcome fresh through a device and does not show `watch` (ADR-608) | `hub.pr_link.outcome`, served since #699 as `outcome` and `outcome_at` on the link rows; the stored state of a link without an outcome is served since ADR-608 as `watch` on the link rows (state, `current`), once a link has a report | `cli/pulls.py`: it takes the outcome and reads no device for it, and follows `watch` while `current` is true | `outcome`, `outcome_at` on link rows |
 | `core/pulls/links.ts:189,219` | links per task by reading all workgroup links | `/v1/workgroups/{wg}/pr-links` | no | `pr_links`, `pr_open` on the task row |
 
 ### M11 Audit filters

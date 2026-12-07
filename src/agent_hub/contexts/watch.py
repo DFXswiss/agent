@@ -94,7 +94,7 @@ ASSIGNED_MAX = 500
 device with more watches the rest in its next reads, as its reports - also `checking` ones - move the reported ones to
 the end."""
 NOTICES_MAX = 50
-"""The waiting notices one read hands out at most (oldest first)."""
+"""The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
@@ -124,10 +124,13 @@ _NOTICES = (
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='p.task_id')}) n ON true"
     " WHERE p.wg_id = ANY(%s) AND n.device_id = %s AND n.state <> ALL(%s) AND t.state <> 'closed'"
     " AND l.outcome IS NULL AND w.state = 'conflict'"
-    ' ORDER BY p.created_at, p.epoch, p.tag COLLATE "C" LIMIT %s'
+    ' ORDER BY w.polled_at > w.checked_at, p.created_at, p.epoch, p.tag COLLATE "C" LIMIT %s'
 )
 """The kept notices of open tasks whose link is still in a conflict (never one of an ended pull request or of a
-resolved conflict). A notice of a conflict that a newer one replaced since is still handed out: the device hands its
+resolved conflict), those of links the device read with its last report first: a link it could not read then
+(`checking`: `polled_at` is past `checked_at`) cannot take its notice now, so it never holds the page of `NOTICES_MAX`
+against a notice that can be handed out.
+A notice of a conflict that a newer one replaced since is still handed out: the device hands its
 text only for the conflict it names and otherwise takes only the person sealed into it (a session the hub started has
 no turn of its own, and `develop` moves while it starts)."""
 _LINK = (
@@ -542,7 +545,8 @@ def watches(
     may be shown as it is (KONZEPT E-58: a client computes no state rule): `merged` always (it never changes), `clean`,
     `conflict` and `closed` while the report that read them is at most `CURRENT_S` old, `checking` never (it is no
     state yet); a client reads a state that is not current fresh through a device - except that of a link with an
-    outcome, which the link row carries itself and no client reads (contracts/changes/PR-LINKS.md)."""
+    outcome, which the link row carries itself and no client reads by itself (agent-platform never, the web only on
+    a person's "Check again"; contracts/changes/PR-LINKS.md)."""
     if not links:
         return {}
     rows = connection.execute(

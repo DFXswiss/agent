@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of 
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no
-- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last), then a device short of memory, and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
+- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last; since the note of 2026-12-07 also a device whose work starts wait, between the two), then a device short of memory, and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
 
 ## Context
 
@@ -91,12 +91,14 @@ adds nothing for its starts. A device a person chose (`placement`) is the only c
 the reasons for waiting, the refusal path (level 4, `refused`), the keys rule (`keys_pending`) and the inbox catch-up
 are unchanged, and the result still follows from the inputs alone (no clock, no randomness).
 
-So among the devices that are not the last resort and not catching up, level 1 never wins on a device over its CPU
+So among the devices that are not the last resort and not catching up (and, since the note of 2026-12-07, whose work
+starts do not wait), level 1 never wins on a device over its CPU
 bound while another such device is under its own. When every such device is over its bound, the CPU step still
 applies among them: the device with the most headroom (the least over its own bound) and every device within 20 points
-of it rank alike, and among those the RAM and the level decide. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged): a device that is catching
-up goes after every device with room that is not, also one over its CPU bound, and is still chosen when no other device
-has room; that window ends with the device's next pull after it connects.
+of it rank alike, and among those the RAM and the level decide. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged; since the note of 2026-12-07 the
+key of a device whose work starts wait stands between them): a device that is catching up goes after every device with
+room that is not and whose work starts do not wait, also one over its CPU bound, and is still chosen when no other such
+device has room; that window ends with the device's next pull after it connects.
 
 ### 2. The placement log
 
@@ -183,3 +185,11 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - **A refusal by the runner for its CPU** (above, "Where").
 - **A weighted sum of CPU and RAM:** a weight is a number without a measured reason; the steps keep each resource
   explainable in the log.
+
+## Note (2026-12-07): a device whose work starts wait
+
+[ADR-471](471-platform-devices-serve-every-organization.md) addendum of 2026-12-07 adds one key right after the last
+resort: a device whose fresh VM start queue holds a work start that had waited longer than 60 s (`work_waits`) goes
+after every other device with room. The first keys are therefore last resort, work starts wait, catching up, CPU over,
+memory short, and the CPU and RAM steps are measured among the devices that tie on all of them; where this ADR says
+"the last resort and a device catching up" go last, a device whose work starts wait goes with them, between the two.

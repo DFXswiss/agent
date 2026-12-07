@@ -224,6 +224,26 @@ def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints:
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
 
 
+def test_a_notice_that_cannot_be_handed_out_goes_behind_the_others(checkpoints: Checkpoints) -> None:
+    """Defect of review 1 round 32: the kept notices of links the device read with its last report come first, so the
+    notices of links it cannot read (`checking`: the task owner or the person no longer writes in the workgroup)
+    never hold the page of `NOTICES_MAX` against a notice that can be handed out; read again, a link is back in
+    its place."""
+    scene_ = checkpoints.scene
+    task, _session = scene(checkpoints)
+    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
+    body = sealed(task, f"user:{scene_.writer.id}", tag=person)
+    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
+    assert report(checkpoints, item(notice=NOTICE))[0] == 200
+    assert report(checkpoints, item(tag=person, notice=NOTICE))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [TAG, person]
+    # the first notice's link is reported again without being read: its notice goes behind the other
+    assert report(checkpoints, item("checking"))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [person, TAG]
+    assert report(checkpoints, item())[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [TAG, person]
+
+
 def test_a_failed_task_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
