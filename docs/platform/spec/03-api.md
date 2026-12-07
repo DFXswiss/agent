@@ -28,7 +28,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Rights | Every endpoint lists its right (§3). Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes). |
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
-| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
+| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050); open browser live streams (§5): at most 8 per user and hub process, counted over every key of the user. `429 rate_limited` with `Retry-After`. |
 | Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – the same-origin scripts may compile WebAssembly (the OPAQUE module, which travels inside an SRI-covered chunk of the build); inline script and `eval` stay forbidden; every other directive is unchanged. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
@@ -156,9 +156,9 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 | Endpoint | Right | Request → Response |
 |---|---|---|
 | `POST /v1/orgs/{org}/invites` | org:admin | `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append) |
-| `GET /v1/orgs/{org}/invites` | org:admin | `?before=&limit=` (optional, §1 Pagination) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073), newest first; without paging at most 1 000 (`truncated`) |
+| `GET /v1/orgs/{org}/invites` | org:admin | `?before=&limit=` (optional, §1 Pagination) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073; `status`: where it stands for the inviter, computed by the hub – `revoked` > `expired` (an accepted one too, past its expiry) > `accepted` > `settled` (the registered account is an active member now) > `registered` > `opened` > `open` –, and `accepted_by`: the principal its accept admitted (`accepted`) or the registered account (`settled`), else null; the web client and the agent tool show `status` and only check it against their verified log: `accepted` needs the log's `accept`, an open status an invitation the log has neither revoked nor accepted, `settled` an `accepted_by` that is an active user member of the log; other rows are left out), newest first; without paging at most 1 000 (`truncated`) |
 | `POST /v1/orgs/{org}/invites/{id}/revoke` | org:admin | `{entry` (`invite_revoke`)`}` → `{seq}` |
-| `POST /v1/platform/invites` | platform:inviter (the role, or every user while the root-signed switch `open_platform_invites` is on, ADR-079) | `{invite_id,kind:"user",expires_at,pk_inv}` → `{}` (code never sent; `pk_inv` not an Ed25519 public key → `400 params_invalid`; the same ID with other values → `409 id_conflict`; ADR-043) |
+| `POST /v1/platform/invites` | platform:inviter (the role, or every user while the root-signed switch `open_platform_invites` is on, ADR-079) | `{invite_id,kind:"user",hours,pk_inv}` (`hours` 1–720; the hub sets the expiry = its clock + `hours`; the absolute `expires_at` of older clients instead of `hours` is still taken, exactly one of them, else `400 request_invalid` with the pointer `/hours`) → `{expires_at}` (an identical repeat answers the stored expiry; code never sent; `pk_inv` not an Ed25519 public key → `400 params_invalid`; the same ID with other values → `409 id_conflict`; ADR-043) |
 | `GET /v1/platform/invites` / `POST /v1/platform/invites/{id}/revoke` | platform:inviter | list (`?before=&limit=` optional, §1 Pagination; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`) |
 
 ### 4.3 Organizations, membership log, wraps
@@ -208,7 +208,7 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 |---|---|---|
 | `POST /v1/tasks` | wg:write | `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered). `placement` (else the workgroup's `effective_placement`, else automatic; `"automatic"`: the scheduler chooses and the workgroup default does not apply, one request – a repetition compares it with no stored choice): `403 placement_forbidden` for a device that is not a candidate of the workgroup, `409 placement_invalid` for a VM that is not a live VM of the workgroup on that device; `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`; `409 peer_outdated` while an active device of the organization has not announced `github.identities`; `analysis {scope:"org"|"wg",since?,until?}` (KOR-53, ADR-097 §1): a task of the kind analysis – `until` default now (at most one minute ahead), `since` default 7 days before, at most 92 days (`400 request_invalid` with the pointer), stored as `task.analysis`; the task gets the snapshot of the built-in profile `analysis` (reach `all` for scope `org`, `workgroup` for `wg`) in the creating transaction; `409 peer_outdated` while a device of the organization has not announced `agent.profiles` and `platform.analysis`; a repetition must name the same scope and explicit times (`409 id_conflict`); audit `task.create` with `analysis` |
 | `GET /v1/workgroups/{wg}/tasks` | wg:read | `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent; `name_event_id`: the newest `task.agent_name` event or null; ADR-095 §1–2); every row carries `attention` (the task's `attention_row`, §4.6.0, null before the backfill derived one; contracts/changes/ATTENTION-STATE.md), so a list shows the hub's state word of every row |
-| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) |
+| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) + `usage`: the task totals of the chat's usage strip (`task_usage` `{input_tokens, output_tokens, cache_tokens, value_micro_usd, value_bases, context_share\|null, updated_at\|null}` over every session of the task, computed by the hub - the same function fills the summary of §4.11; `updated_at` is the task's newest counter, null before the first one) |
 | `POST /v1/tasks/{task}/prompts` | task:write | `{event}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3) |
 | `PUT /v1/tasks/{task}/github-identity` | wg:write | `{identity_id\|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation; clearing is always allowed; audit `task.github_identity`; KOR-47) |
 | `GET /v1/tasks/{task}/queue` | task:read | → `{task_id,prompts:[{event_id,author_id,via_agent,scope_seq,received_at,session_id,device_id,state:"waiting"|"waiting_for_device"|"withdrawing",undelivered?:{since,reason}}],withdrawals:[{event_id,state:"withdrawn"|"withdrawing"|"too_late",requested_at}]}`: the prompts not yet delivered to a live main session in event order, and the task's withdrawals (newest first, ≤ 100) - §4.6.4; at most 10 000 prompts, the oldest (`truncated` when cut, ADR-086 §2) |
@@ -475,11 +475,21 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
   `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
   web and by `agent task queue`.
-- **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
-  refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
-  of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place
-  of an instruction of a person; neither is one with the reason `typed_prompt` (a turn of text typed into the pane,
-  KONZEPT E-52, the window of E-56, ADR-544). The device never adopts a delivery it still holds `pending` from
+- **Delivered.** The steps of a main session are its transitions into `working` and its refusals; a transition into
+  `working` with the reason `platform_prompt` (the device reports it for a turn a prompt of the platform started: a
+  branch keeper notice, a continuation) is no step, so a notice never takes the place of an instruction of a person;
+  neither is one with the reason `typed_prompt` (a turn of text typed into the pane, KONZEPT E-52, the window of
+  E-56, ADR-544). Each step, in the order the hub received them, delivers the session's next prompt only when the
+  hub received that prompt before the step (1 s allowed for the clocks of the hub's processes); a step before the
+  next prompt delivers nothing, so a turn counted without a prompt of a person never takes a later prompt for
+  delivered. Steps received before this rule began (`hub.prompt_steps_by_time`) are counted as before - each takes
+  the next of the prompts received before it began - so the routing recorded until then stays as it was. Limit: a
+  stray step received after a prompt (or up to the 1 s allowance before it) but before its delivery still takes it,
+  and each following step then takes the next prompt one step early, until a step finds no prompt received before
+  it. A prompt taken this way is still delivered when the device holds it `pending`; one the device holds
+  `registered` or `typed` is delivered only when the guest already holds its registration; otherwise, and when the
+  device holds no row for it yet, it is recorded as delivered and never handed over, as under the counting rule. The
+  device never adopts a delivery it still holds `pending` from
   `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never
@@ -672,11 +682,18 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
-input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, value_micro_usd,
-value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null, memory|null}, models: [{model_id|null, …the
-AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id, depth, role: main|subagent, state,
-model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd, cost_basis, charged_micro_usd, cpu,
-memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu, memory}], truncated?}`. `cpu`
+input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
+context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
+memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
+memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`. The summary carries the figures
+of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
+`context_share` (the share of its context window the last request of the current main session - the newest session
+of depth 0 - filled; null without its counter or a known window); `value_bases` are sorted. They come from the same
+hub function as `task_usage` (§4.6: `usage` of `GET /v1/tasks/{task}`, `task_usage` of the `session` frame), which the
+strip shows: it never reads this answer. `sizes` is the capacity
+each work VM size reserves (the hub's one table), so a client shows a test run's size without a table of its own. `cpu`
 `{core_seconds, mean_cores, peak_cores, measured_seconds}` and `memory` `{mean_bytes, peak_bytes, gib_hours,
 measured_seconds}` are null when never measured. `value_micro_usd` is the comparison value of the usage counters
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges. The summary covers every session and work VM
@@ -686,9 +703,10 @@ equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{re
 unit, quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced}` - the tokens' comparison value plus the
 capacity the session's VMs reserved over the time they were held and the network egress of the session and its work
 VMs (in GiB; the buckets not folded yet added live), each part at the market price of its time; a quantity without a
-price is named and left out of the total. A comparison value, never money spent. Every session of the breakdown also
-carries `subscriptions` (ADR-103 §5): the Claude subscriptions that served it, in the form of `GET
-/v1/sessions/{session}` (section 4.6).
+price is named and left out of the total. A comparison value, never money spent. The `vcpu` and `memory` quantities of
+the task's `equivalent` (vCPU-hours and GiB-hours) are the task's one reserved-capacity figure; no client computes its
+own, and the web shows them once, in the equivalent. Every session of the breakdown also carries `subscriptions`
+(ADR-103 §5): the Claude subscriptions that served it, in the form of `GET /v1/sessions/{session}` (section 4.6).
 
 #### 4.11a Market prices
 
@@ -780,7 +798,10 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames). Response frames
-`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s.
+`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 8 open streams in one hub
+process (over all their keys); a further one is refused with `429 rate_limited` and `Retry-After: 15` (a stream whose
+client closed its connection ends by its next heartbeat; one whose connection was lost without a close keeps its place
+until the transport gives the connection up, and the client's backoff covers that time).
 
 | Frame | Data |
 |---|---|
@@ -790,7 +811,7 @@ active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<ses
 | `browser_action` | `{scope_id,scope_seq,event}` – `browser.action` of sessions watched with `browser=` (KOR-44) |
 | `browser_live` | `{session_id,frame}` – the latest live frame of a session watched with `browser=` (`04-crypto.md` §4.13; never stored beyond the latest) |
 | `task` | task row after a change |
-| `session` | session row + newest transition |
+| `session` | session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's) |
 | `operation` | operation row after a change |
 | `log` | `{org_id,head}` |
 | `wraps` | `{}` (new wraps for me; pull `GET /v1/wraps`) |
@@ -1125,7 +1146,7 @@ repository the acting user's GitHub connection reaches, ADR-054), `protected_bra
 `[]`: the platform protects no branch on its own, GitHub's branch protection of the repository applies, ADR-079 §3,
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
 {passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond
-GitHub's own rules) and `separate_duties` (false). Repository-level checks: `repo` in the
+GitHub's own rules) and `separate_duties` (false). Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the GitHub connection of the acting
 user - the person whose instruction started the session's turn, never the task owner as such (HOT-14, ADR-070,
 `05-runner.md` §12 step 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step,
@@ -1168,7 +1189,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 | `github.push` | `{repo,branch,commit_sha}` | allow-list (when set); branch not protected; with any merge rule of the workgroup (KOR-51, ADR-094 §6) not the repository's default branch (`branch_protected`); commit created by an earlier `github.commit` of this task; fast-forward only (`non_fast_forward`) | repo, branch, commit sha | 24 h | `{branch,sha,url,commits}` (ref update without force; creates the branch ref if missing); `commits` (FIX-03): `[{sha,verification:{verified,reason}}]` - GitHub's `commit.verification` of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already) |
 | `github.create_pull_request` | `{repo,head,base,title,body?,draft?}` | allow-list (when set); title 1–256; body ≤ 65536 and the comment gate's visible rule (ADR-382: a new pull request needs a summary, so a missing or empty `body` is refused, and its text carries no review; `params_invalid` pointer `/params/body`, message `comment_rules=<codes>: …`); head not protected; `draft` default from settings | repo, head, base | 7 days; additionally, if the executor finds an open PR with the same head/base at GitHub, the operation ends `succeeded` with that PR and `result.existing:true`, and MCP reports `status:"duplicate"` | `{number,url,id,draft}` |
 | `github.comment` | `{repo,number,body,a38_review?}` | allow-list (when set); body 1–65536; the comment gate (ADR-382): the visible rule, or the format check of the comment's kind (A38 review comment, local CI report); `params_invalid` pointer `/params/body`, message `comment_rules=<codes>: …`, registered as a local rejection | repo, number, sha256(body) | 24 h | `{comment_id,url,a38?}`; `number` is an issue **or** a pull request (GitHub's issue comment endpoint serves both; KOR-25); `a38_review: true`, and every body with the A38 review marker (ADR-382), posts only a comment the A38 guard would count, else `params_invalid` with the guard's reasons (FIX-02, 05-runner.md section 12.1) |
-| `github.rebase` | `{repo,branch,onto,upstream?,expected_sha?}` | allow-list (when set); branch not protected; `repo` a fork with the right to push, `upstream` its parent (`merge_unsupported`); the branch head created by this task (`not_found`) and equal to `expected_sha` (`non_fast_forward`) | – | – | `{branch,onto,upstream,old_sha,new_sha,base_sha,commits,up_to_date,url,written?}`: the branch's commits replayed onto `onto` of the upstream, each signed (an identity whose commits cannot be signed is refused at the check, FIX-03); `written` when the branch was moved: `[{sha,verification:{verified,reason}}]`, GitHub's verification of each commit written, newest first (FIX-03); a conflict is `conflicts_unresolved` and moves nothing; the ref is moved with force only while still at the head read (lease, `non_fast_forward`) (FIX-02, 05-runner.md section 12.1) |
+| `github.rebase` | `{repo,branch,onto,upstream?,expected_sha?}` | allow-list (when set) for `repo` and the upstream, given or the fork's parent (`repo_not_allowed`); branch not protected; `repo` a fork with the right to push, `upstream` its parent (`merge_unsupported`); the branch head created by this task (`not_found`) and equal to `expected_sha` (`non_fast_forward`) | – | – | `{branch,onto,upstream,old_sha,new_sha,base_sha,commits,up_to_date,url,written?}`: the branch's commits replayed onto `onto` of the upstream, each signed (an identity whose commits cannot be signed is refused at the check, FIX-03); `written` when the branch was moved: `[{sha,verification:{verified,reason}}]`, GitHub's verification of each commit written, newest first (FIX-03); a conflict is `conflicts_unresolved` and moves nothing; the ref is moved with force only while still at the head read (lease, `non_fast_forward`) (FIX-02, 05-runner.md section 12.1) |
 | `github.list_issues` | `{repo,state?,labels?,sort?,direction?,per_page?,page?}` | allow-list (when set); `state` `open`(default)/`closed`/`all`; `labels` ≤ 20 names (1–100 chars, no comma, no control character; only issues carrying all of them); `sort` `created`(default)/`updated`/`comments`; `direction` `desc`(default, newest first)/`asc`; `per_page` 1–100 (30); `page` 1–1000 (1) | – | – | `{issues:[{number,title,state,state_reason,author,labels,assignees,comments,created_at,updated_at,closed_at,url}],next_page,truncated,note?}`: one page of **issues** - `per_page` and `page` count issues, pull requests (which GitHub lists among the issues) are left out and do not count (HOT-09); the runner reads GitHub's list from its start in pages of 100 until the page is filled and one more issue is seen or the list ends, so a page is empty only when there are no further issues and paging lists every issue once; `next_page` = `page`+1 while another issue follows (`null` on the last page); flood limit 10 GitHub pages per operation: a page not filled by then is answered with what was found, `truncated: true`, `next_page: null` and a `note` on how to go on (labels, state, `direction`); a page cut by the result budget gets a `note` too (smaller `per_page`); entries that break the result contract are left out (they keep their place in the count) and titles cut to 1024 chars (`truncated`) |
 | `github.get_issue` | `{repo,number,comments_page?,comments_per_page?}` | allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100) | – | – | `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated}`: one page of comments, oldest first; the result stays within 200 KiB of JSON (the newest comments of the page, then the body are cut first, `truncated`); `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`) |
 | `github.create_issue` | `{repo,title,body?,labels?}` | allow-list (when set); title 1–256; body ≤ 65536; labels as above (GitHub sets labels only for accounts with push access and drops them silently otherwise) | repo, sha256(title), sha256(body, empty when left out) | 24 h | `{number,url,id}` |
@@ -1322,6 +1343,7 @@ same pair and kind under another link ID).
 | Device request expiry | 15 min |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
 | SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s |
+| Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |
 | MCP `request_operation` wait | 20 s; `get_operation` ≤ 30 s |
 | MCP reads per session (guest) | token bucket: burst 120, 2/s (`rate_limited`); journaled refusals per session: the same bucket |
 | MCP request body | ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled) |

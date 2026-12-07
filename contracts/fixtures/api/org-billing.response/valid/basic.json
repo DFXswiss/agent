@@ -36,6 +36,21 @@
         }
       },
       "note": "launch prices"
+    },
+    "customer": {
+      "tokens": [
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "input_usd_per_million": 0.1875,
+          "output_usd_per_million": 0.75
+        }
+      ],
+      "hourly": [
+        {
+          "size": "session",
+          "usd_per_hour": 0.2
+        }
+      ]
     }
   },
   "credits": [
@@ -61,6 +76,7 @@
       "day": "2026-11-24",
       "tokens_micro_usd": 1250000,
       "runtime_micro_usd": 200000,
+      "total_micro_usd": 1450000,
       "tokens": 840000,
       "runtime_ms": 3600000
     }
@@ -70,6 +86,7 @@
       "wg_id": "01930002-0000-7000-8000-000000000002",
       "tokens_micro_usd": 1250000,
       "runtime_micro_usd": 200000,
+      "total_micro_usd": 1450000,
       "tokens": 840000,
       "runtime_ms": 3600000
     }

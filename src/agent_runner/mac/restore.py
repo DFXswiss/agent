@@ -12,8 +12,9 @@ the box's DFU port - restores macOS completely:
 
 After the restore the box stands in Setup Assistant. With an MDM (`mdm.MdmEraser`) the box enrolls again by Automated
 Device Enrollment and sets itself up like after an MDM erase; without one the operator finishes the set-up and runs
-`agent-runner mac ready` (`setup`). The restore belongs to the daemon: `agent-runner mac restore` only marks the box
-(`Handover`), and the daemon's erase pass starts it - as it starts again a restore it lost in a restart.
+`agent-runner mac ready --host-key` with the fingerprint read on the box (`setup`). The restore belongs to the daemon:
+`agent-runner mac restore` only marks the box (`Handover`), and the daemon's erase pass starts it - as it starts again
+a restore it lost in a restart.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ DFU_WAIT = 90.0
 DFU_POLL = 3.0
 LIST_TIMEOUT = 30.0
 RESTORE_TIMEOUT = timedelta(hours=2)
-SETUP = "restored: finish Setup Assistant, then run agent-runner mac ready"
+SETUP = "restored: finish Setup Assistant, then run agent-runner mac ready with the host key's fingerprint (--host-key)"
 
 Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 

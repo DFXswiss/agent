@@ -1,7 +1,8 @@
-// U-WEB-consumption-machines (ADR-477 section 6): the waiting and run time of test runs and work VM jobs and the
-// capacity their VMs reserved - the twin of tests/platform/tool/test_machines.py: the owner's run that waited
-// 12 min 16 s and ran 9 s, a lost run and a lost job, the first job of a work VM that waited for it, a VM still
-// starting, a stopped and restarted VM, a failed start and a job of a dedicated Mac.
+// U-WEB-consumption-machines (ADR-477 section 6): the waiting and run time of test runs and work VM jobs, with the
+// size a run reserved from the hub's table of sizes (the reserved capacity is the hub's, not computed here) - the
+// twin of tests/platform/tool/test_machines.py: the owner's run that waited 12 min 16 s and ran 9 s, a lost run and a
+// lost job, the first job of a work VM that waited for it, a VM still starting, a stopped and restarted VM, a failed
+// start and a job of a dedicated Mac.
 import { describe, expect, it } from 'vitest';
 import type { TestRun } from '../../../src/core/chat/testrun';
 import type { WorkvmRun, WorkvmState } from '../../../src/core/chat/workvm';
@@ -46,6 +47,8 @@ const job = (jobId: string, vm: string, started: number, changes: Partial<Workvm
   }) as WorkvmRun;
 
 const timed = <T>(minutes: number, body: T): Timed<T> => ({ ts: at(minutes), body });
+/** The hub's `sizes` (a size it does not name has no cores and memory). */
+const SIZES = { standard: { cpus: 4, memoryMib: 8192 }, xlarge: { cpus: 16, memoryMib: 32768 } };
 
 describe('whether something still runs', () => {
   it('reads the newest state of each machine, so the clock stops once everything has ended', () => {
@@ -81,6 +84,7 @@ describe('test runs', () => {
       [],
       [],
       NOW,
+      SIZES,
     );
     expect(found.testRuns.map((row) => [row.runId, row.result])).toEqual([
       ['tr-000000000004', 'passed'],
@@ -106,8 +110,10 @@ describe('test runs', () => {
       9066 * 2 + 2000,
       1,
     ]);
-    expect(summary.reservedCoreHours).toBeCloseTo((4 * 9066 + 16 * 9066 + 4 * 2000) / 3_600_000, 9);
-    expect(summary.reservedGibHours).toBeCloseTo((8 * 9066 + 32 * 9066 + 8 * 2000) / 3_600_000, 9);
+    expect(found.testRuns[2]).toMatchObject({ size: 'xlarge', cpus: 16, memoryMib: 32768 });
+    // a size the hub's table does not name: the run keeps its size, without cores and memory
+    const large = machines([timed(5, run('tr-000000000009', { size: 'large' }))], [], [], NOW, SIZES).testRuns[0];
+    expect(large).toMatchObject({ size: 'large', cpus: null, memoryMib: null });
   });
 });
 
@@ -145,6 +151,7 @@ describe('work VM jobs', () => {
       ],
       states,
       NOW,
+      SIZES,
     );
     const rows = new Map(found.jobs.map((row) => [row.jobId, row]));
     expect(found.jobs.map((row) => row.jobId)).toEqual([
@@ -179,9 +186,6 @@ describe('work VM jobs', () => {
       30_000 + 3 * MIN + 3 * MIN,
       1,
     ]);
-    // reserved: 8 cores for 28 min, 4 cores for 15 min; a VM that never got ready reserves nothing
-    expect(summary.reservedCoreHours).toBeCloseTo((8 * 28 + 4 * 15) / 60, 9);
-    expect(summary.reservedGibHours).toBeCloseTo((16 * 28 + 8 * 15) / 60, 9);
   });
 
   it('knows per VM its waiting time and the time it was up', () => {
@@ -201,8 +205,8 @@ it('orders the same whatever the order of the events', () => {
   const vm = 'wvm-0a1b2c3d';
   const jobs = [timed(25, job('j-000000000002', vm, 25)), timed(25, job('j-000000000005', vm, 25))];
   const states = [timed(30, state(vm, 'created', 31))];
-  const forward = machines(runs, jobs, states, NOW);
-  const backward = machines([...runs].reverse(), [...jobs].reverse(), states, NOW);
+  const forward = machines(runs, jobs, states, NOW, SIZES);
+  const backward = machines([...runs].reverse(), [...jobs].reverse(), states, NOW, SIZES);
   expect(backward.testRuns.map((row) => row.runId)).toEqual(forward.testRuns.map((row) => row.runId));
   expect(backward.jobs).toEqual(forward.jobs);
   // the first job of the VM by start, then ID, waited for it
@@ -214,9 +218,8 @@ it('orders the same whatever the order of the events', () => {
 
 it('lets a running run grow and a queued VM wait from its request', () => {
   const running = run('tr-000000000005', { state: 'running', started_at: at(2), ready_ms: 30_000, duration_ms: 0 });
-  const found = machines([timed(2, running)], [], [], NOW);
+  const found = machines([timed(2, running)], [], [], NOW, SIZES);
   expect([found.testRuns[0]!.runMs, found.testRuns[0]!.result]).toEqual([2 * MIN, 'running']);
-  expect(found.summary.reservedCoreHours).toBeCloseTo((4 * 2) / 60, 9);
   // a VM that waited 10 min in the capacity queue: its row (`started_at`) came after the wait, its request before
   const vm = 'wvm-0000000f';
   const states = [
@@ -234,7 +237,7 @@ it('takes the time of the event for an end the state does not name', () => {
 });
 
 it('is empty when nothing ran', () => {
-  expect(machines([], [], [], NOW)).toEqual({
+  expect(machines([], [], [], NOW, SIZES)).toEqual({
     testRuns: [],
     jobs: [],
     summary: {
@@ -247,8 +250,6 @@ it('is empty when nothing ran', () => {
       jobWaitingMs: 0,
       jobRunMs: 0,
       lost: 0,
-      reservedCoreHours: 0,
-      reservedGibHours: 0,
     },
   });
 });
