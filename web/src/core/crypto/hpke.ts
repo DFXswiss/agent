@@ -76,14 +76,16 @@ export async function setupValues(
 }
 
 /**
- * Single-shot seal to the 32-byte X25519 key `pkR` with empty AAD; returns `enc || ciphertext`.
- * `ephemeral` (32 raw private bytes) exists only for deterministic test vectors.
+ * Single-shot seal to the 32-byte X25519 key `pkR`; returns `enc || ciphertext`. The AAD is empty except for the
+ * access-key slot (04-crypto.md section 4.1). `ephemeral` (32 raw private bytes) exists only for deterministic test
+ * vectors.
  */
 export async function seal(
   pkR: Uint8Array,
   info: Uint8Array,
   plaintext: Uint8Array,
   ephemeral: Uint8Array = random(RAW_KEY_BYTES),
+  aad: Uint8Array = EMPTY,
 ): Promise<Uint8Array<ArrayBuffer>> {
   requireKey(pkR);
   const eph = await x25519KeyPair(ephemeral);
@@ -91,14 +93,19 @@ export async function seal(
     await sharedSecret(await exchange(eph.privateKey, pkR), eph.publicKey, pkR),
     info,
   );
-  return concat(eph.publicKey, await aeadSeal(await aesKey(key), baseNonce, plaintext, EMPTY));
+  return concat(eph.publicKey, await aeadSeal(await aesKey(key), baseNonce, plaintext, aad));
 }
 
 /** The inverse of `seal`: `hpke_short` below `enc` + tag, `decrypt_failed` for every other failure. */
-export async function open(recipient: KeyPair, info: Uint8Array, sealed: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+export async function open(
+  recipient: KeyPair,
+  info: Uint8Array,
+  sealed: Uint8Array,
+  aad: Uint8Array = EMPTY,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (sealed.length < ENC_BYTES + TAG_BYTES) fail('hpke_short');
   const enc = sealed.subarray(0, ENC_BYTES);
   const shared = await sharedSecret(await exchange(recipient.privateKey, enc), enc, recipient.publicKey);
   const { key, baseNonce } = await keySchedule(shared, info);
-  return aeadOpen(await aesKey(key), baseNonce, sealed.subarray(ENC_BYTES), EMPTY);
+  return aeadOpen(await aesKey(key), baseNonce, sealed.subarray(ENC_BYTES), aad);
 }

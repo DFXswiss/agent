@@ -566,8 +566,24 @@ point 9).
   (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
-  lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
-  names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  lock is released, so two starts never both take the last place of a VM. **Host check** (ADR-626 addendum of
+  2026-12-07, `VmManager._host_gate`): before any VM is chosen, a new main session - not a subagent, not a resume, not
+  the restart of a failed start (HOT-42), not a test task's own VM - is refused `capacity_exhausted` (`host_cpu`,
+  `host_memory`; `runner.vm.slot_refused`, with the hold of every refusal, §3.8) while the admission would refuse a
+  session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
+  than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
+  new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
+  still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
+  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
+  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
+  long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
+  refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
+  in a row, and an old refusal lets no later session through - except when the hub names no `resume_from` because the
+  previous main session had not ended when the new one was created (a failover successor): then an older refusal of
+  the task on this device admits it once (ADR-626 addendum of 2026-12-07). A start placed on a running VM holds `START_CORES` for
+  `START_S` like a boot (§3.8), so the next check counts it. Order (deterministic): (1) the VM the hub names
+  (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48). A new
@@ -831,10 +847,12 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
 that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
 work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
-order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
-VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
-session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
-session elsewhere, and when every device is over its bound a refusal would only delay the task.
+order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as
+before. Its admission starts no VM over the CPU bound (§3.8), a full VM refuses a new task with `capacity_exhausted`
+(§3.3.1), and since the ADR-626 addendum of 2026-12-07 the host check of §3.3 refuses a new main session while the host
+is over its CPU bound or short of really free memory, also into a running VM with room - the hub's view lags a
+heartbeat. The hub places the next attempt elsewhere; the attempt right after such a refusal passes as the last resort,
+so with every device over its bound a task is refused at most once per device in a row.
 
 ### 3.5 Lifecycle rules
 
@@ -1016,7 +1034,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Stopped VMs**: the next tool call or `workvm.request` of the session starts it again with its disk (`created`
   again, `created:false`). It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
   only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
-  that slot gives the slot back. A VM that does not start is deleted (`failed`) and the call obtains a new one; a
+  that slot gives the slot back. Before the queue it waits for the volume of the slot homes as a new start does (a
+  `workvm.request` up to 90 s, a tool call not) and the VM stays stopped: a `workvm.request` is answered
+  `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
+  could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
+  that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
+  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
+  (`deletion_held step=resume`, answered as above); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
@@ -3013,6 +3037,61 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   owner_id, table, filter, rows, result}` after every attempt that reached the API; `filter` names the WHERE tree's
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
+
+### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
+
+`agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
+- **Whose token** (`cfpages.access` on `credentials.released.open_released`, the check `dfx.debug` uses too; pre-check
+  and again at the execution): the task owner's `cloudflare_pages` record
+  (device route `/v1/device/credentials/{owner}/cloudflare_pages`, cached like every record), only when the person
+  whose instruction started the turn is the task owner (`rights_denied`; HOT-28 continuations as for `dfx.debug`), the
+  record verifies and opens (`not_found` naming `agent-platform credentials set-cloudflare-pages`, or a device that
+  holds the `CK`), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write`
+  access there now, the project is on its sealed `projects` list and the token and account have their form
+  (`rights_denied` naming the remedy); `hub_unreachable` when the record cannot be read.
+- **Files** (deploy only, `cfpages.files`): `WorkVms.pack_into` packs `dir` and `functions` of the session's running
+  VM with `workvm-job pack` into the device's scratch directory (`workvm_unavailable` without a running VM, `not_found`
+  for a directory the helper cannot pack, `params_invalid` for one beyond the 512 MiB of `manager.SYNC_LIMIT` or the
+  100 000 entries of `sync.MAX_ENTRIES` - the helper's exit code `jobs.PACK_TOO_LARGE` or a pack cut at the limit,
+  `workvm_sync_too_large`; a helper of version 2 answers that with exit code 2, `not_found`, whose message names the
+  limits); `workvm.sync.read_pack` checks the archive as for `workvm_sync from_vm`.
+  Refused with `params_invalid` and the remedy: an entry the pack left out (link, `.git`, git-ignored, protected), an
+  empty `dir`, `wrangler.toml|json|jsonc` or `.wrangler` anywhere, a `_worker.js` in `dir`, more than 20 000 assets or
+  one above 25 MiB, a `_headers`/`_redirects`/`_routes.json` above 1 MiB, a `_routes.json` that is no JSON object,
+  any file in `functions` but `_worker.bundle` (required; a multipart body with a `metadata` part),
+  `functions-filepath-routing-config.json` and `_routes.json`, and a `digest` that differs. As wrangler, `_headers`,
+  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` (anywhere) and a top-level `functions` (each as a
+  file or a directory, in exactly that spelling) are not deployed.
+  Asset keys are BLAKE3 of base64 and extension (`cfpages.blake3`, plain Python), content types wrangler's table.
+- **Requests** (`cfpages.client`, `https://api.cloudflare.com/client/v4`, 60 s each, no redirects): the project, the
+  upload token (JWT), `check-missing`, `upload` (buckets of ≤ 1000 files and ≤ 25 MiB), `upsert-hashes`, the
+  deployment as `multipart/form-data`, also without a file (manifest, branch, commit hash, commit message cut to 384
+  bytes, `commit_dirty` false, the special files, `_worker.bundle`, the routing config, `_routes.json` of `dir` before
+  the generated one), then the deployment every 2 s until its stage `deploy` succeeded or failed (at most 60 reads); rollback
+  `POST …/deployments/{id}/rollback`.
+- **Smoke test**: production at the first custom domain (else `<subdomain>`), a preview at its branch alias (else the
+  deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB and with a path of
+  at most 1024 characters, the `maxLength` of `smoke.probe`, Cloudflare did not hold before) with the deployed SHA-256,
+  up to 12 tries 5 s apart, no credential. The site is the session's: a redirect is followed only to `https` on the
+  same host and at most 3 times (else its status is the answer), a body is read up to 5 MiB (none of `/`), each try
+  ends after 30 s. A failed smoke test is reported, not an error.
+- **Failures**: `400` → `params_invalid` with Cloudflare's message; `404` of the project or upload token / of the
+  rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission, but at `check-missing`,
+  `upload` and `upsert-hashes` (the upload JWT, renewed 30 s before its `exp` and once after a `401`/`403`) a second
+  refusal → retryable `upstream_error` naming the upload token; `429`/`5xx`, no answer and a timeout →
+  `upstream_error`/`timeout`, retryable only before the create (or rollback) request left the device or when its
+  connection was never made - a lost answer to it may hide a deployment, so it says to check the deployments first,
+  and a `429` was not carried out; a successful answer to that request without a readable deployment counts as lost,
+  and an operation the pipeline finds `executing` after the runner stopped ends `timeout`, not retryable, with the same
+  advice and no audit row (`pipeline.INTERRUPTED_ACTIONS`); after the deployment exists the message names it; a file
+  that changed on the device during the upload → retryable `upstream_error`; a failed stage →
+  `upstream_error` naming the production deployment that still serves; not finished after 120 s → `upstream_error`
+  saying it may still go live, with the way back. Messages pass as printable ASCII with the token and the account ID
+  replaced by `[hidden]` (`credentials.released.scrubbed`); the client replaces the upload JWT in its own refusals.
+- **Audit**: the outbox item `audit` `cloudflare.pages` (target `credential`/the token's record) with
+  `{operation_id, owner_id, kind, project, commit_hash, deployment_id, previous_deployment_id, digest, smoke, result}`
+  after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain
+  takes no free text, the commit names the build).
 
 ## 13. Subagents (ADR-088, ADR-038)
 

@@ -25,6 +25,10 @@ export const EVENT = 'event';
 export const DEDUPE = 'dedupe';
 export const CREDENTIAL = 'credential';
 export const RUNNER_STORAGE = 'runner-storage';
+// The one account model (ADR-563): the keys of the password and passphrase slots and the session binding.
+export const PASSWORD_KEK = 'password-kek\0';
+export const PASSPHRASE_KEK = 'passphrase-kek\0';
+export const SESSION_BIND = 'session-bind\0';
 
 // Signature/AAD labels (section 3), without the prefix P.
 export const LABEL_BUNDLE = 'bundle\0';
@@ -66,3 +70,13 @@ export const LABEL_AGENT_CERT = 'agent-cert\0';
 export const LABEL_AGENT_USER = 'agent-user\0';
 export const LABEL_ORCHESTRATOR_KEY = 'orchestrator-key\0';
 export const LABEL_ORCHESTRATOR_HANDOVER = 'orchestrator-handover\0';
+// The one account model (ADR-563, 04-crypto.md sections 4.16-4.18), without the prefix P.
+export const LABEL_OPAQUE_CLIENT_IDENTITY = 'opaque-cid\0';
+export const LABEL_OPAQUE_RECORD_ID = 'opaque-rid\0';
+export const LABEL_OPAQUE_SERVER = 'opaque-server';
+export const LABEL_ACCESS_KEY = 'access-key\0';
+export const LABEL_BUNDLE_KEY = 'bundle-key\0';
+export const LABEL_KEY_REGISTER = 'key-register\0';
+export const LABEL_KEY_LOGIN = 'key-login\0';
+export const LABEL_METHOD_ADD = 'method-add\0';
+export const LABEL_METHOD_PROOF = 'method-proof\0';

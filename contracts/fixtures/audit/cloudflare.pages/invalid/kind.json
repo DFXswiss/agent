@@ -1,0 +1,12 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b3",
+  "owner_id": "0193000a-0000-7000-8000-00000000000a",
+  "kind": "delete",
+  "project": "example-app-prd",
+  "commit_hash": null,
+  "deployment_id": null,
+  "previous_deployment_id": null,
+  "digest": null,
+  "smoke": null,
+  "result": "ok"
+}
