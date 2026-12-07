@@ -1,6 +1,7 @@
 # ADR-109: Files and images attached to prompts, sealed as objects of their own
 
 Status: Accepted (2026-11-27)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 - with P7 the party that seals a prompt to the session key fetches, checks and opens its attachments and seals the files to the session's guest, which imports them; the runner device carries ciphertext, opens no attachment with the workgroup key and writes no plaintext file on its host (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-45](../KONZEPT.md#e-45), [§6 Punkt 2](../KONZEPT.md#k-6-b2)
 - Deviates from DESIGN.md: no

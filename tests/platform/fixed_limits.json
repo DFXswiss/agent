@@ -1715,6 +1715,9 @@
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
   },
+  "contracts/api/me-orchestrator-get.response.json": {
+   "/properties/orchestrators/maxItems": "page"
+  },
   "contracts/api/me-quotas.response.json": {
    "/properties/quotas/maxItems": "answer"
   },
@@ -1761,6 +1764,7 @@
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
+   "/$defs/community_message_row/properties/actions/maxItems": "answer",
    "/$defs/creation_options/properties/excludeCredentials/items/properties/transports/maxItems": "answer",
    "/$defs/creation_options/properties/excludeCredentials/maxItems": "answer",
    "/$defs/creation_options/properties/pubKeyCredParams/maxItems": "answer",
