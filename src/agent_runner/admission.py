@@ -333,8 +333,9 @@ class Admission:
 
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
-        or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and nothing boots, so no core is held
-        and no admission is counted for the estimate."""
+        or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and no VM boots, so no admission is
+        counted for the estimate and this call holds no core. The caller books one with `booting` where an agent's
+        start does (a new main session on a running VM, `vm.lifecycle.VmManager.ensure_vm`)."""
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)

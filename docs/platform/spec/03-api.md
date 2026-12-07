@@ -458,9 +458,10 @@ refusal, re-scheduling, a failover). Its runner refuses a new main session with
 `capacity_exhausted` while the host is over its CPU bound or less than a tenth of its RAM above the reserve is really
 free, also into a running VM with room (`05-runner.md` §3.3), so the hub's lag of a heartbeat places the attempt
 elsewhere as above. When every candidate is over its capacity the hub still places the session (the least over first);
-an attempt it sends back to a device whose newest earlier session of the task there was refused is the last resort and
-is admitted there (`vm.host_last_resort`), also for a chosen device: each device refuses a task at most once in a
-row. A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused for it.
+the attempt right after a refusal that it sends back to the refusing device is the last resort and is admitted there
+(`vm.host_last_resort`), also for a chosen device: the runner reads the refusal from its store and ties it to the
+attempt by the session's `resume_from` (no session of the task ran in between), so each device refuses a task at most
+once in a row however long the attempts are held back, and an old refusal lets no later session through. A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused for it.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
 (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs

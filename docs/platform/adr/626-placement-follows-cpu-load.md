@@ -224,14 +224,21 @@ running VM: they bound new VMs only, which the admission already judges. A start
 like a boot (`Admission.booting`, `START_S`), so the check of the next new session counts it as a start in flight.
 
 **Every device over its capacity.** The hub still places the session (keys 4-6 rank the devices that are least over
-first), and the runner refuses the task once per device. When the hub sends the task's next attempt back to a device
-whose newest earlier main session of that task was not placed (`vm.records.refused_before`: it ended `failed` without
-a VM), the hub found no better device: that is the last resort, and the runner places it as without the check and logs
-`vm.host_last_resort`. The runner's own store decides, not a hold in memory: such a hold (`REFUSAL_HOLD_S`, 120 s) could
-run out before the hub's next attempt (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be set up to a day) or end with a restart
-of the runner, and the task would be refused again on every round. So no task is refused for ever: each device
-refuses a task at most once in a row, the hub's refusal limit holds the attempts back as before, and a device back
-under its bound takes the task at once. A chosen device (`placement`) is the only candidate: a device over its
+first), and the runner refuses the task once per device. When the hub sends the attempt right after such a refusal
+back to that device, the hub found no better device: that is the last resort, and the runner places it as without the
+check and logs `vm.host_last_resort`. "Right after" is read from facts that exist (`vm.records.refused_before`): the
+task's newest other main session on the device ended `failed` without a VM, and the hub's `resume_from` of the new
+session - the newest earlier main session of the task that was not refused for capacity before it worked - is absent
+or older than that refusal (session IDs are the hub's UUIDv7, ordered by creation). Every attempt of a row of
+refusals carries the same `resume_from`, because the hub leaves refused attempts out of it; a session that ran after
+the refusal - on any device, a follow-up days later - is newer, so an old refusal lets no later session through. No
+age and no hold in memory decide: the hold (`REFUSAL_HOLD_S`, 120 s) could run out before the hub's next attempt
+(`AGENT_HUB_REFUSAL_HOLD_SECONDS`, after three refusals in a row, may be set up to a day) or end with a restart of the
+runner. With every device over its capacity the hub tries three attempts at once and then one per hold; each device
+refuses the task once, and the first attempt that comes back to a device that refused it is admitted, however long
+the hub waited - so no task is refused for ever, and a device back under its bound takes the task at once. One case
+stays open: the hub names no `resume_from` while the task's previous main session had not ended when the new one was
+created (a failover successor); then an older refusal of the task on that device would admit it once. A chosen device (`placement`) is the only candidate: a device over its
 capacity refuses its task once, and the next attempt the hub places there (at once as level 4 with a running VM of the
 workgroup, else after the device's next heartbeat) is admitted. An organization's own devices follow the same rule.
 

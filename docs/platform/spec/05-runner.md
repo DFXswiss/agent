@@ -573,12 +573,15 @@ point 9).
   session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
-  still fill its running VMs. The hub places the next attempt elsewhere (ADR-049). An attempt of a task whose newest
-  earlier main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and
-  however long the hub held the attempt back) is the hub's last resort - it found no better device, or the task is
-  pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): a device refuses a task at most once in a
-  row. A start placed on a running VM holds `START_CORES` for `START_S` like a boot (§3.8), so the next check counts
-  it. Order (deterministic): (1) the VM the hub names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
+  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
+  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
+  long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
+  refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
+  in a row, and an old refusal lets no later session through. A start placed on a running VM holds `START_CORES` for
+  `START_S` like a boot (§3.8), so the next check counts it. Order (deterministic): (1) the VM the hub names
+  (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48). A new
@@ -842,10 +845,12 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
 that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
 work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
-order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
-VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
-session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
-session elsewhere, and when every device is over its bound a refusal would only delay the task.
+order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as
+before. Its admission starts no VM over the CPU bound (§3.8), a full VM refuses a new task with `capacity_exhausted`
+(§3.3.1), and since the ADR-626 addendum of 2026-12-07 the host check of §3.3 refuses a new main session while the host
+is over its CPU bound or short of really free memory, also into a running VM with room - the hub's view lags a
+heartbeat. The hub places the next attempt elsewhere; the attempt right after such a refusal passes as the last resort,
+so with every device over its bound a task is refused at most once per device in a row.
 
 ### 3.5 Lifecycle rules
 

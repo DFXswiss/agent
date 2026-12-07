@@ -7,9 +7,9 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
 0. a new main session first passes the host's check (`_host_gate`, ADR-626 addendum of 2026-12-07): while the host is
    over its CPU bound (`Admission.cpu_ok`) or short of really free memory (`Capacity.measured_short`) it is refused
    `capacity_exhausted` (`host_cpu`, `host_memory`) before any VM is chosen - also a running VM with room, whose room
-   check measures that VM only -, and the hub places the next attempt on another device. A task whose newest earlier
-   main session here was not placed (`records.refused_before`) is the hub's last resort: it is placed as without the
-   check (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so
+   check measures that VM only -, and the hub places the next attempt on another device. The attempt right after a
+   refusal here (`records.refused_before`) is the hub's last resort: it is placed as without the check
+   (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so
    the next check counts it. A subagent, a resume, the restart of a failed start (HOT-42) and a test task's own VM
    pass no such check;
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
@@ -213,7 +213,10 @@ RECONCILE_WAIT_S = 60.0
 PASSING = frozenset({"cpu", "disk", "turn"})
 """Refusals of a slot that pass on their own within a minute (`ensure_vm`): a CPU peak such as a golden build or a
 burst of VMs booting (`admission.START_S`), disk freed by a finished build, the turn of a request of another kind.
-Memory is not among them: its refusal comes only after idle VMs were asked to give room back."""
+Memory is not among them: its refusal comes only after idle VMs were asked to give room back. Nor is the host check of
+a new main session (`host_cpu`, `host_memory`, `_host_gate`): it is refused at once, without waiting, because the hub
+places its next attempt on another device that may have room now, and when no device has, the attempt that comes back
+passes as the last resort - waiting here would only hold the session on the device that is over its capacity."""
 SLOT_WAIT_S = 60.0
 """How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: twice the
 boot of a VM (`admission.START_S`), and after a golden build the starts got through 32 s after the first refusal
@@ -283,12 +286,14 @@ class Bond:
     resume, its own VM `vm_id`, whose workspace goes along only in a complete checkpoint. A new subagent (`depth` > 0,
     no own VM yet) is placed like a new task (ADR-075 addendum 9): its sandbox is new and its own, so nothing on its
     parent's VM ties it there; a resumed child keeps its own VM, since a child has no context checkpoint (ADR-072),
-    and waits there for room (ADR-364 addendum 1)."""
+    and waits there for room (ADR-364 addendum 1). `resume_from` is the hub's `resume_from` of a new main session (the
+    session it continues), which ties a refusal here to the attempt after it (`records.refused_before`)."""
 
     session_id: str
     task_id: str
     depth: int = 0
     vm_id: str | None = None
+    resume_from: str | None = None
 
     @property
     def new_child(self) -> bool:
@@ -510,8 +515,8 @@ class VmManager:
                             self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
                         # the task's session starts here: a hold a refused VM start left in the start queue ends
                         # (VM-QUEUE, ADR-075 addenda 8 and 9), as no next attempt of the hub follows - `placed`, not
-                        # `started`: a new VM's boot was counted where its slot was taken (`_free_slot`), a running VM
-                        # boots nothing and holds no core
+                        # `started`: a new VM's boot was counted where its slot was taken (`_free_slot`), and a running
+                        # VM boots nothing; only a new main session's agent start holds its core (`booting` above)
                         await self.env.admission.placed(SESSION)
                         self._placed(wg_id, logged, row, placement)
                         return row
@@ -539,13 +544,15 @@ class VmManager:
         the CPU (`Admission.cpu_ok`, the heartbeat's `cpu_load_pct` over `cpu_load_max_pct`) or less than a tenth of
         the RAM above the reserve is really free (`Capacity.measured_short`, the hub's `memory` reason), the session is
         refused `capacity_exhausted` (`host_cpu`, `host_memory`; logged `vm.slot_refused`) with the hold of every
-        refusal (`Admission.refused`, VM-QUEUE), so the hub places its next attempt on another device. When the task's
-        newest earlier main session on this device was not placed (`records.refused_before`: it ended `failed` without a
-        VM) the hub sent the task back although this device refused it - its last resort, as every other device was
-        refused or worse, or the task is pinned here: then the session is placed as without the check
-        (`vm.host_last_resort`). The store decides, not a hold in memory that may run out before the hub's next attempt
-        (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be longer) or end with a restart: each device refuses a task at most once
-        in a row, so no task is refused for ever."""
+        refusal (`Admission.refused`, VM-QUEUE), so the hub places its next attempt on another device. When this device
+        refused the attempt right before this one (`records.refused_before`: the task's newest other main session here
+        ended `failed` without a VM, and the hub's `resume_from` names no session created after it) the hub sent the
+        task back although this device refused it - its last resort, as every other device was refused or worse, or the
+        task is pinned here: then the session is placed as without the check (`vm.host_last_resort`). The store and the
+        hub's `resume_from` decide, not a hold in memory that may run out before the hub's next attempt
+        (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be up to a day) or end with a restart, and not an age: each device refuses
+        a task at most once in a row however long the hub waits, so no task is refused for ever, and a refusal followed
+        by a session that ran elsewhere lets nothing through."""
         admission = self.env.admission
         numbers: dict[str, float | int | str]
         if not await admission.cpu_ok(SESSION):
@@ -556,7 +563,7 @@ class VmManager:
                 return
             reason = MEMORY
             numbers = {"measured_free_mib": capacity.measured_free_mib, "budget_mib": capacity.budget_mib}
-        if await records.refused_before(self.env.db, bond.task_id, bond.session_id):
+        if await records.refused_before(self.env.db, bond.task_id, bond.session_id, bond.resume_from):
             fields: dict[str, str | int] = {"wg_id": wg_id, "reason": reason}
             fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
             self.env.log("vm.host_last_resort", fields)
