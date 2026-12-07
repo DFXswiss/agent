@@ -1,0 +1,54 @@
+// The parts of a bar chart (`ChartProps.bars`, SUB-HOURS: the token use per hour on "My subscriptions") that every
+// presentation of the chart shares: every point is a bar from its time for `bars` seconds, so the time axis reaches
+// the end of the last bar, the cursor stands on the bar it is in, the keyboard moves from bar to bar, and the phone's
+// sparkline draws a rectangle per bar.
+
+/** The time axis of a bar chart: from the first bar's start to the last bar's end. */
+export const barRange = (min: number, max: number, bars: number): [number, number] => [min, max + bars];
+
+/** The bar the cursor at `seconds` stands in: the last bar that begins at or before it; `closest` before the first. */
+export function barIndex(x: ArrayLike<number>, seconds: number, closest: number): number {
+  let found = closest;
+  for (let index = 0; index < x.length && x[index]! <= seconds; index += 1) found = index;
+  return found;
+}
+
+/** The bars Page Up and Page Down move by: a day of hours. */
+export const BAR_PAGE = 24;
+
+/** The bar the keyboard moves to from `current` (null: none chosen yet, the newest bar on any key) with `key`: the
+ *  arrows by one bar, Page Up and Page Down by `BAR_PAGE`, Home and End to the first and the last; null for a key that
+ *  moves nothing. */
+export function barKey(key: string, current: number | null, count: number): number | null {
+  const last = count - 1;
+  const steps = new Map([
+    ['ArrowLeft', -1],
+    ['ArrowRight', 1],
+    ['PageUp', -BAR_PAGE],
+    ['PageDown', BAR_PAGE],
+  ]);
+  if (current === null) return steps.has(key) || key === 'Home' || key === 'End' ? last : null;
+  const step = steps.get(key);
+  if (step !== undefined) return Math.min(Math.max(current + step, 0), last);
+  switch (key) {
+    case 'Home':
+      return 0;
+    case 'End':
+      return last;
+    default:
+      return null;
+  }
+}
+
+/** The bars of a sparkline of `values` in a box of `width` × `height` with the top `max`, as one SVG path (one closed
+ *  rectangle per value, side by side over the whole width; a value of 0 or null has none) – one element whatever the
+ *  number of bars, so 90 days of hours are no list of 2161 elements. */
+export function sparkBars(values: readonly (number | null)[], max: number, width: number, height: number): string {
+  const step = width / Math.max(values.length, 1);
+  const bars = values.flatMap((value, index) => {
+    if (value === null || value <= 0) return [];
+    const top = (height - (value / max) * height).toFixed(1);
+    return [`M${(index * step).toFixed(1)} ${height} V${top} H${((index + 1) * step).toFixed(1)} V${height} Z`];
+  });
+  return bars.join(' ');
+}

@@ -1917,6 +1917,11 @@
    "/properties/subscriptions/items/properties/samples/maxItems": "page",
    "/properties/subscriptions/maxItems": "open"
   },
+  "contracts/api/subscriptions-usage-hours.response.json": {
+   "/$defs/hour/properties/tokens/maximum": "integer",
+   "/properties/hours/maxItems": "page",
+   "/properties/minute/maximum": "integer"
+  },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
    "/$defs/percent/maximum": "integer",

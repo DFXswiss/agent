@@ -16,9 +16,18 @@ switched-off computer never stop, pause or change the session; opening it again 
   session of KONZEPT E-47 left on this computer (ADR-484 section "The local session is removed",
   `retire_local_session`): the icon `DFX Agent.command` on the desktop, the private tmux server of local sessions with
   the Claude Code sessions in it, and the bridge that carried them to the platform; it says in words what it ended.
-  Nothing else is installed: `ssh` is part of macOS.
+  It also registers the handler of the button "tmux starten" of the web (`install_handler`, E-56 change of 2026-12-04):
+  the small app `DFX Agent Link.app` in `~/Applications`, an AppleScript applet that macOS opens for links
+  `dfx-agent://...` and that hands the link, as one quoted argument and nothing else, to `window url`. A repeated
+  install changes nothing when the handler is current. Nothing else is installed: `ssh` is part of macOS.
 - `window new [--wg WG]`: creates the task at once - no question - and opens its window.
-- `window open TASK`: the window of any task the person may read, also one not created here and on another computer.
+- `window url LINK`: what the handler runs for a link of the button. It takes only the exact form
+  `dfx-agent://open?task=<task_id>&session=<session_id>` (both UUIDv7, `parse_link`) and refuses anything else; it
+  opens a new Terminal window running `window open <task_id> --session <session_id>` and nothing else. It asks the hub
+  nothing itself: the window it opens does, and the hub decides the rights as for every window.
+- `window open TASK [--session SESSION]`: the window of any task the person may read, also one not created here and
+  on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
+  session (E-56, change of 2026-12-04); it ends when that session ends instead of waiting for the next main session.
   In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
   (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
   and every key are tmux's own. A person who may only read the task watches (`tmux attach -r`); the hub refuses a person
@@ -44,8 +53,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -53,14 +62,16 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
-from agent_platform import tasks, terminal, windowfiles
+from agent_platform import sessions, tasks, terminal, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -264,7 +275,7 @@ PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle
 STARTING = "Claude Code of this task is starting on agent.dfx.swiss; this window attaches as soon as it runs."
 OPENED = (
     "Task {task}: Claude Code runs on agent.dfx.swiss. Ctrl-b d leaves it (it keeps running); `agent-platform window"
-    " open {task}` comes back.\n"
+    " open {again}` comes back.\n"
 )
 LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
 FAILED = "The terminal of Claude Code in its VM ended unexpectedly; Claude Code keeps running there. Trying again ...\n"
@@ -317,23 +328,212 @@ def _task_id(task: str) -> str:
     return task
 
 
+# --- the link of the button "tmux starten" and its handler (E-56, change of 2026-12-04) ---
+
+LINK_SCHEME = "dfx-agent"
+"""The URL scheme of the button "tmux starten" of the web (`web/src/ui/task-tabs/sessions/TmuxButton.tsx`)."""
+LINK = re.compile(r"dfx-agent://open\?task=([0-9a-f-]{36})&session=([0-9a-f-]{36})")
+"""The one form of a link the handler takes (`parse_link`): nothing before, between or after the two IDs."""
+HANDLER_APP = "DFX Agent Link.app"
+HANDLER_ID = "swiss.dfx.agent.link"
+HANDLER_SOURCE = "dfx-agent-link.applescript"
+"""The applet's source, kept in its bundle: a reinstall compares it and builds nothing when it is the same."""
+HANDLER_SCRIPT = (
+    '-- DFX Agent Link: opens the window of a session for a link of the button "tmux starten" on agent.dfx.swiss\n'
+    "-- (KONZEPT E-56, ADR-544). It hands the link, as one quoted argument, to `agent-platform window url`,\n"
+    "-- which takes only the exact form dfx-agent://open?task=<id>&session=<id> and refuses anything else.\n"
+    "on open location theLink\n"
+    "\ttry\n"
+    '\t\tdo shell script quoted form of {program} & " window url " & quoted form of theLink\n'
+    "\ton error\n"
+    '\t\tdisplay alert "DFX Agent Link could not open the session" message "Run `agent-platform window url` with'
+    " the link in Terminal to see why. If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
+    ' Settings > Privacy & Security > Automation."\n'
+    "\tend try\n"
+    "end open location\n"
+    "\n"
+    "on run\n"
+    '\tdisplay dialog "DFX Agent Link opens the sessions of agent.dfx.swiss in Terminal when you press'
+    ' \\"tmux starten\\" in the browser. There is nothing to do here." buttons {{"OK"}} default button "OK"\n'
+    "end run\n"
+)
+OSACOMPILE = "/usr/bin/osacompile"
+CODESIGN = "/usr/bin/codesign"
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+NO_HANDLER = (
+    'This computer is no Mac (no osacompile): the button "tmux starten" of the web cannot open a terminal here; '
+    "`agent-platform window open <task_id> --session <session_id>` does the same by hand.\n"
+)
+
+
+def parse_link(link: str) -> tuple[str, str]:
+    """`(task, session)` of a link of the button, only in the exact form `LINK` with two UUIDv7; `invalid_argument`
+    `link_invalid` for anything else (another scheme, host or parameter, a parameter twice or in another order, upper
+    case, an encoded character, a fragment, a line break, a missing or wrong ID)."""
+    found = LINK.fullmatch(link) if len(link) <= 120 else None
+    if found is None or not is_uuid7(found[1]) or not is_uuid7(found[2]):
+        raise PlatformError("invalid_argument", reason="link_invalid")
+    return found[1], found[2]
+
+
+def _applescript(text: str) -> str:
+    """`text` as an AppleScript string literal (a path: backslash and double quote escaped, no line break)."""
+    if any(char in text for char in "\r\n"):
+        raise PlatformError("invalid_argument")
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _plist(app: Path) -> dict[str, Any] | None:
+    """The `Info.plist` of the bundle `app`, None when there is none or it cannot be read."""
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as file:
+            found = plistlib.load(file)
+    except (OSError, ValueError, ExpatError, AttributeError, TypeError, OverflowError):
+        # missing, unreadable, not a plist (`InvalidFileException` is a `ValueError`), cut-off XML, a bad value
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _ours(found: dict[str, Any] | None) -> bool:
+    """Whether a bundle's plist is the handler's: its identifier and exactly the scheme `LINK_SCHEME`."""
+    if found is None or found.get("CFBundleIdentifier") != HANDLER_ID:
+        return False
+    types = found.get("CFBundleURLTypes")
+    if not isinstance(types, list):
+        return False
+    return [item.get("CFBundleURLSchemes") if isinstance(item, dict) else None for item in types] == [[LINK_SCHEME]]
+
+
+def _current(app: Path, source: str) -> bool:
+    """The handler at `app` is this one: its plist is ours and it was built from `source`."""
+    try:
+        built = (app / "Contents" / "Resources" / HANDLER_SOURCE).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return built == source and _ours(_plist(app))
+
+
+def _present(path: Path) -> bool:
+    """Whether anything lies at `path`, a link included (`os.lstat`: a missing path is no error, any other `OSError`
+    is raised - CONTRIBUTING.md "Python versions")."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _build(local: Local, app: Path, source: str) -> None:
+    """Compile the applet into a temporary folder, make it the handler of `LINK_SCHEME` (its plist), sign it again
+    (the plist is part of the signature) and put it at `app`, replacing only a former handler of ours."""
+    present = _present(app)
+    if present and (app.is_symlink() or not _ours(_plist(app))):
+        raise PlatformError("install_failed", reason="handler_foreign_app", path=str(app))
+    with tempfile.TemporaryDirectory(prefix="dfx-agent-link-") as folder:
+        script = Path(folder) / HANDLER_SOURCE
+        script.write_text(source, encoding="utf-8")
+        built = Path(folder) / HANDLER_APP
+        done = local.run([OSACOMPILE, "-o", str(built), str(script)], capture_output=True, text=True, check=False)
+        found = _plist(built) if done.returncode == 0 else None
+        if found is None:
+            raise PlatformError("install_failed", reason="handler_osacompile")
+        found.update(
+            CFBundleIdentifier=HANDLER_ID,
+            CFBundleName="DFX Agent Link",
+            CFBundleURLTypes=[{"CFBundleURLName": "DFX Agent session", "CFBundleURLSchemes": [LINK_SCHEME]}],
+            LSUIElement=True,
+        )
+        with (built / "Contents" / "Info.plist").open("wb") as file:
+            plistlib.dump(found, file)
+        resources = built / "Contents" / "Resources"
+        resources.mkdir(parents=True, exist_ok=True)
+        (resources / HANDLER_SOURCE).write_text(source, encoding="utf-8")
+        signed = local.run(
+            [CODESIGN, "--force", "--sign", "-", str(built)], capture_output=True, text=True, check=False
+        )
+        if signed.returncode != 0:
+            raise PlatformError("install_failed", reason="handler_codesign")
+        app.parent.mkdir(parents=True, exist_ok=True)
+        if present:
+            shutil.rmtree(app)
+        shutil.move(str(built), str(app))
+
+
+def install_handler(local: Local) -> dict[str, Any]:
+    """The handler of the button's links (module docstring, `window install`): built when it is missing or not the
+    current one, registered with Launch Services every time (registering again changes nothing). `{"handler": path,
+    "built": bool}`; on a computer without `osacompile` (no Mac) it says so and installs nothing (`handler` None)."""
+    if not local.exists(OSACOMPILE):
+        local.say(NO_HANDLER)
+        return {"handler": None, "built": False}
+    app = local.home / "Applications" / HANDLER_APP
+    source = HANDLER_SCRIPT.format(program=_applescript(local.program))
+    built = not _current(app, source)
+    if built:
+        _build(local, app, source)
+    local.run([LSREGISTER, "-f", str(app)], capture_output=True, text=True, check=False)
+    return {"handler": str(app), "built": built}
+
+
+def _in_terminal(local: Local, command: str) -> dict[str, Any]:
+    """`command` in a new Terminal window (`osascript`); without Terminal (no Mac) the command to run by hand. When
+    `osascript` fails - most often because the person refused macOS's question whether the program may control
+    Terminal - it says so (`terminal_refused`) instead of answering that a window opened; the handler's applet then
+    shows an alert (`HANDLER_SCRIPT`)."""
+    if not local.exists(OSASCRIPT):
+        return {"opened": "none", "open": command}
+    # an AppleScript string literal: non-ASCII characters stay as they are (JSON's `\uXXXX` is none)
+    script = f'tell application "Terminal" to do script {_applescript(command)}'
+    done = local.run(
+        [OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise PlatformError("terminal_refused", open=command)
+    return {"opened": "terminal"}
+
+
+def window_url(local: Local, link: str) -> dict[str, Any]:
+    """The window of the session a link of the button names, in a new Terminal window (module docstring)."""
+    task, session = parse_link(link)
+    command = shlex.join([local.program, "window", "open", task, "--session", session])
+    return {"task_id": task, "session_id": session, **_in_terminal(local, command)}
+
+
 # --- the program on the desktop ---
 
 
 def window_install(account: Account, local: Local, org: str | None, wg: str | None) -> dict[str, Any]:
-    """The desktop program for new cloud tasks of the chosen workgroup; it ends what the removed local session left on
-    this computer (module docstring, `retire_local_session`)."""
+    """The desktop program for new cloud tasks of the chosen workgroup and the handler of the button "tmux starten"
+    (`install_handler`); it ends what the removed local session left on this computer (module docstring,
+    `retire_local_session`)."""
     found_org, chosen = choose_workgroup(account, local, org, wg)
     steps: list[str] = []
     path = local.home / "Desktop" / COMMAND_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     text = COMMAND_TEXT.format(program=shlex.quote(local.program), wg=chosen)
-    if not path.exists() or path.read_text(encoding="utf-8") != text:
+    try:
+        current: str | None = path.read_text(encoding="utf-8")
+    except FileNotFoundError:  # CONTRIBUTING.md "Python versions": a missing file, not `Path.exists()`
+        current = None
+    if current != text:
         path.write_text(text, encoding="utf-8")
         steps.append("icon")
     path.chmod(0o755)
+    handler = install_handler(local)
+    if handler["built"]:
+        steps.append("handler")
     ended = retire_local_session(local)
-    return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps, "ended": ended}
+    return {
+        "program": str(path),
+        "handler": handler["handler"],
+        "org_id": found_org,
+        "wg_id": chosen,
+        "done": steps,
+        "ended": ended,
+    }
 
 
 def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]:
@@ -387,26 +587,44 @@ def _stored(account: Account, local: Local, task: str) -> bool:
 # --- the window ---
 
 
-def window_open(account: Account, local: Local, task: str) -> dict[str, Any]:
-    """Opens the window of `task` (module docstring); the task must be one the person may read."""
+def window_open(account: Account, local: Local, task: str, session: str | None = None) -> dict[str, Any]:
+    """Opens the window of `task` (module docstring), or of its session `session`; the task must be one the person
+    may read."""
+    if session is not None and not is_uuid7(session):
+        raise PlatformError("invalid_argument")
     answer = tasks.task_answer(account, _task_id(task))
+    if session is not None:
+        named(account, task, session)  # one of the task's sessions, else refused before anything opens
     if not local.isatty():
-        command = shlex.join([local.program, "window", "open", task])
-        if not local.exists(OSASCRIPT):
-            # no terminal and no Terminal app (not a Mac): the task is there, the window opens with this command
-            return {"task_id": task, "opened": "none", "open": command}
-        script = f'tell application "Terminal" to do script {json.dumps(command)}'
-        local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
-        return {"task_id": task, "opened": "terminal"}
+        words = [local.program, "window", "open", task, *([] if session is None else ["--session", session])]
+        # no terminal: a new Terminal window, or without the Terminal app (not a Mac) the command to run by hand
+        return {"task_id": task, **_in_terminal(local, shlex.join(words))}
     ssh = local.ssh()
     if ssh is None:
         raise PlatformError("ssh_missing")
-    return Window(account, local, task, ssh, uuid7()).run(answer)
+    return Window(account, local, task, ssh, uuid7(), session=session).run(answer)
+
+
+def named(account: Account, task: str, session: str) -> dict[str, Any]:
+    """Device, VM, state and the hub's `running` of the session `session`, read on its own (`GET /v1/sessions/{id}`,
+    `sessions.session_row`: a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task`
+    when it belongs to another task."""
+    row = sessions.session_row(account, session)["session"]
+    if row.get("task_id") != task:
+        raise PlatformError("invalid_argument", reason="session_not_in_task")
+    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+
+
+ENDED_SESSION = (
+    "This session ended on agent.dfx.swiss; the window closes. `agent-platform window open {task}` opens the task's"
+    " main session.\n"
+)
 
 
 @dataclass
 class Window:
-    """One window: its task, its own ID (the slot of its connections, `terminal.attach`) and the line said last."""
+    """One window: its task, the session it is for (None: the task's main session, whichever it is), its own ID (the
+    slot of its connections, `terminal.attach`) and the line said last."""
 
     account: Account
     local: Local
@@ -415,6 +633,11 @@ class Window:
     window: str
     shown: str = ""
     connections: int = 0
+    session: str | None = None
+
+    def target(self, answer: dict[str, Any]) -> dict[str, Any] | None:
+        """The session this window attaches to now: the named one (`named`), else the task's main session."""
+        return tasks.main_session(answer) if self.session is None else named(self.account, self.task, self.session)
 
     def say(self, line: str) -> None:
         """Says `line` when it is not the one said last."""
@@ -426,8 +649,12 @@ class Window:
         """Attach until the person detaches (module docstring)."""
         while True:
             try:
-                main = tasks.main_session(answer)
+                main = self.target(answer)
                 state = None if main is None else main.get("state")
+                if self.session is not None and main is not None and main.get("running") is False:
+                    # the named session ended (the hub's `running`): its window has nothing to wait for
+                    self.local.say(ENDED_SESSION.format(task=self.task))
+                    return {"task_id": self.task, "opened": "ended", "connections": self.connections}
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
                     wg = answer["task"].get("wg_id")
                     if self.once(str(main["session_id"]), str(main["device_id"]), wg if isinstance(wg, str) else None):
@@ -462,7 +689,8 @@ class Window:
         keys = device_keys(self.account, device)
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
-        self.say(OPENED.format(task=self.task))
+        again = self.task if self.session is None else f"{self.task} --session {self.session}"
+        self.say(OPENED.format(task=self.task, again=again))
         files = wg if windowfiles.FEATURE in features else None
         found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh, wg=files)
         self.connections += 1
@@ -470,7 +698,8 @@ class Window:
         if found.status == 0:
             return True
         if found.status == terminal.GONE:
-            self.say(GONE)
+            # a window of the task waits for its next main session; one of a named session closes (`run`)
+            self.say(GONE if self.session is None else "")
         elif found.status == terminal.FAILED:
             self.say(FAILED)
             self.local.sleep(RETRY_S)
@@ -724,7 +953,12 @@ def _new(account: Account, args: argparse.Namespace, context: Context) -> dict[s
 
 
 def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_open(account, local_for(context.environ), args.task)
+    return window_open(account, local_for(context.environ), args.task, args.session)
+
+
+def _url(args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`window url` needs no account: it asks the hub nothing (module docstring)."""
+    return window_url(local_for(context.environ), args.link)
 
 
 def _log(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -740,7 +974,7 @@ def register(tree: Tree) -> None:
         group,
         "install",
         _install,
-        "put the DFX Cloud Task program on the desktop: it starts a task on the platform and opens its Claude Code",
+        "put the DFX Cloud Task program on the desktop and register the handler of the web's tmux button",
         writes=True,
         example="agent-platform window install",
         words="schreibtischprogramm desktopprogramm installieren install icon " + WORDS,
@@ -764,10 +998,21 @@ def register(tree: Tree) -> None:
         "open",
         _open,
         "attach this terminal to a task's session again (any task you may read, also from another computer)",
-        example="agent-platform window open <task_id>",
-        words="wiederöffnen reopen öffnen open wieder attach tmux ssh " + WORDS,
+        example="agent-platform window open <task_id> --session <session_id>",
+        words="wiederöffnen reopen öffnen open wieder attach tmux ssh subagent unteragent " + WORDS,
     )
     sub.add_argument("task", help="the task ID")
+    sub.add_argument("--session", help="a session of the task, also a subagent's (default: the task's main session)")
+    sub = tree.add(
+        group,
+        "url",
+        _url,
+        "open the window a link of the web's button names (dfx-agent://open?task=...&session=...) in Terminal",
+        common=False,
+        example="agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'",
+        words="tmuxknopf tmuxbutton link knopf button handler url " + WORDS,
+    )
+    sub.add_argument("link", help="the link, exactly dfx-agent://open?task=<task_id>&session=<session_id>")
     sub = tree.command(
         group,
         "log",
