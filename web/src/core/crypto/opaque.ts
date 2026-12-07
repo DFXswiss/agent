@@ -11,8 +11,9 @@
 // - `passwordIdentity`, `passphraseIdentity`: the OPAQUE client identities; `SERVER_IDENTITY`; the context is empty.
 // - `message`: a wire message (b64u of the library serialisation) of its exact length (`WIRE_BYTES`).
 // - `startRegistration`/`finishRegistration`, `startLogin`/`finishLogin`: the client steps. The password enters as
-//   its NFC form, as in the agent tool. A wrong password or an unknown identity fails `finishLogin` with
-//   `decrypt_failed` (`login_failed` at the API); a malformed message or state is `header_invalid`.
+//   its NFC form, as in the agent tool; an empty text or one with a lone surrogate is `header_invalid`
+//   (`passwordText`). A wrong password or an unknown identity fails `finishLogin` with `decrypt_failed`
+//   (`login_failed` at the API); a malformed message or state is `header_invalid`.
 // - `bind`: the session binding of a password login (section 5.14.2), HMAC-SHA-256 under `kdf.bindKey`.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, utf8 } from '../encoding/bytes';
@@ -145,6 +146,22 @@ async function step<T>(run: (opaque: Opaque) => T): Promise<T> {
 
 const identifiers = (client: string) => ({ client, server: SERVER_IDENTITY });
 
+/** The OPAQUE input of a password or passphrase: its NFC form; no text, an empty text or one with a lone surrogate
+ * (no UTF-8 form) is `header_invalid`, as in the agent tool (`agent_hub.crypto.opaque.password_bytes`). */
+export function passwordText(password: unknown): string {
+  if (typeof password !== 'string' || password === '' || !wellFormed(password)) fail('header_invalid');
+  return password.normalize('NFC');
+}
+
+/** `String.prototype.isWellFormed` (ES2024, outside the build's `lib`): no lone surrogate. */
+function wellFormed(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    if (code >= 0xd800 && code <= 0xdfff) return false;
+  }
+  return true;
+}
+
 /** A client state (b64u, kept in memory only) and the message it sends (`request` or `ke1`). */
 export interface Started {
   readonly state: string;
@@ -153,7 +170,8 @@ export interface Started {
 
 /** Blinds the password: the client state and the 32-byte registration request. */
 export async function startRegistration(password: string): Promise<Started> {
-  const started = await step((opaque) => opaque.client.startRegistration({ password: password.normalize('NFC') }));
+  const secret = passwordText(password);
+  const started = await step((opaque) => opaque.client.startRegistration({ password: secret }));
   return {
     state: started.clientRegistrationState,
     message: message('registration_request', started.registrationRequest),
@@ -167,11 +185,12 @@ export async function finishRegistration(
   response: Uint8Array,
   clientIdentity: string,
 ): Promise<{ readonly record: Uint8Array<ArrayBuffer>; readonly exportKey: Secret }> {
+  const secret = passwordText(password);
   const finished = await step((opaque) =>
     opaque.client.finishRegistration({
       clientRegistrationState: state,
       registrationResponse: b64uEncode(requireBytes(response, WIRE_BYTES.registration_response)),
-      password: password.normalize('NFC'),
+      password: secret,
       identifiers: identifiers(clientIdentity),
       keyStretching: KEY_STRETCHING,
     }),
@@ -184,7 +203,8 @@ export async function finishRegistration(
 
 /** The client state and the 96-byte `KE1` of a login. */
 export async function startLogin(password: string): Promise<Started> {
-  const started = await step((opaque) => opaque.client.startLogin({ password: password.normalize('NFC') }));
+  const secret = passwordText(password);
+  const started = await step((opaque) => opaque.client.startLogin({ password: secret }));
   return { state: started.clientLoginState, message: message('ke1', started.startLoginRequest) };
 }
 
@@ -195,11 +215,12 @@ export async function finishLogin(
   ke2: Uint8Array,
   clientIdentity: string,
 ): Promise<{ readonly ke3: Uint8Array<ArrayBuffer>; readonly sessionKey: Secret; readonly exportKey: Secret }> {
+  const secret = passwordText(password);
   const finished = await step((opaque) =>
     opaque.client.finishLogin({
       clientLoginState: state,
       loginResponse: b64uEncode(requireBytes(ke2, WIRE_BYTES.ke2)),
-      password: password.normalize('NFC'),
+      password: secret,
       identifiers: identifiers(clientIdentity),
       keyStretching: KEY_STRETCHING,
     }),

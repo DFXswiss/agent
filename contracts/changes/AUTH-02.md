@@ -12,7 +12,11 @@ copied to `agent_runner.crypto.methods.vectors`; consumed by `web/src/core/crypt
   and login with the client states, the messages, the record and the session and export keys; the fake answer for an
   unknown identity), the KSF output cross-checked with pyca `Argon2id`, `KEK_pw`, `KEK_pp`, the `password` and
   `passphrase:` slots, `bind_key` and `bind`, and the handle normalisation. Negative ops `normalize_handle`,
-  `opaque_message`, `client_login_finish`, `kek_password`, `kek_passphrase`, `open_bundle`.
+  `opaque_message`, `client_registration_start`, `client_registration_finish`, `client_login_start`,
+  `client_login_finish` (each client step with an empty password and with a lone surrogate; such a password is given
+  as `password_utf16`, its UTF-16 code units, because the UTF-8 file cannot hold it), `kek_password`, `kek_passphrase`,
+  `open_bundle` (also with a `KEK_pw` derived for another user and a `KEK_pp` derived for another user or another
+  credential) and `verify_bind` (one per bound field: ceremony, `session_pub`, session key).
 - `access-key.json` – key file, fingerprint, `key.<32 hex>`, the slot `key:<key_id>`, the registration text with its
   three signatures and the login text. Negative ops `parse_key_file`, `open_key_slot`, `verify_key_register`,
   `verify_key_login` (one per bound field).
@@ -23,7 +27,8 @@ copied to `agent_runner.crypto.methods.vectors`; consumed by `web/src/core/crypt
 ## Deliberate choices (recorded in `docs/platform/spec-deviations.md` against 04-crypto.md section 4.17)
 - Password input: a password or passphrase enters OPAQUE as the UTF-8 bytes of its Unicode NFC form, in all three
   implementations (vector `opaque.json#login_password_not_nfc_equal`); an empty text or a lone surrogate is
-  `header_invalid`.
+  `header_invalid` in every client step (vectors `opaque.json#<step>_empty_password` and
+  `opaque.json#<step>_lone_surrogate_password`).
 - Fake answer: the `KE2` for an unknown identity is deterministic per identity under the setup only in its OPRF part
   (the first 32 bytes); `opaque-ke` 4 draws a fresh masking key, masking nonce and server key share for every answer,
   as for a real record. The vector `opaque.json#fake` fixes the whole message only through its seed.

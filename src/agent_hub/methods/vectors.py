@@ -4,7 +4,9 @@
   registration and login and a passphrase registration and login (requests, responses, records, the client states,
   `KE1`-`KE3`, session and export keys), the fake answer for an unknown identity, the KSF output for fixed inputs
   (computed by the binding and cross-checked here with pyca `Argon2id`), `KEK_pw`, `KEK_pp`, the password and
-  passphrase slots, `bind_key` and `bind`, and the handle normalisation with valid and refused inputs.
+  passphrase slots, `bind_key` and `bind`, and the handle normalisation with valid and refused inputs; negative
+  vectors for every client step with an empty password or one with a lone surrogate, for each bound field of `bind`
+  and for slots opened with a KEK derived for another user or credential.
 - `access-key.json`: the key file, fingerprint and request key ID, the slot `key:<key_id>` (HPKE with fixed ephemeral
   key), the registration text with its three signatures and the login text, with a negative vector per bound field.
 - `method.json`: `method_sig` of every kind (and the `pop` of an access key), with a negative vector per bound field,
@@ -36,6 +38,13 @@ PASSWORD = "Gr\u00fcne Wiese am See, 7 Birken und 1 Uhu"
 PASSPHRASE = "korb-ufer-nebel-kamin-stern"
 HANDLE_TEXT = "  Alice.Example@Example.ORG\u3000"
 CREDENTIAL_ID = fixed("methods/credential-id", 16)
+OTHER_CREDENTIAL_ID = fixed("methods/other-credential-id", 16)
+# Passwords every client step refuses (`header_invalid`): the empty text and one with a lone surrogate (no UTF-8 form;
+# given as UTF-16 code units, see `_password`).
+BAD_PASSWORDS: tuple[tuple[str, Json], ...] = (
+    ("empty_password", {"password": ""}),
+    ("lone_surrogate_password", {"password_utf16": [0x70, 0x77, 0xD800, 0x21]}),
+)
 PASSKEY_PUB = keys.p256_public_raw(keys.p256_private(fixed("methods/passkey-p256")))
 SESSION_PUB = keys.p256_public_raw(keys.p256_private(fixed("methods/session-p256")))
 
@@ -56,8 +65,32 @@ def pyca_ksf(stretch_input: bytes) -> bytes:
     ).derive(stretch_input)
 
 
+def _password(a: Json) -> Any:
+    """The password of a vector: `password`, or `password_utf16` (UTF-16 code units) for a text without a UTF-8 form
+    such as one with a lone surrogate, which the UTF-8 vector file cannot hold."""
+    if "password_utf16" in a:
+        return "".join(chr(unit) for unit in a["password_utf16"])
+    return a["password"]
+
+
+def _client_registration_start(a: Json) -> object:
+    return opaque.client_registration_start(_password(a))
+
+
+def _client_registration_finish(a: Json) -> object:
+    return opaque.client_registration_finish(_b(a["state"]), _password(a), _b(a["response"]), _b(a["client_identity"]))
+
+
+def _client_login_start(a: Json) -> object:
+    return opaque.client_login_start(_password(a))
+
+
 def _client_login(a: Json) -> object:
-    return opaque.client_login_finish(_b(a["state"]), a["password"], _b(a["ke2"]), _b(a["client_identity"]))
+    return opaque.client_login_finish(_b(a["state"]), _password(a), _b(a["ke2"]), _b(a["client_identity"]))
+
+
+def _verify_bind(a: Json) -> None:
+    opaque.verify_bind(_b(a["session_key"]), a["ceremony_id"], _b(a["session_pub"]), a["bind"])
 
 
 def _verify_register(a: Json) -> None:
@@ -106,7 +139,11 @@ def _verify_proof(a: Json) -> None:
 OPS: dict[str, Callable[[Json], object]] = {
     "normalize_handle": lambda a: opaque.normalize_handle(a["text"]),
     "opaque_message": lambda a: opaque.message(a["kind"], a["text"]),
+    "client_registration_start": _client_registration_start,
+    "client_registration_finish": _client_registration_finish,
+    "client_login_start": _client_login_start,
     "client_login_finish": _client_login,
+    "verify_bind": _verify_bind,
     "kek_password": lambda a: kdf.kek_password(_b(a["export_key"]), a["user_id"]),
     "kek_passphrase": lambda a: kdf.kek_passphrase(_b(a["export_key"]), a["user_id"], _b(a["credential_id"])),
     "open_bundle": lambda a: bundle.open_bundle(_b(a["kek"]), a["user_id"], a["slot"], a["sealed"]),
@@ -263,6 +300,22 @@ def build_opaque() -> Json:
     login_args = {"state": login["state"], "ke2": login["ke2"], "client_identity": _e(password_identity)}
     pw_slot = _slot(kek_pw, bundle.PASSWORD_SLOT, "password")
     pp_slot = _slot(kek_pp, bundle.passphrase_slot(CREDENTIAL_ID), "passphrase")
+    client_steps: dict[str, Json] = {
+        "registration_start": {},
+        "registration_finish": {
+            "state": registration["state"],
+            "response": registration["response"],
+            "client_identity": _e(password_identity),
+        },
+        "login_start": {},
+        "login_finish": login_args,
+    }
+    bind_args = {
+        "session_key": login["session_key"],
+        "ceremony_id": ceremony,
+        "session_pub": _e(SESSION_PUB),
+        "bind": opaque.bind(session_key, ceremony, SESSION_PUB),
+    }
     return {
         "about": "OPAQUE-3DH (RFC 9807) of 04-crypto.md section 4.17 with fixed randomness (seeds of ChaCha20 in the "
         "binding): states and messages in the serialisation of opaque-ke; the KSF cross-checked with pyca Argon2id; "
@@ -364,6 +417,11 @@ def build_opaque() -> Json:
                 },
                 "decrypt_failed",
             ),
+            *(
+                negative(f"{step}_{name}", f"client_{step}", {**args, **password}, HEADER)
+                for step, args in client_steps.items()
+                for name, password in BAD_PASSWORDS
+            ),
             negative(
                 "login_ke2_truncated",
                 "client_login_finish",
@@ -399,6 +457,44 @@ def build_opaque() -> Json:
                 "open_bundle",
                 {"kek": _e(kek_pw), "user_id": USER, "slot": pp_slot["slot"], "sealed": pp_slot["sealed"]},
                 "decrypt_failed",
+            ),
+            negative(
+                "password_slot_kek_of_other_user",
+                "open_bundle",
+                {
+                    "kek": _e(kdf.kek_password(export_key, OTHER_USER)),
+                    "user_id": USER,
+                    "slot": pw_slot["slot"],
+                    "sealed": pw_slot["sealed"],
+                },
+                "decrypt_failed",
+            ),
+            negative(
+                "passphrase_slot_kek_of_other_user",
+                "open_bundle",
+                {
+                    "kek": _e(kdf.kek_passphrase(pp_export, OTHER_USER, CREDENTIAL_ID)),
+                    "user_id": USER,
+                    "slot": pp_slot["slot"],
+                    "sealed": pp_slot["sealed"],
+                },
+                "decrypt_failed",
+            ),
+            negative(
+                "passphrase_slot_kek_of_other_credential",
+                "open_bundle",
+                {
+                    "kek": _e(kdf.kek_passphrase(pp_export, USER, OTHER_CREDENTIAL_ID)),
+                    "user_id": USER,
+                    "slot": pp_slot["slot"],
+                    "sealed": pp_slot["sealed"],
+                },
+                "decrypt_failed",
+            ),
+            negative("bind_other_ceremony", "verify_bind", {**bind_args, "ceremony_id": fixed_id("opaque/other")}, SIG),
+            negative("bind_other_session_pub", "verify_bind", {**bind_args, "session_pub": _e(PASSKEY_PUB)}, SIG),
+            negative(
+                "bind_other_session_key", "verify_bind", {**bind_args, "session_key": pp_login["session_key"]}, SIG
             ),
         ],
     }

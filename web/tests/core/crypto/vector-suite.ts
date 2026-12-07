@@ -21,7 +21,7 @@ import * as runlog from '../../../src/core/crypto/runlog';
 import * as credential from '../../../src/core/crypto/credential';
 import * as dedupe from '../../../src/core/crypto/dedupe';
 import * as enroll from '../../../src/core/crypto/enroll';
-import { CryptoError } from '../../../src/core/crypto/errors';
+import { CryptoError, fail } from '../../../src/core/crypto/errors';
 import * as event from '../../../src/core/crypto/event';
 import * as hpke from '../../../src/core/crypto/hpke';
 import * as identityProof from '../../../src/core/crypto/identity';
@@ -260,7 +260,16 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   // the sign-in methods (ADR-563): opaque.json, access-key.json, method.json
   normalize_handle: async (a) => opaque.normalizeHandle(a.text),
   opaque_message: async (a) => opaque.message(a.kind, a.text),
-  client_login_finish: async (a) => opaque.finishLogin(a.state, a.password, b(a.ke2), fromUtf8(b(a.client_identity))),
+  client_registration_start: async (a) => opaque.startRegistration(password(a)),
+  client_registration_finish: async (a) =>
+    opaque.finishRegistration(a.state, password(a), b(a.response), fromUtf8(b(a.client_identity))),
+  client_login_start: async (a) => opaque.startLogin(password(a)),
+  client_login_finish: async (a) => opaque.finishLogin(a.state, password(a), b(a.ke2), fromUtf8(b(a.client_identity))),
+  verify_bind: async (a) => {
+    // the hub verifies `bind` (agent_hub.crypto.opaque.verify_bind); the browser only computes it
+    const value = await opaque.bind(Secret.of(b(a.session_key)), a.ceremony_id, b(a.session_pub));
+    if (value !== a.bind) fail('signature_invalid');
+  },
   kek_password: async (a) => kdf.kekPassword(Secret.of(b(a.export_key)), a.user_id),
   kek_passphrase: async (a) => kdf.kekPassphrase(Secret.of(b(a.export_key)), a.user_id, b(a.credential_id)),
   parse_key_file: async (a) => accesskey.parseKeyFile(utf8(a.text)),
@@ -289,6 +298,12 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
       method.proofText({ ceremonyId: a.ceremony_id, challenge: b(a.challenge), keyId: a.key_id, userId: a.user_id }),
     ),
 };
+
+/** The password of an `opaque.json` vector: `password`, or `password_utf16` (UTF-16 code units) for a text without a
+ * UTF-8 form, such as one with a lone surrogate, which the UTF-8 vector file cannot hold. */
+function password(a: Any): Any {
+  return Array.isArray(a.password_utf16) ? String.fromCharCode(...(a.password_utf16 as number[])) : a.password;
+}
 
 /** The fields of an access-key login text from its snake_case vector fields. */
 function loginFields(a: Any): accesskey.LoginFields {

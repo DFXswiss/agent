@@ -93,6 +93,46 @@ describe('OPAQUE client', () => {
     );
   });
 
+  it('refuses no text, an empty password and a lone surrogate in every client step', async () => {
+    const decomposed = `u${String.fromCharCode(0x308)}`;
+    expect(opaque.passwordText(decomposed)).toBe(String.fromCharCode(0xfc));
+    // real states and messages, so that only the password can make a finish step fail
+    const lib = await opaque.library();
+    const setup = lib.server.createSetup();
+    const identity = opaque.passwordIdentity('alice@example.org');
+    const userIdentifier = opaque.recordIdentifier(RECORD_ID);
+    const registration = await opaque.startRegistration('pw');
+    const response = b64uDecode(
+      lib.server.createRegistrationResponse({
+        serverSetup: setup,
+        userIdentifier,
+        registrationRequest: b64uEncode(registration.message),
+      }).registrationResponse,
+    );
+    const registered = await opaque.finishRegistration(registration.state, 'pw', response, identity);
+    const login = await opaque.startLogin('pw');
+    const ke2 = b64uDecode(
+      lib.server.startLogin({
+        serverSetup: setup,
+        userIdentifier,
+        registrationRecord: b64uEncode(registered.record),
+        startLoginRequest: b64uEncode(login.message),
+        identifiers: { client: identity, server: opaque.SERVER_IDENTITY },
+      }).loginResponse,
+    );
+    const steps: ((password: string) => Promise<unknown>)[] = [
+      (password) => opaque.startRegistration(password),
+      (password) => opaque.finishRegistration(registration.state, password, response, identity),
+      (password) => opaque.startLogin(password),
+      (password) => opaque.finishLogin(login.state, password, ke2, identity),
+    ];
+    for (const step of steps) expect(await code(() => step('pw'))).toBeNull();
+    const bad = [7, '', `pw${String.fromCharCode(0xd800)}!`, String.fromCharCode(0xdc00)] as unknown as string[];
+    for (const step of steps) {
+      for (const password of bad) expect(await code(() => step(password))).toBe('header_invalid');
+    }
+  });
+
   it('normalises and refuses handles', async () => {
     const handle = `${String.fromCharCode(0x3000)}Alice@EXAMPLE.org${String.fromCharCode(0xfeff)}`;
     expect(opaque.normalizeHandle(handle)).toBe('alice@example.org');
