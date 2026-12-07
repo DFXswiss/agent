@@ -2,7 +2,9 @@
 // channel starts a new scope at its head (`hello`), so events written before – task titles (`task.meta`), the
 // profiles of the org (`org.profile`, `wg.profile`, `member.profile`), the prompts of a task – are pulled once: the
 // newest page of the query (`before`, ADR-086 section 1; never every page), read by the event reader like streamed
-// ones (never trusted unverified).
+// ones (never trusted unverified). The one exception are the org's views, labels and field definitions (ADR-455):
+// what their lists show is decided by their oldest events, so they read every page to the start, not here but with
+// `loadKindToStart` (`org-events.ts`).
 //
 // `pullOnce` shares one pull per query and store generation (a sign-out starts over); a failed pull is forgotten so
 // that the next caller tries again.
@@ -10,7 +12,8 @@
 // `TasksContext` is what the task flows (`core/tasks/*`) need of the signed-in browser: the store, the signed client,
 // the log job of an org (refresh after `seq_conflict`) and the event reader (pulled events enter the store exactly like
 // streamed ones, 04-crypto.md section 5.12). `AppSession.tasks` provides it; tests pass doubles.
-import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { NEWEST, PAGE_MAX } from '../net/pages';
+import { readEvents } from './org-events';
 import type { SignedClient } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
 import type { Store } from '../store/store';
@@ -70,7 +73,8 @@ export async function pullPages(
   let before: number | null = NEWEST;
   let count = 0;
   for (let page = 0; page < (query.pages ?? 1) && before !== null; page += 1) {
-    const read = await eventsBefore(context.client, scopeId, filter, before, PAGE_MAX);
+    // a kind of ADR-455 an older hub does not know is `ticketing_unsupported` (`readEvents`)
+    const read = await readEvents(context, scopeId, filter, before, PAGE_MAX);
     await context.ingest(org, scopeId, read.events);
     count += read.events.length;
     before = read.nextBefore;

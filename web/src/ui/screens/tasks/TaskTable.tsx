@@ -15,6 +15,10 @@ import { selectCountsSignature } from '../../../core/tasks/counts';
 import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
+import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
+import { useNotUnique } from './fieldkit';
+import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { type ColumnFilter, sealedColumn } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -26,10 +30,13 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
+import { type GroupProps, GroupHeader } from './Grouping';
+import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;
+const NO_COLUMNS: readonly ColumnFilter[] = [];
 
 export interface TaskTableProps {
   readonly org: string;
@@ -48,10 +55,79 @@ export interface TaskTableProps {
   /** GitHub organisation and repository of the sealed `task.meta` (empty: any; ADR-107). */
   readonly githubOrg?: string;
   readonly githubRepo?: string;
+  /** Filters of sealed columns in the browser (the dashboard's label filter, ADR-455; empty: none). */
+  readonly columns?: readonly ColumnFilter[];
+  /** "Only not unique" of the dashboard: just the tasks the agent tool counts as not unique (`useNotUnique`). */
+  readonly notUnique?: boolean;
   /** Show the workgroup of each row (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
+  /** The grouping of the dashboard (ADR-455 section 5a; absent: one list). */
+  readonly group?: GroupProps | null;
   /** What an empty list says. */
   readonly empty: ReactNode;
+}
+
+/**
+ * Every loaded row in its groups (the counts of all of them), each group collapsible; a sliding window of `MAX_ROWS`
+ * entries is rendered at a time (`useRowWindow`: a task in several groups is one entry in each; no loaded row is cut
+ * off, "Previous"/"Next" move the window); "Load more" below loads further pages.
+ */
+function GroupedRows({
+  group,
+  items,
+  more,
+}: {
+  readonly group: GroupProps;
+  readonly items: readonly TaskItemData[];
+  readonly more: ReactNode;
+}) {
+  const { app } = useAppEnv();
+  const rows = useMemo(() => items.map((item) => item.row), [items]);
+  const keys = useStore(
+    useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
+    app.store,
+  );
+  const groups = groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  // the entries in the order shown (collapsed groups have none): one per group and task
+  const entries = groups
+    .filter((item) => !group.collapsed.includes(item.key))
+    .flatMap((item) => item.rows.map((row) => `${item.key}|${row.row.task_id}`));
+  const at = useRowWindow(entries.length, MAX_ROWS);
+  const rendered = new Set(entries.slice(at.first, at.end));
+  return (
+    <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+      {groups.map(({ key, rows: members }) => {
+        const collapsed = group.collapsed.includes(key);
+        return (
+          <section key={key} className="flex min-w-0 flex-col gap-1" data-testid="tasks.group.section" data-group={key}>
+            <GroupHeader
+              group={key}
+              name={group.name(key)}
+              count={members.length}
+              collapsed={collapsed}
+              onToggle={() => group.onToggle(key)}
+            />
+            {!collapsed && (
+              <ul className="flex flex-col">
+                {members
+                  .filter((item) => rendered.has(`${key}|${item.row.task_id}`))
+                  .map((item) => {
+                    const { className, ...data } = taskRowAttributes(item);
+                    return (
+                      <li key={item.row.task_id} className={className} {...data}>
+                        <TaskItem item={item} />
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      <RowWindowNav at={at} size={MAX_ROWS} testId="tasks.groups" />
+      {more}
+    </div>
+  );
 }
 
 export function TaskTable({
@@ -64,7 +140,10 @@ export function TaskTable({
   search = '',
   githubOrg = '',
   githubRepo = '',
+  columns = NO_COLUMNS,
+  notUnique = false,
   showWorkgroup = false,
+  group = null,
   empty,
 }: TaskTableProps) {
   const { app } = useAppEnv();
@@ -77,16 +156,28 @@ export function TaskTable({
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
-    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo }),
-    [org, lists, state, mine, search, githubOrg, githubRepo],
+    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo, columns }),
+    [org, lists, state, mine, search, githubOrg, githubRepo, columns],
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
-  const rows = view.rows;
+  // "Only not unique" of the dashboard: the same set as the table's (`useNotUnique`)
+  const { found, complete: scannedAll } = useNotUnique(view.rows, notUnique);
+  const rows = useMemo(() => {
+    if (!notUnique) return view.rows;
+    const doubled = notUniqueTasks(found);
+    return view.rows.filter((row) => doubled.has(row.task_id));
+  }, [view.rows, notUnique, found]);
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
-  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones
+  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a filter of
+  // sealed columns and a grouping by labels or a field their `task.fields` (a grouping by topic, status, urgency or
+  // person groups by the row itself and reads none)
   useTitles(view.merged);
+  const groupedBySealed = group !== null && sealedColumn(group.by);
+  useEffect(() => {
+    if ((columns.length > 0 || groupedBySealed) && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
+  }, [app, columns, groupedBySealed, view.merged]);
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
@@ -151,6 +242,11 @@ export function TaskTable({
           </button>
         </div>
       )}
+      {notUnique && scannedAll === false && (
+        <p role="status" className="text-amber-800" data-testid="tasks.not-unique-unknown">
+          {t('tasks.not-unique-unknown')}
+        </p>
+      )}
       {(view.status === 'loading' || (scan.loading && rows.length === 0)) && (
         <p className="text-gray-600" data-testid="tasks.list-loading">
           {t('tasks.loading')}
@@ -159,22 +255,43 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
-      <WindowedList
-        listId={listId}
-        items={items}
-        getKey={taskKey}
-        Row={TaskItem}
-        same={sameTaskItem}
-        newest="start"
-        page={PAGE_SIZE}
-        maxRows={MAX_ROWS}
-        testId="tasks.list"
-        testIds={{ loadMore: 'tasks.more' }}
-        rowAttributes={taskRowAttributes}
-        hasMore={paging && view.binding !== null}
-        loading={view.busy}
-        onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-      />
+      {group === null ? (
+        <WindowedList
+          listId={listId}
+          items={items}
+          getKey={taskKey}
+          Row={TaskItem}
+          same={sameTaskItem}
+          newest="start"
+          page={PAGE_SIZE}
+          maxRows={MAX_ROWS}
+          testId="tasks.list"
+          testIds={{ loadMore: 'tasks.more' }}
+          rowAttributes={taskRowAttributes}
+          hasMore={paging && view.binding !== null}
+          loading={view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        />
+      ) : (
+        <GroupedRows
+          group={group}
+          items={items}
+          more={
+            paging &&
+            view.binding !== null && (
+              <button
+                type="button"
+                className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm disabled:opacity-50"
+                disabled={view.busy}
+                onClick={() => void loadOverviewMore(app.tasks, query)}
+                data-testid="tasks.more"
+              >
+                {t(view.busy ? 'lists.loading' : 'lists.load-more')}
+              </button>
+            )
+          }
+        />
+      )}
       {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
   );

@@ -68,7 +68,10 @@ def test_task_queue(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[path] = lambda body, request: (200, {"task_id": task})
     assert tool.run("task", "queue", "--task", task)[1]["reason"] == "response_invalid"
     del hub.hooks[path]
-    assert tool.run("task", "queue", "--task", task)[1]["hub_error"] == "not_found"
+    # the double's own queue: nothing waits in a known task, an unknown task is not found
+    assert tool.run("task", "queue", "--task", task)[1]["prompts"] == []
+    unknown = "01930009-0000-7000-8000-0000000000ff"
+    assert tool.run("task", "queue", "--task", unknown)[1]["hub_error"] == "not_found"
     assert tool.run("task", "queue", "--task", "x")[1]["error"] == "invalid_argument"
 
 

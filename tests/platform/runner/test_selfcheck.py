@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner import threads
+from agent_runner import procmem, threads
 from agent_runner.selfcheck import check, tasks
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -181,6 +181,59 @@ def test_a_minute_of_refusals_decides_one_restart() -> None:
         "runner.alert self_restart reason=threads failed_s=60",
         "runner.alert pass_recovered area=selfcheck pass=probe",  # after three passing rounds in a row
     ]
+
+
+def test_a_minute_above_the_memory_bound_decides_one_restart() -> None:
+    """2026-12-04: a daemon of 5.8 GiB stalled its event loop on every fork and full collection until a person
+    restarted it (the new process held 382 MiB). Every round first reads the memory the process costs now; above
+    `RESTART_MEMORY_BYTES` it counts as `memory` (the probes do not run), a limit of the process itself: a minute of it
+    restarts the daemon, within the same bound of three restarts an hour as the other reasons."""
+    gib = 1024**3
+    held: list[int | None] = [int(0.4 * gib), 5 * gib, 5 * gib, None, 5 * gib, 5 * gib, 5 * gib, 3 * gib]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 7000.0, look_once=lambda: None, memory_bytes=lambda: held.pop(0))
+    assert (found.memory_limit, check.RESTART_MEMORY_BYTES) == (4 * gib, 4 * gib)
+    assert "memory" in check.RESTART_REASONS
+    seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105])
+    # an unread memory (at 45 s) is no verdict: it passes like a round below the bound
+    assert seen == [None, "memory", "memory", None, "memory", "memory", "memory", None]
+    assert due == [None, None, None, None, None, "memory", "memory", "memory"]
+    assert found.failures == {**dict.fromkeys(check.REASONS, 0), "memory": 5}
+    found.recorded()
+    assert (found.restarts["memory"], found.recent) == (1, [7000.0])
+    assert log.getvalue().splitlines() == [
+        "runner.alert pass_failing area=selfcheck pass=probe reason=memory",
+        "runner.alert self_restart reason=memory failed_s=60",
+    ]
+
+
+def test_the_memory_is_read_before_the_probes_and_the_default_reader_is_the_process() -> None:
+    """A process above the bound counts as `memory` without running the probes: a process that large may fail them in
+    a way that is no verdict (`ENOMEM` of a fork, a timeout), which would end the round before its memory counted
+    (review 2 of this change). Below the bound the probes decide."""
+    probed: list[int] = []
+
+    def probe_fails_without_a_verdict() -> str | None:
+        probed.append(1)
+        raise OSError(errno.ENOMEM, "Cannot allocate memory")
+
+    held = [8 * 1024**3, 1024**3]
+    found = check.SelfCheck(
+        io.StringIO(), Clock(), lambda: 0.0, look_once=probe_fails_without_a_verdict, memory_bytes=lambda: held.pop(0)
+    )
+    assert found.look() == "memory"
+    assert probed == []
+    with pytest.raises(OSError, match="Cannot allocate"):  # below the bound the probes run; their failure ends it
+        found.look()
+    assert probed == [1]
+    refused = check.SelfCheck(
+        io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: "processes", memory_bytes=lambda: 0
+    )
+    assert refused.look() == "processes"
+    plain = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: None)
+    assert plain.memory_bytes is procmem.memory_bytes
+    assert plain.look() is None  # this test process holds far less than 4 GiB
 
 
 def test_three_passing_rounds_end_the_series_before_the_minute() -> None:

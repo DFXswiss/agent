@@ -1,0 +1,13 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "list",
+  "filters": {
+    "repo": "x"
+  },
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}

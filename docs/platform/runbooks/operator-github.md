@@ -25,7 +25,8 @@ was stored for someone else before.
 
 The token reaches as far as the account. Use a dedicated account for AI work with access to the needed repositories
 only, and a token with the rights the operations need (classic token: scope `repo`; fine-grained token: contents,
-pull requests and issues read/write, metadata read on the selected repositories). A commit that changes
+pull requests, issues and actions read/write, metadata read on the selected repositories; actions for the job logs
+and re-runs of `github.get_job_logs` and `github.rerun`). A commit that changes
 `.github/workflows/` can only be pushed with the scope `workflow` (fine-grained: "Workflows" read/write); without it
 such a push fails at GitHub. Granting it lets agents change CI: decide per account. A fine-grained token reaches only
 repositories of the account's owner or its organizations, not repositories where the account is only a collaborator

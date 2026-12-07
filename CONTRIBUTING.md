@@ -44,7 +44,7 @@ Complete test coverage is the goal of this repository. Every pull request helps 
 
 ### The coverage floor
 
-CI measures line and branch coverage of `src/agent_cli` with `coverage` on every pull request (`.github/workflows/test.yml`, settings under `[tool.coverage]` in `pyproject.toml`). Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal. `fail_under` holds that floor value. A pull request never lowers it. A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
+CI measures line and branch coverage of `src/agent_cli` with `coverage` on every pull request that changes a file of the legacy side and on every push to `develop` and `main` (`.github/workflows/test.yml`, whose job `scope` decides it as `docs/platform/spec/07-testing.md` section 8 says; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are; settings under `[tool.coverage]` in `pyproject.toml`). Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal. `fail_under` holds that floor value. A pull request never lowers it. A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
 
 Tests marked `timing` assert wall-clock bounds. Coverage tracing slows the measured code, so CI runs them in a separate step without it. Run the same measurement locally with:
 
