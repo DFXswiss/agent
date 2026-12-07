@@ -1,4 +1,4 @@
--- 0082_prompt_steps_by_time: since when a step of a main session delivers only a prompt the hub received before it
+-- 0083_prompt_steps_by_time: since when a step of a main session delivers only a prompt the hub received before it
 -- (`agent_hub.sessions.prompts`, "Delivery"; 03-api.md section 4.6.4).
 --
 -- One row: the time this migration ran. Steps received before it are counted as before (each takes the next prompt),

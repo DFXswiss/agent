@@ -463,9 +463,10 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   the next of the prompts received before it began - so the routing recorded until then stays as it was. Limit: a
   stray step received after a prompt (or up to the 1 s allowance before it) but before its delivery still takes it,
   and each following step then takes the next prompt one step early, until a step finds no prompt received before
-  it. A prompt taken this way is still delivered when the device already holds a delivery row for it (`pending`, or
-  `registered`/`typed` at the guest); a prompt the device holds no row for yet is recorded as delivered and never
-  handed over, as under the counting rule. The device never adopts a delivery it still holds `pending` from
+  it. A prompt taken this way is still delivered when the device holds it `pending`; one the device holds
+  `registered` or `typed` is delivered only when the guest already holds its registration; otherwise, and when the
+  device holds no row for it yet, it is recorded as delivered and never handed over, as under the counting rule. The
+  device never adopts a delivery it still holds `pending` from
   `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never

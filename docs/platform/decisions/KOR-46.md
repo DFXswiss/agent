@@ -33,7 +33,7 @@ visible. Architecture in [ADR-083](../adr/083-who-speaks-in-a-shared-session.md)
    organization is charged as before ([A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15)).
 7. **Withdrawal decided by the device.** The hub alone cannot know whether the guest already has a prompt; with the
    in-order routing (the steps - transitions into `working` plus refusals - take the prompts one by one; since
-   migration `0082_prompt_steps_by_time` a step takes only a prompt received before it, 03-api.md section 4.6.4) a
+   migration `0083_prompt_steps_by_time` a step takes only a prompt received before it, 03-api.md section 4.6.4) a
    withdrawal decided by the hub could
    shift every later prompt. The device decides and reports through the ordered outbox; the hub decides alone only
    for a session without device. Prompts of a failed session wait for "Retry" and cannot be withdrawn.

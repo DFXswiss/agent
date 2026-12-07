@@ -34,7 +34,7 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   a prompt sent to an idle session as delivered when an earlier turn had been counted without a prompt of a person
   (2026-12-03: the prompt was never handed to the session, the watchdog saw nothing pending and `task queue` showed
   nothing, until the same prompt was sent again 25 minutes later). Steps the hub received before the time-matching
-  began (`hub.prompt_steps_by_time`, migration `0082_prompt_steps_by_time`) are still counted by number, only against
+  began (`hub.prompt_steps_by_time`, migration `0083_prompt_steps_by_time`) are still counted by number, only against
   the prompts received before it, so the routing recorded under the counting rule stays as it was and nothing already
   delivered becomes pending again. A transition into `working` with the
   reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
