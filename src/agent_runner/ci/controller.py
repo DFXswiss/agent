@@ -241,7 +241,10 @@ class Head:
 
 
 LEFTOVER_KEEP_S = 3600.0
-"""How long the last aggregate of a superseded head is posted again at most (`Controller._flush`)."""
+"""How long the last aggregate of a superseded head is posted again at most (`Controller._flush`). Not `ENDING_KEEP_S`:
+that bounds asking the runner for the reports of an ended head (by the runner's keep of a check's log); this bounds
+posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once the head is followed
+again."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone"})
@@ -855,8 +858,8 @@ class Controller:
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
     def page_of(self, head: Head) -> str | None:
-        """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL meant for the head's
-        aggregated status; None without an owner or without `task_url`."""
+        """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL of the statuses of the
+        head's checks (`target`); None without an owner or without `task_url`."""
         return None if head.attribution is None else self.config.page(head.attribution.owner.task_id, head.run)
 
     def target(self, head: Head) -> str | None:

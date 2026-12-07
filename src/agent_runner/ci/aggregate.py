@@ -2,8 +2,9 @@
 
 The checks of `.agent/ci.json` run separately and in parallel; towards GitHub the controller reports their aggregate on
 the context `agent/ci` (`CONTEXT`, the context that already carries the `error` of a definition that does not fit).
-Its target URL is the link of the head's task on agent.dfx.swiss (a page with the detail per check - name, state,
-duration, log - is a separate change; until then the description names the checks that did not pass).
+Its target URL is the head's CI page on agent.dfx.swiss with the detail per check - name, state, duration, log
+(`Controller.target`, ADR-691; the task's link for an older runner without `report`); the description names the
+checks that did not pass.
 
 `aggregate` is fail-closed: it is `success` only when the head has at least one check and every check `passed`. Any
 other final state (`failed`, `timed_out`, `cancelled`, `error`) - and any state it does not know - makes it `failure`
