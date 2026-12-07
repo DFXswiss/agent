@@ -104,8 +104,9 @@ going is left to the schedule; a run whose gate passed is never re-run (failed t
 attempt is left failed, so a gate that keeps failing cannot loop. When GitHub refuses a re-run because another release
 (a comment and the schedule can come together) already started the run again, that is no error. A pull request that
 fails to release, and a failure to find the pull requests of the event, are warnings of the job, not failures: the job
-ends red only when its own setup fails (no token, an event file that cannot be read) or it runs past its five
-minutes, and it has no concurrency group, so no run of it is ever cancelled by a newer one. The schedule reads the
+ends red only when its own setup fails (no token, an event file that cannot be read, a failed checkout of the default
+branch) or it runs past its five minutes, and it has no concurrency group, so no run of it is ever cancelled by a newer
+one. For a pull request it first looks for held runs and checks the comment only when there is one. The schedule reads the
 comments of at most 40 pull requests, those with the newest held runs, and releases at most 20 of them whose head has
 a comment of the author that may be its Review 1 (pull requests still being pushed, without Review 1, have the newest
 held runs; a reviewed head whose release was missed is older); a pull request whose comments it cannot read is
@@ -144,9 +145,11 @@ guard.
   comment in the repository and 48 a day from the schedule, about 110 a day at the comment rate of 2026-12-06; the tip
   starts afresh with every merge into `develop`. `.github/pr-guard.json` lists the workflow in
   `lifecycle.ignored_workflows`, like the guard itself, so the guard never counts a release run, and its `ci_state`
-  reads up to 1000 check runs. A release run ends red only in the cases of section 4 and is never cancelled, so the
-  platform's own check summary of that head (`github.get_checks`, the brief `github.get_pull_request` and the gate of
-  `github.merge`, `agent_runner.github.merge.checks_of`), which has no ignore list, does not turn red through it.
+  reads up to 999 check runs. The platform's own check summary of that head (`github.get_checks`, the brief
+  `github.get_pull_request` and the gate of `github.merge`, `agent_runner.github.merge.checks_of`) has no ignore list:
+  a release run turns it red only in the cases of section 4 (no token, an event file that cannot be read, a failed
+  checkout of the default branch, more than five minutes), until the next merge into `develop` moves the tip, and is
+  never cancelled; while a release run is going, that summary of the release pull request reads `pending`.
   That summary read only the first 100 check runs of a commit; it now reads every page up to 1000 and refuses a commit
   with more (`invalid_response`), so a failed check of the release pull request on a later page is never missed. A
   `workflow_run` trigger, as the guard has, would add one check run there for every suite run of the repository (about

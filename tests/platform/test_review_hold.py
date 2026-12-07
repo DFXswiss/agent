@@ -397,12 +397,23 @@ def test_the_release_dry_run_writes_nothing() -> None:
 
 def test_the_release_re_runs_nothing_without_the_comment_or_for_a_closed_pull_request() -> None:
     github = released([run(2, TEST)])
+    held_jobs(github, 2)
     github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [comment(review_body(head=OLD))])
     assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
+    assert any("/comments" in call for call in github.calls)  # a held run: the comment was checked, and holds
     closed = released([run(2, TEST)], state="closed")
     assert hold.release_pull(closed.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
     assert github.posts == closed.posts == []
-    assert not any("/actions/" in call for call in github.calls + closed.calls)
+    assert not any("/actions/" in call for call in closed.calls)
+
+
+def test_a_head_without_a_held_run_costs_no_read_of_its_comments() -> None:
+    """A reviewed head whose suites ran and failed on their own stays among the failed runs the sweep reads; the
+    release finds no held run there and does not run the guard's check of the comment."""
+    github = released([run(2, TEST), run(3, STATIC, status="in_progress")])
+    held_jobs(github, 2, "success")
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
+    assert not any("/comments" in call for call in github.calls)
 
 
 @pytest.mark.parametrize(

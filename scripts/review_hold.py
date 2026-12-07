@@ -232,8 +232,35 @@ def _run_key(run: Mapping[str, Any]) -> tuple[str, int]:
     return str(run.get("created_at") or ""), ident if type(ident) is int else 0
 
 
+def _held_runs(api: Any, config: HoldConfig, *, repo: str, sha: str, head_repo: str) -> list[tuple[int, int]]:
+    """`(id, attempt)` of the newest completed run of each held workflow for `sha` and `head_repo` whose step `review 1`
+    did not pass and whose attempt is below `MAX_ATTEMPTS`."""
+    runs = [
+        run
+        for run in _runs(api, repo, f"head_sha={sha}&event=pull_request")
+        if run.get("head_sha") == sha
+        and _object(run.get("head_repository"), "run head repository").get("full_name") == head_repo
+    ]
+    held: list[tuple[int, int]] = []
+    for path in config.workflows:
+        mine = [run for run in runs if run.get("path") == path]
+        if not mine:
+            continue
+        run = max(mine, key=_run_key)
+        run_id, attempt = run.get("id"), run.get("run_attempt")
+        if type(run_id) is not int or type(attempt) is not int:
+            raise HoldError("workflow run id or attempt unreadable")
+        if run.get("status") == "completed" and attempt < MAX_ATTEMPTS and _held(api, repo, run_id):
+            held.append((run_id, attempt))
+    return held
+
+
 def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_run: bool = False) -> list[str]:
-    """Re-run the held runs of the current head of pull request `number` once its Review 1 comment exists."""
+    """Re-run the held runs of the current head of pull request `number` once its Review 1 comment exists.
+
+    The held runs are found first and the comment is checked only when there is one: a reviewed head whose suites ran
+    and failed on their own stays among the failed runs the sweep reads, and costs then a few reads instead of the
+    guard's whole check of the comment."""
     pull = _object(api.get_json(f"/repos/{repo}/pulls/{number}"), "pull request")
     if pull.get("state") != "open":
         return []
@@ -244,25 +271,11 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
     head_repo = _object(head.get("repo"), "pull request head repository").get("full_name")
     if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
         raise HoldError("pull request head unreadable")
-    if not review_1_at(api, repo=repo, number=number, head=sha):
+    held = _held_runs(api, config, repo=repo, sha=sha, head_repo=head_repo)
+    if not held or not review_1_at(api, repo=repo, number=number, head=sha):
         return []
-    runs = [
-        run
-        for run in _runs(api, repo, f"head_sha={sha}&event=pull_request")
-        if run.get("head_sha") == sha
-        and _object(run.get("head_repository"), "run head repository").get("full_name") == head_repo
-    ]
     writes: list[str] = []
-    for path in config.workflows:
-        mine = [run for run in runs if run.get("path") == path]
-        if not mine:
-            continue
-        run = max(mine, key=_run_key)
-        run_id, attempt = run.get("id"), run.get("run_attempt")
-        if type(run_id) is not int or type(attempt) is not int:
-            raise HoldError("workflow run id or attempt unreadable")
-        if run.get("status") != "completed" or attempt >= MAX_ATTEMPTS or not _held(api, repo, run_id):
-            continue
+    for run_id, attempt in held:
         if dry_run:
             writes.append(f"dry-run:rerun:{run_id}")
             continue
