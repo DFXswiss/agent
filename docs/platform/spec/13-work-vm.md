@@ -48,10 +48,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of
-  the task exists, the VM's implicit start in flight (a call of that session may wait for it), a job the runner did
-  not start (one from before its restart) or a job list it cannot read; checked
-  under the VM's lock -
-  and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
+  the task exists, a start of the VM in flight (an implicit start a call of that session may wait for, an explicit
+  `workvm.request` of that session from the VM's row on, or the resume of the stopped VM until its caller has it), a
+  job the runner did not start (one from before its restart) or a job list it cannot read; checked under the VM's
+  lock - and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
   cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
   running when its VM is deleted or stopped ends `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming
   the VM, the reason and, for a release, the releasing session (log `runner.workvm job_lost job_id= workvm_id= action=
@@ -599,7 +599,10 @@ machine-id at first boot (cloud-init new instance-id).
   flight the same way, also a larger one a resizing call begins meanwhile, before it forgets that scope and its kept
   failure: what the start left goes with reason `released`, `workvm.release` answers `released: true` with the ID of
   the start it cancelled when no row of the scope is left, and a call that was resizing that start answers the
-  cancellation instead of starting the scope again. The teardown of a failed or cancelled start itself
+  cancellation instead of starting the scope again. A subagent's `workvm.release` (it works only in its own session
+  VM, whatever `scope` it names, §2) cancels its own start in flight the same way: what the start left goes with
+  reason `released`, and the answer is `released: true` with the ID of that start when no row of its scope is left.
+  The teardown of a failed or cancelled start itself
   cannot be cancelled: it runs shielded to its end, a cancel that arrives meanwhile takes effect afterwards, and a
   start that is already being cancelled is only waited for, not cancelled again.
   Calls waiting for a cancelled start get `unavailable` ("The start of the work VM was cancelled ..."); the next call

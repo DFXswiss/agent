@@ -574,7 +574,8 @@ class VolumeCheck:
         self.alert = alert
         self.checked_at = -ttl
         self.looked_from = -ttl
-        """When the last look began: a fresh look counts only when it began after the caller asked."""
+        """When the last look that returned began (a look that raised leaves it as it was): a fresh look counts only
+        when it began after the caller asked."""
         self.away_at = -math.inf
         """When a look last found the volume away (`time.monotonic` at its end), also one that mounted it back."""
         self.ok = False

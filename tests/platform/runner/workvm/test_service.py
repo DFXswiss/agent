@@ -850,14 +850,15 @@ def test_concurrent_fresh_looks_share_a_look_begun_after_they_asked() -> None:
 def test_a_look_that_raises_does_not_count_for_a_fresh_caller_that_waited_for_it() -> None:
     """Review 2 of #604: the begin of a look was recorded before the look returned. A fresh caller that asked before
     the look began and waited for the lock took a look that raised for its own and answered the old cached "in place"
-    without looking. Now only a look that returned counts: that caller looks itself."""
+    without looking. Now only a look that returned counts: that caller looks itself. The look raises an error the
+    command runner does not catch itself (it turns an `OSError` into a failed result): an unexpected failure."""
     disk = Disk(accounts.HOME_ROOT)
     raised: list[Sequence[str]] = []
 
     def hangs_once(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         if not raised:
             raised.append(argv)
-            raise OSError("diskutil hangs")
+            raise RuntimeError("the look broke")
         return disk(argv, timeout)
 
     check = service.VolumeCheck(False, disk, ttl=3600.0)
@@ -873,7 +874,7 @@ def test_a_look_that_raises_does_not_count_for_a_fresh_caller_that_waited_for_it
         return list(await asyncio.gather(first, second, return_exceptions=True))
 
     first, second = asyncio.run(body())
-    assert isinstance(first, OSError)
+    assert isinstance(first, RuntimeError)
     assert second is False  # its own look, not the cached "in place"
     assert len(raised) == 1
 

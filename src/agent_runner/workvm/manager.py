@@ -36,8 +36,11 @@
   gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a slot an idle VM
   holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
-  its own session VM; the task VM stays while another session holds it (`_held_by`: a job of another live session, a
-  tool call in progress, a job from before a restart while another live main session exists). A job that was
+  its own session VM, and a subagent's release (or a main session's release of its own scope) cancels the start of
+  that scope still in flight too. The task VM stays while another session holds it (`_held_by`): a job of another live
+  session, a tool call in progress, and - while another live main session of the task exists - a job from before a
+  restart, a job list that cannot be read, and a start of the VM in flight (`_start_in_flight`: an implicit start, an
+  explicit `workvm.request` from its row on, a resume until its caller has the VM). A job that was
   still running when its VM was deleted or stopped keeps why (`lost_jobs`): its `workvm_output` / `workvm_kill` names
   the VM, the reason and the releasing session, and the log has `runner.workvm job_lost`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
@@ -100,7 +103,7 @@ import secrets
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -627,8 +630,9 @@ class WorkVms:
         self.released = asyncio.Event()
         """Set (and replaced) when a slot, RAM or a place in the queue became free: the waiting requests look now."""
         self.last_call: dict[str, datetime] = {}
-        self.calls: Counter[str] = Counter()
-        """Tool calls in progress per work VM (a VM with a call in progress is not idle)."""
+        self.calls, self.resuming = Counter[str](), Counter[str]()
+        """Tool calls in progress per work VM (a VM with a call in progress is not idle), and the resumes of stopped
+        VMs in flight per work VM (`_resuming`: from the queue until the caller has the VM)."""
         self.runs: dict[str, Run] = {}
         self.slot_lock = deps.admission.lock
         """The device's one transaction (`Admission.lock`, shared with the workgroup VMs): held from choosing a free
@@ -928,14 +932,18 @@ class WorkVms:
             except CallFailed as busy:
                 raise OperationFailed("limit_exceeded", retryable=True, message=busy.message) from None
             existing = None
+        key = ("session", session.id) if scope == "session" else ("task", session.task_id)
+        got: WorkVm | None = None
         if existing is not None and existing.state == "stopped":
             self._check_credit(session)
-            existing = await self._resume(existing)
-        key = ("session", session.id) if scope == "session" else ("task", session.task_id)
-        if existing is not None:
-            vm = await self.ensure_running(existing)
+            with self._resuming(existing.id):  # a start in flight until this request has the running VM (`_held_by`)
+                resumed = await self._resume(existing)
+                got = None if resumed is None else await self.ensure_running(resumed)
+        elif existing is not None:
+            got = await self.ensure_running(existing)
+        if got is not None:
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
-            return self._result(vm, created=False, started=started, choice=self._ran(need, vm, None, command))
+            return self._result(got, created=False, started=started, choice=self._ran(need, got, None, command))
         vm = await self.obtain(session, scope=scope, size=choice.size, implicit=implicit, triggered_by=triggered_by)
         self.start_failed.pop(key, None)
         if previous is not None:  # it replaced a smaller VM: its first job records `enlarged` and gets the workspace
@@ -1664,13 +1672,14 @@ class WorkVms:
         """`workvm.release`: the VM of the scope goes. A subagent works only in its own session VM (`_vm_of`,
         `request`), so its release only ever reaches that one, whatever `scope` it names - before, a subagent's
         release without `scope` (`task` by default) deleted the task VM of its main session in the middle of its jobs.
-        The task VM stays while another session holds it (`_held_by`: a job of another live session, a tool call in
-        progress, or - while another live main session exists - the VM's implicit start in flight, which a call of that
-        session may wait for, a job from before a restart or a job list that cannot be read): the answer is
-        `released: false`
-        with `in_use` (log `release_refused ... holders=<n>`); a running job of another session is never ended by a
-        release. The check runs under the VM's lock in `_delete` (`keep_for`), and the calls are looked at again after
-        the VM is marked `deleting`, as `unless_busy` does: a call that began meanwhile keeps the VM as well."""
+        A subagent's release, and a main session's release of its own scope, cancel the start of that scope still in
+        flight as well (`_leave_own_scope`). The task VM stays while another session holds it (`_held_by`: a job of
+        another live session, a tool call in progress, or - while another live main session exists - a start of the VM
+        in flight (an implicit start, an explicit `workvm.request` or a resume, `_start_in_flight`), a job from before a
+        restart or a job list that cannot be read): the answer is `released: false` with `in_use` (log
+        `release_refused ... holders=<n>`); a running job of another session is never ended by a release. The check
+        runs under the VM's lock in `_delete` (`keep_for`), and the calls are looked at again after the VM is marked
+        `deleting`, as `unless_busy` does: a call that began meanwhile keeps the VM as well."""
         own = session.id if session.parent_id is not None or params.get("scope", "task") == "session" else None
         cancelled = None
         if own is not None:
@@ -1694,16 +1703,17 @@ class WorkVms:
 
     async def _held_by(self, vm: WorkVm, session: LocalSession) -> set[str]:
         """What holds the VM for another session now (called under the VM's lock): a tool call in progress (`call`),
-        the implicit start of the VM in flight while another live main session of the task exists (`start`: a call
-        that waits for the start in `_implicit` is counted in `calls` only once the start is done, and the start does
-        not take the VM's lock), and every job running in the VM's job list that belongs to another live session (its
-        run) or that this daemon did not start - a job from before a restart - while another live main session of the
-        task exists (`job:<id>`; a subagent never works in the task VM). A
-        list that cannot be read keeps every run of another session, and - as a job the daemon does not know - the VM
-        itself while another live main session of the task exists (`jobs_unreadable`; after a restart the daemon knows
-        no run at all): nothing is ended on a guess."""
+        a start of the VM in flight while another live main session of the task exists (`start`, `_start_in_flight`:
+        an implicit start a call waits for in `_implicit`, the start of an explicit `workvm.request` from its row on,
+        and the resume of a stopped VM until its caller has it - a call is counted in `calls` only once the VM runs,
+        a request never, and no start holds the VM's lock while it waits or boots), and every job running in the VM's
+        job list that belongs to another live session (its run) or that this daemon did not start - a job from before
+        a restart - while another live main session of the task exists (`job:<id>`; a subagent never works in the task
+        VM). A list that cannot be read keeps every run of another session, and - as a job the daemon does not know -
+        the VM itself while another live main session of the task exists (`jobs_unreadable`; after a restart the
+        daemon knows no run at all): nothing is ended on a guess."""
         holders = {"call"} if self.calls[vm.id] else set()
-        if any(start.vm.id == vm.id for start in self.starting.values()) and await records.live_main_sessions(
+        if self._start_in_flight(vm) and await records.live_main_sessions(
             self.deps.db, vm.task_id, except_id=session.id
         ):
             holders.add("start")
@@ -2135,7 +2145,14 @@ class WorkVms:
         is (None: deleted meanwhile); a VM that does not start is deleted (`failed`) and None returned (the caller gets
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
-        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
+        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. The resume is a start in flight of the VM
+        (`_resuming`, `_held_by`) until it returns - also after it left the queue -, and a call counts itself in
+        `calls` right after, without a wait between (`_call`)."""
+        with self._resuming(vm.id):
+            return await self._resume_queued(vm)
+
+    async def _resume_queued(self, vm: WorkVm) -> WorkVm | None:
+        """The resume of `_resume`: its turn in the queue, then the start in its slot."""
         waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id, task_id=_task_of(vm.task_id), cpus=vm.cpus)
 
         async def attempt() -> WorkVm | None:
@@ -2559,12 +2576,27 @@ class WorkVms:
         return list(self.left)
 
     def _busy_here(self, vm: WorkVm) -> bool:
-        """This daemon works on the VM now: its start waits or runs (queue, implicit start) or its lock is held."""
+        """This daemon works on the VM now: a start of it is in flight (`_start_in_flight`) or its lock is held."""
+        return self._start_in_flight(vm) or self._lock(vm.id).locked()
+
+    def _start_in_flight(self, vm: WorkVm) -> bool:
+        """A start of the VM is in flight in this daemon: an implicit start (`starting`), a start that waits in the
+        queue or boots (`queue`: an explicit `workvm.request` from its row on, a resume) or a resume until its caller
+        has the VM (`resuming`: after it left the queue, until a call counts itself or a request has the running VM)."""
         return (
-            any(waiter.workvm_id == vm.id for waiter in self.queue)
-            or any(start.vm.id == vm.id for start in self.starting.values())
-            or self._lock(vm.id).locked()
+            any(start.vm.id == vm.id for start in self.starting.values())
+            or any(waiter.workvm_id == vm.id for waiter in self.queue)
+            or self.resuming[vm.id] > 0
         )
+
+    @contextlib.contextmanager
+    def _resuming(self, workvm_id: str) -> Iterator[None]:
+        """Mark a resume of the VM in flight (`resuming`, `_start_in_flight`) while the block runs."""
+        self.resuming[workvm_id] += 1
+        try:
+            yield
+        finally:
+            self.resuming -= Counter({workvm_id: 1})
 
     async def reconcile(self, left: Sequence[WorkVm] | None = None) -> None:
         """After a restart of the runner the work VMs of the sessions go on (HOT-42): every VM `left` over from before

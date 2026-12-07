@@ -207,6 +207,119 @@ def test_an_implicit_start_another_main_session_waits_for_holds_the_task_vm(worl
     )
 
 
+def test_an_explicit_request_of_another_main_session_in_flight_holds_the_task_vm(world: World) -> None:
+    """Review 2 of #604 (the probe): the start of an explicit `workvm.request` (row `starting`) is no implicit start,
+    takes no VM lock and counts no call, so a release deleted the row under it and the request then answered `running`
+    on that row. Now every start of the VM in flight holds it: the answer is `in_use`, and the request gets the VM."""
+    live_session(world, OTHER)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vms.deps.base_for = gate.base_for
+        requested = asyncio.ensure_future(vms.request(session(OTHER), {}))
+        while gate.waiting == 0:  # the row is inserted, the start waits at the clone
+            await asyncio.sleep(0.01)
+        (row,) = await records.live(vms.deps.db)
+        idle = (dict(vms.calls), dict(vms.starting))
+        refused = await vms.release(session(), {})
+        kept = states(world)
+        gate.event.set()
+        return row, idle, refused, kept, await requested
+
+    row, idle, refused, kept, answered = world.run(body)
+    assert (row.state, idle) == ("starting", ({}, {}))  # no call counted, no implicit start
+    assert refused == {"released": False, "workvm_id": row.id, "in_use": True}
+    assert kept == {"task": "starting"}
+    assert (answered["workvm_id"], answered["state"]) == (row.id, "running")
+    assert states(world) == {"task": "running"}
+
+
+async def stopped_task_vm(vms: WorkVms) -> str:
+    """The task VM of the main session, stopped (`idle`) with its disk."""
+    task_vm = await vms.request(session(), {})
+    vm = await records.get(vms.deps.db, task_vm["workvm_id"])
+    assert vm is not None
+    assert await vms.stop(vm, reason="idle")
+    return str(task_vm["workvm_id"])
+
+
+@pytest.mark.parametrize("by", ["request", "call"])
+def test_a_resume_of_another_main_session_holds_the_task_vm_until_its_caller_has_it(world: World, by: str) -> None:
+    """Review 2 of #604: the resume of a stopped task VM by another live main session left the queue once the VM ran,
+    and its caller counted itself (a call) or answered (a request) only after a wait - a release in between deleted the
+    VM under it. The resume is a start in flight until its caller has the VM: the release here comes right after the
+    resume left the queue (a call) or while the request reads the running VM, and is answered `in_use`."""
+    live_session(world, OTHER)
+    seen: list[Any] = []
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+
+        async def release_now() -> None:
+            if vms.resuming[vm_id] and not seen:
+                seen.append((list(vms.queue), dict(vms.calls)))
+                seen.append(await vms.release(session(), {}))
+
+        if by == "request":
+            ensure_running = vms.ensure_running
+
+            async def reads(vm: Any) -> Any:
+                await release_now()
+                return await ensure_running(vm)
+
+            vms.ensure_running = reads  # type: ignore[method-assign]
+            answered = await vms.request(session(OTHER), {})
+        else:
+            leave = vms._leave
+
+            async def leaves(waiter: Any) -> None:
+                await leave(waiter)
+                await release_now()
+
+            vms._leave = leaves  # type: ignore[method-assign]
+            answered = await vms.call(
+                None, session(OTHER), "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30}
+            )
+        return vm_id, answered, dict(vms.resuming)
+
+    vm_id, answered, resuming = world.run(body)
+    (queued, calls), refused = seen
+    assert (queued, calls) == ([], {})  # out of the queue, no call counted: only the resume holds it
+    assert refused == {"released": False, "workvm_id": vm_id, "in_use": True}
+    assert answered["state"] == "running"
+    assert resuming == {}  # the marker goes with the resume
+    assert states(world) == {"task": "running"}
+
+
+def test_a_subagent_release_cancels_its_own_implicit_start_in_flight(world: World) -> None:
+    """Review 2 of #604: a subagent works only in its own session VM, so its release cancels its own start still in
+    flight too (as a main session's release of its own scope does): the start is torn down, the answer names it, and
+    no row of it is left; the call waiting for it gets the cancellation."""
+    child = session(CHILD, parent_id=SESSION)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vms.deps.base_for = gate.base_for
+        waiting = asyncio.ensure_future(
+            vms.call(None, child, "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30})
+        )
+        while gate.waiting == 0:  # the row is inserted, the start waits at the clone
+            await asyncio.sleep(0.01)
+        (row,) = await records.live(vms.deps.db)
+        released = await vms.release(child, {})
+        gate.event.set()
+        outcome: Any = (await asyncio.gather(waiting, return_exceptions=True))[0]
+        return row, released, outcome, dict(vms.starting), await records.live(vms.deps.db)
+
+    row, released, outcome, starting, live = world.run(body)
+    assert (row.scope, row.state) == ("session", "starting")
+    assert released == {"released": True, "workvm_id": row.id}
+    assert isinstance(outcome, CallFailed)
+    assert outcome.error == "unavailable"
+    assert (starting, live) == ({}, [])
+    assert states(world) == {"session": "deleted"}
+
+
 def test_a_job_from_before_a_restart_holds_the_task_vm_while_another_session_lives(world: World) -> None:
     """After a restart of the runner its runs are gone from memory, the jobs in the VM run on: a job the daemon does
     not know holds the VM while another live session of the task may own it; without one it ends with the VM."""
