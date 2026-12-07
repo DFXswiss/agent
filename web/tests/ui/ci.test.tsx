@@ -169,6 +169,23 @@ describe('task tab CI', () => {
     expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
   });
 
+  it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {
+    const { t } = await logWorld();
+    show(t, `?tab=ci&run=${RUN}`);
+    const route = `GET /v1/scopes/${t.wg}/events`;
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
+    expect(refs.sort()).toEqual([RUN, null].sort());
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ state: 'running' })),
+        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+      ]),
+    );
+    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
+    expect(screen.getByTestId('ci.run.replaced')).toBeInTheDocument();
+  });
+
   it('names a run it does not know and loads nothing else', async () => {
     const { t } = await logWorld();
     show(t, `?tab=ci&run=${NEXT}`);

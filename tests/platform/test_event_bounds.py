@@ -35,8 +35,8 @@ EVENT_BOUNDS = {
     "browser.state": "one per state change of a platform browser session (starting, open, restarted, closed)",
     "mac.state": "one per change of a dedicated Mac (waiting with a new place or reason, assigned, released)",
     "ci.check": (
-        "one per change of a CI check's shown state (held, queued, running, its end): at most four per check of a head,"
-        " at most 20 checks per head (ADR-691)"
+        "one per change of a CI check's shown state (held, queued, running, running with its start, its end): at most"
+        " five per check of a head, at most 20 checks per head (ADR-691)"
     ),
 }
 ITEM_BOUNDS = {

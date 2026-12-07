@@ -6,7 +6,8 @@
 //   required, no other field); anything else is null and is left out (never rendered);
 // - `selectCiRuns`: the runs of one task, each with the latest valid body per check in scope order, newest run first;
 //   a body that names another head than the run's first one is left out (a run is one head); an older run of the
-//   same head (a restarted controller follows the head again under a new run) names the newest one (`replaced_by`);
+//   same head by the same device (a restarted controller follows the head again under a new run) names the newest
+//   one (`replaced_by`);
 // - `pullCiChecks`: reads the newest pages of the task's `ci.check` events, or of one run's, into the store (the live
 //   channel adds the later ones);
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
@@ -131,8 +132,9 @@ export interface CiRun {
   /** The latest body of each check, in the order the checks were first reported. */
   readonly checks: readonly CiCheck[];
   /**
-   * The newest run of the same head when this one is older: a restarted CI controller follows a head again under a
-   * new run and never ends the old one (ADR-691), so only the newest run of a head counts.
+   * The newest run of the same head by the same device when this one is older: a restarted CI controller follows a
+   * head again under a new run and never ends the old one (ADR-691), so only the newest run of a head counts. A run of
+   * another device never replaces one.
    */
   readonly replaced_by: string | null;
 }
@@ -153,7 +155,7 @@ const sameHead = (a: CiCheck, b: Pick<CiRun, 'repo' | 'number' | 'sha'>) =>
   a.repo === b.repo && a.number === b.number && a.sha === b.sha;
 
 function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): readonly CiRun[] {
-  const runs = new Map<string, { head: CiCheck; checks: Map<string, CiCheck> }>();
+  const runs = new Map<string, { head: CiCheck; author: string; checks: Map<string, CiCheck> }>();
   for (const entry of sortedEntries(scope)) {
     if (entry.status !== 'verified' || entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
     const ref = entry.header!.ref as string;
@@ -161,17 +163,18 @@ function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): 
     if (body === null || !isUuid7(ref)) continue;
     const known = runs.get(ref);
     if (known === undefined) {
-      runs.set(ref, { head: body, checks: new Map([[body.check, body]]) });
+      runs.set(ref, { head: body, author: entry.header!.author as string, checks: new Map([[body.check, body]]) });
     } else if (sameHead(body, known.head)) {
       known.checks.set(body.check, body);
     }
   }
   const sorted = [...runs.entries()]
-    .map(([run, { head, checks }], index) => ({ index, run, head, checks: [...checks.values()] }))
+    .map(([run, { head, author, checks }], index) => ({ index, run, head, author, checks: [...checks.values()] }))
     .sort((a, b) => parseTime(b.head.queued_at) - parseTime(a.head.queued_at) || b.index - a.index);
   const newest = new Map<string, string>();
-  return sorted.map(({ run, head, checks }) => {
-    const key = `${head.repo} ${head.number} ${head.sha}`;
+  return sorted.map(({ run, head, author, checks }) => {
+    // only a run of the same device replaces an older one (a restarted controller); another device's run never does
+    const key = `${author} ${head.repo} ${head.number} ${head.sha}`;
     const first = newest.get(key);
     if (first === undefined) newest.set(key, run);
     return {
@@ -202,20 +205,22 @@ export function selectCiRuns(wg: string, task: string): (state: StoreState) => r
 /** Pages of `ci.check` events read at most when a view opens (newest first; the live channel adds later ones). */
 export const CI_PAGES = 4;
 
-/** Reads the newest `ci.check` events of `task` - of one run when `run` is given - into the store. */
-export function pullCiChecks(
+/**
+ * Reads the newest `ci.check` events of `task` into the store; with `run` also the pages of that run, which may be
+ * older than the task's newest (the task's newest pages hold a newer run of its head, `replaced_by`).
+ */
+export async function pullCiChecks(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
   run?: string,
 ): Promise<number> {
-  return pullOnce(context, org, wg, {
-    kinds: [CI_CHECK_KIND],
-    task,
-    ...(run !== undefined && { ref: run }),
-    pages: CI_PAGES,
-  });
+  const query = { kinds: [CI_CHECK_KIND], task, pages: CI_PAGES };
+  const pulls = [pullOnce(context, org, wg, query)];
+  if (run !== undefined) pulls.push(pullOnce(context, org, wg, { ...query, ref: run }));
+  const counts = await Promise.all(pulls);
+  return counts.reduce((sum, count) => sum + count, 0);
 }
 
 /** The `run` parameter of a page address when it is a run ID, else null (anything else is ignored). */

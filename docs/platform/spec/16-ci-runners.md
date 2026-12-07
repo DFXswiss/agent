@@ -1478,7 +1478,8 @@ command, its environment or a line of output - and the hub takes it only from a 
 a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
 device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
 and no status. A running check is reported once more when its VM is ready (its start). A restarted controller follows
-a head again under a new run; the page lists the newest run of a head and shows an older one as replaced.
+a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
+replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

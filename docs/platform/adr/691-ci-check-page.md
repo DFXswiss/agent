@@ -35,7 +35,9 @@ every capture failed (`runner.ci capture_failed`).
    shows its start); a refused report is not repeated, a runner that is away is asked again, an older runner
    (`unknown_op`) gets none until the controller restarts. Nothing of it changes a check or a status. A restarted
    controller follows a head again under a new run and cannot end the old one (it keeps no state); the page lists the
-   newest run of a head only and shows an older one, reached by its address, as replaced, with a link to the newest.
+   newest run of a head by the same device only and shows an older one, reached by its address, as replaced, with a
+   link to the newest. A run of another device never replaces one: the hub cannot see which device a controller gave a
+   head to, so a second device's run of the same head is shown next to the first, never in its place.
 3. **Least privilege at the hub** (right `device_ci_run`, `agent_hub.events.store.ci_run_binding`): the author is a
    device assigned to the workgroup (E5, as readers check it); the header's session belongs to the header's task and
    workgroup and runs on the author device or registered a pull-request link - exactly the binding the hub already

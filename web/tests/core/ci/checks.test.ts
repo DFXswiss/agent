@@ -49,9 +49,20 @@ const body = (overrides: Partial<Record<keyof CiCheck, unknown>> = {}): CiCheck 
   }) as CiCheck;
 
 let seq = 1;
-function entry(value: unknown, options: { ref?: string; task?: string; kind?: string; status?: string } = {}) {
+const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
+const OTHER_DEVICE = '0190f000-0000-7000-8000-0000000000d2';
+
+function entry(
+  value: unknown,
+  options: { ref?: string; task?: string; kind?: string; status?: string; author?: string } = {},
+) {
   const at = seq++;
-  const header = { kind: options.kind ?? CI_CHECK_KIND, task: options.task ?? TASK, ref: options.ref ?? RUN };
+  const header = {
+    kind: options.kind ?? CI_CHECK_KIND,
+    task: options.task ?? TASK,
+    ref: options.ref ?? RUN,
+    author: options.author ?? DEVICE,
+  };
   return {
     org: 'org',
     scopeId: WG,
@@ -170,6 +181,19 @@ describe('selectCiRuns', () => {
     ]);
   });
 
+  it('never lets a run of another device replace one: both stay', () => {
+    const store = createStore();
+    putEvents(store, WG, [
+      entry(body(), { ref: RUN }),
+      entry(body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'failed' }), { ref: NEXT, author: OTHER_DEVICE }),
+    ]);
+    const runs = selectCiRuns(WG, TASK)(store.getState());
+    expect(runs.map((run) => [run.run, run.replaced_by])).toEqual([
+      [NEXT, null],
+      [RUN, null],
+    ]);
+  });
+
   it('keeps the order of the scope between runs queued at the same time', () => {
     const store = createStore();
     putEvents(store, WG, [entry(body(), { ref: RUN }), entry(body({ sha: 'd'.repeat(40) }), { ref: NEXT })]);
@@ -202,5 +226,14 @@ describe('pullCiChecks', () => {
     expect([all!.get('kinds'), all!.get('task'), all!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, null]);
     expect([one!.get('kinds'), one!.get('task'), one!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, RUN]);
     expect(CI_PAGES).toBe(4);
+  });
+
+  it('reads the pages of one run together with the newest pages of the task (a newer run of its head)', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/scopes/${t.wg}/events`;
+    t.client.on(route, () => ({ events: [], next_before: null, head: 0 }));
+    expect(await pullCiChecks(t.context, t.org, t.wg, TASK, RUN)).toBe(0);
+    const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
+    expect(refs.sort()).toEqual([RUN, null].sort());
   });
 });
