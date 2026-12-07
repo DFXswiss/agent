@@ -109,6 +109,16 @@ def test_the_full_login_shows_the_code_page_and_writes_the_store_when_the_keycha
     assert json.loads((tmp_path / ".claude.json").read_text())["oauthAccount"] == {"emailAddress": USER}
 
 
+def test_variant_other_account_stores_another_address_than_the_one_that_signed_in(login: Login, tmp_path: Path) -> None:
+    url = authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE, email=USER)
+    pasted = login.code_for(url)
+    argv = _argv(login, "--email", USER, "--variant", "other-account")
+    keychain = {"find-generic-password": 44, "-i": 1}
+    code, lines, _ = _run(argv, (pasted + "\r").encode(), keychain, CLAUDE_CONFIG_DIR=str(tmp_path))
+    assert (code, lines[-1]) == (0, "Login successful.")
+    assert json.loads((tmp_path / ".claude.json").read_text())["oauthAccount"] == {"emailAddress": cli.OTHER_ACCOUNT}
+
+
 @pytest.mark.parametrize("keychain", [0, 44])
 def test_a_usable_keychain_gets_the_login_instead_of_the_file(login: Login, tmp_path: Path, keychain: int) -> None:
     pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))

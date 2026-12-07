@@ -147,6 +147,7 @@ from .watch import (
     scan_assigned,
     scan_merged,
 )
+from . import object_ids
 
 CHECKLIST = {
     "implement": (
@@ -1626,7 +1627,7 @@ def _full_sha(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if re.fullmatch(r"[0-9a-fA-F]{40}", text) is None:
+    if object_ids.FULL_ANY_CASE_RE.fullmatch(text) is None:
         return None
     return text.lower()
 
@@ -1918,8 +1919,8 @@ def cmd_gate(args: list[str]) -> None:
         die("--evidence is required when --verdict is rejected")
     if verdict == "unavailable" and not (evidence or "").strip():
         die("--evidence is required when --verdict is unavailable")
-    if not re.fullmatch(r"[0-9a-f]{7,40}", head):
-        die("--head must be a git SHA (lowercase hex, length 7–40)")
+    if not object_ids.SHORT_RE.fullmatch(head):
+        die("--head must be a git SHA (lowercase hex, length 7–64)")
     store = open_store()
     try:
         task = _need(store, "task", tid)

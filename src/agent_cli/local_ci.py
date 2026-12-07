@@ -14,6 +14,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
+from . import object_ids
 
 SCHEMA_ID = "dfx-local-ci/v1"
 SCHEMA_V2 = "dfx-local-ci/v2"
@@ -22,7 +23,7 @@ BEGIN_MARK = "<!-- DFX-LOCAL-CI:v1 -->"
 END_MARK = "<!-- /DFX-LOCAL-CI:v1 -->"
 FENCE_RE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+HEAD_RE = object_ids.FULL_RE
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RECORDED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 RESULTS = frozenset({"pass", "fail", "error", "timeout", "not_applicable"})
@@ -221,7 +222,7 @@ def parse_payload(raw: Mapping[str, Any]) -> LocalCiReport:
         raise LocalCiError("repo must be owner/name")
     head = _as_str(raw["head"], "head").lower()
     if HEAD_RE.match(head) is None:
-        raise LocalCiError("head must be a 40-character lowercase hex SHA")
+        raise LocalCiError("head must be a 40- or 64-character lowercase hex SHA")
     private = _as_bool(raw["private"], "private")
     recorded_at = _as_str(raw["recorded_at"], "recorded_at")
     if RECORDED_RE.match(recorded_at) is None:
@@ -296,7 +297,7 @@ def parse_payload(raw: Mapping[str, Any]) -> LocalCiReport:
     if schema == SCHEMA_V2:
         base = _as_str(raw["base"], "base").lower()
         if HEAD_RE.match(base) is None:
-            raise LocalCiError("base must be a 40-character lowercase hex SHA")
+            raise LocalCiError("base must be a 40- or 64-character lowercase hex SHA")
         policy = raw["policy"]
         if not isinstance(policy, dict):
             raise LocalCiError("policy must be an object")
@@ -361,7 +362,7 @@ def evaluate(
     if expect_head is not None:
         wanted = expect_head.lower()
         if HEAD_RE.match(wanted) is None:
-            return LocalCiVerdict(ok=False, status="fail", reasons=("expect_head is not a 40-character hex SHA",), report=report)
+            return LocalCiVerdict(ok=False, status="fail", reasons=("expect_head is not a 40- or 64-character hex SHA",), report=report)
         if report.head != wanted:
             reasons.append("head does not match expect_head")
     if not report.private and expect_private is not True:

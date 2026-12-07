@@ -34,7 +34,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests import store
 from agent_hub.stream.publish import Audience, hint, publish
@@ -124,7 +124,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
         return created, account_change(connection, user, "device_request", now, target=target)
 
     created, notices = await _in_transaction(context, work)
-    publish_rows(notices)
+    await publish_rows_async(context, notices)
     if created.replaced:
         hint(created.row.device_id, "reconcile", {})
     if not created.replayed:

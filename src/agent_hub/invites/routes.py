@@ -23,7 +23,7 @@ from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import orgs
-from agent_hub.orgs.routes import parse_id, publish_append, user_id
+from agent_hub.orgs.routes import parse_id, publish_append_async, user_id
 
 router = HubRouter()
 
@@ -59,9 +59,9 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
-def _answer(stored: orgs.Stored) -> None:
+async def _answer(context: HubContext, stored: orgs.Stored) -> None:
     if stored.result is not None:
-        publish_append(stored.result)
+        await publish_append_async(context, stored.result)
 
 
 @router.post("/v1/orgs/{org}/invites", auth="browser", right="org:admin")
@@ -83,7 +83,7 @@ async def create_invite(org: str, body: CreateInvite, context: Context, principa
             appender=actor(principal),
         ),
     )
-    _answer(stored)
+    await _answer(context, stored)
     return {"invite_id": stored.invite_id, "seq": stored.seq}
 
 
@@ -118,5 +118,5 @@ async def revoke_invite(
             appender=actor(principal),
         ),
     )
-    _answer(stored)
+    await _answer(context, stored)
     return {"seq": stored.seq}

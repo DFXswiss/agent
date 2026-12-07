@@ -36,7 +36,8 @@ of sessions is first checked against this rule (05-runner.md §12.2).
 
 ### 2. Mailboxes as a platform credential – one store
 - The kind `mailbox` becomes a kind with **several records per member** (`records.MULTI_KINDS`, at most
-  `MAX_MAILBOXES` = 100 per user – a technical bound, not a product limit). Each record is sealed under the owner's
+  `MAX_MAILBOXES` = 200 per user since 2026-12-04, 100 before – a technical bound, not a product limit, at least
+  `MAX_SUBSCRIPTIONS`). Each record is sealed under the owner's
   `CK` like every credential (04-crypto.md §4.4); the hub never sees host, user, password, address, name or purpose.
 - The body (`contracts/credentials/mailbox.json`) keeps `imap_host`, `imap_port`, `imap_user`, `imap_password`,
   `email` and gains three optional fields: `name` (1–64 characters, `[a-z0-9][a-z0-9._-]*`, unique among the owner's

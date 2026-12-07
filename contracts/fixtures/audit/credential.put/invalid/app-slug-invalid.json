@@ -1,0 +1,7 @@
+{
+  "kind": "github",
+  "version": 1,
+  "owner_kind": "org",
+  "app_id": 123456,
+  "app_slug": "Acme Agent"
+}

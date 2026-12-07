@@ -10,8 +10,13 @@ independent of release A and the switch: migrations on develop that no release s
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
 "Amended by ADR-504 §7".
 
-As built (steps 3, 0, 2 and 4 of section 9): `released.txt` was seeded from the release commits 43 to 48 with the
-first line `# seed 48`, since release 48 was cut before step (0) - where sections 4 and 7 say `# seed 47`, read 48.
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) when it is created, so two branches practically never pick the same name, and a merged name never changes. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the existing numbered files remain unchanged as the baseline and still sort first. The risk that ADR-386 named against this model - an existing database applies a late migration after newer ones - is checked, not assumed away: a test replays release histories (every release boundary alone and all together) and compares their schema with a fresh database, and the release dry run does the same against a schema copy of production. A migration that needs another one says so in a `-- requires:` header
+
+As built (steps 3, 0, 2 and 4 of section 9): `released.txt` is seeded from the release commits 43 to 49 with the
+first line `# seed 49`, since releases 48 and 49 were cut before step (0) was merged - where sections 4 and 7 say
+`# seed 47`, read 49. The first release cut after step (0) is release 50.
 The contract keeps a maximum for `version`, the largest 14-digit ID, where section 9 says it loses its maximum. In an
 ID series the finding's `free` is null while no ID exists yet or none fits 14 digits (section 9 says it holds a
 suggested ID). The check moves a file of a repair only from the duplicate on and lets a restamped ID file change only
@@ -19,10 +24,6 @@ its `-- requires:` lines (section 6); a rename of a file that `released.txt` lis
 stays a plain `changed` also while `released.txt` cannot be trusted, where section 7 gives every rename next to a
 duplicate "the review decides which files are unreleased" until then. The source check of column positions is
 `tests/platform/migrations/test_positions.py`.
-
-- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
-- Deviates from DESIGN.md: no
-- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) when it is created, so two branches practically never pick the same name, and a merged name never changes. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the existing numbered files remain unchanged as the baseline and still sort first. The risk that ADR-386 named against this model - an existing database applies a late migration after newer ones - is checked, not assumed away: a test replays release histories (every release boundary alone and all together) and compares their schema with a fresh database, and the release dry run does the same against a schema copy of production. A migration that needs another one says so in a `-- requires:` header
 
 ## Context
 

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/terminal.connect.json",
+  "title": "audit detail terminal.connect",
+  "description": "detail of audit rows with action terminal.connect: the person's window and the device joined the tunnel of a terminal.attach request (ADR-544) - the session whose pane it attaches and the access the hub granted (write or read); actor the user, target the request. Metadata only (02-data-model.md section 2.9): nothing of the screen or the keys.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    }
+  },
+  "required": [
+    "session_id",
+    "access"
+  ],
+  "additionalProperties": false
+}
