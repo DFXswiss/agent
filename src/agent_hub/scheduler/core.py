@@ -58,6 +58,8 @@ reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_tot
 The device lists keep this warning (`Capacity.low`) as before; the reasons only name it. The placement order uses its
 two halves separately (ADR-626): `Candidate.cpu_over`, which also counts the starts in flight, then
 `Capacity.memory_short`, the memory reasons.
+Every device list serves the warning with its reasons and the figures behind it (`Capacity.fields`: `capacity_low`,
+`capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`), so no client judges the inputs a second time.
 """
 
 from __future__ import annotations
@@ -135,6 +137,8 @@ REASON_SLOTS = "slots"
 """A runner that does not report its free memory (before DEVICE-CPU): less than a tenth of its VM slots are free."""
 CAPACITY_REASONS = (REASON_CPU, REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_SLOTS)
 """Every reason of the capacity warning, in the order a device's reasons are listed (`Capacity.reasons`)."""
+CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit")
+"""The fields `Capacity.fields` gives every device row of the API."""
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
 UNBOUNDED = MAX_COUNT
@@ -261,6 +265,60 @@ class Capacity:
         """`capacity_low` and `capacity_reasons` of a device in the API's device lists (03-api.md section 4.6.2)."""
         reasons = self.reasons
         return {"capacity_low": bool(reasons), "capacity_reasons": list(reasons)}
+
+    def memory_use(self) -> dict[str, Any]:
+        """`memory_use` of the device lists: the memory the host really uses (`vm_memory_used_mib`, at most the budget)
+        of the RAM above its reserve (`vm_memory_budget_mib`), the used share (0 without RAM), whether the host itself
+        is short of memory (`short`: `reasons` names the really free memory or an older runner's VM slots, not the
+        promise or the queue alone) and the free RAM under which a memory figure is short (`low_below_mib`, a tenth of
+        the budget)."""
+        budget = self.vm_memory_budget_mib
+        used = min(budget, self.vm_memory_used_mib)
+        return {
+            "used_mib": used,
+            "budget_mib": budget,
+            "share": 0 if budget == 0 else used / budget,
+            "short": not {REASON_MEMORY, REASON_SLOTS}.isdisjoint(self._memory_reasons()),
+            "low_below_mib": budget / LOW_DIVISOR,
+        }
+
+    def cpu_use(self) -> dict[str, Any] | None:
+        """`cpu_use` of the device lists (contracts/changes/DEVICE-CPU.md): the reported load per core and the
+        admission's bound in percent, `cpu_short`, the busy share of the cores (at most 1) and, with the reported cores,
+        load and bound in cores (else null); None while the runner does not report both percentages."""
+        load, bound = self.optional.get("cpu_load_pct"), self.optional.get("cpu_load_max_pct")
+        if load is None or bound is None:
+            return None
+        cores = self.optional.get("cpus") or None
+        return {
+            "load_pct": load,
+            "bound_pct": bound,
+            "short": self.cpu_short,
+            "share": min(load / 100, 1),
+            "cores": cores,
+            "load_cores": None if cores is None else load * cores / 100,
+            "bound_cores": None if cores is None else bound * cores / 100,
+        }
+
+    @property
+    def session_limit(self) -> int | None:
+        """The occupying sessions per VM an older runner reports (`sessions_per_vm`); None without a limit."""
+        return self.sessions_per_vm or None
+
+    def fields(self) -> dict[str, Any]:
+        """The capacity fields of every device row of the API (03-api.md section 4.5): the reported `capacity`, the
+        warning `capacity_low` with its `capacity_reasons` (`warning`), `memory_use`, `cpu_use` and `session_limit`
+        (`CAPACITY_FIELDS`)."""
+        warning = self.warning()
+        values = (
+            self.json(),
+            warning["capacity_low"],
+            warning["capacity_reasons"],
+            self.memory_use(),
+            self.cpu_use(),
+            self.session_limit,
+        )
+        return dict(zip(CAPACITY_FIELDS, values, strict=True))
 
     @property
     def disk_ok(self) -> bool:

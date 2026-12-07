@@ -23,8 +23,8 @@
 // Jetzt soll immer gleich sein. Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24 Stunden rechts."): the
 // chart's preview is as long as its range, so "now" is the middle of its time axis (`withPreview`); the milestones
 // below the chart keep the 7 days (`PREVIEW_MS`), whatever the range.
-import type { ChartData, Range } from '../monitoring/series';
-import { lineTotals } from './history';
+import type { ChartData } from '../monitoring/series';
+import { type HistoryRange, lineTotals } from './history';
 import { countedWindows, type SubscriptionRow } from './subscriptions';
 
 /** The length of the preview of the milestones: 7 days (168 hours). */
@@ -108,10 +108,10 @@ export const centred = (found: Preview): readonly [number, number] => [
 ];
 
 /** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
- *  step that holds now (`seriesWindow`), so its first step of the range starts up to one step after now minus the
+ *  step that holds now (`historyWindow`), so its first step of the range starts up to one step after now minus the
  *  range; the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left
  *  end (`withPreview`). */
-export const leadRange = (range: Range): Range => ({ ...range, seconds: range.seconds + range.step });
+export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
 
 /** The course without its lead step (`leadRange`): the chart without a preview, exactly the steps of its range. */
 export const withoutLead = (chart: ChartData): ChartData => ({

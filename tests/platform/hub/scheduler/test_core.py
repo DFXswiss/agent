@@ -382,6 +382,66 @@ def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
     measured = Capacity.of({"memory_free_mib": 0, "memory_measured_free_mib": 0, "memory_queued_mib": 0})
     assert measured.reasons == ("memory",)
 
+    # no RAM: no share of it in use; the reasons name the memory, the CPU is not short
+    assert capacity.fields() == {
+        "capacity": capacity.json(),
+        "capacity_low": True,
+        "capacity_reasons": ["memory"],
+        "memory_use": {"used_mib": 0, "budget_mib": 0, "share": 0, "short": True, "low_below_mib": 0},
+        "cpu_use": {
+            "load_pct": 0,
+            "bound_pct": 94,
+            "short": False,
+            "share": 0,
+            "cores": None,
+            "load_cores": None,
+            "bound_cores": None,
+        },
+        "session_limit": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("reported", "reasons"),
+    [
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 167, "cpu_load_max_pct": 94}, ["cpu"]),
+        ({"memory_free_mib": 0, "cpu_load_pct": 200, "cpu_load_max_pct": 94}, ["cpu", "memory"]),
+        ({"memory_free_mib": 49971, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, ["memory"]),
+        ({"memory_free_mib": 49972, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, []),
+        # an older runner without `memory_free_mib`: short by its VM slots (none of 59 free)
+        ({}, ["slots"]),
+        ({"vm_slots_free": 6}, []),
+    ],
+)
+def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: list[str]) -> None:
+    """M6: `reasons` names what makes `low` true, in the order cpu, memory, slots; empty exactly when not low, and the
+    served `memory_use` is short exactly by the really free memory or the slots."""
+    capacity = Capacity.of({**BUSY_HOST, **reported})
+    assert capacity.reasons == tuple(reasons)
+    assert capacity.memory_use()["short"] is bool({"memory", "slots"} & set(reasons))
+    assert capacity.low is bool(reasons)
+
+
+def test_the_cpu_and_memory_figures_and_the_session_limit() -> None:
+    """M6: the CPU in cores needs the reported cores (60.12 of 36 cores against a bound of 33.84), the busy share is at
+    most 1; the memory in use is at most the budget; an older runner's session limit per VM is served, 0 is none."""
+    load = {"cpu_load_pct": 167, "cpu_load_max_pct": 94}
+    capacity = Capacity.of({**BUSY_HOST, "vm_memory_used_mib": 600 * GIB, **load, "sessions_per_vm": 4})
+    assert capacity.cpu_use() == {
+        "load_pct": 167,
+        "bound_pct": 94,
+        "short": True,
+        "share": 1,
+        "cores": 36,
+        "load_cores": 60.12,
+        "bound_cores": 33.84,
+    }
+    assert capacity.memory_use()["used_mib"] == capacity.memory_use()["budget_mib"] == 488 * GIB
+    assert capacity.memory_use()["share"] == 1
+    assert capacity.session_limit == 4
+    assert Capacity.of({**BUSY_HOST, "sessions_per_vm": 0}).session_limit is None
+    assert Capacity.of(BUSY_HOST).cpu_use() is None
+
 
 M6 = {
     "vm_memory_budget_mib": 28672,
@@ -463,6 +523,19 @@ def test_every_reason_is_in_the_contract() -> None:
     assert schema["maxItems"] == len(CAPACITY_REASONS)
     both = Capacity.of({**M6, "cpu_load_pct": 99, "memory_free_mib": 0, "memory_measured_free_mib": 0})
     assert both.reasons == ("cpu", "memory")
+
+
+def test_the_memory_bar_is_short_only_when_the_host_itself_is() -> None:
+    """M6 with CAPACITY-STATE: RAM promised or queued for leaves the served memory bar not short (its badge is amber);
+    the really free memory short makes it short."""
+    queued = Capacity.of(
+        {**M6, "memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 16384}
+    )
+    assert (queued.reasons, queued.memory_use()["short"]) == (("queued",), False)
+    promised = Capacity.of({**M6, "memory_free_mib": 0, "memory_measured_free_mib": 11818})
+    assert (promised.reasons, promised.memory_use()["short"]) == (("promised",), False)
+    short = Capacity.of({**M6, "memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0})
+    assert (short.reasons, short.memory_use()["short"]) == (("memory",), True)
 
 
 @pytest.mark.parametrize(
