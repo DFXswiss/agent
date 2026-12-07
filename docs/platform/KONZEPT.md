@@ -799,7 +799,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
-  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27).
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
+  [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
+  „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
 
 <a id="e-31"></a>
 
@@ -816,7 +819,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
+  [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
+  (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
+  Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
 
 <a id="e-32"></a>
 
@@ -1772,7 +1778,40 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-61"></a>
 
-### E-61 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-61 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
+
+- **Datum:** 2026-12-04
+- **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein
+  Formular – gibt es genau einmal, an einem Ort. Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
+  („Zu deinen KI-Abos“), nie eine zweite Darstellung. Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
+  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
+  und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
+  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
+  allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
+  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
+  du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
+  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten. Also dass man halt eine Kategorie hat, /
+  Subkategorie oder nochmal Subkategorie geht auch. Und genau, und ich möchte, dass alles schön übersichtlich
+  dargestellt wird. Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
+  dargestellt werden. Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
+  alles nur einmal geben. Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken. Hey,
+  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was. Aber
+  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen. Und das soll
+  auch als Regel im Agent-Repo generell erfasst werden. Genau, also keine Funktion verändern, nur die Darstellung
+  verändern, auch nicht das Design verändern, auch nicht die Farben oder so, sondern nur, was ist wo wie abgebildet.“
+- **Bezug:** verschärft die Regel vom 2026-12-02 „eine Darstellung je Information auf einer Seite“
+  ([spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information)): nicht nur auf einer Seite,
+  sondern in der ganzen Web-App; deren Ausnahme „eine andere Seite darf dieselbe Information in ihrem Zusammenhang
+  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt. Ergänzt [E-30](#e-30) (die
+  Abos haben ihre eigene Seite): sie ist jetzt die Kategorie „KI-Abos“ und der einzige Ort der Abos.
+- **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
+  Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
+  Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
+
+<a id="e-62"></a>
+
+### E-62 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
