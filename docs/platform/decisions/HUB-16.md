@@ -61,8 +61,20 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
 14. **Member rows**: rows of the org whose `wg_id` the member reads, plus the member's own actions (`actor_id`). Rows of
     the org without workgroup by other actors (log appends, task closes by the admin) are admin-only.
 15. **Filters**: `action` matches the action or a dotted group (`operation` → `operation.*`); `actor`, `task`,
-    `session`, `wg` are exact. The `time` filter of `06-web.md` section 9.2 has no API parameter (`03-api.md` section
-    4.11); the web client pages with `before` (an opaque cursor over `seq`).
+    `session`, `wg` are exact. The time filter of `06-web.md` section 9.2 is the API parameters `from`/`to` (see the
+    change note); the web client pages with `before` (an opaque cursor over `seq`).
+
+    *Change note (2026-12-04, rule E-58, `docs/platform/KONZEPT.md#e-58`):* the earlier decision "the time filter
+    has no API parameter, the web client applies it" is replaced. Business figures and filters are computed once, by
+    the hub: `GET /v1/orgs/{org}/audit` and `GET /v1/me/audit` take `from`/`to` (header times, each optional, both
+    inclusive to the millisecond a row's `at` is shown with, applied in SQL; a malformed one is `400 request_invalid`
+    with its pointer; `agent_hub.audit.query.parse_window`). It is the half-open period `from <= at < to + 1 ms` of
+    `agent_hub.audit.period`, the rule the process analysis' audit read uses as well (`agent_hub.analysis.reads`);
+    `from` after `to` is an empty page answered without a query, and the indexes `audit_org_at`, `audit_actor_at` and
+    `audit_agent_at` (hub migration `0084_audit_time_window`) find the rows of a window in the past without walking
+    every newer row. The web client sends them and no longer filters loaded
+    rows; the agent tool offers `audit --from/--to`. The page's `actors` carry `handle`/`main_handle` computed by the
+    hub as well (`agent_hub.audit.agents.handles`).
 16. **Verification** recomputes the whole (global) chain and checks the newest checkpoint of the hub key: signature
     under the hub key and equality with the stored hash at its `seq`. `ok` requires both; a rehashed chain is thus caught
     by the checkpoint. The empty audit has the head `{seq: 0, hash: "0"*64}` (the contract requires a hash). The head is

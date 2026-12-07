@@ -7,16 +7,18 @@ files of the organizations the caller is a member of and the platform log grants
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs
+from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
@@ -459,6 +461,107 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "request_invalid"
+
+
+FOUR_WINDOWS = [
+    window("five_hour", 12.5, "2026-12-04T15:00:00.000Z"),
+    window("seven_day", 40, "2026-12-08T09:00:00.000Z"),
+    window("weekly:opus", 3, "2026-12-08T09:00:00.000Z"),
+    window("weekly:claude-fable-5-2", 61, "2026-12-08T09:00:00.000Z"),
+]
+
+
+def _pages(actor: Actor, query: dict[str, str]) -> list[Any]:
+    """Every page of a paged read, from `start` to the page without `next_cursor`."""
+    pages: list[Any] = []
+    cursor: str | None = history.FIRST
+    while cursor is not None:
+        response = _history(actor, **query, cursor=cursor)
+        assert response.status_code == 200, response.text
+        pages.append(response)
+        cursor = response.json()["next_cursor"]
+    return pages
+
+
+def test_two_hundred_subscriptions_over_90_days_come_in_pages_the_signed_clients_accept(keys: Keys) -> None:
+    """2026-12-04: a user with 200 subscriptions measured for 90 days (the longest range of the web, 6-hour steps:
+    the newest sample before the span and 360 in it, 361 per subscription) - far more than the 8 MiB a signed client
+    accepts in one answer. Read with `cursor`, every page stays below it and together the pages hold every
+    subscription with every sample exactly once, by ID."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    ids = sorted(_further(meter, writer) for _ in range(200))
+    step = 21600
+    until = datetime.fromtimestamp((int(meter.hub.clock().timestamp()) // step + 1) * step, UTC)
+    since = until - timedelta(days=90)
+    reading = {
+        "fetched_at": format_time(since),
+        "device_id": meter.low.id,
+        "unreadable": False,
+        "windows": FOUR_WINDOWS,
+    }
+    state = {"usable": True, "binding": "seven_day", "release": None}
+    meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " SELECT c.id, c.owner_id, b, b, %s, %s, %s FROM hub.credential c CROSS JOIN generate_series(%s::timestamptz,"
+        " %s::timestamptz, interval '6 hours') b WHERE c.owner_id = %s AND c.kind = 'claude_subscription'",
+        Jsonb(reading),
+        Jsonb(state),
+        Jsonb(state),
+        since - timedelta(hours=6),
+        until - timedelta(hours=6),
+        writer.id,
+    )
+    query = {"since": format_time(since), "until": format_time(until), "step": str(step)}
+    pages = _pages(writer, query)
+    assert len(pages) > 1
+    assert all(len(page.content) < MAX_RESPONSE_BYTES for page in pages)
+    assert sum(len(page.content) for page in pages) > MAX_RESPONSE_BYTES  # one answer would not be accepted
+    entries = [entry for page in pages for entry in page.json()["subscriptions"]]
+    assert [entry["id"] for entry in entries] == ids
+    assert {len(entry["samples"]) for entry in entries} == {361}
+    assert all(page.json()["operator"] == [] for page in pages)
+
+
+def test_a_page_holds_at_least_one_subscription_and_the_token_files_come_first(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pages of `cursor`: a record larger than the room of a page still comes (one per page), the token files of
+    the granted organizations only on the first page, a record without a sample in no page; a malformed cursor is
+    refused with its pointer."""
+    monkeypatch.setattr(history, "PAGE_BYTES", 1)
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    measured = sorted(_further(meter, writer) for _ in range(3))
+    _further(meter, writer)  # never measured: no entry
+    keys.bill.platform(keys.issuer)
+    _grant_operator_subscriptions(keys)
+    since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
+    fetched = format_time(since + timedelta(minutes=5))
+    for record in measured:
+        _reading(meter, writer, record, fetched, window("seven_day", 10))
+    _snapshot(keys, fetched, _subscription("seat-a", "usable", fetched_at=fetched))
+    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
+    pages = [page.json() for page in _pages(writer, query)]
+    assert [[entry["id"] for entry in page["subscriptions"]] for page in pages] == [[record] for record in measured]
+    assert [page["next_cursor"] for page in pages] == [*measured[:2], None]
+    [org] = pages[0]["operator"]
+    assert [item["label"] for item in org["subscriptions"]] == ["seat-a"]
+    assert [page["operator"] for page in pages[1:]] == [[], []]
+    # after the last measured record: an empty last page
+    after = _history(writer, **query, cursor=measured[-1]).json()
+    assert (after["subscriptions"], after["next_cursor"], after["operator"]) == ([], None, [])
+    # the whole answer without a cursor, as before
+    whole = _history(writer, **query).json()
+    assert [entry["id"] for entry in whole["subscriptions"]] == measured
+    assert "next_cursor" not in whole
+    refused = writer.browser.get(
+        "/v1/me/subscriptions/history", params={**query, "cursor": "next"}, extensions={"contract": False}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    with pytest.raises(HubError) as raised:
+        history.checked(query["since"], query["until"], "1800", meter.hub.clock(), "NOT-A-UUID")
+    assert raised.value.detail == {"pointers": ["/cursor"]}
 
 
 def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:

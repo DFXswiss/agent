@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-24). Amends ADR-026 (platform access), ADR-052 (operator subscriptions), ADR-053 (protected
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): decision (c): the operator pool is served by the central executor from further subscriptions of the operator, not by a runner device from `OPERATOR_SUBSCRIPTION_DIR`, which a runner device of the platform refuses from P6; the root-signed list of organizations stays.
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -92,7 +93,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
 - **Operator subscriptions (c).** The runner serves a session from the pool when the session's organization is
   granted by its latest `org_operator_subscriptions` in the **verified platform log**; an organization without such
   an entry is served while `OPERATOR_SUBSCRIPTION_ORGS` lists it (the move into the log; **an entry of the log wins**,
-  also a revocation). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
+  also a revocation). The main session of a user's hosted orchestrator is judged for the first organization of that
+  user the pool serves this way, not for its private organization (ADR-320, change of 2026-12-04). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
   grant serves the next start, a revocation withdraws the access of bound sessions at the next renewal (ADR-052 §7).
   `OPERATOR_SUBSCRIPTION_DIR` alone is now valid; the list without it stays `config_invalid`. The move ends when every
   listed organization has an entry in the log; then the variable is removed at the next restart. All members of a

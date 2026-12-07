@@ -438,8 +438,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub'"
         " AND (table_name LIKE '%%pull%%' OR table_name LIKE 'pr\\_%%' OR table_name LIKE '%%\\_pr')"
     )
-    # `pr_link` holds only an opaque HMAC tag of a pull request and its task (KOR-33, ADR-072 section 8)
-    assert tables == [("pr_link",)]
+    # `pr_link` holds only an opaque HMAC tag of a pull request and its task (KOR-33, ADR-072 section 8);
+    # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650)
+    assert sorted(tables) == [("pr_involvement",), ("pr_link",)]
     columns = ops.desk.rows(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'operation'"
     )

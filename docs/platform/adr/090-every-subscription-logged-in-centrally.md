@@ -1,6 +1,7 @@
 # ADR-090: Every Claude subscription logged in centrally – several logins per owner, measured, used only where the owner switches it on
 
 Status: Accepted (2026-11-25)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -25,7 +26,8 @@ Status: Accepted (2026-11-25)
 
 ### 1. A subscription is a `claude_subscription` record (stage a)
 - A **subscription** is one `claude_subscription` credential record of a user, named by its record ID. A user may
-  hold up to `MAX_SUBSCRIPTIONS` (40, the size of the reported list of KOR-68) of them; the owner is always a user (no
+  hold up to `MAX_SUBSCRIPTIONS` (200 since 2026-12-04 at the operator's request; 40 before, the size of the reported
+  list of KOR-68) of them, the primary one included; the owner is always a user (no
   company subscriptions). The hub sees what it sees of every record (ID, owner, kind, version, epoch, times) plus the
   primary mark – never a token, an address, a name or a note.
 - **The primary record stays as it is.** Every user's existing record is primary (migration), the endpoints from

@@ -169,6 +169,7 @@ def test_pull_states() -> None:
     missing = {"repo": "Octo/Repo", "number": 7, "found": False, "code": "repo_not_allowed"}
     assert pullstate.valid_response({"step": "done", "pulls": [missing]})
     assert pullstate.valid_pull({**found, "head_repo": None, "url": "http://127.0.0.1:9/a/b/pull/1"})
+    assert pullstate.valid_pull({**found, "head_sha": "a" * 64})  # the head of a SHA-256 repository
     for wrong in (
         "x",
         {**found, "repo": "no repo"},
@@ -183,7 +184,12 @@ def test_pull_states() -> None:
         {**found, "mergeable": 0},
         {**found, "mergeable_state": "Dirty"},
         {**found, "head_ref": ""},
-        {**found, "head_sha": "a" * 64},
+        {**found, "head_sha": "a" * 39},
+        {**found, "head_sha": "a" * 41},
+        {**found, "head_sha": "a" * 63},
+        {**found, "head_sha": "a" * 65},
+        {**found, "head_sha": "A" * 40},
+        {**found, "head_sha": "A" * 64},
         {**found, "head_repo": "x"},
         {**found, "base_ref": "a b"},
         {**found, "url": "ftp://x"},
@@ -438,31 +444,37 @@ def test_the_device_of_the_task_first(tool: Tool, hub: HubFake, account: User) -
     assert tool.run("pr", "list", "--task", task)[1]["links"][0]["merge_state"] == "conflict"
 
 
-def test_device_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    wg, keys = uuid7(), (b"k" * 32, b"s" * 32)
-    a, b, c, d = sorted(uuid7() for _ in range(4))
-    rows = [
-        {"device_id": a, "online": False, "wg_ids": [wg]},
-        {"device_id": b, "online": True, "wg_ids": [wg]},
-        {"device_id": c, "online": True, "wg_ids": [uuid7()]},
-        {"device_id": d, "online": True, "wg_ids": "x"},
-        {"device_id": 5, "online": True, "wg_ids": [wg]},
-    ]
+def test_the_hub_chooses_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-58: the hub's `preferred` device of `pull_status` (its order: `agent_hub.requests.purposes`), used only when
+    the verified logs confirm its keys."""
+    wg, task, keys = uuid7(), uuid7(), (b"k" * 32, b"s" * 32)
+    a, b = sorted(uuid7() for _ in range(2))
+    asked: list[str] = []
+    can = ["pull_status"]
+    answer: dict[str, Any] = {"devices": [{"device_id": a, "can": can}, {"device_id": b, "can": can}], "preferred": b}
 
     class Stub:
         def call(self, method: str, path: str) -> dict[str, Any]:
-            return {"devices": rows}
+            asked.append(path)
+            return answer
 
-    known = {a: keys, b: keys}
-    monkeypatch.setattr(pulls, "device_keys", lambda account, device: known.get(device))
+    known = {b: keys}
+    monkeypatch.setattr(devicereq, "device_keys", lambda account, device: known.get(device))
     stub: Any = Stub()
+    assert pulls.status_device(stub, wg, task) == (b, keys)
+    assert asked == [f"/v1/me/devices?purpose=pull_status&wg={wg}&task={task}"]
     assert pulls.status_device(stub, wg, None) == (b, keys)
-    assert pulls.status_device(stub, wg, a) == (a, keys)
-    del known[b]
-    assert pulls.status_device(stub, wg, c) == (a, keys)
-    known.clear()
+    assert asked[-1] == f"/v1/me/devices?purpose=pull_status&wg={wg}"
+    known.clear()  # the logs do not confirm the device the hub prefers: none is used
     with pytest.raises(PlatformError, match="no_device"):
         pulls.status_device(stub, wg, None)
+    answer["preferred"] = None
+    with pytest.raises(PlatformError, match="no_device"):
+        pulls.status_device(stub, wg, None)
+    answer["preferred"] = 5  # a malformed answer of the hub
+    with pytest.raises(PlatformError) as caught:
+        pulls.status_device(stub, wg, None)
+    assert caught.value.fields["reason"] == "response_invalid"
 
 
 # --- link and unlink ---
@@ -495,13 +507,22 @@ def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", single)] = lambda body, request: (404, {"error": "not_found"})
     raced = tool.run("pr", "link", "octo/repo#5", "--task", other)[1]
     assert (raced["created"], raced["link"]["task_id"]) == (False, task)
-    # a row that does not verify is no link
+    # the lookup of `pr unlink`: a row that does not verify is no link, another refusal fails the command
     hub.hooks[("GET", single)] = lambda body, request: (200, {"task_id": task, "sealed": None})
-    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["links"] == []
-    # a lookup the hub refuses otherwise fails the command
+    assert tool.run("pr", "unlink", "octo/repo#5")[1]["error"] == "pr_not_linked"
     hub.hooks[("GET", single)] = lambda body, request: (403, {"error": "forbidden"})
-    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["hub_error"] == "forbidden"
+    assert tool.run("pr", "unlink", "octo/repo#5")[1]["hub_error"] == "forbidden"
     del hub.hooks[("GET", single)]
+    # a row that does not verify is no link (`pr show` reads the link with the involvement, ADR-650)
+    involved = f"/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}"
+    broken = {"link": {"task_id": task, "sealed": None}, "involved": [], "tasks": []}
+    hub.hooks[("GET", involved)] = lambda body, request: (200, broken)
+    shown = tool.run("pr", "show", "octo/repo#5", "--no-status")[1]
+    assert (shown["links"], shown["unverified"]) == ([], 1)
+    # a lookup the hub refuses otherwise fails the command
+    hub.hooks[("GET", involved)] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["hub_error"] == "forbidden"
+    del hub.hooks[("GET", involved)]
     # answers that do not name the pull request just linked
     path = f"/v1/workgroups/{wg}/pr-links"
     stored = {k: v for k, v in index(hub).rows[0].items() if k != "wg"}

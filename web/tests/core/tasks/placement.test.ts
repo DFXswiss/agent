@@ -6,8 +6,6 @@ import type { SessionRow, TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   applyAutomatic,
   loadWorkgroupDevices,
-  offersAutomatic,
-  PLACEMENT_REASONS,
   placementBody,
   placementOf,
   samePlacement,
@@ -48,6 +46,7 @@ describe('the devices of a workgroup', () => {
           kind: 'platform',
           online: true,
           capacity: CAPACITY,
+          session_limit: 16,
           assigned_via: 'org',
           vms: [
             { vm_id: 'vm-bbbbbbbb', state: 'running', sessions: 2 },
@@ -57,7 +56,7 @@ describe('the devices of a workgroup', () => {
             null,
           ],
         },
-        { device_id: 'd2' },
+        { device_id: 'd2', session_limit: 0 },
         { device_id: 3 },
         null,
       ],
@@ -71,6 +70,8 @@ describe('the devices of a workgroup', () => {
         kind: 'platform',
         online: true,
         capacity: CAPACITY,
+        // the hub's session limit per VM (`session_limit`), never read from the capacity by the client
+        session_limit: 16,
         assigned_via: 'org',
         vms: [
           { vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0 },
@@ -78,7 +79,15 @@ describe('the devices of a workgroup', () => {
           { vm_id: 'vm-bbbbbbbb', state: 'running', sessions: 2 },
         ],
       },
-      { device_id: 'd2', kind: 'org', online: false, capacity: null, assigned_via: 'workgroup', vms: [] },
+      {
+        device_id: 'd2',
+        kind: 'org',
+        online: false,
+        capacity: null,
+        session_limit: null,
+        assigned_via: 'workgroup',
+        vms: [],
+      },
     ]);
     expect(found.vmPerTask).toBe(false); // an older hub names no test workgroup
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
@@ -98,6 +107,7 @@ describe('the devices of a workgroup', () => {
         kind: 'org',
         online: true,
         capacity: null,
+        session_limit: null,
         assigned_via: 'workgroup' as const,
         vms: [{ vm_id: 'vm-aaaaaaaa', state: 'running', sessions: 1 }],
       },
@@ -117,7 +127,6 @@ describe('the devices of a workgroup', () => {
     expect(placementOf({ device_id: 1 })).toBeNull();
     expect(placementBody(null)).toEqual({ device_id: null, vm_id: null });
     expect(placementBody({ device_id: 'd1', vm_id: 'vm-a' })).toEqual({ device_id: 'd1', vm_id: 'vm-a' });
-    expect([...PLACEMENT_REASONS].sort()).toEqual(['placement_full', 'placement_offline']);
   });
 });
 
@@ -173,13 +182,6 @@ describe('the placement routes', () => {
     });
     const session = sessionRow(t) as SessionRow;
     expect(sessionVm(session)).toBeNull();
-    // "Choose automatically": a chosen device full or offline, or failed while the task is pinned to it (ADR-087)
-    const pinned = { ...row, placement: { device_id: 'd1', vm_id: null } };
-    expect(offersAutomatic(row, 'placement_full')).toBe(true);
-    expect(offersAutomatic(row, 'placement_offline')).toBe(true);
-    expect(offersAutomatic(row, 'device_failed')).toBe(false);
-    expect(offersAutomatic(pinned, 'device_failed')).toBe(true);
-    expect(offersAutomatic(pinned, 'capacity_exhausted')).toBe(false);
     expect(sessionVm({ ...session, vm_id: 'vm-1a2b3c4d' })).toBe('vm-1a2b3c4d');
   });
 });

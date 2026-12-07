@@ -8,7 +8,10 @@ unchanged against its own base. The files both origins had are united: `pyprojec
 new keys in the extras, scripts and package-data tables, new dependencies after the existing ones; agent-core side:
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
-reviewed with the unification; they may change but not disappear.
+reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
+4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
+`.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
+of `src/agent_cli/pr_lifecycle.py` names) may change as well.
 """
 
 from __future__ import annotations
@@ -45,6 +48,35 @@ PLATFORM_PREFIXES = (
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
+# The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
+# pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
+# signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
+# the guard's configuration). When this repository's jobs blocked the 20 concurrent GitHub jobs of the organization, the
+# guard came to keep at most one waiting run per pull request at the level of the workflow (with the groups the module
+# docstring of `src/agent_cli/pr_lifecycle.py` names for its callers), the legacy suite to run only
+# when a legacy file changed and to cancel the run of an older head or push (`test.yml`, with the coverage floor of
+# `CONTRIBUTING.md` that names when it measures), and the platform suite became a required check of the lifecycle for
+# pull requests into develop whose held fork runs the guard approves (`.github/pr-guard.json`, with its job
+# classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
+ORDERED_CI_FILES = frozenset(
+    {
+        ".github/a38.json",
+        ".github/pr-guard.json",
+        ".github/workflows/a38-guard.yml",
+        ".github/workflows/a38-pr-event.yml",
+        ".github/workflows/test.yml",
+        "CONTRIBUTING.md",
+        "examples/a38-guard.yml",
+        "examples/a38-pr-event.yml",
+        "src/agent_cli/pr_lifecycle.py",
+        "docs/a38-guard.md",
+        "docs/a38.md",
+        "docs/pull-request-lifecycle.md",
+        "tests/test_a38_action.py",
+        "tests/test_a38_adopter_docs.py",
+        "tests/test_a38_guard.py",
+    }
+)
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))
@@ -312,7 +344,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path):
+        if is_platform_path(path) or path in ORDERED_CI_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)

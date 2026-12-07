@@ -72,6 +72,13 @@ fixture or commit names internal host names, IP addresses or secrets.
  only from the execution device. The hub never talks to them on behalf of content.
 ```
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): the credential vault,
+> the operations with a credential, the model credential injection and every call to an outside service with a
+> credential move from the runner device of the platform to the central executor, a principal of the platform on a
+> host it operates; the runner device keeps the VMs and carries sealed data only. The picture, the RUN row of §2 and
+> the boundaries B4 and B6 of §3 describe the state built today; the remaining deviation is in
+> [KONZEPT part D](../KONZEPT.md#d-offen). Devices of an organization: ADR-538 §6, D-538-1.
+
 ## 2. Components
 
 | ID | Component | Repo / path | Runs on | Responsibility |
@@ -93,9 +100,9 @@ fixture or commit names internal host names, IP addresses or secrets.
 | B1 Browser ↔ Hub | browser (after passkey + identity unlock) | hub | E2E encryption (`04-crypto.md`), client-side membership-log verification, signed events. The hub can withhold or delay data but cannot read, forge or inject. |
 | B2 Runner ↔ Hub | runner (device keys) | hub | same as B1; runner verifies the membership log and every author signature before acting on an event (prompt, setting, assignment). |
 | B3 Hub ↔ Internet | hub | everybody | signed requests, passkey ceremonies, rate limits, input limits, strict CSP. |
-| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. |
+| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. Target of ADR-538 §4a (E-62, step P7): the runner no longer reads that plaintext; the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key. |
 | B5 Guest agent ↔ session sandbox | guest agent (`platform` user) | Claude Code session | Two independent layers (`05-runner.md` §4): Claude Code managed settings + HTTP hooks, and OS sandbox (UID, systemd, Landlock, noexec, nftables). Sessions reach only `127.0.0.1:7700`. |
-| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. |
+| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1). |
 | B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`) | agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser) | hub | as B1: the tool verifies logs, wraps and the platform log itself and pins the hub key at pairing (`11-agent-access.md` §8.3); the identity reaches it only sealed with a secret the hub never sees. The user trusts the agent like an unlocked browser of their own: it can do everything the user can. |
 
 KONZEPT §5 trust statement made concrete: the user trusts the **execution device** that serves their
@@ -203,8 +210,9 @@ Rules for both repos:
   `agent_core.record.{connection,checkpoint}` and the helpers `event.record_hash`, `event.next_received_at`;
   `HubSigner` requires a key ID matching `[a-z0-9-]`. In `agent`: `agent_cli.pg` (cluster management),
   `agent_cli.keys.request_text`/`response_text` (the client-side `agent-request-v1` texts) and
-  `agent_cli.account_login.newest_magic_link` (IMAP magic-link search; it takes a `Mailbox` value that the runner
-  builds from the decrypted `mailbox` credential – `load_mailbox` is not used), and
+  `agent_cli.account_login` (its `Mailbox` value, which the runner builds from the decrypted `mailbox` credential –
+  `load_mailbox` is not used – and its message helpers, read by the runner's own sign-in mail reader; the legacy
+  `newest_magic_link` is not called by the runner), and
   `agent_cli.a38_review.check_comment` with `agent_cli.a38_errors` (the A38 guard's own verdict on one review
   comment, behind `github.comment` `a38_review`, FIX-02: a copy would drift from the guard it must agree with;
   `check_comment` is part of the guard and maintained with it), with `looks_like_review` and
@@ -260,7 +268,9 @@ the new platform starts empty; the legacy Team Record remains readable from its 
 
 1. **Invitation and first login** (`04-crypto.md` §5.1–5.3, `06-web.md` §3): code → passkey with PRF →
    identity bundle (PRF required; recovery code on request, ADR-055) → accept → private organization (genesis) with default workgroup, or join
-   the organization named in the invitation.
+   the organization named in the invitation. Superseded by ADR-563 (rule E-55; built by AUTH-04 … AUTH-06): code →
+   a sign-in method of the user's choice (passkey with PRF, passkey with a passphrase, email and password, or key
+   file) → the same identity bundle with one slot for that method → accept or genesis.
 2. **First task** (`03-api.md` §4.6, `05-runner.md` §6, `06-web.md` §4): prompt → browser encrypts, ensures a
    device is assigned to the workgroup (auto-assigns a platform device for private organizations) → hub
    creates task + session, picks the device, sends a hint → runner assigns a pool VM, starts the sandboxed

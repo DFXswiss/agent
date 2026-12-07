@@ -10,12 +10,14 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_runner import admission
 from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records, room
@@ -139,10 +141,31 @@ def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -
     assert (counted, checks) == ({"new_vm": 1, "room": 1}, {"room": 1})
 
 
-def test_a_full_own_vm_still_takes_the_resumed_child_and_the_log_shows_it(harness: Harness) -> None:
-    """The own VM of a resumed child is taken even when full - its conversation is only there (a child has no context
-    checkpoint) and refusing would refuse running work (HOT-48: `stay=subagent`); it is measured, so the log shows the
-    full VM. A new task goes elsewhere (a new subagent as well, `test_subagent_placement.py`)."""
+def test_a_placement_on_a_running_vm_holds_no_core_and_a_new_vm_counts_once(harness: Harness) -> None:
+    """Review of the merge with ADR-075 addendum 9: a placement ends the task's hold in the start queue (`placed`), but
+    only a VM that really boots holds `START_CORES` and counts for the wait estimate - the new VM once (where its slot
+    was taken), the second session on that running VM not at all."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        gate = manager.env.admission
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        booted = (gate.starting(), len(gate.admitted))
+        again = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        return vm.id, again.id, booted, (gate.starting(), len(gate.admitted))
+
+    vm, again, booted, after = harness.run(body)
+    assert again == vm
+    assert booted == after == (admission.START_CORES, 1)
+
+
+def test_a_new_subagent_leaves_its_parents_full_vm_for_a_new_one(harness: Harness) -> None:
+    """ADR-364 addendum 1: the parent's VM of a new subagent is measured like any VM; without its reserve the subagent
+    gets another VM - here a new one (`moved`, `via=new_vm`), not the full VM (formerly `stay=subagent`, HOT-48). A
+    new task then takes the new VM that has room."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, other = new_session(harness), new_session(harness), new_session(harness)
@@ -152,19 +175,21 @@ def test_a_full_own_vm_still_takes_the_resumed_child_and_the_log_shows_it(harnes
         measured(manager, rooms)
         vm = await manager.ensure_vm(ORG, WG_A, session_id=parent)
         rooms[vm.id] = FULL
-        bond = Bond(child, str(uuid.uuid4()), 1, vm.id)
+        bond = Bond(child, str(uuid.uuid4()), 1)
         subagent = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[vm.id], bond=bond)
         new_task = await manager.ensure_vm(ORG, WG_A, session_id=other)
         return vm, subagent, new_task
 
     vm, subagent, new_task = harness.run(body)
-    assert subagent.id == vm.id
-    assert new_task.id != vm.id
-    preferred = placements(harness)[1]
-    assert (preferred["reason"], preferred["vm_id"], preferred["fits"], preferred["load_pct"], preferred["stay"]) == (
-        "preferred", vm.id, "no", 108, "subagent",
+    assert subagent.id != vm.id
+    assert new_task.id == subagent.id
+    moved = placements(harness)[1]
+    assert (moved["reason"], moved["vm_id"], moved["from"], moved["via"], moved["passed_over"]) == (
+        "moved", subagent.id, vm.id, "new_vm", f"{vm.id}:full",
     )  # fmt: skip
-    assert placements(harness)[2]["passed_over"] == f"{vm.id}:full"
+    assert "stay" not in moved
+    assert placements(harness)[2]["reason"] == "room"
+    assert not [name for name, _ in harness.logs if name == "alert vm_full_wait"]
 
 
 def test_a_start_set_up_again_avoids_the_vm_it_failed_on(harness: Harness) -> None:
@@ -206,8 +231,8 @@ def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> Non
 
 
 class Guest:
-    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, a root file
-    system of 40 GiB with `disk_free_mib` free, and the sessions it has started (`reported`)."""
+    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 2.75 GiB available, load 0.4, a root
+    file system of 40 GiB with `disk_free_mib` free, and the sessions it has started (`reported`)."""
 
     def __init__(self, reported: list[str], disk_free_mib: int = 30 * 1024) -> None:
         self.reported = reported
@@ -215,7 +240,7 @@ class Guest:
 
     async def metrics(self) -> dict[str, Any]:
         vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "load1": 0.4}
+        vm |= {"mem_used_bytes": 5376 * MIB, "mem_total_bytes": 8192 * MIB, "load1": 0.4}
         vm |= {"disk_total_bytes": 40 * 1024 * MIB, "disk_used_bytes": (40 * 1024 - self.disk_free_mib) * MIB}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         names = ("cpu_usage_usec", "tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes")
@@ -249,11 +274,15 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
         vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
         set_state(harness, running, "working")
         manager.env.session_room = room.checker(
-            SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of, disk_min_mib=MIN_FREE
+            SimpleNamespace(client=client, log=manager.env.log, held={}, clock=manager.env.clock),
+            load_max=0.85,
+            tasks_of=tasks_of,
+            disk_min_mib=MIN_FREE,
         )
-        # 1.5 GiB available, the largest task 512 MiB, 0.8 GiB stay free for the guest: room for one more task
+        # 2.75 GiB available, the largest task 512 MiB, the reserve of 2 GiB stays: room for one more task
         one = await manager.ensure_vm(ORG, WG_A, session_id=first)
         # the first one is booked but not started (the guest reports only `running`): it holds 512 MiB, no more room
+        # (2.25 - 0.5 GiB would be below the reserve)
         two = await manager.ensure_vm(ORG, WG_A, session_id=second)
         return vm, one, two
 
@@ -262,8 +291,8 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
     assert two.id != vm.id
     judged = [fields for name, fields in harness.logs if name == "vm.session_room"]
     assert [(fields["fits"], fields.get("pending", 0), fields["available_mib"]) for fields in judged] == [
-        ("yes", 0, 1536),
-        ("no", 1, 1024),
+        ("yes", 0, 2816),
+        ("no", 1, 2304),
     ]
     assert placements(harness)[-1]["passed_over"] == f"{vm.id}:full"
 
@@ -307,7 +336,7 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
         vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
         set_state(harness, running, "working")
         manager.env.session_room = room.checker(
-            SimpleNamespace(client=client, log=manager.env.log),
+            SimpleNamespace(client=client, log=manager.env.log, held={}, clock=manager.env.clock),
             load_max=0.85,
             tasks_of=tasks_of,
             disk_min_mib=MIN_FREE,
@@ -538,6 +567,33 @@ def test_the_pool_follows_the_current_size(harness: Harness) -> None:
     assert ("vm.pool_resized", {"vm_id": old, "cpus": 4, "memory_mib": 8192}) in harness.logs
 
 
+def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harness) -> None:
+    """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup - with the clone or
+    restart it ends in - runs under the workgroup's lock, so a start waits behind the others of its workgroup; the
+    placement line names that wait (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        real = manager.env.clock
+        later = [0.0]
+        manager.env.clock = lambda: real() + later[0]
+        lock = manager.lock(WG_A)
+        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        placing = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=first))
+        while not getattr(lock, "_waiters", None):
+            await asyncio.sleep(0.01)  # the placement asked and waits for the lock
+        later[0] = 2.5  # the other start took 2.5 s
+        lock.release()
+        return await placing
+
+    harness.run(body)
+    waited = placements(harness)[-1]["wg_wait_ms"]
+    assert isinstance(waited, int)
+    assert waited >= 2500
+
+
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
     """No running VM with room, no stopped VM and no ready golden: refused (the hub places the next attempt)."""
     harness.settings = settings(pool_size=0)
@@ -549,5 +605,12 @@ def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
 
     assert harness.run(body) == ("capacity_exhausted", {"refused": 1})
     assert placements(harness) == [
-        {"wg_id": WG_A, "vm_id": "none", "reason": "refused", "passed_over": "none", "code": "capacity_exhausted"}
+        {
+            "wg_id": WG_A,
+            "vm_id": "none",
+            "reason": "refused",
+            "passed_over": "none",
+            "code": "capacity_exhausted",
+            "detail": "golden",  # the reason of the refusal (Release 44)
+        }
     ]

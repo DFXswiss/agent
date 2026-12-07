@@ -119,15 +119,16 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     example = yaml.safe_load(
         (ROOT / "examples/a38-guard.yml").read_text(encoding="utf-8")
     )
-    assert "concurrency" not in workflow
+    # workflow-level concurrency, so waiting runs collapse before a job exists
+    assert workflow["concurrency"] == {
+        "group": example["concurrency"]["group"],
+        "cancel-in-progress": False,
+    }
 
     guard_job = workflow["jobs"]["guard"]
     example_guard_job = example["jobs"]["guard"]
     assert guard_job["if"] == example_guard_job["if"]
-    assert guard_job["concurrency"] == {
-        "group": example_guard_job["concurrency"]["group"],
-        "cancel-in-progress": False,
-    }
+    assert "concurrency" not in guard_job
 
     steps = workflow["jobs"]["guard"]["steps"]
 
@@ -167,3 +168,83 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     )
     # Valid: pinned action.yml declared these same inputs when the pin was set.
     assert set(guard_with) <= set(action["inputs"])
+
+
+def _triggers(path: str) -> dict:
+    """The `on:` block of a workflow (PyYAML reads the bare key `on` as True)."""
+    workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+    return workflow.get("on", workflow.get(True))
+
+
+EVENT_SIGNAL = "a38 pr event"
+PR_ACTIONS = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
+
+
+def _trigger_names(triggers: object) -> set[str]:
+    """The event names of an `on:` value: a mapping, a list or one string."""
+    if isinstance(triggers, str):
+        return {triggers}
+    return {str(name) for name in triggers or []}  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("triggers", "names"),
+    [
+        ("pull_request_target", {"pull_request_target"}),
+        (["push", "pull_request_target"], {"push", "pull_request_target"}),
+        ({"pull_request_target": {"types": ["opened"]}}, {"pull_request_target"}),
+        (None, set()),
+    ],
+)
+def test_trigger_names_reads_every_form_of_on(triggers: object, names: set[str]) -> None:
+    assert _trigger_names(triggers) == names
+
+
+def test_no_workflow_and_no_example_uses_pull_request_target() -> None:
+    # GitHub restricts pull_request_target on public repositories; an allowing policy would
+    # open it for every workflow of the repository with a write token in pull-request context.
+    paths = sorted(ROOT.glob(".github/workflows/*.y*ml")) + sorted(ROOT.glob("examples/*.y*ml"))
+    assert paths
+    for path in paths:
+        assert "pull_request_target" not in _trigger_names(_triggers(str(path.relative_to(ROOT)))), path
+
+
+@pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
+def test_the_guard_takes_pull_request_events_from_the_event_signal(prefix: str) -> None:
+    guard = _triggers(f"{prefix}/a38-guard.yml")
+    assert EVENT_SIGNAL in guard["workflow_run"]["workflows"]
+    assert guard["workflow_run"]["types"] == ["completed"]
+    assert "dfx pr guard" not in guard["workflow_run"]["workflows"]  # no loop
+    assert set(guard) == {"issue_comment", "schedule", "workflow_dispatch", "workflow_run"}
+    # no read of a payload the guard no longer receives
+    text = (ROOT / f"{prefix}/a38-guard.yml").read_text(encoding="utf-8")
+    assert "github.event.pull_request" not in text
+    # an event run may wait for the one before it (cancel-in-progress false): wait and run stay under ten minutes
+    job = yaml.safe_load(text)["jobs"]["guard"]
+    assert job["timeout-minutes"].endswith("&& 45 || 4 }}")
+
+
+@pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
+def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix: str) -> None:
+    path = f"{prefix}/a38-pr-event.yml"
+    workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+    assert workflow["name"] == EVENT_SIGNAL
+    assert _triggers(path) == {"pull_request": {"types": PR_ACTIONS}}
+    assert workflow["permissions"] == {}
+    [job] = workflow["jobs"].values()
+    assert "permissions" not in job
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["timeout-minutes"] == 1
+    text = (ROOT / path).read_text(encoding="utf-8")
+    assert "secrets." not in text
+    for step in job["steps"]:
+        assert "uses" not in step  # no checkout, no action
+        # pull-request values reach the shell only through the environment, never as text of the script
+        assert "${{" not in step["run"]
+
+
+def test_the_repository_installs_the_event_signal_like_the_example() -> None:
+    def body(path: str) -> dict:
+        return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+    assert body(".github/workflows/a38-pr-event.yml") == body("examples/a38-pr-event.yml")

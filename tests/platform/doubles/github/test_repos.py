@@ -351,6 +351,10 @@ def test_ref_resolution_and_history() -> None:
             },
             "user 'nobody' is not seeded",
         ),
+        (
+            {"repositories": [{"full_name": "o/r", "object_format": "md5"}]},
+            "repository.object_format must be one of",
+        ),
     ],
 )
 def test_seed_refusals_leave_nothing_behind(seed: Any, message: str) -> None:

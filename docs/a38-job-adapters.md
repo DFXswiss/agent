@@ -26,7 +26,7 @@ add policy schema keys of their own and do not read repository-specific runtime 
 
 ## Runtime contract
 
-The runner must export full lowercase 40-character commit identities in
+The runner must export full lowercase 40- or 64-character commit identities in
 `A38_HEAD_SHA` and `A38_BASE_SHA`. The current working directory may be anywhere in
 the target Git worktree; the adapter derives the worktree root with Git and verifies
 that `A38_HEAD_SHA` is exactly its current `HEAD` and that `A38_BASE_SHA` resolves to
@@ -307,7 +307,9 @@ become ownership, and cleanup addresses only IDs returned by successful creates.
   canaries that npm installs as regular files.
 - Postgres, Compose, and HTTP-smoke lifecycle use requires a local Docker daemon.
 - Compose requires the companion checkout and ref selector environment described in
-  its config. Private registry login must be performed outside the adapter; credentials
+  its config. When the issue coordinator runs the A38 suite locally, it passes those
+  variables only when its `AGENT_CHECK_ENV_KEEP` names them
+  ([issue-coordinator.md](issue-coordinator.md)). Private registry login must be performed outside the adapter; credentials
   are not copied into its isolated Docker config.
 - Artifacts are local declarations produced by the author run. The adapters strengthen
   repeatability and cleanup but do not make a local-CI report cryptographic proof.

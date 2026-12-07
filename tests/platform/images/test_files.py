@@ -83,6 +83,23 @@ def test_memfds_are_never_executable() -> None:
     assert [line for line in lines if line and not line.startswith("#")] == ["vm.memfd_noexec = 2"]
 
 
+def test_the_vm_has_compressed_swap_in_ram_and_no_swap_file() -> None:
+    """ADR-364 addendum 1: zram as a safety net against processes ended for lack of memory - a quarter of the RAM, at
+    most 4 GiB, zstd; never a swap file on the VM disk (the host's disk)."""
+    text = (FILES / "etc" / "systemd" / "zram-generator.conf").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    assert lines == [
+        "[zram0]",
+        "zram-size = min(ram / 4, 4096)",
+        "compression-algorithm = zstd",
+        "swap-priority = 100",
+    ]
+    install = (IMAGES / "provision" / "install.sh").read_text(encoding="utf-8")
+    assert "  systemd-zram-generator\n" in install
+    assert "swapfile" not in install
+    assert "mkswap" not in install
+
+
 def test_session_mount_fragment() -> None:
     lines = (FILES / "fragments/fstab").read_text(encoding="utf-8").splitlines()
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
@@ -99,8 +116,12 @@ def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_re
         # HOT-34: the reads Lima's host agent runs with sudo at every start (readiness scripts, cloud-init log)
         "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, "
         "/usr/bin/tail -n 20 /var/log/cloud-init-output.log",
-        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ",
+        # ADR-544: the person's terminal on a session's pane - one script of closed forms (agent_guest.attach)
+        "Cmnd_Alias AGENT_GUEST_ATTACH = /usr/local/sbin/agent-guest-attach.sh",
+        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ, AGENT_GUEST_ATTACH",
     ]
+    script = (FILES / "usr/local/sbin/agent-guest-attach.sh").read_text(encoding="utf-8")
+    assert script.splitlines()[-2:] == ["cd /opt/agent-guest", 'exec /usr/bin/python3 -E -s -m agent_guest.attach "$@"']
     assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
     assert "%" not in text  # no group rule: a session user can never come into it through a group
     # no py-spy and no other way to read a process: the operator's profile runs in the root control process
@@ -159,6 +180,10 @@ def test_control_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     assert service["Restart"] == ["always"]
     assert service["NoNewPrivileges"] == ["yes"]
+    # a VM out of memory ends a session's process, not the control path of every session (2026-12-04)
+    assert service["OOMScoreAdjust"] == ["-900"]
+    # ... with a bound of its own, so the protection never turns its own growth into kills of sessions
+    assert service["MemoryMax"] == ["2G"]
     # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
     assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
@@ -176,6 +201,8 @@ def test_api_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     for key, value in (
         ("Restart", "always"),
+        ("OOMScoreAdjust", "-900"),
+        ("MemoryMax", "1G"),
         ("NoNewPrivileges", "yes"),
         ("ProtectSystem", "strict"),
         ("ProtectHome", "yes"),

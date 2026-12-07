@@ -23,7 +23,14 @@ from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
 from tests.platform.hub.auth.authenticator import FakeBrowser
 from tests.platform.hub.device.support import Fleet, new_device
-from tests.platform.hub.invites.support import HOUR, accept, create_invitation, registered_actor, revoke_invitation
+from tests.platform.hub.invites.support import (
+    HOUR,
+    Invitation,
+    accept,
+    create_invitation,
+    registered_actor,
+    revoke_invitation,
+)
 from tests.platform.hub.orgs.support import Actor, World
 
 AcceptFlow = Any
@@ -34,8 +41,8 @@ def invite_state(world: World, invite_id: str) -> tuple[Any, ...]:
     return row
 
 
-def lookup(world: World, invite_id: str) -> tuple[int, Any]:
-    response = world.hub.anon.post("/v1/invites/lookup", json={"invite_id": invite_id})
+def lookup(world: World, invitation: Invitation) -> tuple[int, Any]:
+    response = world.hub.anon.post("/v1/invites/lookup", json=invitation.lookup_body)
     return response.status_code, response.json()
 
 
@@ -51,19 +58,19 @@ def test_new_user_registers_and_accepts(world: World, browser: FakeBrowser) -> N
     # 04-crypto.md 5.1 + 5.2: lookup with package and log, registration bound to the invitation, accept.
     draft = world.public_org()
     invitation = create_invitation(draft, role="admin")
-    status, found = lookup(world, invitation.invite_id)
+    status, found = lookup(world, invitation)
     assert status == 200
     opened = invite_format.open_package(invitation.secrets, found["package_ct"])
     assert (opened["org"], found["log_head"]["seq"], found["registered"]) == (draft.id, 1, False)
     actor, _account = registered_actor(browser, invitation.invite_id)
-    assert lookup(world, invitation.invite_id)[1]["registered"] is True
+    assert lookup(world, invitation)[1]["registered"] is True
     world.hub.clock.advance(10)
     response = accept(draft, actor, invitation)
     assert (response.status_code, response.json()["head"]["seq"]) == (200, 2)
     used_at, used_by, package, registered = invite_state(world, invitation.invite_id)
     assert (used_at, str(used_by), package, str(registered)) == (world.hub.clock(), actor.id, None, actor.id)
     assert members(world, draft.id) == [(draft.founder.id, "admin"), (actor.id, "admin")]
-    assert lookup(world, invitation.invite_id) == (404, {"error": "invite_unknown"})
+    assert lookup(world, invitation) == (404, {"error": "invite_unknown"})
     me = actor.browser.get("/v1/me").json()
     assert [org["org_id"] for org in me["orgs"]] == [draft.id]
 
@@ -99,7 +106,7 @@ def test_expired_invitation_is_refused(world: World, browser: FakeBrowser) -> No
     actor, _account = registered_actor(browser, invitation.invite_id)
     late = create_invitation(draft, seconds=HOUR)
     world.hub.clock.advance(HOUR)
-    assert lookup(world, invitation.invite_id) == (404, {"error": "invite_unknown"})
+    assert lookup(world, invitation) == (404, {"error": "invite_unknown"})
     begin = browser.register_begin(late.invite_id)
     assert (begin.status_code, begin.json()) == (404, {"error": "invite_unknown"})
     response = accept(draft, actor, invitation)
@@ -114,7 +121,7 @@ def test_revoked_invitation_is_refused(world: World, browser: FakeBrowser) -> No
     assert revoke_invitation(draft, invitation).status_code == 200
     response = accept(draft, actor, invitation)
     assert (response.status_code, response.json()["error"]) == (400, "invite_revoked")
-    assert lookup(world, invitation.invite_id) == (404, {"error": "invite_unknown"})
+    assert lookup(world, invitation) == (404, {"error": "invite_unknown"})
 
 
 def test_invitation_bound_to_another_registered_user(world: World, browser: FakeBrowser) -> None:

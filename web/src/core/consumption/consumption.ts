@@ -4,7 +4,12 @@
 // time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row
 // per session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are
 // never priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
-// capacity, a comparison value never shown as money spent. Twin of `agent_platform/consumption.py`.
+// capacity, a comparison value never shown as money spent; its `vcpu` and `memory` quantities are the task's one
+// reserved-capacity figure, shown once, in the equivalent. The summary also carries the figures of the chat's usage
+// strip - the cache tokens and the main session's context-window share, the hub's `usage_totals` - and `sizes` the cores
+// and memory of each work VM size: the hub computes all of them, the web only shows them. Every session row carries
+// the Claude subscriptions that served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of
+// `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -79,6 +84,10 @@ export interface Priced {
 }
 
 export interface Total extends Ai, Measured, Priced {
+  /** Cache read plus cache write tokens, as the hub sums them. */
+  readonly cacheTokens: number;
+  /** The share of its context window the current main session's last request filled (0…1), null when not known. */
+  readonly contextShare: number | null;
   readonly sessions: number;
   readonly workvms: number;
   readonly valueMicroUsd: number;
@@ -94,6 +103,33 @@ export interface ModelRow extends Ai {
   readonly valueMicroUsd: number;
 }
 
+/** One Claude subscription that served a session (ADR-103 section 5): its record, owner, first and last use (Unix ms,
+ * exact to five minutes), requests and tokens, and its share of the session's tokens. */
+export interface ServedBy {
+  readonly subscriptionId: string;
+  readonly ownerId: string;
+  readonly primary: boolean;
+  readonly firstAt: number;
+  readonly lastAt: number;
+  readonly requests: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly tokens: number;
+  readonly tokenShare: number;
+}
+
+/** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
+ * in use now (null: none, the session runs on another access or was served by none yet), every one that served it, the
+ * latest use first, and the tokens no subscription holds. */
+export interface SessionSubscriptions {
+  readonly access: string | null;
+  readonly current: string | null;
+  readonly served: readonly ServedBy[];
+  readonly unattributedTokens: number;
+}
+
 export interface SessionRow extends Ai, Measured, Priced {
   readonly sessionId: string;
   readonly role: 'main' | 'subagent';
@@ -106,6 +142,8 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly chargedMicroUsd: number;
   /** When the session was created (Unix ms): its place in the newest-first breakdown. */
   readonly createdAt: number;
+  /** The subscriptions that served it; null from an older hub. */
+  readonly subscriptions: SessionSubscriptions | null;
 }
 
 export interface WorkvmRow extends Measured {
@@ -124,8 +162,18 @@ export interface TaskConsumption {
   readonly models: readonly ModelRow[];
   readonly sessions: readonly SessionRow[];
   readonly workvms: readonly WorkvmRow[];
+  /** Cores and MiB each work VM size reserves (the hub's table): a test run's size is shown with them. */
+  readonly sizes: Sizes;
   readonly truncated: boolean;
 }
+
+/** The capacity of a work VM size. */
+export interface SizeCapacity {
+  readonly cpus: number;
+  readonly memoryMib: number;
+}
+
+export type Sizes = Readonly<Record<string, SizeCapacity>>;
 
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -140,6 +188,58 @@ const time = (value: unknown): number | null => {
     return null;
   }
 };
+
+function servedBy(value: unknown): ServedBy | null {
+  if (!isRecord(value)) return null;
+  const counts = [
+    count(value.requests),
+    count(value.input_tokens),
+    count(value.output_tokens),
+    count(value.cache_read_tokens),
+    count(value.cache_write_tokens),
+    count(value.tokens),
+  ];
+  const [firstAt, lastAt] = [time(value.first_at), time(value.last_at)];
+  const share = finite(value.token_share);
+  if (typeof value.subscription_id !== 'string' || typeof value.owner_id !== 'string') return null;
+  if (typeof value.primary !== 'boolean' || counts.includes(null) || share === null || share > 1) return null;
+  if (firstAt === null || lastAt === null) return null;
+  const [requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, tokens] = counts as number[];
+  return {
+    subscriptionId: value.subscription_id,
+    ownerId: value.owner_id,
+    primary: value.primary,
+    firstAt,
+    lastAt,
+    requests: requests!,
+    inputTokens: inputTokens!,
+    outputTokens: outputTokens!,
+    cacheReadTokens: cacheReadTokens!,
+    cacheWriteTokens: cacheWriteTokens!,
+    tokens: tokens!,
+    tokenShare: share,
+  };
+}
+
+/** The `subscriptions` of a session row: null when the hub sent none (an older hub), undefined when malformed. */
+export function sessionSubscriptions(value: unknown): SessionSubscriptions | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value) || !Array.isArray(value.served)) return undefined;
+  const access = textOrNull(value.access);
+  // `current` names the record by its ID, owner and flag, as the agent tool checks it (`_served_valid`)
+  const now = value.current;
+  const current =
+    now === null
+      ? null
+      : isRecord(now) && typeof now.owner_id === 'string' && typeof now.primary === 'boolean'
+        ? now.subscription_id
+        : undefined;
+  const unattributedTokens = count(value.unattributed_tokens);
+  const served = value.served.map(servedBy);
+  if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;
+  if (current !== null && typeof current !== 'string') return undefined;
+  return { access, current, served: served as ServedBy[], unattributedTokens };
+}
 
 function ai(row: Record<string, unknown>): Ai | null {
   const found: Partial<Record<AiName, number>> = {};
@@ -217,16 +317,22 @@ function total(value: unknown): Total | null {
     'charged_micro_usd',
     'runtime_ms',
     'workvm_measured_ms',
+    'cache_tokens',
   ].map((name) => count(value[name]));
   const bases = value.value_bases;
   const basesOk = Array.isArray(bases) && bases.every((item) => typeof item === 'string');
   const priced = equivalent(value.equivalent);
+  const contextShare = value.context_share === null ? null : finite(value.context_share);
   if (tokens === null || figures === null || numbers.includes(null) || !basesOk || priced === null) return null;
-  const [sessions, workvms, valueMicroUsd, chargedMicroUsd, runtimeMs, workvmMeasuredMs] = numbers as number[];
+  if (contextShare === null && value.context_share !== null) return null;
+  const [sessions, workvms, valueMicroUsd, chargedMicroUsd, runtimeMs, workvmMeasuredMs, cacheTokens] =
+    numbers as number[];
   return {
     ...tokens,
     ...figures,
     equivalent: priced,
+    cacheTokens: cacheTokens!,
+    contextShare,
     sessions: sessions!,
     workvms: workvms!,
     valueMicroUsd: valueMicroUsd!,
@@ -256,7 +362,9 @@ function session(row: Record<string, unknown>): SessionRow | null {
   if (tokens === null || figures === null || numbers.includes(null) || role === null || priced === null) return null;
   if (typeof row.session_id !== 'string' || typeof row.state !== 'string') return null;
   const createdAt = time(row.created_at);
-  if (modelId === undefined || costBasis === undefined || createdAt === null) return null;
+  const subscriptions = sessionSubscriptions(row.subscriptions);
+  if (modelId === undefined || costBasis === undefined || createdAt === null || subscriptions === undefined)
+    return null;
   const [depth, runtimeMs, valueMicroUsd, chargedMicroUsd] = numbers as number[];
   return {
     ...tokens,
@@ -272,6 +380,7 @@ function session(row: Record<string, unknown>): SessionRow | null {
     costBasis,
     chargedMicroUsd: chargedMicroUsd!,
     createdAt,
+    subscriptions,
   };
 }
 
@@ -298,9 +407,32 @@ export function taskConsumption(body: unknown, task: string): TaskConsumption | 
   const models = rows(body.models, model);
   const sessions = rows(body.sessions, session);
   const workvms = rows(body.workvms, workvm);
+  const capacities = sizes(body.sizes);
   if (summary === null || measuredAt === undefined || models === null || sessions === null || workvms === null)
     return null;
-  return { taskId: task, measuredAt, total: summary, models, sessions, workvms, truncated: body.truncated === true };
+  if (capacities === null) return null;
+  return {
+    taskId: task,
+    measuredAt,
+    total: summary,
+    models,
+    sessions,
+    workvms,
+    sizes: capacities,
+    truncated: body.truncated === true,
+  };
+}
+
+function sizes(value: unknown): Sizes | null {
+  if (!isRecord(value)) return null;
+  const found: Record<string, SizeCapacity> = {};
+  for (const [size, capacity] of Object.entries(value)) {
+    const cpus = isRecord(capacity) ? count(capacity.cpus) : null;
+    const memoryMib = isRecord(capacity) ? count(capacity.memory_mib) : null;
+    if (cpus === null || memoryMib === null) return null;
+    found[size] = { cpus, memoryMib };
+  }
+  return found;
 }
 
 export async function loadTaskConsumption(context: RequestsContext, task: string): Promise<TaskConsumption> {

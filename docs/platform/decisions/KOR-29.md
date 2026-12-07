@@ -138,7 +138,9 @@ UI-2. **Countdown only for explicit requests:** the panel counts down while a `w
     `workvm_exec` writes no operation row; the panel shows `running` with the `created` event.
 UI-3. **The panel lists the session's runs itself** (latest per job, newest first, with the stored output tail –
     KONZEPT idea 27: logs and exit codes retrievable in the interface) by reusing the `workvm.run` chat item; live
-    CPU/RAM/disk/network stay in the monitoring view.
+    CPU/RAM/disk/network stay in the monitoring view. (Since [ADR-642](../adr/642-every-view-in-one-place.md),
+    2026-12-04, the panel's own list is gone: the session's chat lists the runs, the panel keeps the VM's state, size
+    and runtime.)
 MON-1. **Work VMs in the monitoring as entity kind `workvm`** (contracts: `common.json#/$defs/workvm_id`, `metric_sample`
     of the outbox with optional `session_id`, overview list `workvms`, series and live frames accept `workvm`). The hub
     keeps no row per work VM (it sees only IDs it already knows: device, session); the work VM is attributed to its
