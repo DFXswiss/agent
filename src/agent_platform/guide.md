@@ -514,7 +514,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status: no device read
-agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # task, session and state; also owner/name#n
+agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in

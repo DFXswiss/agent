@@ -1196,7 +1196,20 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   repository (a fork) says that "Fix conflicts" is not available.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
-  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
+  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
+  records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
+  a refusal of that record never fails the send.
+- **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
+  every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
+  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
+  session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
+  per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
+  took no part ("N more sessions of the task took no part"). Rows and links that do not verify are counted, never
+  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated. "Who worked on a pull request?" of the workgroup
+  view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
+  of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
+  not record it yet (every read answered `404`).
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
@@ -1219,7 +1232,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
-  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`.
+  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; ADR-650:
+  `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
+  `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
+  `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
+  `pulls.involved.lookup` (`.input`, `.submit`, `.invalid`).
 
 ### 5.6a CI (`/o/:org/t/:task?tab=ci`, one head: `?tab=ci&run=<run>`, [ADR-691](../adr/691-ci-check-page.md))
 
