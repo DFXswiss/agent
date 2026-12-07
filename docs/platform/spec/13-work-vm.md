@@ -333,7 +333,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `kill ID SIGNAL`, `list`, `version`.
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
-  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
+  code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and

@@ -37,6 +37,9 @@ transition and the answer to the pending MCP call. The specification leaves open
   `operation.result` event, as received with the author's key; both are opened into memory only.
 - **No double execution**: an operation found `executing` after a restart ends `failed` `timeout`
   (`retryable:true`); retries happen only inside one executor run (3 more attempts after 2 s, 8 s, 30 s).
+  Amended by ADR-524 §6 (2026-12-07): a type of `pipeline.INTERRUPTED_ACTIONS` (`cloudflare.pages_deploy`,
+  `cloudflare.pages_rollback`), whose request may have changed Cloudflare before the stop, ends `timeout` without
+  `retryable` and with the advice to check the project's deployments first.
 
 ## Consequences
 - RUN-09/RUN-10/RUN-11 add `executors.py` and `op_prechecks.py` in their areas; RUN-14 adds `op_finished.py`;

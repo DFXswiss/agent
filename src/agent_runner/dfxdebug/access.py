@@ -1,6 +1,7 @@
 """Whose debug sign-in a `dfx.debug` operation may use (ADR-110 section 3).
 
-The sign-in is a person's own access to production data, so it is used only where its owner switched it on:
+The sign-in is a person's own access to production data, so it is used only where its owner switched it on - the
+shared check of a released credential (`credentials.released.open_released`):
 
 - the operation belongs to a task of the owner (`session.owner_id`, the task owner) - `rights_denied` for a session
   whose owner is not known. Who started the turn plays no part (KONZEPT E-65 point 3A, ADR-636): the agent acts as the
@@ -26,12 +27,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.credentials import acting, cache
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials import acting, released
 from agent_runner.operations.extensions import CheckFailed
-from agent_runner.orgs.book import book_for
-from agent_runner.orgs.db import session as store_session
-from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "dfx_debug"
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
@@ -55,8 +52,7 @@ UNUSABLE = (
     " on standard input)."
 )
 UNREACHABLE = "The platform could not read the DFX debug sign-in; try again."
-UNAVAILABLE = {"missing": MISSING, "key_missing": KEY_MISSING}
-"""`CredentialUnavailable.reason` -> the refusal's remedy; any other reason (a record that does not open) `UNUSABLE`."""
+TEXTS = released.Texts(acting.OWNER_UNKNOWN, MISSING, KEY_MISSING, UNUSABLE, NOT_RELEASED, UNREACHABLE)
 
 
 @dataclass(frozen=True)
@@ -82,28 +78,9 @@ def _sign_in(record_id: str, owner: str, body: dict[str, Any]) -> SignIn | None:
 
 async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
     """The sign-in this operation may use (module docstring); `CheckFailed` otherwise."""
-    owner = session.owner_id
-    if owner is None:
-        raise CheckFailed("rights_denied", message=acting.OWNER_UNKNOWN)
-    try:
-        async with store_session(context.pool) as conn:
-            cached = await cache.cached(conn, owner, KIND)
-        record = cached[1] if cached is not None else await cache.fetch(context, owner, KIND)
-        if record is None:
-            raise CredentialUnavailable("missing")
-        body = await cache._open(context, owner, KIND, record)
-    except CredentialUnavailable as unavailable:
-        raise CheckFailed("not_found", message=UNAVAILABLE.get(unavailable.reason, UNUSABLE)) from None
-    except cache.RecordRefused:
-        raise CheckFailed("not_found", message=UNUSABLE) from None
-    except (HubRefusal, HubTransportError):
-        raise CheckFailed("hub_unreachable", message=UNREACHABLE) from None
-    released = acting.released(body, session.wg_id)
-    found = _sign_in(str(record["header"]["id"]), owner, body)
+    record_id, owner, body = await released.open_released(context, operation, session, KIND, TEXTS, any_turn=True)
+    found = _sign_in(record_id, owner, body)
     body.clear()
-    log = book_for(context).log(session.org_id)
-    if not released or log is None or log.state.explicit_access(owner, session.wg_id) is None:
-        raise CheckFailed("rights_denied", message=NOT_RELEASED)
     if found is None:
         raise CheckFailed("rights_denied", message=UNUSABLE)
     return found

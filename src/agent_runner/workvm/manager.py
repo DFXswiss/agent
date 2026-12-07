@@ -3702,6 +3702,26 @@ class WorkVms:
             await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged, only=name)
             await _import(env, session, root, merged)
 
+    async def pack_into(self, session: LocalSession, root: str, out: Path) -> None:
+        """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format
+        of `workvm_sync from_vm`) for an operation that takes files from the VM (`cloudflare.pages_deploy`,
+        ADR-524); nothing reaches the workspace. `WorkVmError` `workvm_not_running` without a running VM,
+        `workvm_sync_too_large` (`sync.TOO_LARGE`, name `size_exceeded`) when the helper refuses the directory for its
+        entries or bytes (exit code `jobs.PACK_TOO_LARGE`) or the pack is larger than `SYNC_LIMIT`,
+        `workvm_sync_failed` when the helper fails otherwise."""
+        vm = await self._scoped_vm(session, self._own_scope(session))
+        if vm is None or vm.state != "running":
+            raise WorkVmError("workvm_not_running")
+        shell = self.deps.shell_for(vm)
+        result = await shell(
+            ["sudo", "-n", jobs.HELPER, "pack", root], stdin=None, timeout=SYNC_TIMEOUT, limit=SYNC_LIMIT, out=out
+        )
+        if result.truncated or result.returncode == jobs.PACK_TOO_LARGE:
+            raise WorkVmError(sync.TOO_LARGE, "size_exceeded")
+        if result.returncode != 0:
+            raise WorkVmError("workvm_sync_failed")
+        self.last_call[vm.id] = self.deps.now()
+
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
         job_id = str(arguments["job_id"])
         limit = int(arguments.get("limit", jobs.OUTPUT_LIMIT))

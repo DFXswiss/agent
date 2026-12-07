@@ -1979,6 +1979,12 @@
         },
         {
           "$ref": "#/$defs/result_github_rerun"
+        },
+        {
+          "$ref": "#/$defs/result_cloudflare_pages_deploy"
+        },
+        {
+          "$ref": "#/$defs/result_cloudflare_pages_rollback"
         }
       ],
       "description": "result of any operation type"
@@ -4475,6 +4481,275 @@
         "rows",
         "rows_total",
         "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "cloudflare_pages_project": {
+      "type": "string",
+      "description": "the name of a Cloudflare Pages project (on the token owner's list, ADR-524 section 3)",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,57}$"
+    },
+    "cloudflare_deployment_id": {
+      "type": "string",
+      "description": "the ID of a Cloudflare Pages deployment",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "cloudflare_url": {
+      "description": "an https address of a deployment or of the project, null when Cloudflare named none",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^https://[!-~]{1,2040}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workvm_relative_path": {
+      "type": "string",
+      "description": "a path below /workspace of the session's work VM, relative: no leading /, no control character or backslash; the runner also refuses an empty, . or .. segment and a .git segment (params_invalid)",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]{0,1023}$"
+    },
+    "params_cloudflare_pages_deploy": {
+      "type": "object",
+      "description": "deploy the build output in the session's work VM to a Cloudflare Pages project with the task owner's released token (ADR-524 section 4): dir is the build output as wrangler pages deploy <dir> reads it, functions the directory into which wrangler pages functions build --outfile <functions>/_worker.bundle wrote the compiled Pages Functions; digest, when given, the SHA-256 the files must have; smoke_path a deployed file whose content the smoke test compares at the real address",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/cloudflare_pages_project"
+        },
+        "branch": {
+          "type": "string",
+          "description": "the branch the deployment is for: the project's production branch deploys to production, every other branch is a preview",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+        },
+        "commit_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "commit_message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^[^\u0000]*$"
+        },
+        "dir": {
+          "$ref": "#/$defs/workvm_relative_path"
+        },
+        "functions": {
+          "$ref": "#/$defs/workvm_relative_path"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "smoke_path": {
+          "$ref": "#/$defs/workvm_relative_path"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "commit_hash",
+        "commit_message",
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "params_cloudflare_pages_rollback": {
+      "type": "object",
+      "description": "let production of a Cloudflare Pages project serve an earlier production deployment again (ADR-524 section 5)",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/cloudflare_pages_project"
+        },
+        "deployment_id": {
+          "$ref": "#/$defs/cloudflare_deployment_id"
+        }
+      },
+      "required": [
+        "project",
+        "deployment_id"
+      ],
+      "additionalProperties": false
+    },
+    "cloudflare_smoke": {
+      "type": "object",
+      "description": "the smoke test against the real address: / answered 2xx and, with a probe, the probe file had the deployed content (matched); attempts is the number of tries, at most 12, 5 s apart",
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/cloudflare_url"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matched": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "ok",
+        "status",
+        "attempts",
+        "probe",
+        "matched"
+      ],
+      "additionalProperties": false
+    },
+    "result_cloudflare_pages_deploy": {
+      "type": "object",
+      "description": "the deployment: its ID and unique URL, the real address the smoke test checked, the production deployment before it (previous_deployment_id: the way back with cloudflare.pages_rollback), the number of files, of files uploaded new and their bytes, the digest of the files, whether Pages Functions came with it, and the smoke test",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/cloudflare_pages_project"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+        },
+        "environment": {
+          "type": "string",
+          "enum": [
+            "production",
+            "preview"
+          ]
+        },
+        "deployment_id": {
+          "$ref": "#/$defs/cloudflare_deployment_id"
+        },
+        "url": {
+          "$ref": "#/$defs/cloudflare_url"
+        },
+        "address": {
+          "$ref": "#/$defs/cloudflare_url"
+        },
+        "previous_deployment_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cloudflare_deployment_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000
+        },
+        "uploaded": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "functions": {
+          "type": "boolean"
+        },
+        "smoke": {
+          "$ref": "#/$defs/cloudflare_smoke"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "environment",
+        "deployment_id",
+        "url",
+        "address",
+        "previous_deployment_id",
+        "files",
+        "uploaded",
+        "bytes",
+        "digest",
+        "functions",
+        "smoke"
+      ],
+      "additionalProperties": false
+    },
+    "result_cloudflare_pages_rollback": {
+      "type": "object",
+      "description": "the deployment production serves now, the one it served before (previous_deployment_id: the way forward again), the real address and the smoke test",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/cloudflare_pages_project"
+        },
+        "deployment_id": {
+          "$ref": "#/$defs/cloudflare_deployment_id"
+        },
+        "previous_deployment_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cloudflare_deployment_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "$ref": "#/$defs/cloudflare_url"
+        },
+        "address": {
+          "$ref": "#/$defs/cloudflare_url"
+        },
+        "smoke": {
+          "$ref": "#/$defs/cloudflare_smoke"
+        }
+      },
+      "required": [
+        "project",
+        "deployment_id",
+        "previous_deployment_id",
+        "url",
+        "address",
+        "smoke"
       ],
       "additionalProperties": false
     }
