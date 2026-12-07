@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
+from agent_runner.credentials import subscriptions as records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.login import unattended
@@ -348,6 +349,43 @@ def test_a_new_version_waits_for_the_end_of_a_rate_limit(store_dsn: str) -> None
         # forgotten with the record
         await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 1530)
         assert polls.limited == {}
+
+    run(store_dsn, body)
+
+
+def test_a_new_version_that_does_not_open_yet_is_tried_again_at_the_next_tick(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        refused = {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}
+        record = hub.add(refused, owner=ALICE)
+        polls = poller(env, double, Logins())
+        await polls.tick(DESIRED, NOW)
+        assert needs(await quota_items(env)) == [
+            ("unavailable", {"cause": "renewal_failed", "blocker": "mailbox_missing"})
+        ]
+        # a login stored by another client whose key this device does not hold yet: the new version does not open
+        hub.add(login_token(NOW + 86_400), owner=ALICE, version=2, record_id=record)
+        polls.listed.clear()
+        real, broken = records.opened, [True]
+
+        def opened(context: Any, item: Subscription) -> Any:
+            if broken[0]:
+                raise CredentialUnavailable("key_missing")
+            return real(context, item)
+
+        monkeypatch.setattr(records, "opened", opened)
+        await polls.tick(DESIRED, NOW + 30)
+        await polls.tick(DESIRED, NOW + 60)  # tried again, logged once
+        assert (polls.polled[record], polls.unopened[record], usage_reads(double)) == (1, 2, 0)
+        assert env.log().count(f"subscription_unusable id={record} reason=key_missing") == 1
+        # the key arrived: measured at the next tick, the need is withdrawn
+        broken[0] = False
+        await polls.tick(DESIRED, NOW + 90)
+        assert needs(await quota_items(env))[-1] == ("windows", None)
+        assert (polls.polled[record], usage_reads(double)) == (2, 1)
+        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 120)
+        assert polls.unopened == {}
 
     run(store_dsn, body)
 

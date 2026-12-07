@@ -121,6 +121,8 @@ class FurtherPoller:
     """Record ID -> the version of its last measurement (a newer version is measured at once)."""
     limited: dict[str, float] = field(default_factory=dict)
     """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
+    unopened: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -194,6 +196,7 @@ class FurtherPoller:
             self.sent,
             self.polled,
             self.limited,
+            self.unopened,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -303,12 +306,17 @@ class FurtherPoller:
         await self.poll(item, state, now)
 
     async def _token(self, item: subscriptions.Subscription) -> str | None:
+        """The record's token, None without one; the version counts as measured once the record opened (a new version
+        that does not open yet, e.g. its key not synced, is tried again at the next tick and logged once)."""
         try:
             async with subscriptions.opened(self.context, item) as body:
                 token = body.get("token")
         except CredentialUnavailable as exc:
-            self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
+            if self.unopened.get(item.id) != item.version:
+                self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
+            self.unopened[item.id] = item.version
             return None
+        self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.line(f"subscription_logged_out id={item.id}")
             return None
@@ -317,7 +325,6 @@ class FurtherPoller:
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
-        self.polled[item.id] = item.version
         token = await self._token(item)
         if token is None:
             return
