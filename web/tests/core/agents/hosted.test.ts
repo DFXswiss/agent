@@ -314,7 +314,13 @@ describe('startHosted', () => {
     const started = (await startHosted(s.env, null, (step, task) => steps.push([step, task]))) as Started;
     expect(started.sessionId).toBe(SESSION);
     expect(steps[0]).toEqual(['create', null]);
-    expect([...new Set(steps.slice(1).map(([step]) => step))]).toEqual(['session', 'resume', 'pairing', 'ready']);
+    expect([...new Set(steps.slice(1).map(([step]) => step))]).toEqual([
+      'find',
+      'session',
+      'resume',
+      'pairing',
+      'ready',
+    ]);
     expect(steps.slice(1).every(([, task]) => task === TASK)).toBe(true);
     expect(mocks.prepareTask).toHaveBeenCalledWith(s.t.context, {
       org: s.t.org,
@@ -423,7 +429,15 @@ describe('startHosted', () => {
     await expect(startHosted(shared.env, null)).rejects.toMatchObject({ code: 'orchestrator_unavailable' });
     const lost = await scene();
     lost.answers.push(listed());
-    await expect(startHosted(lost.env, null)).rejects.toMatchObject({ code: 'unavailable' });
+    const lostSteps: [Step, string | null][] = [];
+    await expect(startHosted(lost.env, null, (step, task) => lostSteps.push([step, task]))).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    // the page holds the created task before reading it, so a retry goes to this task and never creates another
+    expect(lostSteps).toEqual([
+      ['create', null],
+      ['find', TASK],
+    ]);
     // the chosen one was closed meanwhile (only the other one is listed)
     const closed = await scene();
     closed.answers.push(listed(entry(closed.t, running('working'), ACTIVE, OTHER)));

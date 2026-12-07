@@ -338,9 +338,9 @@ export async function startHosted(
   if (task === null) {
     progress('create', null, null);
     task = await create(env);
-  } else {
-    progress('find', task, null);
   }
+  // the page holds the task before it is read, so a retry after a failed reading goes to this task, never a new one
+  progress('find', task, null);
   let hosted = await find(env, task);
   progress('session', task, hosted.status);
   const followed = await follow(env, hosted, progress);
