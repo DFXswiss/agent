@@ -251,9 +251,11 @@ lose model access.
    reports `guest_stand` as `supported` with the minimum stand of P3, and `agent-runner status` lists no VM of an
    older stand (replace such a VM with `agent-runner vm replace` once it is idle). A session on an older guest would
    lose its model access and its operations after the strip.
-6. `runner.orchestrator_state` of the device is empty: the release of P4 re-sealed every hosted orchestrator's state
-   to the central executor (ADR-538 §2). A row left there would be deleted by the first start of the P6 release, and
-   that orchestrator could no longer move to another VM.
+6. `runner.orchestrator_state` of the device is empty: from the release of P4 the runner writes no new row there and
+   re-seals every row left to the central executor at each of its starts (ADR-538 §2). A row left there would be
+   deleted by the first start of the P6 release, and that orchestrator could no longer move to another VM. If
+   `agent-runner doctor` (`hardware_only`) still names `store:orchestrator_state`, restart the runner once
+   (`sudo launchctl kickstart -k system/swiss.dfx.agent-runner`) and check again before the strip.
 
 **Steps** (administrator account unless noted; `<runner account>`, `<runner home>` and `<venv>` as in §1–§3):
 

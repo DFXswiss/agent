@@ -2989,8 +2989,9 @@ its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pa
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-59](../KONZEPT.md#e-59), step P4): the
 > guest seals the orchestrator's state to the central executor, which opens it for the move and seals it to the boot
 > key of the new VM's guest; the runner stores that ciphertext in a table of its own and no longer seals it under
-> `CK`; P4 re-seals every row of `runner.orchestrator_state` once to the central executor, so the table is empty
-> before the strip. The text below describes the state built today.
+> `CK` (the state of a guest without a boot key the runner seals to the central executor's public key itself); from P4
+> it re-seals every row left in `runner.orchestrator_state` to the central executor at each of its starts, so the table
+> is empty before the strip. The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
 a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
