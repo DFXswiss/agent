@@ -14,7 +14,9 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { setQuotas } from '../../src/core/store/slices/quotas';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { putTasks } from '../../src/core/store/slices/tasks';
-import { putUsage, type SessionUsage } from '../../src/core/store/slices/usage';
+import { setLoad } from '../../src/core/store/slices/chat';
+import { frames, putTaskTotals, type SessionUsage } from '../../src/core/store/slices/usage';
+import { loadTask } from '../../src/core/tasks/send';
 import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
 import { section as quotasSection, QuotasSection } from '../../src/ui/settings/sections/quotas';
@@ -33,6 +35,7 @@ import {
   SUBSCRIPTION,
 } from '../core/credentials/world';
 import { actor } from '../core/log/world';
+import { SHOWN, TASK_USAGE } from '../core/consumption/world';
 import { mount } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
@@ -682,32 +685,84 @@ const usage = (overrides: Partial<SessionUsage> = {}): SessionUsage => ({
 });
 
 describe('usage strip', () => {
-  it('shows tokens, cost with basis and context of the main session, live', async () => {
+  it("shows the hub's figures of the shared fixture from the task answer and the live frames, reading nothing itself", async () => {
     const t = await world();
     const task = taskRow(t, { main_session_id: 's-main' }) as never;
     putTasks(t.store, [task]);
     const id = (task as { task_id: string }).task_id;
     render(<UsageSlot orgId={t.org} taskId={id} strip={null} />);
     expect(screen.getByTestId('chat.usage')).toBeEmptyDOMElement();
+    // before the chat's task answer the figures are being read - never "no usage"
     mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId={id} /> }], '/');
-    expect(await screen.findByTestId('usage.none')).toHaveTextContent('No model usage yet.');
-    act(() => putUsage(t.store, id, 's-main', usage()));
-    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('12,345 in, 678 out, 100 cache');
-    expect(screen.getByTestId('usage.cost')).toHaveTextContent('$0.0013 (provider)');
-    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
-    act(() =>
-      putUsage(t.store, id, 's-child', usage({ cost_basis: 'subscription_equivalent', cost_micro_usd: 2_000_000 })),
-    );
+    expect(screen.getByTestId('usage.loading')).toHaveTextContent('Reading the model usage');
+    // the task answer of the same data as the hub test and the tool test: the hub's sums, shown unchanged
+    t.client.on(`GET /v1/tasks/${id}`, () => ({ task, sessions: [], transitions: [], usage: TASK_USAGE.usage }));
+    await act(() => loadTask(t.context, id));
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('13,000 in, 1,000 out, 400 cache');
     expect(screen.getByTestId('usage.cost')).toHaveTextContent('$2.00 (provider, subscription equivalent)');
     expect(screen.getByTestId('usage.cost')).toHaveAttribute('data-basis', 'provider subscription_equivalent');
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
+    // the strip's figures equal the consumption summary of the same data (one hub function)
+    const summary = SHOWN.total as Record<string, unknown>;
+    for (const name of ['input_tokens', 'output_tokens', 'cache_tokens', 'value_micro_usd', 'context_share'])
+      expect(TASK_USAGE.usage[name]).toBe(summary[name]);
+    // a usage item's frame brings the task's new totals; an older or another task's frame changes nothing
+    const frame = (totals: Record<string, unknown>, task = id) => ({
+      session: { session_id: 's-main', task_id: task },
+      transition: null,
+      usage: usage(),
+      task_usage: { ...TASK_USAGE.usage, ...totals },
+    });
+    act(() => frames.session!(t.store, frame({ input_tokens: 14_000, updated_at: '2026-12-02T11:00:00.000Z' })));
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('14,000 in');
+    act(() => frames.session!(t.store, frame({ input_tokens: 1, updated_at: '2026-12-02T10:00:00.000Z' })));
+    act(() => frames.session!(t.store, frame({ input_tokens: 2, updated_at: '2026-12-02T12:00:00.000Z' }, 't-other')));
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('14,000 in');
+    // no read of the consumption answer, however many frames come
+    expect(t.client.of(`GET /v1/tasks/${id}/consumption`)).toHaveLength(0);
   });
 
-  it('says the context is unknown without a main session', async () => {
+  it("drops the former main session's context share when a new main session is created", async () => {
     const t = await world();
-    putUsage(t.store, 't-x', 's1', usage({ cost_basis: 'list_price' }));
+    mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-n" /> }], '/');
+    act(() => putTaskTotals(t.store, 't-n', TASK_USAGE.usage));
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
+    // the frame that creates the new main session: the same counters (same `updated_at`), no context share yet
+    const created = {
+      session: { session_id: 's-next', task_id: 't-n' },
+      transition: null,
+      task_usage: { ...TASK_USAGE.usage, context_share: null },
+    };
+    act(() => frames.session!(t.store, created));
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('unknown');
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('13,000 in');
+  });
+
+  it('says there is no usage yet before the first counter, and when the context is unknown', async () => {
+    const t = await world();
     mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-x" /> }], '/', 'de');
-    expect(await screen.findByTestId('usage.context')).toHaveTextContent('unbekannt');
+    act(() => putTaskTotals(t.store, 't-x', { ...TASK_USAGE.usage, value_bases: [], updated_at: null }));
+    expect(screen.getByTestId('usage.none')).toHaveTextContent('Noch kein Modellverbrauch.');
+    act(() => putTaskTotals(t.store, 't-x', { ...TASK_USAGE.usage, context_share: null, value_bases: ['list_price'] }));
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('unbekannt');
     expect(screen.getByTestId('usage.cost')).toHaveTextContent('Listenpreis');
+  });
+
+  it('says the figures could not be read, and keeps figures once shown after a failed re-read', async () => {
+    const t = await world();
+    mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-y" /> }], '/');
+    act(() => setLoad(t.store, 't-y', 'loading'));
+    expect(screen.getByTestId('usage.loading')).toBeInTheDocument();
+    // the chat's read failed, or brought no totals (a malformed object is not stored)
+    act(() => setLoad(t.store, 't-y', 'error', 'unavailable'));
+    expect(screen.getByTestId('usage.unreadable')).toHaveTextContent('The model usage could not be read.');
+    act(() => setLoad(t.store, 't-y', 'ready'));
+    act(() => putTaskTotals(t.store, 't-y', { ...TASK_USAGE.usage, input_tokens: -1 }));
+    expect(screen.getByTestId('usage.unreadable')).toBeInTheDocument();
+    act(() => putTaskTotals(t.store, 't-y', TASK_USAGE.usage));
+    act(() => setLoad(t.store, 't-y', 'error', 'unavailable'));
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('13,000 in');
+    expect(screen.queryByTestId('usage.unreadable')).toBeNull();
   });
 });
 

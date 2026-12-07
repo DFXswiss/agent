@@ -1,5 +1,5 @@
-"""The waiting and run time of a task's test runs and work VM jobs, and the capacity their VMs reserved (ADR-477
-section 6; twin of `web/src/core/consumption/machines.ts`).
+"""The waiting and run time of a task's test runs and work VM jobs (ADR-477 section 6; twin of
+`web/src/core/consumption/machines.ts`).
 
 The hub never sees these: they live in the task's sealed events - `test.run` (`ready_ms`: the wait for the test VM,
 `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac) and `workvm.state` (a work VM from its
@@ -8,18 +8,18 @@ verified bodies (with the time of their event) and gives:
 
 - **test runs**, the newest state of each run: requested at (its start once the VM was ready, `started_at`, minus the
   wait), waiting until its VM was ready (`ready_ms`), run time (`duration_ms`; while it runs, the time since its start),
-  result (`state`; an `error` with reason `vm_lost` is `lost`) and the size it reserved (cores and MiB of the size). A
-  run still waiting for its VM has no event yet: it appears once its VM is ready;
+  result (`state`; an `error` with reason `vm_lost` is `lost`) and the size it reserved (cores and MiB of the size,
+  from the hub's `sizes`; null for a size it does not name). A run still waiting for its VM has no event yet: it
+  appears once its VM is ready;
 - **jobs**, the newest state of each job: a work VM's waiting time is the time from its request (`requested_at` of its
   state, before any wait in the capacity queue; from an older runner the earliest `started_at`) to its `created` state
   event; the first job of that VM waited for it (requested at = its start minus the wait), every later job found the
   VM ready (waiting 0). Run time `duration_ms` (while it runs, the time since its start), result `state` (`lost`:
   its VM was released while it ran), the size of its VM (none for a dedicated Mac: its size is no work VM size);
-- **summary**: counts per result, the summed waiting and run times, and the capacity reserved over time - cores and
-  GiB of memory times the time each VM was up after it was ready (test VMs while their run ran, work VMs from ready to
-  their end or now) as core-hours and GiB-hours. A reservation is never use: the measured use is the hub's
-  (`GET /v1/tasks/{task}/consumption`); `unmeasured` counts the test runs and the work VMs that were up without a
-  measured row - the use inside them is "not measured".
+- **summary**: counts per result and the summed waiting and run times; `unmeasured` counts the test runs and the work
+  VMs that were up without a measured row - the use inside them is "not measured". The capacity the VMs reserved is
+  the hub's (`total.equivalent.resources` of `GET /v1/tasks/{task}/consumption`: vCPU-hours and GiB-hours), never
+  computed here; a reservation is never use.
 """
 
 from __future__ import annotations
@@ -29,11 +29,6 @@ from typing import Any
 
 from agent_platform.workvm import _ms
 
-SIZE_CAPACITY: Mapping[str, tuple[int, int]] = {"standard": (4, 8192), "large": (8, 16384), "xlarge": (16, 32768)}
-"""Cores and MiB of memory a VM of each size reserves (`workvm_size` of contracts/ops/objects.json, 13-work-vm.md
-section 2)."""
-HOUR_MS = 3_600_000
-MIB_PER_GIB = 1024
 LOST = "lost"
 
 
@@ -52,17 +47,15 @@ def _counts(results: Iterable[str]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _reserved(cpus: int, memory_mib: int, ms: int) -> tuple[float, float]:
-    """Core-hours and GiB-hours of `cpus` cores and `memory_mib` MiB held for `ms` milliseconds."""
-    return cpus * ms / HOUR_MS, memory_mib / MIB_PER_GIB * ms / HOUR_MS
-
-
-def test_runs(items: Iterable[tuple[str, Mapping[str, Any]]], now: int) -> list[dict[str, Any]]:
+def test_runs(
+    items: Iterable[tuple[str, Mapping[str, Any]]], now: int, sizes: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     """The test runs of `(ts, test.run body)` pairs (module docstring), newest request first. A run starts once its
-    VM is ready (`started_at`): it was requested `ready_ms` earlier; while it runs its run time grows to `now`."""
+    VM is ready (`started_at`): it was requested `ready_ms` earlier; while it runs its run time grows to `now`.
+    `sizes`: the hub's cores and MiB of each size."""
     rows = []
     for run in _latest(items, "run_id").values():
-        cpus, memory = SIZE_CAPACITY[str(run["size"])]
+        capacity = sizes.get(str(run["size"]))
         lost = run["state"] == "error" and run["reason"] == "vm_lost"
         started = _ms(run["started_at"])
         ran = max(0, now - started) if run["state"] == "running" else int(run["duration_ms"])
@@ -74,8 +67,8 @@ def test_runs(items: Iterable[tuple[str, Mapping[str, Any]]], now: int) -> list[
                 "run_ms": ran,
                 "result": LOST if lost else run["state"],
                 "size": run["size"],
-                "cpus": cpus,
-                "memory_mib": memory,
+                "cpus": capacity["cpus"] if isinstance(capacity, dict) else None,
+                "memory_mib": capacity["memory_mib"] if isinstance(capacity, dict) else None,
             }
         )
     return sorted(rows, key=lambda row: (row["requested_at_ms"], row["run_id"]), reverse=True)
@@ -148,11 +141,14 @@ def machines(
     job_items: Iterable[tuple[str, Mapping[str, Any]]],
     states: Iterable[tuple[str, Mapping[str, Any]]],
     now: int,
+    *,
+    sizes: Mapping[str, Any],
     measured: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """The test runs, the jobs and their summary (module docstring); `measured`: the work VMs the hub has CPU and
-    memory of - the use inside every other VM that was up, and inside every test VM, is not measured (`unmeasured`)."""
-    tests = test_runs(runs, now)
+    """The test runs, the jobs and their summary (module docstring); `sizes`: the hub's cores and MiB of each size;
+    `measured`: the work VMs the hub has CPU and memory of - the use inside every other VM that was up, and inside
+    every test VM, is not measured (`unmeasured`)."""
+    tests = test_runs(runs, now, sizes)
     vms = vm_waits(states, now)
     found = jobs(job_items, vms, now)
     known = set(measured)
@@ -160,13 +156,6 @@ def machines(
         "test_runs": len(tests),
         "workvms": sum(1 for vm_id, vm in vms.items() if vm["up_ms"] > 0 and vm_id not in known),
     }
-    core = gib = 0.0
-    for test in tests:
-        test_core, test_gib = _reserved(test["cpus"], test["memory_mib"], test["run_ms"])
-        core, gib = core + test_core, gib + test_gib
-    for vm in vms.values():
-        vm_core, vm_gib = _reserved(vm["cpus"], vm["memory_mib"], vm["up_ms"])
-        core, gib = core + vm_core, gib + vm_gib
     return {
         "test_runs": tests,
         "jobs": found,
@@ -180,8 +169,6 @@ def machines(
             "job_waiting_ms": sum(job["waiting_ms"] for job in found),
             "job_run_ms": sum(job["run_ms"] for job in found),
             "lost": sum(1 for row in [*tests, *found] if row["result"] == LOST),
-            "reserved_core_hours": core,
-            "reserved_gib_hours": gib,
             "unmeasured": unmeasured,
         },
     }

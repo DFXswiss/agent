@@ -5,7 +5,8 @@
   (the creation options exclude the user's active passkeys). `register/finish` adds the passkey (HUB-03, audited
   `auth.passkey_add`); the browser then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
 - `DELETE /v1/passkeys/{credential_id}` (signed): removes an active passkey of the caller (`removed_at`), deletes its
-  identity-bundle slot and ends the browser sessions certified by it; the caller's last active passkey is refused
+  identity-bundle slot and ends the browser sessions certified by it together with their open streams (`close_keys`
+  after the commit, as `POST /v1/session/end` does); the caller's last active passkey is refused
   (`403 last_passkey`), an unknown, foreign or removed passkey is `404 not_found`. The user's active passkeys are
   locked first, so two parallel removals can never remove the last one. Audit `auth.passkey_remove` (the passkey is
   named in `target_id`, as HUB-03 does for `auth.passkey_add`).
@@ -25,6 +26,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.notifications.rules import publish_rows
+from agent_hub.stream.publish import close_keys
 
 
 def _user(principal: Principal) -> uuid.UUID:
@@ -77,10 +79,11 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
             "DELETE FROM hub.identity_bundle WHERE user_id = %s AND slot = %s",
             (user_id, "passkey:" + credential_text),
         )
-        connection.execute(
-            "UPDATE hub.browser_session SET ended_at = %s WHERE credential_id = %s AND ended_at IS NULL",
+        ended = connection.execute(
+            "UPDATE hub.browser_session SET ended_at = %s WHERE credential_id = %s AND ended_at IS NULL"
+            " RETURNING key_id",
             (now, credential_id),
-        )
+        ).fetchall()
         append_audit(
             connection,
             AuditRow(
@@ -95,4 +98,5 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
             ),
         )
     publish_rows(notices, context.pool)
+    close_keys(user_id, [str(row[0]) for row in ended])
     return {}

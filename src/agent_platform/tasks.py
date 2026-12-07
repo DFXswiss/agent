@@ -4,8 +4,9 @@
 line and the comment when one is given (`answer_text`, the same text the web client sends).
 
 `task wait` blocks, reading the chat after a position as `task follow` does, until the task no longer works (`idle`,
-`closed`, `failed`, `waiting`) or its time is up, and answers once: state, reason, the last answer, the pull request
-addresses the task's sessions and operations named, `timed_out` and `next_after`.
+`closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works - or its time
+is up, and answers once: state, reason, the last answer, the pull request addresses the task's sessions and operations
+named, `timed_out`, `prompt_pending` and `next_after`.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -111,6 +112,8 @@ FOLLOW_WAIT_MAX_S = 600
 WAIT_DEFAULT_S = 600
 WAIT_MAX_S = 3600
 SETTLED = ("idle", "closed", "failed", "waiting")
+WAITING_FOR_ANSWER = ("idle", "waiting")
+"""Settled states in which a prompt in the task's queue still starts work (`task_wait`)."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -749,6 +752,12 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     position for a later `task follow`. The answer is the text of the newest `session.output` (at most `ANSWER_MAX`
     characters), read from the end of the chat (`task_outputs`). `timed_out` is true when the time ran out while the
     task still worked.
+
+    A task that waits (`idle`, `waiting`) while a prompt is still in its queue (`task_queue`: routed to a live main
+    session and not delivered yet, also one whose withdrawal may still end too late) has not settled: its newest answer
+    belongs to an earlier prompt. The wait goes on; when the time runs out first, `prompt_pending` is true, so the
+    caller never takes the earlier answer for the answer to its prompt. A failed task keeps its undelivered prompts for
+    "Retry" (not in the queue): its state says so.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -765,7 +774,14 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
         row = _task_row(account, task)
-        settled = row.get("state") in SETTLED
+        pending = False
+        if row.get("state") in WAITING_FOR_ANSWER:
+            waiting = bool(task_queue(account, task)["prompts"])
+            # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
+            # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
+            row = _task_row(account, task)
+            pending = waiting and row.get("state") in WAITING_FOR_ANSWER
+        settled = row.get("state") in SETTLED and not pending
         remaining = deadline - time.monotonic()
         if settled or remaining <= 0:
             break
@@ -780,6 +796,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "answer": None if answer is None else answer[:ANSWER_MAX],
         "pull_requests": pulls,
         "timed_out": not settled,
+        "prompt_pending": pending,
         "next_after": after,
     }
 
