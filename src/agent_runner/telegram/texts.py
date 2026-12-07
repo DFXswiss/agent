@@ -36,4 +36,11 @@ NOT_DELIVERED = (
     "Deine Nachricht wurde nicht zugestellt: dein Orchestrator konnte sie nicht rechtzeitig annehmen. Bitte sende sie"
     " später noch einmal."
 )
-ALL = (TEXT_ONLY, NOT_RUNNING, NOTICE, MAY_NOT_HAVE_ARRIVED, NOT_DELIVERED)
+GAP = (
+    "Some answers of your orchestrator could not be delivered here. You find them in the conversation in the web"
+    " client."
+    "\n\n"
+    "Einige Antworten deines Orchestrators konnten hier nicht zugestellt werden. Du findest sie im Gespräch im"
+    " Web-Client."
+)
+ALL = (TEXT_ONLY, NOT_RUNNING, NOTICE, MAY_NOT_HAVE_ARRIVED, NOT_DELIVERED, GAP)

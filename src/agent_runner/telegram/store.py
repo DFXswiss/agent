@@ -208,6 +208,30 @@ async def put_out(
     )
 
 
+OPEN_LIMIT = 1000
+"""Open mirror rows one pass looks at; more are seen by the next passes."""
+
+
+async def open_out(conn: AsyncConnection[Any], session_id: str) -> list[tuple[str, int]]:
+    """`(message_id, chat_id)` of the session's mirror rows that are not final (`pending`)."""
+    cur = await conn.execute(
+        "SELECT message_id, chat_id FROM runner.telegram_out WHERE session_id = %s AND state = %s"
+        " ORDER BY updated_at, message_id, chat_id LIMIT %s",
+        (session_id, PENDING, OPEN_LIMIT),
+    )
+    return [(str(row[0]), int(row[1])) for row in await cur.fetchall()]
+
+
+async def fail_out(conn: AsyncConnection[Any], session_id: str, message_id: str, chat_id: int) -> bool:
+    """Mark a `pending` mirror row `failed`; False when it was not pending (any more)."""
+    cur = await conn.execute(
+        "UPDATE runner.telegram_out SET state = %s, next_at = NULL, updated_at = now()"
+        " WHERE session_id = %s AND message_id = %s AND chat_id = %s AND state = %s",
+        (FAILED, session_id, message_id, chat_id, PENDING),
+    )
+    return cur.rowcount == 1
+
+
 OUT_RETAIN_S = 7 * 24 * 3600
 """Age after which a mirror row is dropped: the outbox keeps a draft an hour after the hub took it
 (`sync.outbox.RETAIN_S`), so a message that old is never read again."""

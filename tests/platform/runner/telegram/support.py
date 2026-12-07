@@ -91,8 +91,8 @@ class FakeBot:
     offsets: list[int | None] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     scripted: dict[str, list[httpx.Response | str]] = field(default_factory=dict)
-    """Per method, answers in order instead of the normal one; `"unreachable"` breaks the connection, `NORMAL` is the
-    normal answer."""
+    """Per method, answers in order instead of the normal one; `"unreachable"` breaks the connection, `"timeout"` lets
+    the request time out, `NORMAL` is the normal answer."""
     me_id: int | None = None
 
 
@@ -120,6 +120,8 @@ class Telegram:
         answer = queued.pop(0) if queued else NORMAL
         if answer == "unreachable":
             raise httpx.ConnectError("connection refused")
+        if answer == "timeout":
+            raise httpx.ReadTimeout("timed out")
         if isinstance(answer, httpx.Response):
             return answer
         if method == "getMe":

@@ -11,11 +11,19 @@ message ID, the chat, the state and how many parts went out. A message is split 
 (4096 UTF-16 units) and sent part by part; a part that went out is never sent again, a part that failed is sent again
 at a later pass. The drafts are read newest first until a message that is settled for every chat it is due to.
 
-Answers of Telegram: `429` pauses the bot for `retry_after` seconds (`mirror_once` returns the wait); `403` marks the
-message `blocked` for that chat and counts it; `401` sets the state `token_revoked` (the bridge stops polling and
-sending until the record changes); `400` fails the message for that chat (it would fail every time); a server error,
-an unreachable Telegram or an answer of the wrong form waits `sync.backoff.Backoff` for that chat (its later messages
-wait behind it) and fails the message after `MAX_ATTEMPTS`.
+**Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
+message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
+and that chat gets the fixed gap text (`texts.GAP`) once per gap: the rows are stored first, then the text goes once,
+best effort, like every fixed text (`inbound.send_fixed`). Where no row exists, nothing is sent (05-runner.md
+section 17.8 item 4).
+
+Answers of Telegram: `429` keeps the message pending and pauses the bot for `retry_after` seconds (`mirror_once`
+returns the wait); `403` marks the message `blocked` for that chat and counts it; `401` sets the state `token_revoked`
+(the bridge stops polling and sending until the record changes); `400` fails the message for that chat (it would fail
+every time); a server error, a timeout or an unreachable Telegram keeps the message pending and waits
+`sync.backoff.Backoff` for that chat until its draft is gone (then a gap); an answer of the wrong form or a conflict
+waits the same way and fails the message after `MAX_ATTEMPTS`. The later messages of a waiting chat wait behind it, so
+the order holds.
 """
 
 from __future__ import annotations
@@ -32,12 +40,16 @@ from agent_runner.subagents.results import BATCH, MARGIN
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.outbox import event_drafts
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, store
+from agent_runner.telegram import bot, inbound, store, texts
 from agent_runner.telegram.bot import Account, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError, split_text
 
 OUTPUT = "session.output"
 MAX_ATTEMPTS = 8
+"""Attempts after which a send failing with an answer of the wrong form or a conflict fails the message."""
+KEEP_PENDING = frozenset({"server", "unreachable"})
+"""Failures of a send (a `5xx`, a timeout, an unreachable Telegram) that keep the message pending with backoff until
+its draft is gone; `429` keeps it pending as well and pauses the bot."""
 DONE, RETRY = "done", "retry"
 
 
@@ -62,8 +74,33 @@ async def _settled(conn: Any, session_id: str, message: Message, chats: tuple[Ac
     return True
 
 
-async def pending(context: Any, storage_key: bytes, current: LocalSession, chats: tuple[Account, ...]) -> list[Message]:
-    """The messages of the session that are still due to a chat, oldest first (module docstring)."""
+@dataclass(frozen=True)
+class Due:
+    """What a pass has to do: the messages still due to a chat (oldest first) and the open rows `(message_id,
+    chat_id)` of linked chats whose draft is gone."""
+
+    messages: list[Message]
+    gone: frozenset[tuple[str, int]]
+
+
+def _output(draft: dict[str, Any], session_id: str) -> Message | None:
+    """The assistant text of a draft of the session, else None."""
+    header, body = draft["header"], draft["body"]
+    if header["session"] != session_id or header["kind"] != OUTPUT:
+        return None
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return Message(str(body.get("message_id", "")), str(header["ts"]), text)
+
+
+async def pending(context: Any, storage_key: bytes, current: LocalSession, chats: tuple[Account, ...]) -> Due:
+    """The messages of the session that are still due to a chat, oldest first, and the open rows whose draft is gone
+    (module docstring). The drafts are read newest first until a message that is settled for every chat it is due to,
+    but on to the oldest draft while an open row's message was not seen: only a complete read proves a draft gone."""
+    linked = {account.chat_id for account in chats}
+    async with session(context.pool) as conn:
+        unseen = {row for row in await store.open_out(conn, current.id) if row[1] in linked}
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
     async with (
@@ -72,18 +109,34 @@ async def pending(context: Any, storage_key: bytes, current: LocalSession, chats
         aclosing(event_drafts(conn, storage_key, since, BATCH)) as drafts,
     ):
         async for draft in drafts:
-            header, body = draft["header"], draft["body"]
-            if header["session"] != current.id or header["kind"] != OUTPUT:
+            message = _output(draft, current.id)
+            if message is None:
                 continue
-            text = body.get("text")
-            if not isinstance(text, str) or not text.strip():
-                continue
-            message = Message(str(body.get("message_id", "")), str(header["ts"]), text)
+            unseen = {row for row in unseen if row[0] != message.message_id}
             if await _settled(rows, current.id, message, chats):
-                break
+                if not unseen:
+                    break
+                continue
             found.append(message)
     found.reverse()
-    return found
+    return Due(found, frozenset(unseen))
+
+
+async def _gaps(
+    context: Any, owner: str, client: TelegramClient, session_id: str, gone: frozenset[tuple[str, int]]
+) -> None:
+    """Mark the open rows whose draft is gone `failed`, then send the fixed gap text once to every chat that had one:
+    stored first, so a crash in between sends nothing twice; the text goes once, best effort (`inbound.send_fixed`)."""
+    chats: set[int] = set()
+    async with session(context.pool) as conn:
+        for message_id, chat_id in sorted(gone):
+            if await store.fail_out(conn, session_id, message_id, chat_id):
+                chats.add(chat_id)
+    if chats:
+        context.log.write(f"runner.telegram mirror_gap owner={owner} rows={len(gone)} chats={len(chats)}\n")
+        context.log.flush()
+    for chat_id in sorted(chats):
+        await inbound.send_fixed(context, owner, client, chat_id, texts.GAP)
 
 
 def _retry_at(now: datetime, attempts: int) -> datetime:
@@ -127,7 +180,8 @@ async def send(
                 await _put(context, session_id, message, chat_id, state=store.FAILED, parts_sent=index)
                 return DONE
             attempts += 1
-            state = store.FAILED if attempts >= MAX_ATTEMPTS else store.PENDING
+            kept = error.kind in KEEP_PENDING or attempts < MAX_ATTEMPTS  # until the draft is gone (module docstring)
+            state = store.PENDING if kept else store.FAILED
             fields = {"state": state, "parts_sent": index, "attempts": attempts, "next_at": _retry_at(now, attempts)}
             await _put(context, session_id, message, chat_id, **fields)
             context.log.write(f"runner.telegram mirror_retry owner={owner} kind={error.kind} attempts={attempts}\n")
@@ -150,10 +204,12 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
     async with bot.opened(context, owner) as (found, client):
         if not found.accounts:
             return idle
-        messages = await pending(context, sync.storage_key, current, found.accounts)
+        due = await pending(context, sync.storage_key, current, found.accounts)
+        if due.gone:
+            await _gaps(context, owner, client, current.id, due.gone)
         waiting: set[int] = set()
         now = datetime.now(UTC)
-        for message in messages:
+        for message in due.messages:
             for account in found.accounts:
                 if account.chat_id in waiting or not _due(message, account):
                     continue

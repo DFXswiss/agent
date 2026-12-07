@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
-from agent_runner.telegram import bridge, mirror, store
+from agent_runner.telegram import bridge, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import split_text
 
@@ -116,7 +117,7 @@ def test_a_wait_of_telegram_pauses_the_bot_and_keeps_the_order(store_dsn: str, m
 
 def test_a_failed_part_is_sent_again_and_a_sent_part_never(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A server error or an unreachable Telegram: the backoff for that chat, then the part that failed - never the part
-    that went out; after `MAX_ATTEMPTS` the message fails for that chat."""
+    that went out; an answer of the wrong form fails the message for that chat after `MAX_ATTEMPTS`."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -139,9 +140,114 @@ def test_a_failed_part_is_sent_again_and_a_sent_part_never(store_dsn: str, monke
         last = mirror.MAX_ATTEMPTS - 1
         async with rig.env.pool.connection() as conn:
             await store.put_out(conn, MAIN, "m2", CHAT, state=store.PENDING, parts_sent=0, attempts=last)
-        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]
+        rig.bot.scripted["sendMessage"] = [httpx.Response(200, text="not an answer of the Bot API")]
         assert await once(rig) == 2.0
         assert (await out(rig))[("m2", CHAT)] == (store.FAILED, 0, mirror.MAX_ATTEMPTS)
+        assert "kind=invalid" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def gone_drafts(rig: Rig) -> None:
+    """The outbox pruned every draft (`sync.outbox.prune`: acknowledged by the hub and older than an hour)."""
+    await rig.rows("DELETE FROM runner.outbox RETURNING 1")
+    await rig.rows("DELETE FROM runner.outbox_held RETURNING 1")
+
+
+def test_a_send_that_cannot_go_stays_pending_until_its_draft_is_gone(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`5xx`, a timeout, an unreachable Telegram and `429` (its wait from the body or from the header only) keep the
+    message pending with backoff far beyond `MAX_ATTEMPTS`; the chat's later messages wait behind it, so the order
+    holds; once Telegram answers, both go in order."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        failures: list[httpx.Response | str] = [
+            refusal(500, "Internal Server Error"),
+            refusal(502, "Bad Gateway"),
+            refusal(503, "Service Unavailable"),
+            "timeout",
+            "unreachable",
+        ]
+        rounds = 3 * mirror.MAX_ATTEMPTS
+        for attempt in range(1, rounds + 1):
+            rig.bot.scripted["sendMessage"] = [failures[attempt % len(failures)]]
+            assert await once(rig) == 2.0
+            assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, attempt)}
+            await due_now(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        assert await once(rig) == 3.0
+        header_only = httpx.Response(
+            429, json={"ok": False, "error_code": 429, "description": "Too Many Requests"}, headers={"Retry-After": "7"}
+        )
+        rig.bot.scripted["sendMessage"] = [header_only]
+        await due_now(rig)
+        assert await once(rig) == 7.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, rounds)}
+        assert rig.bot.sent == []
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
+        assert await out(rig) == {("m1", CHAT): (store.SENT, 1, rounds), ("m2", CHAT): (store.SENT, 1, 0)}
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_gone_draft_fails_its_rows_and_sends_one_gap_text_per_chat(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending row of a linked chat whose draft is gone: `failed`, and that chat gets the fixed gap text once per gap,
+    before the messages that follow; a pending row whose draft is still there stays; a gap text that fails is not sent
+    again (a fixed text goes once, best effort); a later gap gets its own text; nothing carries the token."""
+
+    async def body(rig: Rig) -> None:
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await ready(rig, both)
+        rig.bot.scripted["sendMessage"] = [refusal(500), refusal(500)]
+        await rig.output("lost", "m1")
+        assert await once(rig) == 2.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 1), ("m1", SECOND_CHAT): (store.PENDING, 0, 1)}
+        async with rig.env.pool.connection() as conn:  # a second open row of the same gap for the first chat
+            await store.put_out(conn, MAIN, "m0", CHAT, state=store.PENDING, parts_sent=0, attempts=4)
+        await gone_drafts(rig)
+        await rig.output("after the gap", "m2", ts="2026-11-25T10:05:00.000Z")
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [
+            (CHAT, texts.GAP),
+            (SECOND_CHAT, texts.GAP),
+            (CHAT, "after the gap"),
+            (SECOND_CHAT, "after the gap"),
+        ]
+        found = await out(rig)
+        assert found[("m0", CHAT)][0] == store.FAILED
+        assert found[("m1", CHAT)][0] == store.FAILED
+        assert found[("m1", SECOND_CHAT)][0] == store.FAILED
+        assert "mirror_gap owner=" in rig.env.log()
+        assert await once(rig) == 2.0  # a gap is answered once
+        assert len(rig.bot.sent) == 4
+        # a draft that is still there keeps its row pending; a later gap gets its own text, sent once even when it fails
+        rig.bot.scripted["sendMessage"] = [refusal(503), refusal(503)]
+        await rig.output("waiting", "m3", ts="2026-11-25T10:06:00.000Z")
+        assert await once(rig) == 2.0
+        assert (await out(rig))[("m3", CHAT)] == (store.PENDING, 0, 1)
+        assert await once(rig) == 2.0  # not due yet: the draft is there, nothing is failed
+        assert (await out(rig))[("m3", CHAT)] == (store.PENDING, 0, 1)
+        await gone_drafts(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]
+        assert await once(rig) == 2.0
+        assert (await out(rig))[("m3", CHAT)][0] == store.FAILED
+        assert rig.bot.sent[4:] == [(SECOND_CHAT, texts.GAP)]  # the first chat's gap text failed: not sent again
+        assert "fixed_text_failed owner=" in rig.env.log()
+        assert await once(rig) == 2.0
+        assert rig.bot.sent[4:] == [(SECOND_CHAT, texts.GAP)]
+        dump = repr([rig.env.log(), await rig.rows("SELECT * FROM runner.telegram_out")])
+        assert TOKEN not in dump
+        assert TOKEN.split(":")[1] not in dump
 
     run(store_dsn, monkeypatch, body)
 
