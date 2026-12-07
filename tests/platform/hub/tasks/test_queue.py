@@ -17,9 +17,10 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import queue as task_queue
+from tests.platform.contracts.harness import ID_BASE, StrictValidator
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import SignedClient, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
@@ -505,6 +506,11 @@ def test_a_prompt_for_a_session_without_an_online_device_notifies_its_author(
     sent = [entry for entry in published.items() if entry.audience.kind == "user" and entry.frame == "notification"]
     assert [(str(entry.audience.id), entry.data["ref"]) for entry in sent] == [(writer.id, second)]
     assert sent[0].data["kind"] == "prompt.waiting_for_device"
+    # the frame is published after the commit with the author's unread count, the number the bell shows as it is
+    contracts = contracts_registry()
+    frame = {"$ref": f"{ID_BASE}ws/sse/objects.json#/$defs/data_notification"}
+    StrictValidator(frame, registry=contracts.registry).validate(sent[0].data)
+    assert sent[0].data["unread"] == writer.browser.get("/v1/me").json()["unread_notifications"] >= 1
     # a session that ended: the follow-up's new session finds no device either
     desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     third = follow(desk, task)

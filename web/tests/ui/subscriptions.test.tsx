@@ -5,7 +5,7 @@
 // (2026-12-02) with the facts the former table showed and "Log in now", the (i) of every figure, the redirect when
 // locked –, its refresh and the guard. The data come from the fake hub routes of KOR-69 and are opened like in the
 // browser (`loadSubscriptions`).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../src/core/log/entries';
@@ -22,6 +22,7 @@ import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { useSubscriptions } from '../../src/ui/subscriptions/useSubscriptions';
 import { notificationTarget } from '../../src/core/notifications/text';
+import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { actor, seed, T0 } from '../core/log/world';
@@ -1096,7 +1097,11 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         { path: '/subscriptions', element: <SubscriptionsScreen /> },
         { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
       ],
-      notificationTarget({ ref: `manual:${id(3)}:token_refused`, kind: 'subscription.attention' } as never),
+      notificationTarget({
+        kind: 'subscription.attention',
+        org_id: null,
+        target: { kind: 'subscriptions', subscription: id(3) },
+      } as never),
     );
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.pathname).toBe('/subscriptions/access');
@@ -1130,6 +1135,29 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     cleanup();
     render(<SubscriptionRequests rows={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
+  });
+
+  it('loads the overview again at once when a notification says a subscription needs its owner', async () => {
+    const t = await needWorld();
+    mount(t, [{ path: '/', element: <SubscriptionsScreen /> }], '/');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(t.client.of(LIST)).toHaveLength(1);
+    act(() =>
+      receive(t.store, {
+        notification_id: 'n1',
+        kind: 'subscription.attention',
+        org_id: null,
+        wg_id: null,
+        task_id: null,
+        ref: `human_check:${id(1)}:token_expired`,
+        detail: { blocker: 'human_check', subscription: id(1), cause: 'token_expired' },
+        target: { kind: 'subscriptions', subscription: id(1) },
+        unread: 0,
+        created_at: iso(NOW),
+        read_at: null,
+      }),
+    );
+    await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
   });
 });
 
