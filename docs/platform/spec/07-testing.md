@@ -426,8 +426,10 @@ waiting run per pull request (`docs/a38-guard.md`).
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
-paths; `platform-runner` for every pull request, drafts included, because its `combine` is a required check of the
-pull-request lifecycle (`.github/pr-guard.json`) and the guard marks no pull request ready without it (the ready event
+paths; `platform-runner` for every pull request into `develop`, drafts included, because its `combine` is a required
+check of the pull-request lifecycle for that target branch (`.github/pr-guard.json`: `conditional_workflows` with
+`base_branches` `develop`, since the workflow runs for no other target) and the guard marks no such pull request ready
+without it (the ready event
 the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
 the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
 (on 4 December this held for 388 of the 462 Markdown files under `docs/platform`) instead of the twelve shards

@@ -5,8 +5,9 @@
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
 # ten minutes (shards, docs and guest at most 9, scope 3, combine 2).
 #
-# `combine` is a required check of the pull-request lifecycle (.github/pr-guard.json): the guard marks no pull request
-# ready without it, so every pull request into develop runs this workflow, drafts included (a ready event that the guard itself
+# `combine` is a required check of the pull-request lifecycle for the target branch develop (.github/pr-guard.json,
+# conditional_workflows): the guard marks no pull request into develop ready without it, so every pull request into
+# develop runs this workflow, drafts included (a ready event that the guard itself
 # causes with the job token starts no workflow run, so the matrix cannot wait for it). To spare the 20 concurrent jobs
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test

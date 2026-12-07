@@ -28,8 +28,16 @@
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [
-      ".github/workflows/test.yml",
-      ".github/workflows/platform-runner.yml"
+      ".github/workflows/test.yml"
+    ],
+    "conditional_workflows": [
+      {
+        "workflow": ".github/workflows/platform-runner.yml",
+        "base_branches": [
+          "develop"
+        ],
+        "labels_any": []
+      }
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml",

@@ -78,8 +78,10 @@ A guard refuses a configuration key it does not know: an adopter can set the key
 to a revision that contains this change. This repository therefore does it in a follow-up after the merge, in one
 reviewed change: move the pin of `.github/workflows/a38-guard.yml` to the merged revision and set
 `public_ci_on_github`. Until then today's A38 rules apply here, and the author report keeps enforcing
-`platform-static`. `platform-runner` (`combine`) is already required for Ready next to `test` (`pytest`) in
-`lifecycle.required_workflows` and `required_checks` of `.github/pr-guard.json` (since 4 December, Consequences).
+`platform-static`. `platform-runner` (`combine`) is already required for Ready of every pull request into `develop`
+next to `test` (`pytest`), which every pull request requires: `test` in `lifecycle.required_workflows`,
+`platform-runner` in `lifecycle.conditional_workflows` for the target branch `develop` (the only one it runs for), and
+both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, Consequences).
 `platform-static` and `platform-web` run only for changes of their paths and so cannot be required workflows of
 every pull request: a required workflow that a path filter skips would hold every other pull request in draft; they
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
@@ -104,8 +106,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
   wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
-  path filters for the static and web gates; the platform suite for every pull request, drafts included, because its
-  `combine` is required for Ready (the guard's own ready event would start no run), but for Markdown files alone only
+  path filters for the static and web gates; the platform suite for every pull request into `develop`, drafts included, because
+  its `combine` is required for their Ready (the guard's own ready event would start no run), but for Markdown files alone only
   one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
   product module, test helper or `conftest.py` naming it, else the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py` or a workflow file changed. `develop`
   runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
