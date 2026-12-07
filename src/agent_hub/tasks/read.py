@@ -21,8 +21,9 @@
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
-  backfill has not derived one; the state of its agent on the web client's tab "Details") and `model_switch`, the
-  task's newest model switch (`model_switch`, null without one).
+  backfill has not derived one; the state of its agent on the web client's tab "Details"), `model_switch`, the task's
+  newest model switch (`model_switch`, null without one), and `usage`, the task totals of the chat's usage strip
+  (`agent_hub.consumption.totals.usage_totals`, over every session of the task).
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
@@ -47,6 +48,7 @@ from agent_hub.attention.read import situation_clause
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.attention.store import with_attention
 from agent_hub.consumption import read as consumption
+from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
@@ -363,6 +365,7 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
         "transitions": rows.task_transitions(connection, task, TASK_TRANSITIONS),
         "attention": attention_row_json(connection, task),
         "model_switch": model_switch(connection, task),
+        "usage": usage_totals(connection, task),
     }
 
 

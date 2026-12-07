@@ -415,7 +415,8 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_hub/http/limits.py": {
-   "MAX_BUCKETS": "rate"
+   "MAX_BUCKETS": "rate",
+   "MAX_STREAMS_PER_USER": "open"
   },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"
@@ -493,6 +494,7 @@
    "VMS_MAX": "page"
   },
   "src/agent_hub/platform/invites.py": {
+   "MAX_HOURS": "time",
    "MAX_LISTED": "page"
   },
   "src/agent_hub/platform/log.py": {
@@ -1718,9 +1720,12 @@
   },
   "contracts/api/objects.json": {
    "/$defs/github_choice/properties/usable/maxItems": "answer",
+   "/$defs/memory_use/properties/share/maximum": "integer",
+   "/$defs/cpu_use/anyOf/0/properties/share/maximum": "integer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
+   "/$defs/fit_share/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/task_row/properties/actions/maxItems": "answer",
    "/$defs/session_row/properties/controls/maxItems": "answer",
@@ -1743,7 +1748,10 @@
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
-   "/$defs/platform_epoch/maximum": "integer"
+   "/$defs/platform_epoch/maximum": "integer",
+   "/$defs/customer_prices/properties/tokens/maxItems": "answer",
+   "/$defs/customer_prices/properties/hourly/maxItems": "answer",
+   "/$defs/task_usage/properties/value_bases/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -1817,10 +1825,14 @@
    "/properties/log/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
+   "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
    "/properties/devices/items/properties/org_ids/maxItems": "page",
    "/properties/devices/maxItems": "page",
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page"
+  },
+  "contracts/api/platform-invites-create.request.json": {
+   "/oneOf/0/properties/hours/maximum": "time"
   },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"

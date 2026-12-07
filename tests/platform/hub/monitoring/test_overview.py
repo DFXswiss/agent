@@ -4,16 +4,22 @@ R-7.6)."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.monitoring import read
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import new_id
+
+FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/monitoring-overview.response/valid/figures.json"
 
 USAGE = {
     "requests": 3,
@@ -150,7 +156,137 @@ def test_an_org_without_entities(watch: Watch) -> None:
         "sessions_total": 0,
         "truncated": False,
         "devices_truncated": False,
+        "summary": {"capacity_low": 0, "memory_alarms": 0, "unassigned": 0},
     }
+
+
+def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> None:
+    """M6 (`contracts/fixtures/api/monitoring-overview.response/valid/figures.json`, which the web client renders and
+    the agent tool prints as well): a device whose CPU is over its bound with its network rates (10 000 and 20 000
+    bytes in 10 s), a VM with a fresh memory alarm, a VM of a device the org does not list, a session on that VM and one
+    without a VM, and a work VM whose alarm is stale - the hub serves the fixture's figures and `summary`."""
+    fixture = json.loads(FIGURES.read_text())
+    wg = watch.mine.default_wg
+    watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
+    watch.sample("device", watch.own.id, watch.own, age=15, net_rx_bytes=100000, net_tx_bytes=200000)
+    watch.sample("device", watch.own.id, watch.own, age=5, net_rx_bytes=110000, net_tx_bytes=220000)
+    vm = watch.vm(watch.own, wg)
+    watch.sample("vm", vm, watch.own, age=5, memory=MEMORY)
+    unlisted = watch.vm(watch.shared, wg)
+    watch.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %s AND principal_id = %s",
+        watch.mine.id,
+        watch.shared.id,
+    )
+    _, placed = watch.session(watch.own, wg)
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, placed)
+    add_usage(watch, placed)
+    _, loose = watch.session(watch.own, wg, state="suspended")
+    watch.sample("workvm", "wvm-0a000071", watch.own, age=120, session=placed, memory=MEMORY)
+
+    body = overview(watch, watch.admin)
+
+    assert body["summary"] == fixture["summary"]
+    [device] = body["devices"]
+    expected = fixture["devices"][0]
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit"):
+        assert device[key] == expected[key], key
+    rates = ("net_rx_rate", "net_tx_rate")
+    assert [device["latest"][key] for key in rates] == [expected["latest"][key] for key in rates] == [1000.0, 2000.0]
+    # the shares of memory and disk in use (1000 of 4000, 2000 of 8000); the available memory inside a VM (1 of 8 GiB)
+    shares = ("mem_share", "disk_share", "guest_mem_available_share")
+    served = [device["latest"][key] for key in shares]
+    assert served == [expected["latest"][key] for key in shares] == [0.25, 0.25, None]
+    placed_vm = by(body["vms"], "vm_id")[vm]
+    assert placed_vm["latest"]["guest_mem_available_share"] == fixture["vms"][0]["latest"]["guest_mem_available_share"]
+    assert placed_vm["latest"]["guest_mem_available_share"] == 0.125
+    # the moment the device's sample (5 s old) turns stale: 60 s after it was taken
+    stale_at = parse_time(device["latest"]["ts"]) + timedelta(seconds=read.STALE_SECONDS)
+    assert parse_time(device["latest"]["stale_at"]) == stale_at
+    assert {item["vm_id"] for item in body["vms"]} == {vm, unlisted}
+    assert {item["session_id"]: item["vm_id"] for item in body["sessions"]} == {placed: vm, loose: None}
+    assert [item["vm_id"] for item in fixture["sessions"]] == [fixture["vms"][0]["vm_id"], None]
+    # the share of the context window in use (9 000 of 128 000 tokens); none without usage
+    contexts = {item["session_id"]: item["context_share"] for item in body["sessions"]}
+    assert contexts == {placed: fixture["sessions"][0]["context_share"], loose: None}
+    assert fixture["sessions"][0]["context_share"] == 9000 / 128000
+    [workvm] = body["workvms"]
+    assert (workvm["stale"], workvm["latest"]["mem_alarms"]) == (True, ["reserve", "pressure"])
+
+
+def test_the_unassigned_sessions_are_counted_before_the_cap(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M6: `summary.unassigned` counts every session without a listed VM - none, a deleted one or one of a workgroup
+    the member does not read - also beyond `SESSIONS_MAX`."""
+    wg = watch.mine.default_wg
+    gone = watch.vm(watch.own, wg, "deleted")
+    hidden = watch.vm(watch.own, watch.hidden)
+    placed = watch.vm(watch.own, wg)
+    sessions = [watch.session(watch.own, wg)[1] for _ in range(4)]
+    for session, vm in zip(sessions, (gone, hidden, placed), strict=False):
+        watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 1)
+    body = overview(watch, watch.member)
+    assert (len(body["sessions"]), body["sessions_total"]) == (1, 4)
+    assert body["summary"]["unassigned"] == 3
+
+
+def test_the_work_vm_memory_alarms_are_counted_before_the_cap(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M6: `summary.memory_alarms` counts the work VMs with a fresh alarm of every session the member sees, also of the
+    sessions beyond `SESSIONS_MAX`; a stale alarm, a work VM without an alarm and one of a workgroup the member does not
+    read count no more."""
+    wg = watch.mine.default_wg
+    sessions = [watch.session(watch.own, wg)[1] for _ in range(3)]
+    for number, session in enumerate(sessions[:2]):
+        watch.sample("workvm", f"wvm-0b00000{number}", watch.own, age=5, session=session, memory=MEMORY)
+    watch.sample("workvm", "wvm-0b000002", watch.own, age=120, session=sessions[2], memory=MEMORY)
+    watch.sample("workvm", "wvm-0b000003", watch.own, age=5, session=sessions[2])
+    _, hidden = watch.session(watch.own, watch.hidden)
+    watch.sample("workvm", "wvm-0b000004", watch.own, age=5, session=hidden, memory=MEMORY)
+    assert overview(watch, watch.member)["summary"]["memory_alarms"] == 2
+    monkeypatch.setattr(read, "SESSIONS_MAX", 1)
+    body = overview(watch, watch.member)
+    assert (len(body["sessions"]), body["sessions_total"]) == (1, 3)
+    # the listed session (the newest) has only the work VMs without a fresh alarm; the two alarms are of the others
+    assert {item["workvm_id"] for item in body["workvms"]} == {"wvm-0b000002", "wvm-0b000003"}
+    assert body["summary"]["memory_alarms"] == 2
+
+
+def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch) -> None:
+    """M6: the rates are computed when a sample is read (`read.net_rates`): none for the first sample, bytes per second
+    since the sample before, none after a counter reset or without the counter."""
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+
+    def rates() -> list[Any]:
+        latest = by(overview(watch, watch.admin)["vms"], "vm_id")[vm]["latest"]
+        return [latest["net_rx_rate"], latest["net_tx_rate"]]
+
+    watch.sample("vm", vm, watch.own, age=40, net_rx_bytes=1000, net_tx_bytes=1000)
+    assert rates() == [None, None]
+    watch.sample("vm", vm, watch.own, age=30, net_rx_bytes=1500, net_tx_bytes=3000)
+    assert rates() == [50.0, 200.0]
+    watch.sample("vm", vm, watch.own, age=20, net_rx_bytes=10, net_tx_bytes=None)
+    assert rates() == [None, None]
+    assert read.net_rates(watch.now(), 1, 1, (None, None, None)) == {"net_rx_rate": None, "net_tx_rate": None}
+
+
+def test_a_share_is_given_only_between_values_that_fit_together() -> None:
+    """E-58 (the hub computes every figure once): `read.share` is the one rule of the CPU, memory, disk and available
+    shares - used over present, none without both values, without a positive present value or when the used value
+    exceeds it (a VM's host footprint may lie a little above its RAM)."""
+    assert read.share(1, 4) == 0.25
+    assert read.share(4, 4) == 1.0
+    assert read.share(0, 4) == 0.0
+    assert read.share(None, 4) is None
+    assert read.share(1, None) is None
+    assert read.share(1, 0) is None
+    assert read.share(16 * 2**30, 8 * 2**30) is None
+
+
+def test_the_context_share_of_a_usage_row() -> None:
+    """E-58: the share of the context window the newest request used, none without a usage row or a window."""
+    assert read.context_share({"context_used_tokens": 32000, "context_window_tokens": 128000}) == 0.25
+    assert read.context_share({"context_used_tokens": 5, "context_window_tokens": 0}) is None
+    assert read.context_share(None) is None
 
 
 def test_devices_beyond_the_cap_are_reported(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
