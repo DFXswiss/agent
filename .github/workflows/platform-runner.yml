@@ -210,7 +210,7 @@ jobs:
       - run: coverage combine --rcfile=.coveragerc-platform .
       # the whole gate on a push and for a change the selection cannot narrow (COVER empty); on a pull request the gate
       # of the modules it changed (`none`: it changed none), each of which must be in the data of this run: a changed
-      # module no test of the run measured fails here instead of dropping out of the report
+      # module the data does not name fails here instead of dropping out of the report
       - name: Every changed module is in the coverage data
         run: python scripts/ci_plan.py measured
       - name: Coverage gate
