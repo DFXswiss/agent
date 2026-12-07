@@ -726,9 +726,10 @@ describe('the table view', () => {
     // a range
     fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.min`), { target: { value: '5' } });
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    // a reversed range is marked at the input and narrows nothing (`checkRange`): never an emptied result
     fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.max`), { target: { value: '4' } });
-    await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
-    expect(screen.getByTestId('nothing')).toBeInTheDocument();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.max`)).toHaveAttribute('aria-invalid', 'true');
     fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.min`), { target: { value: '' } });
     fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.max`), { target: { value: '' } });
     await waitFor(() => expect(rows()).toHaveLength(2));

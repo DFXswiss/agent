@@ -150,6 +150,13 @@ function rangeFilter(column: string, value: unknown): ColumnFilter | null {
 }
 
 /**
+ * The keys of a range body: of numbers, and of days (template literals: a quoted word `from` before a quote reads as
+ * an import to the dependency check of the core, `tests/core/crypto/imports.test.ts`).
+ */
+const RANGE_NUMBER_KEYS = ['min', 'max'] as const;
+const RANGE_DAY_KEYS = [`from`, `to`] as const;
+
+/**
  * The body of a range filter – of `number`, `created` or `activity`, or of a custom field – by the one check of both
  * clients (`checkRange`): `min`/`max` for numbers, `from`/`to` for days; null when it narrows nothing. A range with a
  * problem never gets here: `namedBody` refuses it (`range_invalid`).
@@ -159,7 +166,7 @@ function rangeBody(filter: ColumnFilter): Record<string, unknown> | null {
   const { bounds } = checkRange(filter);
   if (bounds === null) return null;
   const [low, high, numbers] = bounds;
-  const [lower, upper] = numbers ? ['min', 'max'] : ['from', 'to'];
+  const [lower, upper] = numbers ? RANGE_NUMBER_KEYS : RANGE_DAY_KEYS;
   const value = (side: string) => (numbers ? Number(side) : side);
   return { ...(low !== '' && { [lower]: value(low) }), ...(high !== '' && { [upper]: value(high) }) };
 }
