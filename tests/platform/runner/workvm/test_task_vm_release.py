@@ -234,6 +234,103 @@ def test_an_explicit_request_of_another_main_session_in_flight_holds_the_task_vm
     assert states(world) == {"task": "running"}
 
 
+def test_a_call_whose_implicit_start_just_ended_holds_the_task_vm_until_it_counts_itself(world: World) -> None:
+    """Review 1 of #604 at e3614d1 (the probe): the marker of the implicit start goes as soon as the start ends
+    (`_start_done`); the waiting call then read its VM again (`_vm_of`) before it counted itself in `calls`. A release
+    of another main session in that gap found nothing that held the VM and deleted it, and the call answered
+    `not_found`. Now the call keeps the start in flight until it counted itself: the release is answered `in_use`, and
+    the call runs its command."""
+    live_session(world, OTHER)
+    seen: list[Any] = []
+
+    releasing = session()
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_of = vms._vm_of
+
+        async def reads(session: Any) -> Any:
+            live = await records.live(vms.deps.db)
+            if live and not vms.starting and not seen:  # the start ended, the call reads its VM again
+                seen.append((live[0], dict(vms.calls)))
+                seen.append(await vms.release(releasing, {}))
+            return await vm_of(session)
+
+        vms._vm_of = reads  # type: ignore[method-assign]
+        ran = await vms.call(
+            None, session(OTHER), "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30}
+        )
+        return ran, dict(vms.resuming)
+
+    ran, resuming = world.run(body)
+    (row, calls), refused = seen
+    assert (row.state, calls) == ("running", {})  # what the probe saw: the start ended, no call counted
+    assert refused == {"released": False, "workvm_id": row.id, "in_use": True}
+    assert ran["state"] == "running"
+    assert resuming == {}  # the marker goes once the call has the VM
+    assert states(world) == {"task": "running"}
+
+
+def test_an_explicit_request_that_left_the_queue_holds_the_task_vm_until_it_answered(world: World) -> None:
+    """Review 1 of #604 at e3614d1 (the probe): the request leaves the capacity queue once its VM runs (`_leave`), then
+    waits for the queue's mirror in the database before it answers. A release of another main session in that wait
+    found no start in flight and deleted the row, and the request answered `running` on the deleted row. Now the
+    request is a start in flight of its scope until it answered."""
+    live_session(world, OTHER)
+    seen: list[Any] = []
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        leave = vms._leave
+
+        async def leaves(waiter: Any) -> None:
+            await leave(waiter)
+            seen.append((list(vms.queue), dict(vms.starting), dict(vms.resuming)))
+            seen.append(await vms.release(session(), {}))
+
+        vms._leave = leaves  # type: ignore[method-assign]
+        answered = await vms.request(session(OTHER), {})
+        return answered, dict(vms.requesting)
+
+    answered, requesting = world.run(body)
+    idle, refused = seen
+    assert idle == ([], {}, {})  # out of the queue, no implicit start, no resume: only the request holds it
+    assert refused == {"released": False, "workvm_id": answered["workvm_id"], "in_use": True}
+    assert answered["state"] == "running"
+    assert requesting == {}  # the marker goes with the answer
+    assert states(world) == {"task": "running"}
+
+
+def test_an_explicit_request_handed_a_pool_vm_holds_the_task_vm_until_it_answered(world: World) -> None:
+    """Review 1 of #604 at e3614d1: with the queue empty a request takes a ready pool entry without a waiter in the
+    queue; while the entry's health is checked nothing held the row, so a release of another main session deleted it.
+    Now the request holds the scope's VM until it answered."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    live_session(world, OTHER)
+    seen: list[Any] = []
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.pool_pass()
+        from_pool = vms._from_pool
+
+        async def hands_over(*args: Any, **kwargs: Any) -> Any:
+            vm = await from_pool(*args, **kwargs)
+            assert vm is not None  # the ready entry of the pool
+            seen.append((vm.state, list(vms.queue), dict(vms.starting)))
+            seen.append(await vms.release(session(), {}))
+            return vm
+
+        vms._from_pool = hands_over  # type: ignore[method-assign]
+        answered = await vms.request(session(OTHER), {})
+        return answered, dict(vms.requesting)
+
+    answered, requesting = world.run(body)
+    idle, refused = seen
+    assert idle == ("running", [], {})  # handed over without a waiter or an implicit start
+    assert refused == {"released": False, "workvm_id": answered["workvm_id"], "in_use": True}
+    assert answered["state"] == "running"
+    assert requesting == {}
+    assert states(world) == {"task": "running"}
+
+
 async def stopped_task_vm(vms: WorkVms) -> str:
     """The task VM of the main session, stopped (`idle`) with its disk."""
     task_vm = await vms.request(session(), {})
