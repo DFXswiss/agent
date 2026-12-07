@@ -36,6 +36,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
+  'src/ui/task-tabs/ci/CiTab.tsx': {
+    count: 1,
+    reason: 'the checks of one pull request head (at most 20, the limit of .agent/ci.json, ADR-691)',
+  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
@@ -95,6 +99,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/pulls/Involved.tsx': {
+    count: 1,
+    reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -127,7 +135,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/composer/IdentityChoice.tsx': {
     count: 1,
-    reason: 'native <option>s of the GitHub accounts the user may use (own and company ones, each an explicit sign-in)',
+    reason:
+      'native <option>s of the GitHub accounts the user may use (own ones, each an explicit sign-in at GitHub, and' +
+      " company ones, each connected by an admin: the GitHub App of the org, ADR-681, or the operator's account)",
   },
   'src/ui/composer/ModelChoice.tsx': {
     count: 2,
@@ -137,7 +147,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
-      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set),' +
+      'company GitHub accounts of one org, each connected by an admin: the GitHub App of the org registered with the' +
+      " agent tool (ADR-681) or the operator's account (administrative set)," +
       ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {

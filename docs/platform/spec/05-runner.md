@@ -1650,6 +1650,17 @@ null only for such a session resolved before the label was stored. Deltas of dif
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
+  operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
+  a session that finds its own pull request again -, pushed,
+  rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
+  most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
+  after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
+  an operation of the same task that names that head and waits up to two days for one; only then another task's
+  operation counts, the one nearest in time to the push. A failing
+  hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
+  hour; the waits and the failed attempts are counted apart, each pacing its own backoff
+  (`runner.context_pr_involvement` keeps the state of each operation).
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
@@ -2317,10 +2328,14 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`). With `org_id` (only accepted by the hub from an admin of that
-organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
-stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the
-credential body. The agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078
-section 7, below), sealed under the org key and signed; it refuses any other token (`github_app_refused`, reason
+organization; the device checks the admin role in the verified log again) only the operator's organization is
+served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request
+`{step:"failed", code:"flow_unavailable"}` right after these checks, before any call to GitHub – no device code, no
+token checked, no signing key, nothing remembered for revocation (ADR-681) – and the agent tool reports that as
+`github_app_refused`, reason `token_company`. For the operator's organization the device stores nothing: the final
+answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the credential body. The
+agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078 section 7, below), sealed
+under the org key and signed; it refuses any other token an older device still answers (`github_app_refused`, reason
 `token_company`, nothing stored), and the browser stores none. The company account of a team organization is its
 GitHub App (ADR-681, `agent-platform github connect --app-id`); a person's token stored as a company record does not
 act (`github.identity.valid_body`). On a platform device with

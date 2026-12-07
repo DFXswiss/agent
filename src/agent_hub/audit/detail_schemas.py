@@ -567,6 +567,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -1549,6 +1550,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.involved": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "role": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "created",
+                        "adopted",
+                        "pushed",
+                        "rebased",
+                        "resolved_conflicts",
+                        "commented",
+                        "reviewed",
+                        "updated",
+                        "merged",
+                        "read",
+                        "asked",
+                    ],
+                }
+            ],
+        },
+        "required": ["epoch", "role"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -1878,6 +1903,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
+    "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
@@ -2352,6 +2378,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
