@@ -162,6 +162,34 @@
     },
     {
       "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": [
+          "password"
+        ],
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_kind_not_text",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "kind": {
+          "password": 1
+        },
+        "material": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "material_kind_not_text",
+      "op": "material_hash"
+    },
+    {
+      "args": {
         "bundle_hash": "YbEhoZBiJ7xN67Y0q_fu6tWZIOzKU704_YDvEM5btt4",
         "kind": "recovery",
         "material_hash": "qD3N6d6L2rXi2NwCLQigXG_AyMlDiodLOUbR6AFpOeU",

@@ -28,7 +28,7 @@ from __future__ import annotations
 import hmac
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import agent_opaque
 from cryptography.hazmat.primitives import hashes
@@ -159,11 +159,14 @@ def _native[T](call: Callable[[], T], failed: str = "header_invalid") -> T:
     return result[0]
 
 
+# The states and keys below stay out of `repr`, so a log line or a traceback never shows them.
+
+
 @dataclass(frozen=True)
 class Started:
-    """The client state of a registration or login and the message it sends (`request` or `ke1`)."""
+    """The client (or server) state of a registration or login and the message it sends (`request`, `ke1`, `ke2`)."""
 
-    state: bytes
+    state: bytes = field(repr=False)
     message: bytes
 
 
@@ -172,7 +175,7 @@ class Registered:
     """The registration record the client uploads and the export key it keeps."""
 
     record: bytes
-    export_key: bytes
+    export_key: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -180,8 +183,8 @@ class LoggedIn:
     """The client's `KE3` and its session and export keys."""
 
     ke3: bytes
-    session_key: bytes
-    export_key: bytes
+    session_key: bytes = field(repr=False)
+    export_key: bytes = field(repr=False)
 
 
 def client_registration_start(password: str, seed: bytes | None = None) -> Started:

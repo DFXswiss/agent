@@ -68,6 +68,17 @@ def test_material_lengths() -> None:
         method.bundle_hash("not b64u=")
 
 
+@pytest.mark.parametrize("kind", [["password"], {"password": 1}, None])
+def test_a_kind_that_is_no_text_is_refused(kind: object) -> None:
+    """An unhashable or other non-text kind is `header_invalid`, never a `TypeError`."""
+    with refused("header_invalid"):
+        method.check_kind(kind)
+    with refused("header_invalid"):
+        method.material_hash(kind, b"")  # type: ignore[arg-type]
+    with refused("header_invalid"):
+        _text(kind=kind)
+
+
 def _text(**changes: object) -> bytes:
     fields: dict[str, object] = {
         "kind": "password",

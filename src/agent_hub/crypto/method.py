@@ -61,10 +61,10 @@ _SLOT_OF_KIND = {
 
 
 def check_kind(kind: object) -> str:
-    """A kind of `MATERIAL_BYTES` (`header_invalid` otherwise)."""
-    if kind not in MATERIAL_BYTES:
+    """A kind of `MATERIAL_BYTES` (`header_invalid` otherwise, also for a value that is no text)."""
+    if not isinstance(kind, str) or kind not in MATERIAL_BYTES:
         fail("header_invalid")
-    return str(kind)
+    return kind
 
 
 def material_hash(kind: str, material: bytes) -> str:

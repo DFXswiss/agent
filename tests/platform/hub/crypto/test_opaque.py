@@ -58,6 +58,31 @@ def test_registration_and_login_agree_on_the_keys() -> None:
     assert opaque.server_login_finish(server.state, client.ke3, identity) == client.session_key
 
 
+def test_states_and_keys_stay_out_of_the_repr() -> None:
+    """A log line or a traceback of a result never shows a client or server state, a session key or an export key."""
+    identity = opaque.password_identity(HANDLE)
+    started = opaque.client_registration_start("pw")
+    response = opaque.server_registration(SETUP, started.message, opaque.record_identifier(RECORD_ID))
+    registered = opaque.client_registration_finish(started.state, "pw", response, identity)
+    login = opaque.client_login_start("pw")
+    server = opaque.server_login_start(
+        SETUP,
+        registered.record,
+        login.message,
+        credential_identifier=opaque.record_identifier(RECORD_ID),
+        client_identity=identity,
+    )
+    client = opaque.client_login_finish(login.state, "pw", server.message, identity)
+    shown = [repr(value) for value in (started, registered, login, server, client)]
+    secrets = [started.state, login.state, server.state, registered.export_key, client.session_key, client.export_key]
+    for text in shown:
+        for secret in secrets:
+            assert repr(secret) not in text
+            assert secret.hex() not in text
+    assert repr(client.ke3) in shown[4]
+    assert repr(registered.record) in shown[1]
+
+
 def test_the_password_enters_as_its_nfc_form() -> None:
     identity = opaque.passphrase_identity(b"credential")
     record, export_key = register(GREEN, identity)

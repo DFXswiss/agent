@@ -240,6 +240,10 @@ HANDLES = (
     "\ufeffcafe\u0301@b\u00fccher.example",
     "a@b.c",
     "x" * 64 + "@example.org",
+    # only A-Z are lowered: the handle keeps the capital A with diaeresis (section 4.17)
+    "Ärger@EXAMPLE.org",
+    # the longest valid handle: 1 + 1 + 248 + 4 = 254 bytes (HANDLE_MAX_BYTES)
+    "a@" + "b" * 248 + ".org",
 )
 REFUSED_HANDLES = (
     ("empty", ""),
@@ -824,6 +828,10 @@ def build_method() -> Json:
             ),
             negative("method_slot_of_other_kind", "verify_method", {**base, "slot": bundle.RECOVERY_SLOT}, HEADER),
             negative("method_unknown_kind", "verify_method", {**base, "kind": "email"}, HEADER),
+            negative("method_kind_not_text", "verify_method", {**base, "kind": ["password"]}, HEADER),
+            negative(
+                "material_kind_not_text", "material_hash", {"kind": {"password": 1}, "material": _e(bytes(192))}, HEADER
+            ),
             negative(
                 "method_recovery_with_method_id",
                 "verify_method",
