@@ -169,6 +169,15 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-involvement/{row['epoch']}/{TAG}"
     status, body = error(checkpoints.scene.reader.browser.get(path))
     assert (status, body["link"]["watch"]) == (200, shown)
+    # a pull request with an outcome is no longer assigned: the link shows the outcome, not its last report (review 1
+    # round 19: a merged pull request stayed `clean`), and no conflict of it
+    assert report(checkpoints, item(told_session_id=session))[0] == 200
+    assert links(checkpoints)[0]["watch"]["state"] == "conflict"
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
+    [row] = links(checkpoints)
+    shown = row["watch"]
+    assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("merged", None, None)
 
 
 def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints: Checkpoints) -> None:

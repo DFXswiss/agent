@@ -69,7 +69,8 @@ identity gets a token for exactly that repository with `contents: read` (ADR-681
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
 nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or not computed here) - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
-head are the same conflict and are not told again). Files the keeper's merge cannot name are not computed here - a
+head are the same conflict and are not told again - unless the pull request was read `clean` in between: a fixed
+conflict that comes back is a new one). Files the keeper's merge cannot name are not computed here - a
 merge that needs too many file contents, a tree GitHub lists truncated, or a conflict GitHub reports in two rounds
 on the same base tip and head although that merge finds none (a rename on both sides, which it does not detect; a
 single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
@@ -163,9 +164,11 @@ is told by the watch.
 `GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link, and so do
 the single link read and the `link` of ADR-650's `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, which `pr
 show` reads
-(`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys).
+(`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys). A
+link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-outcomes`) is no longer assigned and
+shows that outcome as its state, not its last report.
 `agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
-recent settled state (a kept `checking` is always read fresh) or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
+recent settled state or `merged`, which never changes (a kept `checking` is always read fresh), or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
 
 ### 6. What stays
@@ -180,15 +183,16 @@ session started later from being told again a conflict its predecessor took.
 ## Worst-case delay
 
 There is no event source (cause 6), so detection is a bounded poll: at most one keeper tick (120 s) plus the round,
-and one more tick when GitHub has not computed `mergeable` yet. Then:
+and one more tick when GitHub has not computed `mergeable` yet - and one more for a conflict GitHub reports that the
+keeper's merge does not see (section 2: it is told in its second round of disagreement, `_paths`). Then:
 
 - idle or suspended session: told in the same tick (a resume adds the VM start);
 - working session: the notice is held at once; the agent learns it with its next tool answer;
 - failed or stopped session: the hub starts the session on the report; it is told in the first tick of its device
   after it reached `prompt_delivering` (start time plus at most 120 s).
 
-So at most about four minutes from the conflict to the notice for a live session, plus the session start for one that
-must be started. The stored state reaches `pr list` with the same report.
+So at most about four minutes from the conflict to the notice for a live session - about six for a conflict the
+keeper's merge does not see -, plus the session start for one that must be started. The stored state reaches `pr list` with the same report.
 
 This bound holds while the device of the task's newest main session is online. While that device is away (offline,
 removed, or a session that was never placed), nobody reads the task's pull requests: the delay is unbounded until the

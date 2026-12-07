@@ -454,6 +454,12 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
     script(hub, answers())
     found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert (found[5]["merge_state"], found[5]["state_source"]) == ("conflict", "device")
+    # a kept `merged` never changes again: used whatever its age (review 1 round 19: every ended link was read through a
+    # device on every call once its state was older than `STORED_MAX_S`)
+    old["watch"] = {**old["watch"], "state": "merged"}
+    script(hub, answers())
+    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found[6]["merge_state"], found[6]["state_source"]) == ("merged", "platform")
     # a watch that does not have the contract's shape is not used
     for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"checked_at": "never"}):
         kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, **wrong}

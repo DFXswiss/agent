@@ -525,13 +525,17 @@ def watches(connection: Connection, wg_id: UUID, links: list[tuple[int, str]]) -
     """The `watch` of each link `(epoch, tag)` of the workgroup that has a report (`GET /v1/workgroups/{wg}/pr-links`,
     the single link read and the involvement answer's `link`): `{state, checked_at, conflict_since, told_at}`; `told_at`
     is the time the task's session was told of the current conflict (null when it was not, or when the state is not
-    `conflict`)."""
+    `conflict`). A link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-outcomes`) shows it
+    as its state: such a link is no longer assigned, so its last report would stay behind (a `clean` of a merged pull
+    request)."""
     if not links:
         return {}
     rows = connection.execute(
-        "SELECT epoch, tag, state, checked_at, conflict_since, CASE WHEN state = 'conflict' AND told_key = conflict_key"
-        " THEN told_at END FROM hub.pr_link_watch WHERE wg_id = %s AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[],"
-        " %s::text[]))",
+        "SELECT w.epoch, w.tag, COALESCE(l.outcome, w.state), w.checked_at,"
+        " CASE WHEN l.outcome IS NULL THEN w.conflict_since END, CASE WHEN l.outcome IS NULL AND w.state = 'conflict'"
+        " AND w.told_key = w.conflict_key THEN w.told_at END FROM hub.pr_link_watch w JOIN hub.pr_link l"
+        " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = %s"
+        " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))",
         (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
     ).fetchall()
     return {

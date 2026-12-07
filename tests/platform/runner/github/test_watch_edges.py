@@ -908,6 +908,9 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
     async def local_links(_env: Any, _assigned: list[watch.Link]) -> list[watch.Link]:
         return []
 
+    async def own_forks(_env: Any) -> dict[tuple[str, str, int], str]:
+        return {}
+
     async def one(_deliverer: Any, link: watch.Link, _notice: Any = None) -> dict[str, Any] | None:
         running[0] += 1
         peak[0] = max(peak[0], running[0])
@@ -919,7 +922,8 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
         reported.extend(items)
         return []
 
-    for name, value in (("assignment", assignment), ("local_links", local_links), ("_one", one), ("report", report)):
+    patched = (("assignment", assignment), ("local_links", local_links), ("own_forks", own_forks), ("_one", one))
+    for name, value in (*patched, ("report", report)):
         monkeypatch.setattr(watch, name, value)
     deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(), log=lambda _l: None))
     assert asyncio.run(watch.run_once(deliverer)) == count - 1
@@ -1028,13 +1032,23 @@ def test_what_the_merge_does_not_confirm_is_not_told(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def merged_into(r: R10, sid: str, repo_name: str, number: int) -> None:
+async def merged_into(r: R10, sid: str, repo_name: str, number: int, *, task: str = TASK) -> None:
     """A succeeded `github.merge_base` of the session's task (what `watch.LOCAL` looks for)."""
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
             " VALUES (%s, %s, %s, %s, 'github.merge_base', 'succeeded', %s, '{}')",
-            (uuid7(), sid, TASK, WG, json.dumps({"repo": repo_name, "number": number})),
+            (uuid7(), sid, task, WG, json.dumps({"repo": repo_name, "number": number})),
+        )
+
+
+async def opened_by(r: R10, sid: str, number: int) -> None:
+    """A succeeded `github.create_pull_request` of the session's task (a keeper candidate, `keeper.CANDIDATES`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'github.create_pull_request', 'succeeded', %s, %s)",
+            (uuid7(), sid, TASK, WG, json.dumps({"repo": REPO}), json.dumps({"number": number})),
         )
 
 
@@ -1074,6 +1088,19 @@ def test_local_links_skip_what_they_cannot_name(
         await merged_into(r, sid, REPO, 3)
         monkeypatch.setattr(watch, "LOCAL_MAX", 2)
         assert [link.number for link in await watch.local_links(r.ok.kit.session_env, found)] == [3]
+        # a pull request the task opened itself is the keeper's (and its link's), never a local link beside it, also
+        # when the hub does not assign it this time (review 1 round 19)
+        await opened_by(r, sid, 3)
+        assert await watch.local_links(r.ok.kit.session_env, found) == []
+        # the newest session first: another task's newer session keeps its pull request within the bound, which the
+        # older session's rows would use up (review 1 round 19)
+        other = await r.session(2)
+        other_task = "01930005-0000-7000-8000-00000000ab02"
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET task_id = %s WHERE id = %s", (other_task, other))
+        await merged_into(r, other, REPO, 4, task=other_task)
+        monkeypatch.setattr(watch, "LOCAL_MAX", 1)
+        assert [link.number for link in await watch.local_links(r.ok.kit.session_env, found)] == [4]
         advance(github, "main", {APP: "x = 3\n"})
         await state(r, sid, "failed")  # the session ended after the assignment was read
         found_now = await watch._link_round(deliverer, local)

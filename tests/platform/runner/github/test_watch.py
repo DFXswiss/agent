@@ -9,6 +9,7 @@ while it was idle or suspended, once per base tip; nothing reached the hub.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ import pytest
 
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, pulls, watch
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESUMED
@@ -329,14 +331,31 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-@pytest.mark.parametrize("head", ["someone/hello", None])
+async def opened_from(r: R10, sid: str, fork: str) -> None:
+    """A succeeded `github.create_pull_request` of the session's task for pull request #1 from the identity's fork
+    (what `keeper.FORK_CANDIDATES` names, with the fork as the operation's result names it)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'github.create_pull_request', 'succeeded', %s, %s)",
+            (uuid7(), sid, TASK, WG, json.dumps({"repo": REPO}), json.dumps({"number": 1, "fork": fork})),
+        )
+
+
+@pytest.mark.parametrize("fork_case", [("someone/hello", None), (None, None), (None, "Someone/Hello")])
 def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_head(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head: str | None
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fork_case: tuple[str | None, str | None],
 ) -> None:
     """Step 3 for a pull request from a fork - or from a deleted one, whose head repository GitHub names `null`: the
     device computes no merge into a fork, so the row holds no files and the notice names the fork; an empty list proves
     no sameness, so a new head is told again, but not while the first notice still waits for the agent. The keeper gets
-    the link as its candidate with that fork (`extra`)."""
+    the link as its candidate with that fork (`extra`). A pull request the task opened from its own fork is named as the
+    keeper names it (`own`), so the keeper's notice of the row has the same text (review 1 round 19)."""
+    head, own = fork_case
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -350,10 +369,12 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
         return pull
 
     monkeypatch.setattr(pulls, "read_pull", from_fork)
-    fork = head or "(a deleted fork)"
+    fork = own or head or "(a deleted fork)"
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
+        if own is not None:
+            await opened_from(r, sid, own)
         await state(r, sid, "working")
         await assign(r, hub, sid, state_name="working")
         await watch.run_once(deliverer)
@@ -372,6 +393,44 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
         assert len(files.prompts) == 2
         assert f"from the fork {fork}" in files.prompts[1][2]
         assert [row[:3] for row in await rows(r)] == [("conflict", [], True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_fixed_conflict_that_comes_back_on_the_same_tip_is_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A conflict the session fixed (the pull request read `clean`) that comes back in the same files while the base has
+    not moved is a new one: told again, not taken for the conflict the row was told of (review 1 round 19)."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        await taken(r)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["told_session_id"] == sid
+        advance(github, "feature", {APP: "x = 3\n"})  # the session's fix: the same change as the base's
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        advance(github, "feature", {APP: "x = 2\n"})  # the change comes back; the base did not move
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 2
+        assert "Conflicting files (1): src/app.py" in files.prompts[1][2]
+        assert [row[:3] for row in await rows(r)] == [("conflict", ["src/app.py"], True)]
+        # what the rounds keep per pull request goes with its link (review 1 round 19: it grew with every session)
+        kept = watch.memory(r.ok.kit.session_env.context)
+        assert (len(kept.states), len(kept.forks)) == (1, 1)
+        hub.items = []
+        await watch.run_once(deliverer)
+        assert (kept.states, kept.forks) == ({}, {})
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
