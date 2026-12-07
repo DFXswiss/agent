@@ -46,7 +46,7 @@ async function startRemote(orchestrator: Orchestrator, hub: string, home: string
 }
 
 /** Opens the link on Ada's page, refuses a wrong code, types the right one and confirms; returns the return code. */
-async function confirmOnPage(page: Page, started: Json, host: string, replaces: boolean): Promise<string> {
+async function confirmOnPage(page: Page, started: Json, host: string): Promise<string> {
   const code = started.code as string;
   await anonymousBudget(COST.page + COST.lookup + COST.signIn);
   await page.goto('about:blank');
@@ -65,10 +65,7 @@ async function confirmOnPage(page: Page, started: Json, host: string, replaces: 
   await page.getByTestId('connect.code.input').fill(code.toLowerCase().replace('-', ' '));
   await expect(page.getByTestId('connect.confirm')).toBeEnabled();
   await page.getByTestId('connect.confirm').click();
-  if (replaces) {
-    await expect(page.getByTestId('connect.replace')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('connect.replace.confirm').click();
-  }
+  await expect(page.getByTestId('connect.replace')).toHaveCount(0);
   const returned = page.getByTestId('connect.return-code');
   await expect(returned).toHaveText(RETURN_CODE, { timeout: 30_000 });
   await expect(page.getByTestId('connect.outcome.waiting')).toBeVisible();
@@ -96,7 +93,7 @@ test('@E2E-50 an agent on another computer pairs with the codes of both sides an
   expect(again.opened).toEqual([]);
 
   // 2. Ada's page: warning, wrong code refused, right code and passkey confirm; the page shows the return code.
-  const back = await confirmOnPage(page, first, 'build-server', false);
+  const back = await confirmOnPage(page, first, 'build-server');
   await anonymousBudget(COST.lookup);
   expect(await agentTool(orchestrator, 'server', ['pair', '--wait', '--timeout', '30'])).toMatchObject({
     state: 'confirmed',
@@ -139,7 +136,7 @@ test('@E2E-50 an agent on another computer pairs with the codes of both sides an
 
   // 5. A second remote pairing is added next to the first agent (ADR-432); a wrong return code ends it without a claim.
   const second = await startRemote(orchestrator, hub, 'other', 'other-server');
-  const secondBack = await confirmOnPage(page, second, 'other-server', true);
+  const secondBack = await confirmOnPage(page, second, 'other-server');
   await anonymousBudget(2 * COST.lookup);
   const failed = await agentToolRun(orchestrator, 'other', ['pair', '--wait', '--return-code', wrong(secondBack)]);
   expect(failed.rc).toBe(1);

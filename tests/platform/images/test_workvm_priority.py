@@ -32,6 +32,7 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     loader.exec_module(module)
     monkeypatch.setattr(module, "ROOT", str(tmp_path / "jobs"))
     monkeypatch.setattr(module.signal, "signal", lambda *args: None)  # `_run` would replace pytest's SIGTERM handler
+    monkeypatch.setattr(module, "lower_own_oom", lambda: None)  # `_run` would lower pytest's own OOM score as root
     return module
 
 
@@ -98,6 +99,7 @@ def test_the_job_environment_has_the_worker_default_and_the_session_wins(
     job.cmd_run("j-00000000000b")
     assert seen["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "2"
     (directory / "state.json").unlink()
+    (directory / "supervised").unlink()  # a job runs once (HOT-60): this is a second job in the same directory
     (directory / "spec.json").write_text(json.dumps({"command": "true", "env": {}}))
     job.cmd_run("j-00000000000b")
     assert seen["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "7"

@@ -173,7 +173,7 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   // Any number: the next pairing is added next to the active agent; it revokes nobody.
   await visit(page, '/settings');
   const beforeSecond = await ada.user.log(org);
-  expect(await pairAgent(orchestrator, page, e2e.hubOrigin, HOME, true)).toMatchObject({ ok: true });
+  expect(await pairAgent(orchestrator, page, e2e.hubOrigin, HOME)).toMatchObject({ ok: true });
   const status = await agentTool(orchestrator, HOME, ['status']);
   expect(status).toMatchObject({ user_id: adaId });
   const agentId = status.agent_id as string;
@@ -735,7 +735,7 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
 
   // 4. A local `pair` adds a further orchestrator next to the session's (ADR-432): all three stay active.
   await visit(page, '/settings');
-  expect(await pairAgent(orchestrator, page, e2e.hubOrigin, LOCAL_NEXT, true)).toMatchObject({ ok: true });
+  expect(await pairAgent(orchestrator, page, e2e.hubOrigin, LOCAL_NEXT)).toMatchObject({ ok: true });
   const next = (await agentTool(orchestrator, LOCAL_NEXT, ['status'])).agent_id as string;
   expect(await sessionAgent(orchestrator, session)).toMatchObject({ state: 'active', revoked_reason: null });
   expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([agent, local, next].sort());
