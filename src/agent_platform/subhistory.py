@@ -37,7 +37,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.inbox import now_ms
 from agent_platform.modelaccess import parsed_time
-from agent_platform.subscriptions import overview
+from agent_platform.subscriptions import overview, shared_entries
 from agent_runner.crypto.encoding import format_time
 
 RANGES = {
@@ -380,7 +380,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     empty: dict[str, Any] = {"subscriptions": [], "shared": [], "shared_truncated": False}
     listed = overview(account) if records or files else empty
     # the subscriptions of other owners the user's sessions may use count in `workspace`, as on the page (ADR-703)
-    entries = [*listed["subscriptions"], *listed["shared"]]
+    entries = [*listed["subscriptions"], *shared_entries(listed)]
     rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:
