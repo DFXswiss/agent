@@ -1,7 +1,7 @@
 // Platform invitations (06-web.md section 7.4, route `/platform/invites`, right platform:inviter; ADR-026). The right
 // comes from the verified platform log; anyone else gets a neutral "not available" page (06-web.md section 12.6,
 // without revealing more). An inviter creates an invitation – the code is drawn in the browser and only its ID and the
-// expiry are sent – and sees the link `<origin>/invite#<code>` and the code once (copy buttons, confidentiality
+// validity in hours are sent; the hub sets the expiry – and sees the link `<origin>/invite#<code>` and the code once (copy buttons, confidentiality
 // warning); the list shows open, used, revoked and expired invitations, open ones can be revoked. The rows are a
 // `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered) over the hub's list read page by page ("Load more");
 // a capped answer of an old hub says so.
@@ -39,8 +39,8 @@ function CreateForm(props: {
   const [hours, setHours] = useState<number>(USER_EXPIRY_HOURS);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  // drawn once: "Try again" after a lost answer sends the identical request, so the expiry is fixed after the first
-  // attempt (another expiry would create a second invitation while the first one may already exist)
+  // drawn once: "Try again" after a lost answer sends the identical request, so the validity is fixed after the first
+  // attempt (another one would conflict with the invitation the first attempt may already have created)
   const prepared = useRef<PreparedPlatformInvite | null>(null);
   const [attempted, setAttempted] = useState(false);
   const submit = async () => {
@@ -48,7 +48,7 @@ function CreateForm(props: {
     setCode(null);
     setAttempted(true);
     try {
-      prepared.current ??= await preparePlatformInvite({ hours, now: Date.now(), origin });
+      prepared.current ??= await preparePlatformInvite({ hours, origin });
       await createPlatformInvite(app.client, prepared.current);
       props.onCreated(prepared.current);
     } catch (failure) {

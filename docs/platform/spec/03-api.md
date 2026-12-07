@@ -28,7 +28,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Rights | Every endpoint lists its right (§3). Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes). |
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
-| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
+| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050); open browser live streams (§5): at most 8 per user and hub process, counted over every key of the user. `429 rate_limited` with `Retry-After`. |
 | Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – the same-origin scripts may compile WebAssembly (the OPAQUE module, which travels inside an SRI-covered chunk of the build); inline script and `eval` stay forbidden; every other directive is unchanged. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
@@ -156,9 +156,9 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 | Endpoint | Right | Request → Response |
 |---|---|---|
 | `POST /v1/orgs/{org}/invites` | org:admin | `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append) |
-| `GET /v1/orgs/{org}/invites` | org:admin | `?before=&limit=` (optional, §1 Pagination) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073), newest first; without paging at most 1 000 (`truncated`) |
+| `GET /v1/orgs/{org}/invites` | org:admin | `?before=&limit=` (optional, §1 Pagination) → open and recent invites (state `open|used|revoked|expired`, `registered`, `opened_at`: first answered lookup from the audit or null, KOR-36; `registered_user`: the account that registered with it or null, ADR-073; `status`: where it stands for the inviter, computed by the hub – `revoked` > `expired` (an accepted one too, past its expiry) > `accepted` > `settled` (the registered account is an active member now) > `registered` > `opened` > `open` –, and `accepted_by`: the principal its accept admitted (`accepted`) or the registered account (`settled`), else null; the web client and the agent tool show `status` and only check it against their verified log: `accepted` needs the log's `accept`, an open status an invitation the log has neither revoked nor accepted, `settled` an `accepted_by` that is an active user member of the log; other rows are left out), newest first; without paging at most 1 000 (`truncated`) |
 | `POST /v1/orgs/{org}/invites/{id}/revoke` | org:admin | `{entry` (`invite_revoke`)`}` → `{seq}` |
-| `POST /v1/platform/invites` | platform:inviter (the role, or every user while the root-signed switch `open_platform_invites` is on, ADR-079) | `{invite_id,kind:"user",expires_at,pk_inv}` → `{}` (code never sent; `pk_inv` not an Ed25519 public key → `400 params_invalid`; the same ID with other values → `409 id_conflict`; ADR-043) |
+| `POST /v1/platform/invites` | platform:inviter (the role, or every user while the root-signed switch `open_platform_invites` is on, ADR-079) | `{invite_id,kind:"user",hours,pk_inv}` (`hours` 1–720; the hub sets the expiry = its clock + `hours`; the absolute `expires_at` of older clients instead of `hours` is still taken, exactly one of them, else `400 request_invalid` with the pointer `/hours`) → `{expires_at}` (an identical repeat answers the stored expiry; code never sent; `pk_inv` not an Ed25519 public key → `400 params_invalid`; the same ID with other values → `409 id_conflict`; ADR-043) |
 | `GET /v1/platform/invites` / `POST /v1/platform/invites/{id}/revoke` | platform:inviter | list (`?before=&limit=` optional, §1 Pagination; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`) |
 
 ### 4.3 Organizations, membership log, wraps
@@ -208,7 +208,7 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 |---|---|---|
 | `POST /v1/tasks` | wg:write | `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?},github_identity?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered). `placement` (else the workgroup default, else automatic): `403 placement_forbidden` for a device that is not a candidate of the workgroup, `409 placement_invalid` for a VM that is not a live VM of the workgroup on that device; `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`; `409 peer_outdated` while an active device of the organization has not announced `github.identities`; `analysis {scope:"org"|"wg",since?,until?}` (KOR-53, ADR-097 §1): a task of the kind analysis – `until` default now (at most one minute ahead), `since` default 7 days before, at most 92 days (`400 request_invalid` with the pointer), stored as `task.analysis`; the task gets the snapshot of the built-in profile `analysis` (reach `all` for scope `org`, `workgroup` for `wg`) in the creating transaction; `409 peer_outdated` while a device of the organization has not announced `agent.profiles` and `platform.analysis`; a repetition must name the same scope and explicit times (`409 id_conflict`); audit `task.create` with `analysis` |
 | `GET /v1/workgroups/{wg}/tasks` | wg:read | `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent; `name_event_id`: the newest `task.agent_name` event or null; ADR-095 §1–2); every row carries `attention` (the task's `attention_row`, §4.6.0, null before the backfill derived one; contracts/changes/ATTENTION-STATE.md), so a list shows the hub's state word of every row |
-| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) |
+| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) + `usage`: the task totals of the chat's usage strip (`task_usage` `{input_tokens, output_tokens, cache_tokens, value_micro_usd, value_bases, context_share\|null, updated_at\|null}` over every session of the task, computed by the hub - the same function fills the summary of §4.11; `updated_at` is the task's newest counter, null before the first one) |
 | `POST /v1/tasks/{task}/prompts` | task:write | `{event}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3) |
 | `PUT /v1/tasks/{task}/github-identity` | wg:write | `{identity_id\|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation; clearing is always allowed; audit `task.github_identity`; KOR-47) |
 | `GET /v1/tasks/{task}/queue` | task:read | → `{task_id,prompts:[{event_id,author_id,via_agent,scope_seq,received_at,session_id,device_id,state:"waiting"|"waiting_for_device"|"withdrawing",undelivered?:{since,reason}}],withdrawals:[{event_id,state:"withdrawn"|"withdrawing"|"too_late",requested_at}]}`: the prompts not yet delivered to a live main session in event order, and the task's withdrawals (newest first, ≤ 100) - §4.6.4; at most 10 000 prompts, the oldest (`truncated` when cut, ADR-086 §2) |
@@ -417,6 +417,15 @@ vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_
 is really free now, and 0 while its CPU is over its bound - so that warning says that the host is really short as
 well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert
 rule, `08-monitoring.md`) is the runner's own.
+Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-candidates`, `GET /v1/orgs/{org}/devices`,
+`GET /v1/monitoring/overview`, `GET /v1/platform/fleet`) carries the hub's figures of that rule
+(`agent_hub.scheduler.core.Capacity.fields`), which the web and the agent tool show without judging the inputs again:
+`capacity_reasons` (above),
+`memory_use` `{used_mib, budget_mib, share, short, low_below_mib}` (the memory in use, at most the budget, its share,
+whether it is short, and the free RAM under which it is - a tenth of the budget), `cpu_use` (null without both
+`cpu_load_pct` and `cpu_load_max_pct`, else `{load_pct, bound_pct, short, share, cores, load_cores, bound_cores}`, the
+cores and the figures in cores null without the reported `cpus`) and `session_limit` (an older runner's
+`sessions_per_vm`, null without a limit).
 
 #### 4.6.3 Follow-up prompts
 
@@ -475,11 +484,21 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
   `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
   web and by `agent task queue`.
-- **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
-  refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
-  of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place
-  of an instruction of a person; neither is one with the reason `typed_prompt` (a turn of text typed into the pane,
-  KONZEPT E-52, the window of E-56, ADR-544). The device never adopts a delivery it still holds `pending` from
+- **Delivered.** The steps of a main session are its transitions into `working` and its refusals; a transition into
+  `working` with the reason `platform_prompt` (the device reports it for a turn a prompt of the platform started: a
+  branch keeper notice, a continuation) is no step, so a notice never takes the place of an instruction of a person;
+  neither is one with the reason `typed_prompt` (a turn of text typed into the pane, KONZEPT E-52, the window of
+  E-56, ADR-544). Each step, in the order the hub received them, delivers the session's next prompt only when the
+  hub received that prompt before the step (1 s allowed for the clocks of the hub's processes); a step before the
+  next prompt delivers nothing, so a turn counted without a prompt of a person never takes a later prompt for
+  delivered. Steps received before this rule began (`hub.prompt_steps_by_time`) are counted as before - each takes
+  the next of the prompts received before it began - so the routing recorded until then stays as it was. Limit: a
+  stray step received after a prompt (or up to the 1 s allowance before it) but before its delivery still takes it,
+  and each following step then takes the next prompt one step early, until a step finds no prompt received before
+  it. A prompt taken this way is still delivered when the device holds it `pending`; one the device holds
+  `registered` or `typed` is delivered only when the guest already holds its registration; otherwise, and when the
+  device holds no row for it yet, it is recorded as delivered and never handed over, as under the counting rule. The
+  device never adopts a delivery it still holds `pending` from
   `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never
@@ -628,7 +647,7 @@ and status only and not retried; the notification stays in the app.
 |---|---|---|
 | `POST /v1/device-requests` | user (device must be in `GET /v1/me/devices`) | `{envelope,org_id?,slot?}` (`04-crypto.md` §4.5) → `{request_id,state}`; `header.user` = the user or the user's own-identity agent (signed with its key; the request belongs to the user; follow-ups compare through the user; the device's response names the requester, ADR-082); `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind); `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side |
 | `GET /v1/device-requests/{id}` | user (owner) | → state + responses |
-| `GET /v1/vnc/{request}` (WebSocket) | user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's) | the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise |
+| `GET /v1/vnc/{request}` (WebSocket) | user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity) | the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise |
 | `GET /v1/sessions/{session}/terminal/{request}` (WebSocket) | task:read on the session's task, the user of an active `terminal.attach` root (signed by the user or the user's agent, E-49) | the person's end of a terminal tunnel (ADR-544): `{"type":"paired","session","access"}` once the device joined - `access` `write` for `task:write` (a support `write` release included), else `read` -, then binary records relayed unchanged (one SSH connection inside the records of ADR-106); refused before anything is relayed for another user's request, a session that is unknown, ended or on another device, or a task the user may not read |
 
 A `vnc.open` (ADR-106) asks the device for a VNC connection to a screen that waits for a person; its tunnel joins the
@@ -658,13 +677,13 @@ a response with header `final:true` arrives (success or error – the outcome is
 
 | Endpoint | Right | Request → Response |
 |---|---|---|
-| `GET /v1/monitoring/overview` | org:member | `?org=` → `{devices:[{device_id,online,capacity,latest}],vms:[{vm_id,device_id,wg_id,state,latest}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,latest,usage}] (wg:read),sessions_total,truncated,devices_truncated}`; at most 2 000 sessions, the most recently active first; the devices of the org's device list (cap 10 000, `devices_truncated` when cut) |
-| `GET /v1/monitoring/series` | as overview for the entity | `?entity_kind=&entity_id=&metric=&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]]}` |
+| `GET /v1/monitoring/overview` | org:member | `?org=` → `{devices:[{device_id,online,capacity,capacity_low,capacity_reasons,memory_use,cpu_use,session_limit,latest}],vms:[{vm_id,device_id,wg_id,state,latest}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,vm_id,latest,usage,context_share}] (wg:read),sessions_total,truncated,devices_truncated,summary:{capacity_low,memory_alarms,unassigned}}`; at most 2 000 sessions, the most recently active first; the devices of the org's device list (cap 10 000, `devices_truncated` when cut); every sample (`latest`, also in the SSE `metrics` frames) carries `net_rx_rate`/`net_tx_rate`, the bytes per second since the entity's sample before (null without one or after a counter reset; computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it); `context_share` is the share of the context window the session's newest request used (null without usage or a window); `vm_id` is the VM the session row names; `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`) |
+| `GET /v1/monitoring/series` | as overview for the entity | `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`; besides the stored metrics the rates `net_rx_rate`/`net_tx_rate` (bytes per second between a bucket's newest counter value and the one of the bucket with a value before it; null for the first one and after a reset) |
 | `GET /v1/orgs/{org}/audit` | org:admin (all), org:member (rows of wgs with wg:read and own actions) | `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=` → audit rows newest first; `actor` may name a session; rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id}`} for them (outside the hashed rows) |
 | `GET /v1/orgs/{org}/audit/verify` | org:admin | → `{ok,head:{seq,hash},checkpoint}` |
 | `POST /v1/telemetry/ui` | anon | `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5) |
 | `GET /v1/platform/ui-health` | platform:inviter | `?days=` (1–90, default 7) → `{from,rows:[{day,version,view,reports,count,blocked_ms,max_bucket}]}` newest day first, at most 10 000 rows (`truncated`) |
-| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,capacity,capacity_low,capacity_reasons,name_hint?,latest,stale}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale}],orgs:[{org_id,private,owner_id}],devices_truncated?,vms_truncated?,orgs_truncated?}`: every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text (names are sealed, `06-web.md` §7.6); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
+| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,capacity,capacity_low,capacity_reasons,memory_use,cpu_use,session_limit,name_hint?,latest,stale,cpu_share,group_counts}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,vms,memory_alarms},devices_truncated?,vms_truncated?,orgs_truncated?}` (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`); every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`): every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text (names are sealed, `06-web.md` §7.6); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
 (org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section
@@ -672,11 +691,18 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
-input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, value_micro_usd,
-value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null, memory|null}, models: [{model_id|null, …the
-AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id, depth, role: main|subagent, state,
-model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd, cost_basis, charged_micro_usd, cpu,
-memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu, memory}], truncated?}`. `cpu`
+input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
+context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
+memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
+memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`. The summary carries the figures
+of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
+`context_share` (the share of its context window the last request of the current main session - the newest session
+of depth 0 - filled; null without its counter or a known window); `value_bases` are sorted. They come from the same
+hub function as `task_usage` (§4.6: `usage` of `GET /v1/tasks/{task}`, `task_usage` of the `session` frame), which the
+strip shows: it never reads this answer. `sizes` is the capacity
+each work VM size reserves (the hub's one table), so a client shows a test run's size without a table of its own. `cpu`
 `{core_seconds, mean_cores, peak_cores, measured_seconds}` and `memory` `{mean_bytes, peak_bytes, gib_hours,
 measured_seconds}` are null when never measured. `value_micro_usd` is the comparison value of the usage counters
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges. The summary covers every session and work VM
@@ -686,9 +712,10 @@ equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{re
 unit, quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced}` - the tokens' comparison value plus the
 capacity the session's VMs reserved over the time they were held and the network egress of the session and its work
 VMs (in GiB; the buckets not folded yet added live), each part at the market price of its time; a quantity without a
-price is named and left out of the total. A comparison value, never money spent. Every session of the breakdown also
-carries `subscriptions` (ADR-103 §5): the Claude subscriptions that served it, in the form of `GET
-/v1/sessions/{session}` (section 4.6).
+price is named and left out of the total. A comparison value, never money spent. The `vcpu` and `memory` quantities of
+the task's `equivalent` (vCPU-hours and GiB-hours) are the task's one reserved-capacity figure; no client computes its
+own, and the web shows them once, in the equivalent. Every session of the breakdown also carries `subscriptions`
+(ADR-103 §5): the Claude subscriptions that served it, in the form of `GET /v1/sessions/{session}` (section 4.6).
 
 #### 4.11a Market prices
 
@@ -780,7 +807,10 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames). Response frames
-`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s.
+`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 8 open streams in one hub
+process (over all their keys); a further one is refused with `429 rate_limited` and `Retry-After: 15` (a stream whose
+client closed its connection ends by its next heartbeat; one whose connection was lost without a close keeps its place
+until the transport gives the connection up, and the client's backoff covers that time).
 
 | Frame | Data |
 |---|---|
@@ -790,13 +820,13 @@ active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<ses
 | `browser_action` | `{scope_id,scope_seq,event}` – `browser.action` of sessions watched with `browser=` (KOR-44) |
 | `browser_live` | `{session_id,frame}` – the latest live frame of a session watched with `browser=` (`04-crypto.md` §4.13; never stored beyond the latest) |
 | `task` | task row after a change |
-| `session` | session row + newest transition |
+| `session` | session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's) |
 | `operation` | operation row after a change |
 | `log` | `{org_id,head}` |
 | `wraps` | `{}` (new wraps for me; pull `GET /v1/wraps`) |
 | `notification` | notification row (with `detail` and `target`, §4.9) and `unread`, the recipient's unread count |
 | `device_response` | `{request_id,seq}` |
-| `metrics` | latest samples of visible entities (every 15 s, only while `monitoring=1` query flag is set) |
+| `metrics` | latest samples of visible entities, each with the hub's `net_rx_rate`/`net_tx_rate`, shares and `stale_at` (every 15 s, only while `monitoring=1` query flag is set) |
 | `attention` | `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup |
 | `resync` | `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart) |
 
@@ -1322,6 +1352,7 @@ same pair and kind under another link ID).
 | Device request expiry | 15 min |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
 | SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s |
+| Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |
 | MCP `request_operation` wait | 20 s; `get_operation` ≤ 30 s |
 | MCP reads per session (guest) | token bucket: burst 120, 2/s (`rate_limited`); journaled refusals per session: the same bucket |
 | MCP request body | ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled) |

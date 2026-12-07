@@ -7,6 +7,7 @@ export function queueFixture(change: Record<string, unknown> = {}): Record<strin
   return {
     ts: '2026-12-02T11:59:50.000Z',
     stale: false,
+    stale_at: '2026-12-02T12:00:50.000Z',
     counts: { work: 2, session: 1, ci: 0 },
     entries: [
       {

@@ -10,8 +10,6 @@
 //   `stopped` event, or `now − started_at` while it is created;
 // - `selectWorkvmStates`: the valid `workvm.state` bodies of a task and of one of its sessions (every VM the session
 //   wrote a state event of or ran a job in, with all events of that VM in the task), memoized on the scope's events;
-// - `selectWorkvmRuns`: the latest valid `workvm.run` body per job of one session, newest start first (the run list
-//   of the session panel; the logs are the stored output tails, KONZEPT idea 27);
 // - `selectWorkvmRequests` and `workvmPanel`: the state of the session's work VM for the session panel – `starting`
 //   while a `workvm.request` operation of the session is open or an implicit start wrote `starting` and no VM of the
 //   session runs (with the countdown to the 10 s target of KONZEPT §3), `running`, `stopped` (paused session),
@@ -26,7 +24,6 @@ import {
   type LogRef,
   logRef,
   matches,
-  newestFirst,
   nullable,
   oneOf,
   pattern,
@@ -310,34 +307,6 @@ export function selectWorkvmStates(wg: string, task: string, session: string): (
     if (last !== null && last.scope === scope) return last.states;
     last = { scope, states: collectStates(scope, task, session) };
     return last.states;
-  };
-}
-
-function collectRuns(scope: ScopeEvents | undefined, task: string, session: string): readonly WorkvmRun[] {
-  const latest = new Map<string, WorkvmRun>();
-  for (const entry of sortedEntries(scope)) {
-    if (entry.status !== 'verified' || entry.header!.kind !== RUN_KIND) continue;
-    if (entry.header!.task !== task || entry.header!.session !== session) continue;
-    const body = parseWorkvmRun(entry.body);
-    if (body === null) continue;
-    latest.delete(body.job_id);
-    latest.set(body.job_id, body);
-  }
-  return newestFirst([...latest.values()]);
-}
-
-/** A selector of the latest valid `workvm.run` body per job of `session`, newest start first (memoized). */
-export function selectWorkvmRuns(
-  wg: string,
-  task: string,
-  session: string,
-): (state: StoreState) => readonly WorkvmRun[] {
-  let last: { scope: unknown; runs: readonly WorkvmRun[] } | null = null;
-  return (state) => {
-    const scope = state.events[wg];
-    if (last !== null && last.scope === scope) return last.runs;
-    last = { scope, runs: collectRuns(scope, task, session) };
-    return last.runs;
   };
 }
 

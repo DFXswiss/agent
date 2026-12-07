@@ -29,7 +29,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner import admission, threads
+from agent_runner import admission, procmem, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, vmdisk, workvm
@@ -213,6 +213,7 @@ class Sampler:
             held_scopes=int(held[1]),
             vms_broken=len(broken),
             threads=threads.count(),
+            memory_bytes=procmem.memory_bytes(),
         )
         workvms = await workvm.entries(context, self.tools, at, self.line, self.memory)
         self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
