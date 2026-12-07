@@ -70,7 +70,7 @@ The hub follows the **stack pattern of the infrastructure repository** (the patt
 | Resource limits | every service carries the memory, swap, CPU, pid and file limits and the non-blocking log driver of the infrastructure repository's isolation policy; the VM size is entered where that policy's guard expects it |
 | Secrets | root-owned 0600 files in the stack directory inside the VM, passed as environment: `AGENT_HUB_SIGNING_KEY`, the database passwords (superuser for `hub-db-init` only, owner for `hub-migrate` only, writer for `hub`). Storage and copies follow the secret decision of §4 (P6) |
 | Logs | container logs through the fleet's in-VM log agent; the hub never logs secrets or content ([03 §1](spec/03-api.md#1-conventions)) |
-| Backup | classified **important**: daily `pg_dump` of the `agent_hub` database plus one `agent-hub export` per organization ([runbooks/export-restore.md](runbooks/export-restore.md)), shipped to the fleet's backup targets; `agent-hub audit verify` daily ([runbooks/hub-operation.md](runbooks/hub-operation.md#5-audit-and-integrity)) |
+| Backup | classified **important**: daily `pg_dump` of the `agent_hub` database plus one `agent-hub export` per organization, all exports while the `hub` service is stopped so that their files show one state of the hub ([runbooks/export-restore.md](runbooks/export-restore.md) §2), shipped to the fleet's backup targets; `agent-hub audit verify` daily ([runbooks/hub-operation.md](runbooks/hub-operation.md#5-audit-and-integrity)) |
 
 Hub configuration (`AGENT_HUB_*`, fail-closed, [03 §2](spec/03-api.md#2-configuration-of-the-hub-agent_hub_-fail-closed-like-agent_coreconfig),
 [runbooks/hub-operation.md](runbooks/hub-operation.md#2-configuration-agent_hub_-fail-closed)):
