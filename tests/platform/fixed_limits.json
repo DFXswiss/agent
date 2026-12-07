@@ -2043,6 +2043,8 @@
    "/$defs/body_browser_action/properties/image/anyOf/0/properties/width/maximum": "size",
    "/$defs/body_browser_action/properties/tab/maximum": "integer",
    "/$defs/body_browser_state/properties/idle_seconds/maximum": "time",
+   "/$defs/body_ci_check/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/body_ci_check/properties/number/maximum": "integer",
    "/$defs/body_mac_state/properties/position/anyOf/0/maximum": "integer",
    "/$defs/body_prompt/properties/attachments/maxItems": "answer",
    "/$defs/body_settings_workgroup/properties/protected_branches/maxItems": "open",
