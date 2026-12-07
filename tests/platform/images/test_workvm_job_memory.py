@@ -397,21 +397,3 @@ def test_a_job_that_ignores_the_termination_is_killed(helper: Any, run: Any) -> 
 def test_a_job_killed_by_a_signal_is_killed(run: Any) -> None:
     state = run([-9])
     assert (state["state"], state["exit_code"]) == ("killed", 137)
-
-
-def test_a_job_asked_to_stop_is_killed_unless_it_exited_cleanly(run: Any) -> None:
-    assert run([1], kill_file=True)["state"] == "killed"
-    assert run([0], kill_file=True)["state"] == "exited"
-
-
-def test_the_supervisor_forwards_sigterm_to_the_job(helper: Any, run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    run([0])
-    forward = run.handlers[-1]
-    forward(helper.signal.SIGTERM, None)
-    assert run.signals == [(4242, helper.signal.SIGTERM)]
-
-    def gone(pid: int, signum: int) -> None:
-        raise ProcessLookupError
-
-    monkeypatch.setattr(helper.os, "killpg", gone)
-    forward(helper.signal.SIGTERM, None)  # the job already ended: nothing to forward

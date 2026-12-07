@@ -108,7 +108,7 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 2
+HELPER_VERSION = 3
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`)."""
 SUPERVISOR_OOM = -900
 START_GRACE_MS = 60_000
