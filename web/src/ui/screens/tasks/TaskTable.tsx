@@ -18,7 +18,7 @@ import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
 import { useNotUnique } from './fieldkit';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
-import type { ColumnFilter } from '../../../core/tasks/table';
+import { type ColumnFilter, sealedColumn } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -170,13 +170,14 @@ export function TaskTable({
   }, [view.rows, notUnique, found]);
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
-  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a label
-  // filter and a grouping their `task.fields`
+  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a filter of
+  // sealed columns and a grouping by labels or a field their `task.fields` (a grouping by topic, status, urgency or
+  // person groups by the row itself and reads none)
   useTitles(view.merged);
-  const grouped = group !== null;
+  const groupedBySealed = group !== null && sealedColumn(group.by);
   useEffect(() => {
-    if ((columns.length > 0 || grouped) && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
-  }, [app, columns, grouped, view.merged]);
+    if ((columns.length > 0 || groupedBySealed) && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
+  }, [app, columns, groupedBySealed, view.merged]);
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);

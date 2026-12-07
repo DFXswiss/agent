@@ -2,7 +2,7 @@
 // choice "Group by" (topic, label, status, urgency, person, a single-choice field of the topic filter), the group
 // headers with name and count (the group without a value last), collapsing a group, "Load more" below the groups,
 // and the grouping kept in a saved view and applied again – in jsdom against the core test world.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../src/core/encoding/b64u';
@@ -302,6 +302,25 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
       ),
     );
     await waitFor(() => expect(screen.queryByTestId('tasks.more')).toBeNull());
+  });
+
+  it("reads the tasks' values only for a grouping by labels or a field, never for the built-in groupings", async () => {
+    const t = await world();
+    const valueReads = () =>
+      t.client.of(`GET /v1/scopes/${t.wg}/events`).filter((call) => call.target.includes('kinds=task.fields'));
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    expect(valueReads()).toHaveLength(0);
+    // topic, status, urgency and person group by the row itself
+    for (const by of ['topic', 'status', 'urgency', 'assignee']) {
+      fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: by } });
+      await waitFor(() => expect(screen.getByTestId('tasks.groups')).toHaveAttribute('data-group-by', by));
+    }
+    await act(async () => undefined);
+    expect(valueReads()).toHaveLength(0);
+    // labels: their values are read
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'labels' } });
+    await waitFor(() => expect(valueReads().length).toBeGreaterThan(0));
   });
 
   it('says that at most 200 groups collapse and refuses one more until a group is expanded', async () => {
