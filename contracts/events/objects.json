@@ -1033,7 +1033,7 @@
         },
         "title": {
           "type": "string",
-          "description": "the filter of the title column (contained, case-insensitive), 1-200 characters on one line (ADR-455 section 5)",
+          "description": "the title column's filter of an earlier version, 1-200 characters on one line: read as the search only when `search` is not set, ignored beside it; no client writes it any more (ADR-455 section 5)",
           "pattern": "^[^\r\n]{1,200}$"
         },
         "not_unique": {
