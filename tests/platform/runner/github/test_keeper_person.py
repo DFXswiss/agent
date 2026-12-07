@@ -76,3 +76,40 @@ def test_the_keeper_acts_for_nobody_once_the_person_no_longer_writes_in_the_work
             assert await cur.fetchall() == [(notice, None, keeper.CAUSE)]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_keeper_uses_no_connection_once_the_task_owner_no_longer_writes_in_the_workgroup(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-628: the round resolves the task owner's identities, so the owner must still write in the workgroup as well;
+    another writer as the person of the last turn does not carry the owner's connection (`owner_gone`)."""
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {**THEIRS, "docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        env = r.ok.env
+        log = env.world.orgs[ORG].log
+        log.add("role", "alice", subject=BOB, role="admin")
+        async with store_session(env.pool) as conn:  # the owner's record still opens on this device
+            record = make_record({**github_body(token=TOKEN), **SIGNED}, version=2, author=DEVICE)
+            await _store(conn, ALICE, "github", 2, record)
+        log.add("remove", "bob", subject=ALICE)
+        await verify_world(env)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_actor = %s WHERE id = %s", (BOB, sid))
+            assert await acting.turn_actor(conn, sid) == BOB  # a writer who still writes gave the last instruction
+        with pytest.raises(keeper.Skip, match="owner_gone"):
+            await keeper.keep(deliverer, item(sid))
+        assert repo(github).refs["refs/heads/feature"] == head  # the branch did not move
+        async with env.pool.connection() as conn:
+            session = await records.get(conn, sid)
+        assert session is not None
+        calls = len(github.journal())
+        # the moved-target check reads with the keeper's identity: it cannot say, and asks GitHub nothing
+        assert await moved_target._github(deliverer, session, [item(sid)]) == (moved_target.UNKNOWN, "")
+        assert len(github.journal()) == calls
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

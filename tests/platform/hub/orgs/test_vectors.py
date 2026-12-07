@@ -218,9 +218,11 @@ def test_broken_vector_is_refused_with_its_code(vector_hub: HubHarness, case: Js
         with pytest.raises(HubError) as refused:
             _create(vector_hub, appended[0])
     else:
-        _seed(vector_hub, count, private=case["name"] not in NO_PLATFORM_ACCESS, log=args["log"]["name"])
-        for entry in appended[:-1]:
-            _append(vector_hub, [entry], [], now)
+        # The entries before the refused one are stored as the hub holds them: `append_log` checks the entries alone
+        # (`verify.append_entries`), and the hub takes some of them, such as the `remove` of an admin, only in a batch
+        # with the rotation it owes (`rotation_required`), which no vector carries.
+        stored = [*VECTORS["logs"][args["log"]["name"]][:count], *appended[:-1]]
+        _seed(vector_hub, len(stored), private=case["name"] not in NO_PLATFORM_ACCESS, log=stored)
         with pytest.raises(HubError) as refused:
             _append(vector_hub, [appended[-1]], [], now)
     assert refused.value.code == expected

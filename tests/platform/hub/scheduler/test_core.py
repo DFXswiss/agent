@@ -301,6 +301,35 @@ def test_a_device_catching_up_goes_after_every_device_with_room() -> None:
     )
 
 
+def test_the_place_of_the_work_queue_key() -> None:
+    """A device whose work starts wait (`work_waits`) ranks right after the level-4 key and before the catch-up, the CPU
+    over its bound and the memory warning of ADR-626 (03-api.md section 4.6.2, ADR-471 addendum of 2026-12-07): each
+    case fails if the key moves behind the one it is compared with."""
+    waiting = replace(dev(A, free=8), work_waits=True)
+    # after a device still catching up (fails with the key after `catching_up`)
+    assert [item.device_id for item in order([waiting, replace(dev(B, free=8), catching_up=True)])] == [B, A]
+    # before a level-4 device: one that refused the workgroup and has no free slot (fails with the key first)
+    refused = dev(B, vm="running", free=0, refused=True)
+    assert [item.device_id for item in order([waiting, refused])] == [A, B]
+    # after a device over its CPU bound with room (fails with the key after `cpu_over`)
+    busy = replace(
+        dev(B, free=8), capacity=replace(cap(free=8), optional={"cpu_load_pct": 120, "cpu_load_max_pct": 94})
+    )
+    assert busy.cpu_over
+    assert not busy.capacity.memory_short
+    assert [item.device_id for item in order([waiting, busy])] == [B, A]
+    # after a device short of memory with room (fails with the key after `memory_short`)
+    short = dev(B, vm="running", free=0)
+    assert short.capacity.memory_short
+    assert not short.cpu_over
+    assert [item.device_id for item in order([waiting, short])] == [B, A]
+    # the placement log names the key a waiting device lost on
+    found = choose([waiting, dev(B, free=1)])
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert found.detail.endswith(f"passed_over={A}:work_waits")
+
+
 def test_categories_cover_every_waiting_reason() -> None:
     assert set(CATEGORIES.values()) == {
         "waiting_for_capacity",
