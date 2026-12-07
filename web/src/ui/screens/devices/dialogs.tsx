@@ -28,6 +28,7 @@ import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
 import { wholeGib } from './Capacity';
+import { useCapacityText } from './CapacityBadge';
 import { deviceName } from './parts';
 import { NoName } from '../../names/names';
 import '../../../core/i18n/lazy/names';
@@ -93,6 +94,7 @@ const choiceText = (choice: CandidateChoice) => choice.row.device_id;
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
+  const text = useCapacityText();
   const { row } = item;
   const use = row.memory_use;
   return (
@@ -114,7 +116,11 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
       {use !== null && (
         <span>{t('devices.capacity', { used: wholeGib(use.used_mib), total: wholeGib(use.budget_mib) })}</span>
       )}
-      {row.capacity_low && <span>{t('devices.capacity-low')}</span>}
+      {row.capacity_low && (
+        <span data-testid="devices.assign.candidate.low">
+          {text(row.capacity, row.capacity_reasons, 'devices.capacity-low')}
+        </span>
+      )}
       {!row.verified && <span className="text-red-800">{t('devices.assign.unverifiable')}</span>}
     </label>
   );

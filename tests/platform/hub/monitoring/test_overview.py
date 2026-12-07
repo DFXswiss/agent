@@ -189,7 +189,7 @@ def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> 
     assert body["summary"] == fixture["summary"]
     [device] = body["devices"]
     expected = fixture["devices"][0]
-    for key in ("capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit"):
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit"):
         assert device[key] == expected[key], key
     rates = ("net_rx_rate", "net_tx_rate")
     assert [device["latest"][key] for key in rates] == [expected["latest"][key] for key in rates] == [1000.0, 2000.0]

@@ -19,7 +19,7 @@
         "cpus": 24
       },
       "capacity_low": false,
-      "capacity_low_reasons": [],
+      "capacity_reasons": [],
       "memory_use": {
         "used_mib": 16384,
         "budget_mib": 65536,

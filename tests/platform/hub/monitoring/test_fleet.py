@@ -128,6 +128,23 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     assert "vms_truncated" not in found
 
 
+M6 = json.loads(
+    (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
+)["capacity"]
+"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+
+
+def test_the_fleet_names_what_is_short(watch: Watch) -> None:
+    """CAPACITY-STATE: the fleet carries the hub's reasons next to `capacity_low`, as every device list does."""
+    reader = admin(watch)
+    watch.desk.set_capacity(watch.own, M6)
+    watch.desk.set_capacity(watch.shared, {**M6, "memory_queued_mib": 0, "vms_queued": 0})
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    own, shared = devices[watch.own.id], devices[watch.shared.id]
+    assert (own["capacity_low"], own["capacity_reasons"], own["capacity"]) == (True, ["queued"], M6)
+    assert (shared["capacity_low"], shared["capacity_reasons"]) == (False, [])
+
+
 def test_every_vm_of_every_device(watch: Watch) -> None:
     reader = admin(watch)
     ids = scene(watch)
@@ -233,7 +250,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert agent["memory_share"] == shown["memory_share"] == 0.5
     figures = ("mem_share", "disk_share", "guest_mem_available_share")
     assert [agent["latest"][key] for key in figures] == [shown["latest"][key] for key in figures] == [0.5, 0.25, 0.125]
-    for key in ("capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit"):
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}

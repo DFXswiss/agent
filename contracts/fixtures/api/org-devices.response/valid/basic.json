@@ -15,7 +15,7 @@
         "pool_ready": 2
       },
       "capacity_low": false,
-      "capacity_low_reasons": [],
+      "capacity_reasons": [],
       "memory_use": {
         "used_mib": 8192,
         "budget_mib": 65536,

@@ -11,6 +11,7 @@
 // list: `view.tsx`.
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
+import { hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 import { useUnits } from './units';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
@@ -22,6 +23,9 @@ export function MonitoringScreen() {
   const { org, overview } = view;
   const summary = overview?.summary ?? null;
   const low = summary?.capacity_low ?? 0;
+  // red while a host itself is short; amber while every listed low device only has its RAM promised or queued for (the
+  // badge of each device names which, CAPACITY-STATE)
+  const red = overview?.devices.some((item) => item.capacity_low && hostShort(item.capacity_reasons)) ?? false;
   // the VMs and work VMs whose memory inside raised an alarm, also while their device is closed (08-monitoring.md
   // section 1.1)
   const pressed = summary?.memory_alarms ?? 0;
@@ -44,7 +48,12 @@ export function MonitoringScreen() {
         )}
       </div>
       {low > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.capacity-warning">
+        <p
+          className={`rounded p-3 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
+          role="status"
+          data-testid="monitoring.capacity-warning"
+          data-tone={red ? 'red' : 'amber'}
+        >
           {t('monitoring.capacity-warning', { count: low })}
         </p>
       )}

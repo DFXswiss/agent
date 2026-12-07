@@ -15,8 +15,9 @@
   then the highest free VM slots, the highest free VM memory, the smallest ID - the browser picks the first one, and
   an offline device would leave the first task waiting.
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
-  state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`, the
-  workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
+  state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`
+  with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
+  is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
   newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
   it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
@@ -24,7 +25,7 @@
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
-`capacity`, `capacity_low` with `capacity_low_reasons`, `memory_use`, `cpu_use` and `session_limit`): the scheduler's
+`capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `cpu_use` and `session_limit`): the scheduler's
 own rule, served once, which the clients show without judging the inputs again.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`

@@ -48,7 +48,7 @@ export const CAPACITY = {
 
 /** The hub's figures of `CAPACITY` (`agent_hub.scheduler.core.Capacity.fields`): nothing short. */
 export const FIGURES = {
-  capacity_low_reasons: [],
+  capacity_reasons: [],
   memory_use: { used_mib: 16_384, budget_mib: 65_536, share: 0.25, short: false, low_below_mib: 6553.6 },
   cpu_use: null,
   session_limit: null,

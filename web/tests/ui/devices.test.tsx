@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
+import m6Fixture from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-reasons.json';
 import type { Entry } from '../../src/core/log/entries';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -36,7 +37,7 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   capacity: CAPACITY,
   capacity_low: false,
   // the hub's figures of `CAPACITY`
-  capacity_low_reasons: [],
+  capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   cpu_use: null,
   session_limit: null,
@@ -648,14 +649,17 @@ describe('assigning', () => {
       online: true,
       capacity: CAPACITY,
       ...OLD_RUNNER_SERVED,
+      capacity_low: true,
+      capacity_reasons: ['promised'],
     };
+    // without a readable capacity the hub's reason still stands, the queue without its number
     const forged = {
       ...candidate,
       device_id: w.others.dev1.id,
       online: false,
       capacity: null,
-      capacity_low: false,
       memory_use: null,
+      capacity_reasons: ['queued'],
     };
     let release: () => void = () => undefined;
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
@@ -675,7 +679,8 @@ describe('assigning', () => {
     expect(bad).toHaveTextContent('Not certified in the platform log');
     expect(bad).toHaveTextContent('Offline');
     expect(within(bad!).getByRole('radio')).toBeDisabled();
-    expect(good).toHaveTextContent('Capacity low');
+    expect(within(bad!).getByTestId('devices.assign.candidate.low')).toHaveTextContent(/^VMs waiting for memory$/);
+    expect(within(good!).getByTestId('devices.assign.candidate.low')).toHaveTextContent('All VM places promised');
     expect(good).toHaveTextContent('0 of 8 GiB memory in use');
     expect(within(good!).getByRole('radio')).not.toBeChecked();
     expect(screen.getByTestId('devices.assign.confirm')).toBeDisabled();
@@ -743,7 +748,9 @@ const BUSY = {
 };
 
 /** The hub's figures of a capacity (`Capacity.fields`), written out per case: the client computes none of them. */
-type Served = Pick<HubDevice, 'capacity_low' | 'capacity_low_reasons' | 'memory_use' | 'cpu_use' | 'session_limit'>;
+type Served = Pick<HubDevice, 'capacity_low' | 'memory_use' | 'cpu_use' | 'session_limit'> & {
+  readonly capacity_reasons: readonly string[];
+};
 const BUSY_MEMORY = { used_mib: 234_496, budget_mib: 499_712, share: 234_496 / 499_712, low_below_mib: 49_971.2 };
 const cpuFigures = (
   load: number,
@@ -763,7 +770,7 @@ const cpuFigures = (
 // the shared fixture's first row is BUSY (contracts/fixtures/api/org-devices.response/valid/capacity-figures.json)
 const BUSY_SERVED: Served = {
   capacity_low: true,
-  capacity_low_reasons: ['cpu'],
+  capacity_reasons: ['cpu'],
   memory_use: { ...BUSY_MEMORY, short: false },
   cpu_use: cpuFigures(167, 94, 1, 36, [60.12, 33.84]),
   session_limit: null,
@@ -771,21 +778,31 @@ const BUSY_SERVED: Served = {
 const CALM_SERVED: Served = {
   ...BUSY_SERVED,
   capacity_low: false,
-  capacity_low_reasons: [],
+  capacity_reasons: [],
   cpu_use: cpuFigures(50, 94, 0.5, 36, [18, 33.84]),
 };
+/** The figures of `BUSY_SERVED` with the reasons the hub names: its memory short exactly by the really free memory or
+ *  the slots (the hub's `memory_use.short`). */
+const byReasons = (reasons: readonly string[]): Served => ({
+  ...BUSY_SERVED,
+  capacity_low: reasons.length > 0,
+  capacity_reasons: reasons,
+  memory_use: { ...BUSY_MEMORY, short: reasons.includes('memory') || reasons.includes('slots') },
+});
 const OLD_RUNNER_SERVED: Served = {
   capacity_low: true,
-  capacity_low_reasons: ['slots'],
+  capacity_reasons: ['slots'],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: true, low_below_mib: 819.2 },
   cpu_use: null,
   session_limit: null,
 };
 
 describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', () => {
-  async function shown(capacity: HubDevice['capacity'], served: Served) {
+  /** The device card of a hub row with `capacity` and the hub's figures of it (`Capacity.fields`): written out, or
+   *  only the reasons the hub names (`byReasons`). */
+  async function shown(capacity: HubDevice['capacity'], served: Served | readonly string[] = ['cpu']) {
     const { w, devices } = await deviceWorld({ as: 'bob' });
-    devices[0] = hubRow(w.others.dev1.id, { capacity, ...served });
+    devices[0] = hubRow(w.others.dev1.id, { capacity, ...('capacity_low' in served ? served : byReasons(served)) });
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.memory')).toBeVisible());
     return item(w.others.dev1.id);
@@ -797,8 +814,8 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     // the hub tests produce these rows and the agent tool prints them (one rule, one presentation each)
     const [busy, both, percent, old] = FIGURE_ROWS;
     const texts = async (row: HubDevice) => {
-      const { capacity_low, capacity_low_reasons, memory_use, cpu_use, session_limit } = row;
-      const served = { capacity_low, capacity_low_reasons, memory_use, cpu_use, session_limit };
+      const { capacity_low, capacity_reasons, memory_use, cpu_use, session_limit } = row;
+      const served = { capacity_low, capacity_reasons: capacity_reasons ?? [], memory_use, cpu_use, session_limit };
       cleanup();
       const node = await shown(row.capacity, served);
       const badge = within(node).queryByTestId('devices.item.capacity-low');
@@ -831,12 +848,12 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       badge: null,
       reasons: null,
     });
-    // an older runner: low by its VM slots, the plain badge (its reason is neither the CPU nor the memory)
+    // an older runner: low by its VM slots, named in the badge (CAPACITY-STATE)
     expect(await texts(old!)).toEqual({
       memory: '32 of 32 GiB memory in use',
       short: 'true',
       cpu: null,
-      badge: 'Capacity low',
+      badge: 'Capacity low: VM places',
       reasons: 'slots',
     });
   });
@@ -856,12 +873,13 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     expect(meter).toHaveAttribute('aria-valuenow', '36');
     expect(meter).toHaveAttribute('aria-valuemax', '36');
     expect(meter).toHaveAccessibleName('CPU load 60 of 36 cores · limit 34');
-    // the bars stand one under the other in the capacity block, the memory first
+    // the bars stand one under the other in the capacity block, the memory (with its promise and queue) first
     const block = within(row).getByTestId('devices.item.capacity');
     expect([...block.children].map((node) => (node as HTMLElement).dataset.testid)).toEqual([
-      'devices.item.memory',
+      'devices.item.memory.block',
       'devices.item.cpu',
     ]);
+    expect(within(row).getByTestId('devices.item.memory.block').firstElementChild).toBe(memory);
     // the cores stand in the CPU bar, not a second time in the details (06-web.md section 12.3b)
     const details = within(row).getByTestId('devices.item.details');
     expect(details).not.toHaveTextContent('CPUs');
@@ -872,9 +890,9 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     fireEvent.click(within(row).getByRole('button', { name: 'Why “Capacity low: CPU”' }));
     const sheet = screen.getByTestId('devices.item.capacity-low.why.sheet');
     expect(sheet).toHaveAttribute('role', 'dialog');
-    expect(sheet).toHaveAccessibleName('Why capacity is low');
+    expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
-    expect(text).toHaveTextContent('when its CPU load is over the limit up to which it starts new VMs');
+    expect(text).toHaveTextContent('the CPU load over the limit up to which the device starts new VMs');
     expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
       'CPU: load 60 of 36 cores, over the limit 34 – low.',
     );
@@ -891,7 +909,7 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       { ...BUSY, cpus: 8, memory_free_mib: 40_000, cpu_load_pct: 6, cpu_load_max_pct: 88 },
       {
         ...BUSY_SERVED,
-        capacity_low_reasons: ['memory'],
+        capacity_reasons: ['memory'],
         memory_use: { ...BUSY_MEMORY, short: true },
         cpu_use: cpuFigures(6, 88, 0.06, 8, [0.48, 7.04]),
       },
@@ -942,7 +960,7 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       { ...noCores, cpu_load_pct: 50, memory_free_mib: 0 },
       {
         ...BUSY_SERVED,
-        capacity_low_reasons: ['memory'],
+        capacity_reasons: ['memory'],
         memory_use: { ...BUSY_MEMORY, short: true },
         cpu_use: cpuFigures(50, 94, 0.5, null, null),
       },
@@ -1024,11 +1042,12 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
   it('names both when both are short', async () => {
     const row = await shown(
       { ...BUSY, memory_free_mib: 0 },
-      { ...BUSY_SERVED, capacity_low_reasons: ['cpu', 'memory'], memory_use: { ...BUSY_MEMORY, short: true } },
+      { ...BUSY_SERVED, capacity_reasons: ['cpu', 'memory'], memory_use: { ...BUSY_MEMORY, short: true } },
     );
     const badge = within(row).getByTestId('devices.item.capacity-low');
     expect(badge).toHaveTextContent('Capacity low: CPU and memory');
     expect(badge).toHaveAttribute('data-reasons', 'cpu memory');
+    expect(badge).toHaveAttribute('data-tone', 'red');
   });
 
   it('shows both bars without a badge while nothing is short', async () => {
@@ -1042,9 +1061,10 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     const row = await shown({ ...CAPACITY, vm_slots_free: 0, cpus: 8 }, OLD_RUNNER_SERVED);
     expect(within(row).queryByTestId('devices.item.cpu')).toBeNull();
     expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
+    expect(within(row).queryByTestId('devices.item.memory.promise')).toBeNull();
     expect(within(row).getByTestId('devices.item.details')).toHaveTextContent('CPUs: 8');
     const badge = within(row).getByTestId('devices.item.capacity-low');
-    expect(badge).toHaveTextContent(/^Capacity low$/);
+    expect(badge).toHaveTextContent(/^Capacity low: VM places$/);
     expect(badge).toHaveAttribute('data-reasons', 'slots');
     fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
     expect(screen.getByTestId('devices.capacity-low.why.unknown')).toHaveTextContent(
@@ -1072,6 +1092,220 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       'The warning has ended: nothing is short any more.',
     );
     expect(screen.getByTestId('devices.item.capacity-low.why.sheet')).toBeVisible();
+  });
+});
+
+/** The device row of the owner's report (2026-12-04) as the hub serves it now: the contract fixture the hub's own
+ *  test produces from the runner's heartbeat (tests/platform/hub/stream/test_capacity_state.py). */
+const M6 = (m6Fixture as { devices: HubDevice[] }).devices[0]!;
+
+/** The hub's figures of the M6 as its fixture serves them (`Capacity.fields`), for the load and the reasons of `row`:
+ *  the memory short exactly by the really free memory or the slots, the CPU by the hub's `cpu` (a hub that names no
+ *  reasons: by its warning and the runner's CPU rule). Written out per case, the client computes none of them. */
+function m6Served(row: Partial<HubDevice>): Pick<HubDevice, 'memory_use' | 'cpu_use'> {
+  const capacity = row.capacity ?? M6.capacity;
+  const reasons = row.capacity_reasons ?? null;
+  const load = capacity.cpu_load_pct;
+  const bound = capacity.cpu_load_max_pct;
+  const cores = capacity.cpus ?? null;
+  const short = reasons === null ? row.capacity_low === true : reasons.includes('memory') || reasons.includes('slots');
+  return {
+    memory_use: { ...M6.memory_use, short },
+    cpu_use:
+      load === undefined || bound === undefined
+        ? null
+        : {
+            load_pct: load,
+            bound_pct: bound,
+            short: reasons === null ? load > bound : reasons.includes('cpu'),
+            share: Math.min(load / 100, 1),
+            cores,
+            load_cores: cores === null ? null : (load * cores) / 100,
+            bound_cores: cores === null ? null : (bound * cores) / 100,
+          },
+  };
+}
+
+describe('what is short, with its numbers (CAPACITY-STATE)', () => {
+  async function card(row: Partial<HubDevice>) {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const listed = hubRow(w.others.dev1.id, { ...m6Served(row), ...row });
+    // a row without reasons is the one of a hub before CAPACITY-STATE: it sends none
+    const { capacity_reasons: _none, ...older } = listed;
+    devices[0] = 'capacity_reasons' in row ? listed : older;
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.memory')).toBeVisible());
+    return item(w.others.dev1.id);
+  }
+
+  const why = (row: HTMLElement) => {
+    fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
+    return (id: string) => screen.getByTestId(`devices.capacity-low.why.${id}`);
+  };
+
+  it('names the queue of the M6, amber, with the measured, promised and queued memory side by side', async () => {
+    const row = await card({ capacity: M6.capacity, capacity_low: true, capacity_reasons: M6.capacity_reasons! });
+    const memory = within(row).getByTestId('devices.item.memory');
+    expect(memory).toHaveTextContent('16 of 28 GiB memory in use');
+    // 12 GB are really free: the memory bar is not red
+    expect(memory).toHaveAttribute('data-short', 'false');
+    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(
+      '16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB',
+    );
+    // the number of waiting VMs stands once on the card: in the queue line, not in the badge as well (12.3b)
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^VMs waiting for memory$/);
+    expect(badge).toHaveAttribute('data-reasons', 'queued');
+    expect(badge).toHaveAttribute('data-tone', 'amber');
+    expect(badge.className).toContain('bg-amber-100');
+    const line = why(row);
+    expect(line('cpu')).toHaveTextContent('CPU: load 2 of 12 cores, within the limit 11 – not low.');
+    expect(line('memory')).toHaveTextContent(
+      'Memory: 11.5 of 28 GiB really free (measured), at least 10 % (2.8 GiB) – not low.',
+    );
+    expect(line('promised')).toHaveTextContent(
+      // the promise does not bind here: its line names the promise alone, no free figure that is not its own
+      'Promises: 16.4 of at most 56 GiB promised to VMs – not low.',
+    );
+    expect(line('queued')).toHaveTextContent(
+      'Queue: 2 VM(s) wait for 16 GiB; after them less than 10 % (2.8 GiB) is left free – they will take the free memory.',
+    );
+    expect(screen.queryByTestId('devices.capacity-low.why.unknown')).toBeNull();
+    expect(screen.queryByTestId('devices.capacity-low.why.hub')).toBeNull();
+    // a percent sign keeps its number on the same line
+    expect(line('memory').textContent).toContain('10\u00a0%');
+  });
+
+  it('says that every VM place is promised while the RAM is free', async () => {
+    const capacity = {
+      ...M6.capacity,
+      memory_free_mib: 0,
+      memory_promised_mib: 57_344,
+      memory_queued_mib: 0,
+      vms_queued: 0,
+    };
+    const row = await card({ capacity, capacity_low: true, capacity_reasons: ['promised'] });
+    expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^All VM places promised$/);
+    expect(badge).toHaveAttribute('data-tone', 'amber');
+    const line = why(row);
+    expect(line('promised')).toHaveTextContent(
+      'Promises: 56 of at most 56 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (2.8 GiB) – all VM places promised.',
+    );
+    expect(screen.queryByTestId('devices.capacity-low.why.queued')).toBeNull();
+  });
+
+  it('names the queue beside really short memory, with the verdict of the hub for both', async () => {
+    const capacity = { ...M6.capacity, memory_free_mib: 1024, memory_measured_free_mib: 1024 };
+    const row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory', 'queued'] });
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
+      /^Capacity low: memory · VMs waiting for memory$/,
+    );
+    const line = why(row);
+    expect(line('memory')).toHaveTextContent('– low.');
+    expect(line('queued')).toHaveTextContent('– they will take the free memory.');
+  });
+
+  it('says that the memory is really short, red, and leaves out an empty queue', async () => {
+    const capacity = { ...M6.capacity, memory_free_mib: 1024, memory_measured_free_mib: 1024, vms_queued: 0 };
+    const row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory'] });
+    expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
+    // nothing waits: the line names the promise alone
+    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(
+      /^16.4 of at most 56 GiB promised to VMs$/,
+    );
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^Capacity low: memory$/);
+    expect(badge).toHaveAttribute('data-tone', 'red');
+    const line = why(row);
+    expect(line('memory')).toHaveTextContent(
+      'Memory: 1 of 28 GiB really free (measured), less than 10 % (2.8 GiB) – low.',
+    );
+    expect(screen.queryByTestId('devices.capacity-low.why.queued')).toBeNull();
+  });
+
+  it('names the CPU and the queue together, the CPU bar red by the hub', async () => {
+    const capacity = { ...M6.capacity, cpu_load_pct: 99 };
+    const row = await card({ capacity, capacity_low: true, capacity_reasons: ['cpu', 'queued'] });
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^Capacity low: CPU · VMs waiting for memory$/);
+    expect(badge).toHaveAttribute('data-tone', 'red');
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveAttribute('data-short', 'true');
+  });
+
+  it('joins the host part into one "Capacity low" and appends the promise', async () => {
+    const capacity = { ...M6.capacity, memory_free_mib: 0, memory_measured_free_mib: 1024 };
+    let row = await card({ capacity, capacity_low: true, capacity_reasons: ['cpu', 'memory', 'promised'] });
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
+      /^Capacity low: CPU and memory · All VM places promised$/,
+    );
+    cleanup();
+    row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory', 'promised'] });
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
+      /^Capacity low: memory · All VM places promised$/,
+    );
+  });
+
+  it('takes the colour of the CPU bar from the hub, not from the load it shows', async () => {
+    // the load is over the bound, but the hub names nothing short: the bar is not red
+    const row = await card({
+      capacity: { ...M6.capacity, cpu_load_pct: 99 },
+      capacity_low: false,
+      capacity_reasons: [],
+    });
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveAttribute('data-short', 'false');
+  });
+
+  it('shows the promise without a queue, and the queue without a promise', async () => {
+    const { memory_queued_mib: _q, vms_queued: _v, ...promiseOnly } = M6.capacity;
+    let row = await card({ capacity: promiseOnly, capacity_low: false, capacity_reasons: [] });
+    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(
+      /^16.4 of at most 56 GiB promised to VMs$/,
+    );
+    cleanup();
+    const { memory_promised_mib: _p, ...queueOnly } = M6.capacity;
+    row = await card({ capacity: queueOnly, capacity_low: false, capacity_reasons: [] });
+    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(/^Queue: 2 VM\(s\) with 16 GiB$/);
+    expect(within(row).queryByTestId('devices.item.memory.promised')).toBeNull();
+  });
+
+  it('leaves the focus where it went when the (i) lost it before the warning ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const queued = { capacity: M6.capacity, capacity_low: true, capacity_reasons: ['queued'] };
+    devices[0] = hubRow(w.others.dev1.id, queued);
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
+    const why = within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low.why');
+    act(() => why.focus());
+    act(() => why.blur());
+    expect(document.activeElement).toBe(document.body);
+    devices[0] = hubRow(w.others.dev1.id, { ...queued, capacity_low: false, capacity_reasons: [] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() =>
+      expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.capacity-low.why')).toBeNull(),
+    );
+    // the (i) no longer held the focus: its row does not take it
+    expect(item(w.others.dev1.id)).not.toHaveFocus();
+  });
+
+  it('keeps the plain red warning of a hub that names no reasons, and says it is the hub', async () => {
+    const row = await card({ capacity: { ...M6.capacity, cpu_load_pct: 99 }, capacity_low: true });
+    expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
+    // such a hub applied the runner's CPU rule itself (DEVICE-CPU)
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveAttribute('data-short', 'true');
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^Capacity low$/);
+    expect(badge).toHaveAttribute('data-reasons', '');
+    expect(badge).toHaveAttribute('data-tone', 'red');
+    const line = why(row);
+    // not the runner: it reports every figure; the hub names no verdict
+    expect(line('hub')).toHaveTextContent('The hub does not name what is short yet (an older hub version)');
+    expect(screen.queryByTestId('devices.capacity-low.why.unknown')).toBeNull();
+    expect(screen.queryByTestId('devices.capacity-low.why.memory')).toBeNull();
   });
 });
 

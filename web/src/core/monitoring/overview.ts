@@ -15,7 +15,14 @@
 //   listed separately. Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they
 //   belong to (device → VM → session → work VM); an older hub sends no `workvms` list (none).
 import { HubError } from '../net/signedFetch';
-import { type Capacity, type CapacityFigures, capacityFigures, isCapacity } from '../org/capacity';
+import {
+  type Capacity,
+  type CapacityFigures,
+  capacityFigures,
+  type CapacityReason,
+  capacityReasons,
+  isCapacity,
+} from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
@@ -101,6 +108,8 @@ export interface MonitoredDevice extends Sampled, CapacityFigures {
   readonly online: boolean;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
   readonly name_hint?: string;
 }
@@ -210,6 +219,7 @@ function device(item: unknown): MonitoredDevice | null {
     capacity: item.capacity,
     capacity_low: item.capacity_low,
     ...figures,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
     ...part,
   };

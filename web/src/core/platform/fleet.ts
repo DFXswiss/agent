@@ -16,7 +16,15 @@
 // and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
-import { type Capacity, type CapacityFigures, capacityFigures, count, isCapacity } from '../org/capacity';
+import {
+  type Capacity,
+  type CapacityFigures,
+  capacityFigures,
+  type CapacityReason,
+  capacityReasons,
+  count,
+  isCapacity,
+} from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
@@ -42,6 +50,8 @@ export interface FleetDevice extends CapacityFigures {
   readonly agent_version: string;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly name_hint?: string;
   readonly latest: MetricSample | null;
   readonly stale: boolean;
@@ -142,6 +152,7 @@ function device(item: unknown): FleetDevice | null {
     capacity: item.capacity,
     capacity_low: item.capacity_low,
     ...figures,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
     latest,
     stale: item.stale === true || latest === null,

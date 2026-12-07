@@ -26,9 +26,16 @@ export interface Capacity {
   readonly macs_free?: number;
   readonly macs_assigned?: number;
   readonly macs_erasing?: number;
-  /** The inputs of the capacity warning (contracts/changes/DEVICE-CPU.md): the RAM a new VM may take as far as the
-   *  memory goes, the 1-minute load per core and the admission's bound for it, both in whole percent. */
+  /** The inputs of the capacity warning (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md): the RAM a new VM may
+   *  take as far as the memory goes, the RAM really free (measured), the memory promised to the VMs and how much may be
+   *  promised, the VMs waiting in the device's queue and their RAM, the 1-minute load per core and the admission's
+   *  bound for it, both in whole percent. */
   readonly memory_free_mib?: number;
+  readonly memory_measured_free_mib?: number;
+  readonly memory_promised_mib?: number;
+  readonly memory_promise_max_mib?: number;
+  readonly memory_queued_mib?: number;
+  readonly vms_queued?: number;
   readonly cpu_load_pct?: number;
   readonly cpu_load_max_pct?: number;
 }
@@ -41,14 +48,36 @@ export const count = (value: unknown): value is number => Number.isSafeInteger(v
 export const isCapacity = (value: unknown): value is Capacity =>
   isRecord(value) && CAPACITY_FIELDS.every((field) => count(value[field]));
 
+/** What the hub names as short (`capacity_reasons`, contracts/changes/CAPACITY-STATE.md): the CPU, the really free
+ *  memory, the promise to the VMs, the VMs waiting in the device's queue, or an older runner's VM slots. */
+export type CapacityReason = 'cpu' | 'memory' | 'promised' | 'queued' | 'slots';
+
+const REASONS: readonly string[] = ['cpu', 'memory', 'promised', 'queued', 'slots'];
+
+/** `capacity_reasons` of a device row is absent (a hub before CAPACITY-STATE) or a list of strings. */
+export const isCapacityReasons = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.every((reason) => typeof reason === 'string'));
+
+/** The reasons the hub named that this client knows, in the hub's order; null when the hub named none (a hub before
+ *  CAPACITY-STATE). The client decides nothing itself: the hub computes the reasons (`Capacity.reasons`). */
+export function capacityReasons(value: unknown): readonly CapacityReason[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((reason): reason is CapacityReason => REASONS.includes(reason as string));
+}
+
+/** The reasons for which the host itself is short (the badge is red): the CPU, the really free memory, the slots. The
+ *  promise and the queue leave RAM really free; their badge is amber (CAPACITY-STATE). */
+const HOST_SHORT: readonly CapacityReason[] = ['cpu', 'memory', 'slots'];
+
+/** Whether the badge of `reasons` is red: the host itself is short, or the hub names no reason (an older hub). */
+export const hostShort = (reasons: readonly CapacityReason[] | null): boolean =>
+  reasons === null || reasons.length === 0 || reasons.some((reason) => HOST_SHORT.includes(reason));
+
 // --- the hub's figures of every device row (03-api.md section 4.5, `agent_hub.scheduler.core.Capacity.fields`) ---
 
-/** What makes a device's capacity low: the CPU, the memory, or – for an older runner – its VM slots. */
-export type LowReason = 'cpu' | 'memory' | 'slots';
-const LOW_REASONS: readonly string[] = ['cpu', 'memory', 'slots'];
-
-/** The memory the host really uses of the RAM above its reserve, its share, whether it is short and the free RAM under
- *  which it is short. */
+/** The memory the host really uses of the RAM above its reserve, its share, whether the host itself is short of memory
+ *  (the hub names the really free memory or an older runner's slots, `capacity_reasons`) and the free RAM under which a
+ *  memory figure is short. */
 export interface MemoryUse {
   readonly used_mib: number;
   readonly budget_mib: number;
@@ -69,9 +98,8 @@ export interface CpuUse {
   readonly bound_cores: number | null;
 }
 
-/** The capacity figures the hub serves with every device row. */
+/** The capacity figures the hub serves with every device row (its reasons: `capacityReasons`). */
 export interface CapacityFigures {
-  readonly capacity_low_reasons: readonly LowReason[];
   readonly memory_use: MemoryUse;
   readonly cpu_use: CpuUse | null;
   readonly session_limit: number | null;
@@ -101,13 +129,10 @@ const isCpuUse = (value: unknown): value is CpuUse =>
 
 /** The figures of a device row, null when one of them is missing or malformed. */
 export function capacityFigures(row: Readonly<Record<string, unknown>>): CapacityFigures | null {
-  const reasons = row.capacity_low_reasons;
-  if (!Array.isArray(reasons) || !reasons.every((item) => LOW_REASONS.includes(item as string))) return null;
   const limit = row.session_limit;
   if (!isMemoryUse(row.memory_use) || !(row.cpu_use === null || isCpuUse(row.cpu_use))) return null;
   if (!(limit === null || (count(limit) && limit > 0))) return null;
   return {
-    capacity_low_reasons: reasons as LowReason[],
     memory_use: row.memory_use,
     cpu_use: row.cpu_use,
     session_limit: limit,

@@ -137,6 +137,14 @@ really short. The web shows "X of Y GiB memory in use" in the device list and "Z
 the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promised_mib` and the room in its capacity
 (`vm.capacity.Capacity`); the field for the promise on the wire is F1.
 
+Addendum (owner, 2026-12-04: "Hier verstehe ich nicht, warum der sagt, dass die Kapazität knapp ist. Berechnet er das
+irgendwie falsch?"): a device showed "Kapazität knapp: Arbeitsspeicher" with 12.4 GB of its RAM measurably free,
+because its one free figure was the room less its queue. The warning now names what is short
+(`contracts/changes/CAPACITY-STATE.md`): the really free RAM, the promise of §3.3 ("Alle VM-Plätze zugesagt" - "place"
+here means the room the bounded promise leaves, not a counted slot), the device's queue, the CPU, or for a runner that
+reports no free memory its VM slots ("Kapazität knapp: VM-Plätze", an older runner only). The warning itself is the one
+of this section.
+
 ### 6. Follow-ups (each its own pull request, in this order)
 
 - **F1 - capacity contract in bytes.** Add `memory_promised_mib`, `memory_free_mib` (really free beyond the reserve),
@@ -151,6 +159,10 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
   the warning. The runner's own `capacity_low` verdict is not put on the wire: the hub applies the same rule to these
   three inputs, which also tells which input is short (one verdict would not). Open: `memory_promised_mib`, ranking and
   fitting by bytes in the scheduler, dropping the slot counters.
+  Done further (CAPACITY-STATE, 2026-12-04): `memory_promised_mib` with its bound `memory_promise_max_mib`, the measured
+  free memory and the device's queue are on the wire, `memory_free_mib` is the room before the queue again, and the hub
+  names the reason of the warning (`capacity_reasons`: `cpu`, `memory`, `promised`, `queued`, `slots`) in every device
+  list. Open: fitting by bytes in the scheduler, dropping the slot counters.
 - **F2 - free sizes for work VMs.** `workvm.request` and the implicit start take `cpus`, `memory_mib` and `disk_gib`
   independently (each with a minimum, no maximum but the host); `standard`, `large`, `xlarge` stay as shorthands.
   Runner: `SIZES` becomes the shorthand table, rows already carry `cpus`/`memory_mib`/`disk_gib`; the pool serves a
@@ -199,6 +211,6 @@ None.
 Owner's decision of 2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."
 The web client judged the reasons of `capacity_low` and the memory and CPU figures behind them a second time from the
 reported counters. Every device list now serves them from the scheduler's own rule (`Capacity.fields`,
-`03-api.md` §4.6.2, `contracts/changes/M6-FIGURES.md`): `capacity_low_reasons`, `memory_use`, `cpu_use`,
+`03-api.md` §4.6.2, `contracts/changes/M6-FIGURES.md`): `capacity_reasons`, `memory_use`, `cpu_use`,
 `session_limit`. A runner that does not report its free memory is judged by its VM slots as before; its reason is now
-named (`slots`) where the web client used to name none - the badge still reads the plain "Capacity low".
+named (`slots`) where the web client used to name none (CAPACITY-STATE names it in the badge as well).

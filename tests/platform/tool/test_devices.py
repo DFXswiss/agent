@@ -70,7 +70,7 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
             "agent_version": "1.0.0",
             "capacity": row["hub"]["capacity"],
             "capacity_low": False,
-            "capacity_low_reasons": [],
+            "capacity_reasons": [],
             "memory_use": {"used_mib": 0, "budget_mib": 8192, "share": 0, "short": False, "low_below_mib": 819.2},
             "cpu_use": None,
             "session_limit": None,
@@ -94,7 +94,7 @@ def test_list_prints_the_capacity_figures_of_the_shared_fixture(tool: Tool, hub:
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     device, _seq = assign(tool, hub, wg)
-    keys = ("capacity", "capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit")
+    keys = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit")
     for row in json.loads(FIGURES.read_text())["devices"]:
         extra(hub).capacities[device] = row["capacity"]
         shown = tool.run("device", "list", "--org", org)[1]["orgs"][0]["devices"][0]["hub"]
@@ -124,6 +124,27 @@ def test_list_shows_whom_a_platform_device_serves(tool: Tool, hub: HubFake, acco
     hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": [row]})
     listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
     assert listed["devices"][0]["hub"]["serves"] == serves
+    # a hub before CAPACITY-STATE names no reasons: the tool says so with null, it decides none itself
+    assert listed["devices"][0]["hub"]["capacity_reasons"] is None
+
+
+M6_ROW = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/org-devices.response/valid/capacity-reasons.json"
+"""The M6 of the owner's report as the hub serves it (the hub's own test produces it from the runner's heartbeat,
+tests/platform/hub/stream/test_capacity_state.py; the web's device card shows the same row)."""
+
+
+def test_list_shows_what_the_hub_names_short(tool: Tool, hub: HubFake, account: User) -> None:
+    """CAPACITY-STATE: `device list` shows the hub's reasons and figures as they are - the M6 waits for its queue, its
+    RAM is not short - the same state the web's device card shows."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, _seq = assign(tool, hub, wg)
+    served = json.loads(M6_ROW.read_text())["devices"][0]
+    hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": [{**served, "device_id": device}]})
+    shown = tool.run("device", "list", "--org", org)[1]["orgs"][0]["devices"][0]["hub"]
+    assert (shown["capacity_low"], shown["capacity_reasons"]) == (True, ["queued"])
+    assert shown["capacity"] == served["capacity"]
+    assert (shown["capacity"]["memory_measured_free_mib"], shown["capacity"]["memory_queued_mib"]) == (11818, 16384)
 
 
 def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, hub: HubFake, account: User) -> None:

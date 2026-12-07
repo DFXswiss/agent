@@ -28,8 +28,8 @@
           "capacity_low": {
             "type": "boolean"
           },
-          "capacity_low_reasons": {
-            "$ref": "objects.json#/$defs/capacity_low_reasons"
+          "capacity_reasons": {
+            "$ref": "../common.json#/$defs/capacity_reasons"
           },
           "memory_use": {
             "$ref": "objects.json#/$defs/memory_use"
@@ -48,7 +48,7 @@
           "online",
           "capacity",
           "capacity_low",
-          "capacity_low_reasons",
+          "capacity_reasons",
           "memory_use",
           "cpu_use",
           "session_limit"

@@ -4,12 +4,15 @@ section 4.6.2 as a table; several VMs per workgroup, limits, booking, keys and a
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_hub.scheduler.core import (
+    CAPACITY_REASONS,
     CATEGORIES,
     Candidate,
     Capacity,
@@ -23,6 +26,7 @@ from agent_hub.scheduler.core import (
 A = "01900000-0000-7000-8000-00000000000a"
 B = "01900000-0000-7000-8000-00000000000b"
 C = "01900000-0000-7000-8000-00000000000c"
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def cap(
@@ -334,7 +338,10 @@ def test_the_decision_does_not_depend_on_the_input_order() -> None:
     ],
 )
 def test_capacity_low_below_ten_percent(capacity: dict[str, int], low: bool) -> None:
-    assert Capacity.of(capacity).low is low
+    """A runner that reports no free memory: its VM slots, named as `slots`."""
+    found = Capacity.of(capacity)
+    assert found.low is low
+    assert found.warning() == {"capacity_low": low, "capacity_reasons": ["slots"] if low else []}
 
 
 GIB = 1024
@@ -361,20 +368,25 @@ BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_
 def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, int], cpu: bool, memory: bool) -> None:
     """DEVICE-CPU: a runner that reports its free memory and CPU load is judged by its own rule - the CPU over the
     admission's bound or under 10 % of the RAM above the reserve free - not by the VM slots it derives from them (no
-    slot is free while its CPU is over the bound, so the slots could not tell the two apart)."""
+    slot is free while its CPU is over the bound, so the slots could not tell the two apart). A runner before
+    CAPACITY-STATE reports one memory figure: short, it is named `memory`."""
     capacity = Capacity.of({**BUSY_HOST, **reported})
-    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (cpu, memory, cpu or memory)
+    reasons = [*(["cpu"] if cpu else []), *(["memory"] if memory else [])]
+    assert (capacity.cpu_short, list(capacity.reasons), capacity.low) == (cpu, reasons, cpu or memory)
     assert capacity.json() == {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
 
 
 def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
     capacity = Capacity.of({"memory_free_mib": 0, "cpu_load_pct": 0, "cpu_load_max_pct": 94})
-    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (False, True, True)
+    assert (capacity.cpu_short, capacity.reasons, capacity.low) == (False, ("memory",), True)
+    measured = Capacity.of({"memory_free_mib": 0, "memory_measured_free_mib": 0, "memory_queued_mib": 0})
+    assert measured.reasons == ("memory",)
+
     # no RAM: no share of it in use; the reasons name the memory, the CPU is not short
     assert capacity.fields() == {
         "capacity": capacity.json(),
         "capacity_low": True,
-        "capacity_low_reasons": ["memory"],
+        "capacity_reasons": ["memory"],
         "memory_use": {"used_mib": 0, "budget_mib": 0, "share": 0, "short": True, "low_below_mib": 0},
         "cpu_use": {
             "load_pct": 0,
@@ -402,9 +414,11 @@ def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
     ],
 )
 def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: list[str]) -> None:
-    """M6: `low_reasons` names what makes `low` true, in the order cpu, memory, slots; empty exactly when not low."""
+    """M6: `reasons` names what makes `low` true, in the order cpu, memory, slots; empty exactly when not low, and the
+    served `memory_use` is short exactly by the really free memory or the slots."""
     capacity = Capacity.of({**BUSY_HOST, **reported})
-    assert capacity.low_reasons == reasons
+    assert capacity.reasons == tuple(reasons)
+    assert capacity.memory_use()["short"] is bool({"memory", "slots"} & set(reasons))
     assert capacity.low is bool(reasons)
 
 
@@ -427,6 +441,101 @@ def test_the_cpu_and_memory_figures_and_the_session_limit() -> None:
     assert capacity.session_limit == 4
     assert Capacity.of({**BUSY_HOST, "sessions_per_vm": 0}).session_limit is None
     assert Capacity.of(BUSY_HOST).cpu_use() is None
+
+
+M6 = {
+    "vm_memory_budget_mib": 28672,
+    "vm_memory_used_mib": 16853,
+    "vm_slots_total": 3,
+    "vm_slots_free": 1,
+    "pool_ready": 0,
+    "cpus": 12,
+    "cpu_load_pct": 17,
+    "cpu_load_max_pct": 92,
+}
+"""The Mac mini of the owner's report (2026-12-04): 28 GiB above the reserve, 16.5 GiB in use, 11.5 GiB really free,
+one VM slot free, the CPU at 2 of 12 cores (the tenth of the RAM above the reserve is 2867.2 MiB)."""
+
+
+@pytest.mark.parametrize(
+    ("memory", "reasons", "host_free"),
+    [
+        # what the M6 really had: 11.5 GiB free, two work VMs of 8 GiB waiting in its queue - not "memory", the queue
+        (
+            {"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 16384, "vms_queued": 2},
+            ["queued"],
+            0,
+        ),
+        # the queue leaves more than a tenth: nothing is short, the device still ranks by what the queue leaves
+        (
+            {"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 8192, "vms_queued": 1},
+            [],
+            3626,
+        ),
+        # on the tenth: 2868 MiB left is not short, 2867 MiB is (exact integer form)
+        ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 8950}, [], 2868),
+        ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 8951}, ["queued"], 2867),
+        # really short of memory (measured) with VMs waiting: both are named (the queue's verdict is never a guess)
+        (
+            {"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 8192, "vms_queued": 1},
+            ["memory", "queued"],
+            0,
+        ),
+        # really short of memory, nothing waits: `memory` alone
+        ({"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0}, ["memory"], 1000),
+        # the RAM is free, but every place is promised: the promise room is the smaller one
+        ({"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, ["promised"], 0),
+        # every place promised and VMs waiting: both
+        (
+            {"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 8192, "vms_queued": 1},
+            ["promised", "queued"],
+            0,
+        ),
+        # both the measured RAM and, below it, the promise
+        (
+            {"memory_free_mib": 500, "memory_measured_free_mib": 2000, "memory_queued_mib": 0},
+            ["memory", "promised"],
+            500,
+        ),
+        # the promise binds, but leaves more than a tenth: not short
+        ({"memory_free_mib": 5000, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, [], 5000),
+        # a runner that does not report its queue: none is subtracted
+        ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818}, [], 11818),
+    ],
+)
+def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[str], host_free: int) -> None:
+    """CAPACITY-STATE: the hub names what is really short - the measured RAM, the promise or the queue - instead of
+    calling a queue "memory"; the warning itself and the placement order stay what they were (the RAM less the queue,
+    `host_free_mib`)."""
+    capacity = Capacity.of({**M6, **memory})
+    assert capacity.warning() == {"capacity_low": bool(reasons), "capacity_reasons": reasons}
+    assert capacity.host_free_mib == host_free
+    # the same warning as the one figure of a runner before CAPACITY-STATE (its `memory_free_mib` less its queue)
+    old = Capacity.of({**M6, "memory_free_mib": max(memory["memory_free_mib"] - memory.get("memory_queued_mib", 0), 0)})
+    assert old.low is capacity.low
+    assert old.host_free_mib == capacity.host_free_mib
+
+
+def test_every_reason_is_in_the_contract() -> None:
+    """The reasons the hub names are the contract's enum, in its order (contracts/common.json)."""
+    schema = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]["capacity_reasons"]
+    assert tuple(schema["items"]["enum"]) == CAPACITY_REASONS
+    assert schema["maxItems"] == len(CAPACITY_REASONS)
+    both = Capacity.of({**M6, "cpu_load_pct": 99, "memory_free_mib": 0, "memory_measured_free_mib": 0})
+    assert both.reasons == ("cpu", "memory")
+
+
+def test_the_memory_bar_is_short_only_when_the_host_itself_is() -> None:
+    """M6 with CAPACITY-STATE: RAM promised or queued for leaves the served memory bar not short (its badge is amber);
+    the really free memory short makes it short."""
+    queued = Capacity.of(
+        {**M6, "memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 16384}
+    )
+    assert (queued.reasons, queued.memory_use()["short"]) == (("queued",), False)
+    promised = Capacity.of({**M6, "memory_free_mib": 0, "memory_measured_free_mib": 11818})
+    assert (promised.reasons, promised.memory_use()["short"]) == (("promised",), False)
+    short = Capacity.of({**M6, "memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0})
+    assert (short.reasons, short.memory_use()["short"]) == (("memory",), True)
 
 
 @pytest.mark.parametrize(

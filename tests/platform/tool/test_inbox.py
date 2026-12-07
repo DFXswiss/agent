@@ -13,7 +13,7 @@ from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.account_views import add_notification, views
+from .fakes.account_views import add_notification, add_rows, views
 from .hubfake import HubFake, User, now_ms_text
 from .seeding import private_org, reader
 
@@ -26,16 +26,23 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     first = add_notification(hub, account.id, org=org)
     second = add_notification(hub, account.id, org=org)
-    agent = add_notification(hub, account.id, kind="agent.account_change")
+    agent = add_notification(hub, account.id, kind="agent.account_change", ref=f"agent_revoked:{uuid7()}:")
     add_notification(hub, uuid7(), org=org)
     code, listed = tool.run("notifications", "list")
     assert code == 0, listed
     assert [row["notification_id"] for row in listed["notifications"]] == [agent, second, first]
     assert (listed["unread"], listed["next_before"]) == (2, None)
-    assert tool.run("notifications", "read", "--id", first)[1]["read"] == 1
+    # the hub's detail and target, never the raw reference
+    assert listed["notifications"][0]["detail"]["action"] == "agent_revoked"
+    assert listed["notifications"][0]["target"] == {"kind": "settings"}
+    assert all("ref" not in row for row in listed["notifications"])
+    read = tool.run("notifications", "read", "--id", first)[1]
+    assert (read["read"], read["unread"]) == (1, 1)
     unread = tool.run("notifications", "list", "--unread")[1]
     assert [row["notification_id"] for row in unread["notifications"]] == [agent, second]
-    assert tool.run("notifications", "read", "--all")[1]["read"] == "all"
+    assert [r.query for r in hub.requests if r.path == "/v1/notifications"][-1]["unread"] == "1"
+    read = tool.run("notifications", "read", "--all")[1]
+    assert (read["read"], read["unread"]) == ("all", 0)
     assert [row["notification_id"] for row in tool.run("notifications", "list", "--unread")[1]["notifications"]] == [
         agent
     ]
@@ -44,13 +51,27 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("notifications", "read", "--id", uuid7())[1]["read"] == 1
     too_many = [arg for _ in range(inbox.READ_MAX + 1) for arg in ("--id", uuid7())]
     assert tool.run("notifications", "read", *too_many)[1]["error"] == "invalid_argument"
-    # paging and malformed rows
+    # a read answer without a count (a hub of before E-58) prints none
+    hub.hooks[("POST", "/v1/notifications/read")] = lambda body, request: (200, {"unread": True})
+    read = tool.run("notifications", "read", "--all")[1]
+    assert (read["read"], read["unread"]) == ("all", None)
+    # paging and malformed rows (no target, a detail that is no object)
+    good = {"notification_id": "n", "detail": None, "target": {"kind": "settings"}, "ref": "r"}
     hub.hooks[("GET", "/v1/notifications")] = lambda body, request: (
         200,
-        {"notifications": [{"notification_id": 1}, "x"], "next_before": "n"},
+        {
+            "notifications": [
+                {"notification_id": 1},
+                "x",
+                {"notification_id": "a", "detail": None},
+                {**good, "detail": "text"},
+                good,
+            ],
+            "next_before": "n",
+        },
     )
     paged = tool.run("notifications", "list", "--before", "c")[1]
-    assert (paged["notifications"], paged["next_before"]) == ([], "n")
+    assert (paged["notifications"], paged["next_before"]) == ([{k: v for k, v in good.items() if k != "ref"}], "n")
     assert [r.query for r in hub.requests if r.path == "/v1/notifications"][-1] == {
         "account": "1",
         "limit": "50",
@@ -58,6 +79,18 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     }
     hub.hooks[("GET", "/v1/notifications")] = lambda body, request: (200, {"notifications": None})
     assert tool.run("notifications", "list")[1]["reason"] == "response_invalid"
+
+
+def test_notifications_print_the_hubs_detail_and_target(tool: Tool, hub: HubFake, account: User) -> None:
+    """The shared fixture the hub test produces (`every-kind.json`): the tool prints every row as the hub sent it,
+    without the reference, and the web client renders the same file (`web/tests/core/notifications/fixture.test.ts`)."""
+    fixture = Path("contracts/fixtures/api/notifications-list.response/valid/every-kind.json")
+    rows = json.loads(fixture.read_text(encoding="utf-8"))["notifications"]
+    add_rows(hub, account.id, rows)
+    listed = tool.run("notifications", "list")[1]
+    assert listed["notifications"] == [{k: v for k, v in row.items() if k != "ref"} for row in rows]
+    unread = tool.run("notifications", "list", "--unread")[1]["notifications"]
+    assert [row["notification_id"] for row in unread] == [r["notification_id"] for r in rows if r["read_at"] is None]
 
 
 def test_push_devices(tool: Tool, hub: HubFake, account: User) -> None:
@@ -208,7 +241,7 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
     shown = tool.run("monitoring", "--org", org)[1]
     assert shown["summary"] == fixture["summary"] == {"capacity_low": 1, "memory_alarms": 1, "unassigned": 2}
     assert shown["devices"] == fixture["devices"]
-    assert shown["devices"][0]["capacity_low_reasons"] == ["cpu"]
+    assert shown["devices"][0]["capacity_reasons"] == ["cpu"]
     assert (shown["devices"][0]["latest"]["net_rx_rate"], shown["devices"][0]["latest"]["net_tx_rate"]) == (1000, 2000)
     assert [item["vm_id"] for item in shown["sessions"]] == ["vm-0a000071", None]
     # the hub's shares, its moment of staleness and the share of the context window, printed as they came

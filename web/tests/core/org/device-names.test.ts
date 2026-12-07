@@ -39,7 +39,7 @@ const hubRow = (id: string, extra: Record<string, unknown> = {}) => ({
   agent_version: '0.1.0',
   capacity: CAPACITY,
   capacity_low: false,
-  capacity_low_reasons: [],
+  capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   cpu_use: null,
   session_limit: null,
@@ -189,7 +189,12 @@ describe('labelling devices without a label', () => {
 
   it('writes nothing when the profiles have more than PROFILE_PAGES pages', async () => {
     const { w, a } = await setup();
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: 7, head: 9 }));
+    // always an older page (each one further back: a page that leads no further back is refused as `unavailable`)
+    w.client.on(`GET /v1/scopes/${w.org}/events`, (_body, target) => ({
+      events: [],
+      next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 1000),
+      head: 9,
+    }));
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(PROFILE_PAGES);

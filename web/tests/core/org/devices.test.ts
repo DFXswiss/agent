@@ -25,6 +25,7 @@ import {
   loadCandidates,
   listedRows,
   loadOrgDevices,
+  memoryFigures,
   renameDevice,
   selectDeviceLabels,
   unassignOrgPlan,
@@ -32,7 +33,7 @@ import {
   unpairPlan,
   WHOLE_ORG,
 } from '../../../src/core/org/devices';
-import { capacityFigures } from '../../../src/core/org/capacity';
+import { capacityFigures, capacityReasons, hostShort, isCapacityReasons } from '../../../src/core/org/capacity';
 import { createStore } from '../../../src/core/store';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
@@ -55,7 +56,7 @@ const CAPACITY: Capacity = {
 
 /** The hub's figures of `CAPACITY`. */
 const FIGURES = {
-  capacity_low_reasons: [],
+  capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   cpu_use: null,
   session_limit: null,
@@ -199,15 +200,12 @@ describe('labels, the command and capacity', () => {
     const [row] = FIGURE_ROWS;
     const figures = capacityFigures(row as unknown as Record<string, unknown>)!;
     expect(figures).toEqual({
-      capacity_low_reasons: ['cpu'],
       memory_use: row!.memory_use,
       cpu_use: row!.cpu_use,
       session_limit: null,
     });
     const record = row as unknown as Record<string, unknown>;
     for (const broken of [
-      { capacity_low_reasons: 'cpu' },
-      { capacity_low_reasons: ['disk'] },
       { memory_use: null },
       { memory_use: { ...row!.memory_use, share: 1.5 } },
       { memory_use: { ...row!.memory_use, short: 'no' } },
@@ -224,6 +222,61 @@ describe('labels, the command and capacity', () => {
       expect(capacityFigures({ ...record, ...broken }), JSON.stringify(broken)).toBeNull();
     }
     expect(capacityFigures({ ...record, session_limit: 16 })!.session_limit).toBe(16);
+  });
+
+  it('reads the memory figures beside the measured use and the reasons the hub names (CAPACITY-STATE)', () => {
+    const m6: Capacity = {
+      ...CAPACITY,
+      vm_memory_budget_mib: 28_672,
+      memory_free_mib: 11_818,
+      memory_measured_free_mib: 11_818,
+      memory_promised_mib: 16_800,
+      memory_promise_max_mib: 57_344,
+      memory_queued_mib: 16_384,
+      vms_queued: 2,
+    };
+    expect(memoryFigures(m6)).toEqual({
+      measuredFree: 11_818,
+      roomFree: null,
+      promised: { used: 16_800, max: 57_344, free: 11_818 },
+      queued: { vms: 2, memory: 16_384 },
+    });
+    // a runner before CAPACITY-STATE: its one free figure, nothing promised or queued
+    expect(memoryFigures({ ...CAPACITY, memory_free_mib: 0 })).toEqual({
+      measuredFree: null,
+      roomFree: 0,
+      promised: null,
+      queued: null,
+    });
+    // a figure missing or malformed leaves its group out
+    const { memory_queued_mib: _queued, memory_promised_mib: _promised, memory_free_mib: _free, ...bare } = m6;
+    expect(memoryFigures({ ...bare, memory_promised_mib: 16_800, memory_promise_max_mib: -1 })).toMatchObject({
+      promised: null,
+      queued: null,
+    });
+    expect(memoryFigures({ ...bare, memory_free_mib: 11_818, memory_queued_mib: 0, vms_queued: 1.5 })).toMatchObject({
+      promised: null,
+      queued: null,
+    });
+    expect(memoryFigures({ ...bare, memory_promised_mib: 16_800 })).toMatchObject({ promised: null, roomFree: null });
+    expect(memoryFigures(CAPACITY)).toEqual({ measuredFree: null, roomFree: null, promised: null, queued: null });
+    // the reasons the hub names, as they are: a newer hub's unknown reason is left out, no list is null
+    expect(capacityReasons(['queued'])).toEqual(['queued']);
+    expect(capacityReasons(['cpu', 'disk', 'memory', 3])).toEqual(['cpu', 'memory']);
+    expect(capacityReasons(undefined)).toBeNull();
+    expect(capacityReasons('memory')).toBeNull();
+    expect(isCapacityReasons(undefined)).toBe(true);
+    expect(isCapacityReasons(['promised'])).toBe(true);
+    expect(isCapacityReasons([1])).toBe(false);
+    expect(isCapacityReasons(null)).toBe(false);
+    // red while the host itself is short or no reason is named; amber for the promise and the queue alone
+    expect(hostShort(null)).toBe(true);
+    expect(hostShort([])).toBe(true);
+    expect(hostShort(['queued'])).toBe(false);
+    expect(hostShort(['promised'])).toBe(false);
+    expect(hostShort(['cpu', 'queued'])).toBe(true);
+    expect(hostShort(['memory', 'promised'])).toBe(true);
+    expect(hostShort(['slots'])).toBe(true);
   });
 });
 
@@ -253,7 +306,7 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), agent_version: null }] },
       { devices: [{ ...hubRow('d'), capacity_low: null }] },
       // the hub's figures belong to every row: an older form without them is refused
-      { devices: [{ ...hubRow('d'), capacity_low_reasons: undefined }] },
+      { devices: [{ ...hubRow('d'), capacity_reasons: [1] }] },
       { devices: [{ ...hubRow('d'), memory_use: undefined }] },
       { devices: [{ ...hubRow('d'), assigned_org: 'yes' }] },
       { devices: [{ ...hubRow('d'), vms: 'x' }] },

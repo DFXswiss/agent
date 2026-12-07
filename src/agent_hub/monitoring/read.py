@@ -26,14 +26,14 @@ limit or when the used value exceeds it), the available share of the memory insi
 null without it), and `stale_at` (the moment it turns stale, `ts` plus `STALE_SECONDS`, so a reader that
 counts the age on its own clock greys it without a rule of its own); they are computed when a sample is read, never
 stored, so a sample stored before them gets them as well. Sessions carry the share of the context window their newest
-request used (`context_share`, null without a usage row or a window). Devices carry
-presence and the capacity fields of the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the
-host is really short, ADR-364 - with its reasons, `memory_use`, `cpu_use`, `session_limit`) and, once their runner
-proposed one, `name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one)
-and their `usage_counter` row (null before the first `usage` item). `summary` counts what the screen warns about,
-over every entity the member sees and before the session cap: the devices with `capacity_low`, the VMs and work VMs
-whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no more),
-and the entries assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM).
+request used (`context_share`, null without a usage row or a window). Devices carry presence and the capacity fields of
+the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the host is really short, ADR-364 - with
+what is short, `capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`) and, once their runner proposed one,
+`name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one) and their
+`usage_counter` row (null before the first `usage` item). `summary` counts what the screen warns about, over every
+entity the member sees and before the session cap: the devices with `capacity_low`, the VMs and work VMs whose fresh
+memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no more), and the entries
+assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM).
 
 **Series.** `entity_kind`, `entity_id`, `metric` and either `range` (one of `RANGES`: the hub answers the window of
 that range that ends with the bucket holding its clock, `[to - length, to)` with the range's step) or `from`, `to`,

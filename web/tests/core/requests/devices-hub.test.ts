@@ -1,0 +1,33 @@
+// The hub's answer of `GET /v1/me/devices` (E-58) as the test doubles give it and as the browser reads it: the double
+// answers what the hub's own test produced (the shared fixture), and `devicesFor` reads that answer.
+import { describe, expect, it } from 'vitest';
+import purpose from '../../../../contracts/fixtures/api/me-devices.response/valid/purpose.json';
+import { devicesFor } from '../../../src/core/requests/client';
+import { parallelAvailable } from '../../../src/core/credentials/subscriptions';
+import { taskWorld } from '../tasks/world';
+import { hubDevices } from './devices-hub';
+
+const WG = '01930002-0000-7000-8000-000000000002';
+
+describe('the devices of a purpose', () => {
+  it('are answered by the double as the hub answered its own test', () => {
+    const rows = purpose.devices.map(({ can: _can, in_wg: _inWg, ...row }) => row);
+    expect(hubDevices({ devices: rows }, `/v1/me/devices?purpose=subscription_login&wg=${WG}`)).toEqual(purpose);
+    // a malformed answer is passed on as it is
+    expect(hubDevices({ devices: [1] }, '/v1/me/devices')).toEqual({ devices: [1] });
+  });
+
+  it('are read in the hub order with its preferred device', async () => {
+    const t = await taskWorld();
+    t.client.on('GET /v1/me/devices', () => purpose);
+    const found = await devicesFor(t.context, 'subscription_login', { wg: WG, task: 'x' });
+    expect(found).toEqual({ devices: purpose.devices, preferred: purpose.preferred });
+    expect(t.client.of('GET /v1/me/devices')[0]!.target).toBe(
+      `/v1/me/devices?purpose=subscription_login&wg=${WG}&task=x`,
+    );
+    // the hub prefers a device that runs logins side by side: the forms offer the new fields
+    expect(await parallelAvailable(t.context)).toBe(true);
+    t.client.on('GET /v1/me/devices', () => ({ devices: [], preferred: 5 }));
+    await expect(devicesFor(t.context, 'request')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});

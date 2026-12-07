@@ -50,7 +50,7 @@ HUB_FIELDS = (
     "agent_version",
     "capacity",
     "capacity_low",
-    "capacity_low_reasons",
+    "capacity_reasons",
     "memory_use",
     "cpu_use",
     "session_limit",
@@ -58,7 +58,8 @@ HUB_FIELDS = (
     "vms",
 )
 """What the device list prints of the hub's row: presence, version, the reported capacity with the hub's figures of it
-(why it is low, the memory and CPU use, the session limit per VM; 03-api.md section 4.5), state and VMs."""
+(what is short, `capacity_reasons`, as the web's device card names it, the memory and CPU use, the session limit per
+VM; 03-api.md section 4.5), state and VMs."""
 
 
 def device_label(text: str) -> str:

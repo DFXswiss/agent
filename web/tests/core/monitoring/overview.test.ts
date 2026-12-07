@@ -25,7 +25,7 @@ describe('overview shapes', () => {
   it('parses the hub overview and marks items without a sample stale', () => {
     const overview = parseOverview(overviewBody());
     expect(overview.devices).toHaveLength(1);
-    expect(overview.devices[0]).toMatchObject({ device_id: DEV, capacity_low_reasons: [], stale: false });
+    expect(overview.devices[0]).toMatchObject({ device_id: DEV, capacity_reasons: [], stale: false });
     expect(overview.summary).toEqual(SUMMARY);
     expect(overview.sessions.map((item) => item.vm_id)).toEqual(['vm-00000001', 'vm-00000002']);
     expect(overview.vms.map((vm) => [vm.vm_id, vm.stale])).toEqual([
@@ -64,7 +64,7 @@ describe('overview shapes', () => {
         { ...good.devices[0], online: 'yes' },
         { ...good.devices[0], capacity: {} },
         { ...good.devices[0], capacity_low: 1 },
-        { ...good.devices[0], capacity_low_reasons: ['disk'] },
+        { ...good.devices[0], memory_use: null },
         { ...good.devices[0], latest: { ts: 'x' } },
       ],
       vms: [
@@ -279,13 +279,13 @@ describe('the hub figures of the overview (shared fixture)', () => {
     const overview = parseOverview(figures);
     expect(overview.summary).toEqual({ capacity_low: 1, memory_alarms: 1, unassigned: 2 });
     const [low, ok] = overview.devices;
-    expect([low!.capacity_low, low!.capacity_low_reasons, low!.cpu_use!.short, low!.memory_use.short]).toEqual([
+    expect([low!.capacity_low, low!.capacity_reasons, low!.cpu_use!.short, low!.memory_use.short]).toEqual([
       true,
       ['cpu'],
       true,
       false,
     ]);
-    expect([ok!.capacity_low, ok!.capacity_low_reasons]).toEqual([false, []]);
+    expect([ok!.capacity_low, ok!.capacity_reasons]).toEqual([false, []]);
     expect(netRates(low!)).toEqual({ rx: 1000, tx: 2000 });
     expect(netRates(ok!)).toBeNull();
     // the shares and the moment of staleness are the hub's, as is the share of the context window

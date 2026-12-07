@@ -51,7 +51,17 @@ import {
   type SubmitProgress,
   verifiedPlatform,
 } from './batch';
-import { type Capacity, type CapacityFigures, capacityFigures, count, isCapacity, type MemoryUse } from './capacity';
+import {
+  type Capacity,
+  type CapacityFigures,
+  capacityFigures,
+  type CapacityReason,
+  capacityReasons,
+  count,
+  isCapacity,
+  isCapacityReasons,
+  type MemoryUse,
+} from './capacity';
 import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
@@ -72,14 +82,7 @@ export function deviceLabel(input: string): string | null {
 
 // --- the hub's view ---
 
-export {
-  type Capacity,
-  type CapacityFigures,
-  type CpuUse,
-  isCapacity,
-  type LowReason,
-  type MemoryUse,
-} from './capacity';
+export { type Capacity, type CapacityFigures, type CpuUse, isCapacity, type MemoryUse } from './capacity';
 
 /** The optional details of a capacity report that are present and well-formed, in display order. */
 export const DETAIL_FIELDS = [
@@ -133,6 +136,8 @@ export interface HubDevice extends CapacityFigures {
   readonly agent_version: string;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (CAPACITY-STATE; absent from an older hub): read it with `capacityReasons`. */
+  readonly capacity_reasons?: readonly string[];
   readonly assigned_wgs: readonly string[];
   /** Assigned to the whole organization (display data, ADR-075 section 5). */
   readonly assigned_org?: boolean;
@@ -176,6 +181,7 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   isCapacity(value.capacity) &&
   typeof value.capacity_low === 'boolean' &&
   capacityFigures(value) !== null &&
+  isCapacityReasons(value.capacity_reasons) &&
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
@@ -205,6 +211,34 @@ export function cpuDigits(load: number, bound: number): number {
   const shown = (value: number) => Math.round(value * 10 ** digits);
   while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
   return digits;
+}
+
+/** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner
+ *  does not report it: the RAM really free, the one free figure of a runner before CAPACITY-STATE (the room less its
+ *  queue, `roomFree`, only without `measuredFree`), the memory promised to the VMs and how much may be promised with the
+ *  RAM free for a new VM after the promise, and the VMs waiting in the device's queue. */
+export interface MemoryFigures {
+  readonly measuredFree: number | null;
+  readonly roomFree: number | null;
+  readonly promised: { readonly used: number; readonly max: number; readonly free: number } | null;
+  readonly queued: { readonly vms: number; readonly memory: number } | null;
+}
+
+const reported = (value: unknown): number | null => (count(value) ? value : null);
+
+export function memoryFigures(capacity: Capacity): MemoryFigures {
+  const used = reported(capacity.memory_promised_mib);
+  const max = reported(capacity.memory_promise_max_mib);
+  const free = reported(capacity.memory_free_mib);
+  const vms = reported(capacity.vms_queued);
+  const memory = reported(capacity.memory_queued_mib);
+  const measuredFree = reported(capacity.memory_measured_free_mib);
+  return {
+    measuredFree,
+    roomFree: measuredFree === null ? free : null,
+    promised: used === null || max === null || free === null ? null : { used, max, free },
+    queued: vms === null || memory === null ? null : { vms, memory },
+  };
 }
 
 // --- rows ---
@@ -329,10 +363,15 @@ export interface CandidateRow {
   readonly capacity_low: boolean;
   /** The hub's memory figures of the candidate (null when missing or malformed). */
   readonly memory_use: MemoryUse | null;
+  /** What the hub found short (`capacityReasons`; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly verified: boolean;
 }
 
-const isCandidate = (value: unknown): value is Omit<CandidateRow, 'verified'> =>
+/** A candidate as the hub offers it: its reasons not read yet (`capacityReasons`). */
+type Offered = Omit<CandidateRow, 'verified' | 'capacity_reasons'> & { readonly capacity_reasons?: unknown };
+
+const isCandidate = (value: unknown): value is Offered =>
   isRecord(value) &&
   typeof value.device_id === 'string' &&
   Number.isSafeInteger(value.platform_seq) &&
@@ -347,10 +386,11 @@ const UNVERIFIABLE: Omit<CandidateRow, 'device_id'> = {
   capacity: null,
   capacity_low: false,
   memory_use: null,
+  capacity_reasons: null,
   verified: false,
 };
 
-function candidateRow(item: Omit<CandidateRow, 'verified'>, platform: PlatformState | null): CandidateRow {
+function candidateRow(item: Offered, platform: PlatformState | null): CandidateRow {
   return {
     device_id: item.device_id,
     platform_seq: item.platform_seq,
@@ -359,6 +399,7 @@ function candidateRow(item: Omit<CandidateRow, 'verified'>, platform: PlatformSt
     capacity: isCapacity(item.capacity) ? item.capacity : null,
     capacity_low: item.capacity_low === true,
     memory_use: capacityFigures(item as unknown as Record<string, unknown>)?.memory_use ?? null,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     verified: platform !== null && certified(platform, item),
   };
 }

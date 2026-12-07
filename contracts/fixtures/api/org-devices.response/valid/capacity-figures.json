@@ -19,7 +19,7 @@
         "cpu_load_max_pct": 94
       },
       "capacity_low": true,
-      "capacity_low_reasons": ["cpu"],
+      "capacity_reasons": ["cpu"],
       "memory_use": {
         "used_mib": 234496,
         "budget_mib": 499712,
@@ -58,7 +58,7 @@
         "cpu_load_max_pct": 94
       },
       "capacity_low": true,
-      "capacity_low_reasons": ["cpu", "memory"],
+      "capacity_reasons": ["cpu", "memory"],
       "memory_use": {
         "used_mib": 61440,
         "budget_mib": 65536,
@@ -96,7 +96,7 @@
         "cpu_load_max_pct": 94
       },
       "capacity_low": false,
-      "capacity_low_reasons": [],
+      "capacity_reasons": [],
       "memory_use": {
         "used_mib": 8192,
         "budget_mib": 65536,
@@ -132,7 +132,7 @@
         "sessions_per_vm": 16
       },
       "capacity_low": true,
-      "capacity_low_reasons": ["slots"],
+      "capacity_reasons": ["slots"],
       "memory_use": {
         "used_mib": 32768,
         "budget_mib": 32768,

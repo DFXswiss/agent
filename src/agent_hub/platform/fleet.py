@@ -12,10 +12,10 @@ decrypts it itself); `name_hint` is the hardware name the runner proposed. No ta
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, the capacity fields of
-  the device lists (`agent_hub.scheduler.core.Capacity.fields`; the `cpus` of `capacity` is the number of CPUs),
-  `name_hint` (absent while none is known), the newest device sample (`latest`) and `stale` (no sample or older than
-  60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over the CPUs, null without both or above
-  100 %) and `group_counts` (its listed VMs per group).
+  the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons`; the `cpus` of
+  `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
+  `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
+  the CPUs, null without both or above 100 %) and `group_counts` (its listed VMs per group).
 - `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no

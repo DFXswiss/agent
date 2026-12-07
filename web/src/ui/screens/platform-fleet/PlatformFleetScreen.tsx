@@ -40,6 +40,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { CapacityBadge } from '../devices/CapacityBadge';
 import { NotAvailable } from '../errors/pages';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
 import { Age, Metric, orNone } from '../monitoring/parts';
@@ -297,12 +298,12 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           </span>
         )}
         {device.capacity_low && (
-          <span
-            className="rounded bg-red-50 px-2 text-sm text-red-900"
-            data-testid="platform-fleet.device.capacity-low"
-          >
-            {t('monitoring.capacity-low')}
-          </span>
+          <CapacityBadge
+            capacity={device.capacity}
+            reasons={device.capacity_reasons}
+            plain="monitoring.capacity-low"
+            testId="platform-fleet.device.capacity-low"
+          />
         )}
         <Age item={device} testId="platform-fleet.device.age" />
       </div>

@@ -164,7 +164,7 @@ describe('parseFleet', () => {
     expect(fleet.summary).toEqual({ devices: 3, online: 2, vms: 7, memory_alarms: 1 });
     expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
     const device = fleet.devices[0]!;
-    expect(device).toMatchObject({ cpu_share: 0.25, capacity_low_reasons: ['cpu'] });
+    expect(device).toMatchObject({ cpu_share: 0.25, capacity_reasons: ['cpu'] });
     expect(netRates(device)).toEqual({ rx: 1000, tx: 2000 });
     expect(device.latest).toMatchObject({ mem_share: 0.25, disk_share: 0.25, guest_mem_available_share: null });
     const vm = fleet.vms[0]!;

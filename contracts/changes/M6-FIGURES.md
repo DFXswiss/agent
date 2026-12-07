@@ -7,9 +7,10 @@ web client and the agent tool refuse an answer without them (the old form, see t
 
 - Every device row of every device list (`org-devices.response`, `workgroup-get.response` `device_ref`,
   `workgroup-device-candidates.response`, `monitoring-overview.response`, `platform-fleet.response`) gains the hub's
-  figures of its capacity (`agent_hub.scheduler.core.Capacity.fields`, the scheduler's own rule):
-  `capacity_low_reasons` (`cpu`, `memory`, `slots`), `memory_use`, `cpu_use` and `session_limit`
-  (`api/objects.json#/$defs/…`).
+  figures of its capacity (`agent_hub.scheduler.core.Capacity.fields`, the scheduler's own rule): `memory_use`,
+  `cpu_use` and `session_limit` (`api/objects.json#/$defs/…`), next to the reasons of CAPACITY-STATE
+  (`capacity_reasons`, `common.json#/$defs/capacity_reasons`), which every row now carries; `memory_use.short` is true
+  exactly when those reasons name the really free memory or an older runner's VM slots.
 - `api/objects.json#/$defs/metric_sample` gains `net_rx_rate`/`net_tx_rate` (`byte_rate`): the bytes per second since
   the entity's sample before, computed when the hub reads a sample (overview, fleet, SSE `metrics` frames), never
   stored, so a sample stored before this change gets them as well. The outbox `metric_sample` a runner reports is
@@ -33,8 +34,8 @@ web client and the agent tool refuse an answer without them (the old form, see t
 - Shared fixtures that the hub tests produce, the web tests render and the agent tool tests print:
   `api/org-devices.response/valid/capacity-figures.json`, `api/monitoring-overview.response/valid/figures.json`,
   `api/platform-fleet.response/valid/figures.json`, `api/monitoring-series.response/valid/range.json`.
-- The old forms are refused: `org-devices.response/invalid/without-capacity-figures.json` and
-  `low-reason-unknown.json`, a device row without the capacity figures in every other device list
+- The old forms are refused: `org-devices.response/invalid/without-capacity-figures.json` (an unknown reason:
+  CAPACITY-STATE's `capacity-reason-unknown.json`), a device row without the capacity figures in every other device list
   (`invalid/device-without-capacity-figures.json` of `monitoring-overview.response`, `platform-fleet.response`,
   `workgroup-get.response` and `workgroup-device-candidates.response`),
   `monitoring-overview.response/invalid/without-summary.json`, `session-without-vm.json` and

@@ -19,7 +19,7 @@
         "cpu_load_max_pct": 94
       },
       "capacity_low": true,
-      "capacity_low_reasons": [
+      "capacity_reasons": [
         "cpu"
       ],
       "memory_use": {

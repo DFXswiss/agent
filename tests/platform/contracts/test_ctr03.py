@@ -205,8 +205,18 @@ def test_event_kinds_table(contracts: Contracts) -> None:
         # devices pull every kind but the watched kinds and the admin-given names (ADR-073: the sessions name members
         # from their own profiles; 13-work-vm.md section 13.6: the watched kinds)
         # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names); ci.check: ADR-691 (the CI page
-        # of the web reads it, no device)
-        not_pulled = {"browser.action", "member.name", "support.info", "topic.profile", "ci.check"}
+        # of the web reads it, no device); the ticket kinds: ADR-455 (runners never receive them)
+        not_pulled = {
+            "browser.action",
+            "member.name",
+            "support.info",
+            "topic.profile",
+            "ci.check",
+            "topic.fields",
+            "label.profile",
+            "view.profile",
+            "task.fields",
+        }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
         assert row["body"] in contracts.schemas
