@@ -3,6 +3,7 @@
 // queries of its sessions newest first (the LogQL text and metadata, never a log line), paged with "More". The one
 // place of this view; the audit view lists the same queries as `loki.read` rows by their metadata.
 import { useEffect, useId, useState } from 'react';
+import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type LogQuery, type LogsView, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
 import { useI18n } from '../../i18n';
@@ -11,14 +12,14 @@ import '../../../core/i18n/lazy/wg-settings';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 
-function QueryRow({ item }: { readonly item: LogQuery }) {
+function QueryRow({ item, when }: { readonly item: LogQuery; readonly when: (time: string) => string }) {
   const { t } = useI18n();
   return (
     <li className="flex flex-col gap-1 border-b border-gray-200 py-2" data-testid="wg-settings.logs.query">
       <code className="break-all text-sm">{item.query}</code>
       <span className="text-xs text-gray-700">
         {t('wg-settings.logs.row', {
-          started: item.startedAt,
+          started: when(item.startedAt),
           outcome: item.outcome ?? t('wg-settings.logs.running'),
           entries: item.entries ?? 0,
           task: item.taskId,
@@ -30,8 +31,10 @@ function QueryRow({ item }: { readonly item: LogQuery }) {
 
 export function ProductionLogsSection({ wg, admin }: { readonly wg: string; readonly admin: boolean }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error, locale } = useI18n();
   const id = useId();
+  const when = (time: string) =>
+    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   const [view, setView] = useState<LogsView | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,14 +84,14 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
       <p className="text-sm text-gray-700">{t('wg-settings.logs.intro')}</p>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
-          {t('wg-settings.logs.failed', { code: failed })}
+          {error(failed).title}
         </p>
       )}
       {view !== null && (
         <>
           <p data-testid="wg-settings.logs.state">
             {view.released
-              ? t('wg-settings.logs.released', { since: view.setAt ?? '' })
+              ? t('wg-settings.logs.released', { since: view.setAt === null ? '' : when(view.setAt) })
               : t('wg-settings.logs.not-released')}
           </p>
           {!view.configured && <p className="text-sm text-gray-700">{t('wg-settings.logs.unconfigured')}</p>}
@@ -110,7 +113,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
           ) : (
             <ul data-testid="wg-settings.logs.queries">
               {view.queries.map((item) => (
-                <QueryRow key={`${item.operationId}/${item.attempt}`} item={item} />
+                <QueryRow key={`${item.operationId}/${item.attempt}`} item={item} when={when} />
               ))}
             </ul>
           )}

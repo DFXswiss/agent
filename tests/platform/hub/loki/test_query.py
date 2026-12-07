@@ -4,6 +4,7 @@ the audit, never a line."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -13,8 +14,8 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_hub.loki import routes, service
-from tests.platform.hub.loki.support import PASSWORD, PATH, QUERY, USER, Logs, LogStore
+from agent_hub.loki import client, routes, service
+from tests.platform.hub.loki.support import PASSWORD, PATH, QUERY, USER, Logs, LogStore, streams_body
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -56,20 +57,26 @@ def test_the_hub_runs_the_query_and_keeps_no_line(logs: Logs, store: LogStore) -
     assert int(query["end"]) - int(query["start"]) == 30 * 60 * 10**9
     assert "step" not in query
     assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "ok", 3, True)]
-    [(result, kind, actor, target, detail)] = logs.audits()
-    assert (result, kind, actor, target) == ("ok", "main_agent", session, operation)
-    assert detail == {
+    started, ended = logs.audits()
+    assert started[:4] == ended[:4] == ("ok", "main_agent", session, operation)
+    assert started[4] == {
+        "operation_id": operation,
+        "owner_id": logs.scene.writer.id,
+        "attempt": 1,
+        "outcome": "started",
+        "range_start": started[4]["range_start"],
+        "range_end": started[4]["range_end"],
+        "range_seconds": 1800,
+        "limit": 50,
+        "direction": "backward",
+        "logql_sha256": hashlib.sha256(QUERY.encode()).hexdigest(),
+    }
+    assert ended[4] == {
         "operation_id": operation,
         "owner_id": logs.scene.writer.id,
         "attempt": 1,
         "outcome": "ok",
-        "range_start": detail["range_start"],
-        "range_end": detail["range_end"],
-        "range_seconds": 1800,
-        "limit": 50,
-        "direction": "backward",
         "entries": 3,
-        "logql_sha256": hashlib.sha256(QUERY.encode()).hexdigest(),
     }
     # pass-through only: no line of the result is stored anywhere in the hub's tables
     stored = json.dumps(
@@ -302,7 +309,7 @@ def test_refusals_of_the_store_in_plain_words(
     store.status, store.body = status, body
     assert logs.answer(operation, session) == answer
     assert logs.queries() == [(operation, 1, QUERY, 50, "backward", outcome, 0, True)]
-    [(result, *_rest, detail)] = logs.audits()
+    [_started, (result, *_rest, detail)] = logs.audits()
     assert (result, detail["outcome"], detail["entries"]) == ("failed", outcome, 0)
 
 
@@ -326,3 +333,48 @@ def test_a_message_without_secrets(logs: Logs) -> None:
     login = logs.ops.hub.app.state.hub.config.loki
     assert routes.plain(None, login) == ""
     assert routes.plain(f"{USER}:{PASSWORD}\n" + "x" * 700, login) == "[hidden]:[hidden] " + "x" * 582
+
+
+def test_a_store_that_takes_too_long_ends_at_the_deadline(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session, operation = ready(logs)
+    monkeypatch.setattr(client, "TIMEOUT_SECONDS", 0.05)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1)
+        return httpx.Response(200, json=streams_body())
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(slow))
+    assert logs.answer(operation, session) == failed("timeout", routes.SLOW, True)
+    assert logs.queries()[0][5] == "timeout"
+
+
+def test_an_answer_larger_than_the_hub_reads_is_refused(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session, operation = ready(logs)
+    monkeypatch.setattr(client, "MAX_BODY_BYTES", 64)
+    assert logs.answer(operation, session) == failed("upstream_error", routes.TOO_LARGE)
+    assert logs.queries()[0][5:7] == ("upstream_error", 0)
+
+
+def test_a_query_that_ran_is_in_the_audit_chain_also_when_the_hub_stops(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session, operation = ready(logs)
+
+    def stopped(*_args: Any) -> None:
+        raise RuntimeError("the hub stopped")
+
+    monkeypatch.setattr(routes, "_finish", stopped)
+    assert logs.ask(operation, session).status_code == 503  # the route failed after the store answered
+    assert len(store.requests) == 1
+    [(result, _kind, _actor, target, detail)] = logs.audits()
+    assert (result, target, detail["outcome"], detail["logql_sha256"]) == (
+        "ok",
+        operation,
+        "started",
+        hashlib.sha256(QUERY.encode()).hexdigest(),
+    )
+    assert logs.queries()[0][5:] == (None, None, False)

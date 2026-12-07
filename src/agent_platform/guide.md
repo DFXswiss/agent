@@ -909,7 +909,7 @@ list shows `wg logs` and the settings section.
 
 **Query the production logs** (sessions): the operation `loki.query`, never a login of your own, never `logcli` or a
 work VM. `query` is LogQL (printable, up to 2048 characters); the time range is either `since_minutes` (1-1440, default
-60) or `start` and `end` (UTC times: at most 24 h apart, `end` not in the future, `start` at most 30 days ago); `limit`
+60) or `start` and `end` (UTC times: at most 24 h apart, `end` at most 60 s ahead, `start` at most 30 days ago); `limit`
 (1-1000, default 100), `direction` (`backward`, newest first, the default, or `forward`) and `step` (seconds, for metric
 queries). The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or

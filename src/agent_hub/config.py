@@ -308,7 +308,7 @@ class HubConfig:
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
     loki: LokiLogin | None = None
     """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
-    `loki.query` (ADR-723 section 2); None = the operation answers `unavailable`."""
+    `loki.query` (ADR-723 section 2); None = every log query is refused `upstream_error`, nothing is read."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""

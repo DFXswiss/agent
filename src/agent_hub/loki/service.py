@@ -19,9 +19,11 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 
 A refused step 2 to 8 is `Refused` with the operation's error code and a sentence that names the remedy (E-05), and an
 audit row `loki.read` with result `denied` and the code. An admitted attempt is stored in `hub.log_query` (who, which
-workgroup, the time range, the query text, limit and direction) before the store is asked. `finish` records the
-outcome and the number of entries the store answered and writes the audit row `loki.read` (result `ok` or `failed`)
-with the metadata and the SHA-256 of the query text - never a log line or any other part of the result.
+workgroup, the time range, the query text, limit and direction) and audited `loki.read` (outcome `started`, the time
+range, its length, the limit, the direction and the SHA-256 of the query text) in the same transaction, before the
+store is asked: a query that ran always has its row in the audit chain, also when the hub stops before it ends.
+`finish` records the outcome and the number of entries the store answered and writes the second row `loki.read`
+(result `ok` or `failed`, the outcome and the entries) - never a log line or any other part of the result.
 """
 
 from __future__ import annotations
@@ -294,6 +296,23 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime,
             now,
         ),
     )
+    _audit(
+        connection,
+        operation,
+        request.operation_id,
+        now,
+        result="ok",
+        detail={
+            "attempt": request.attempt,
+            "outcome": "started",
+            "range_start": _time(query.start),
+            "range_end": _time(query.end),
+            "range_seconds": query.seconds(),
+            "limit": query.limit,
+            "direction": query.direction,
+            "logql_sha256": query.digest(),
+        },
+    )
     return Admission(request.operation_id, request.attempt, operation, query)
 
 
@@ -304,24 +323,13 @@ def finish(connection: Connection, admission: Admission, outcome: str, entries: 
         " WHERE operation_id = %s AND attempt = %s",
         (outcome, entries, now, admission.operation_id, admission.attempt),
     )
-    query = admission.query
     _audit(
         connection,
         admission.operation,
         admission.operation_id,
         now,
         result="ok" if outcome == "ok" else "failed",
-        detail={
-            "attempt": admission.attempt,
-            "outcome": outcome,
-            "range_start": _time(query.start),
-            "range_end": _time(query.end),
-            "range_seconds": query.seconds(),
-            "limit": query.limit,
-            "direction": query.direction,
-            "entries": entries,
-            "logql_sha256": query.digest(),
-        },
+        detail={"attempt": admission.attempt, "outcome": outcome, "entries": entries},
     )
 
 

@@ -27,7 +27,7 @@ from psycopg import AsyncConnection
 from agent_runner.sessions.records import FINAL
 
 TYPE = "loki.query"
-"""The operation type (`loki.limits.TYPE`; not imported: `model.access` loads this module and nothing more)."""
+"""The operation type (`loki.executors.EXECUTORS`; not imported: `model.access` loads this module and nothing more)."""
 READ_STATES = ("executing", "succeeded")
 """The states of a `loki.query` whose lines may already sit in a transcript (module docstring)."""
 RESUMING = "resuming"

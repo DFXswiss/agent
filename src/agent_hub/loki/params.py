@@ -6,13 +6,15 @@ here, the bounds of `contracts/ops/objects.json#/$defs/params_loki_query` includ
 
 - `query`: LogQL, printable ASCII, 1 to `MAX_QUERY` characters (required);
 - the time range: either `since_minutes` (1 to `MAX_SINCE_MINUTES`, default `DEFAULT_SINCE_MINUTES`: the last minutes
-  up to now) or `start` and `end` together (UTC times of the API form): `end` after `start`, at most `MAX_SPAN` after
-  it, at most `FUTURE` after now, `start` at most `MAX_AGE` before now;
+  up to now) or `start` and `end` together (UTC times of the API form). `end` after `start` and at most `MAX_SPAN`
+  after it is the period every analysis read of the hub checks (`agent_hub.analysis.reads.period` with this span,
+  times read by `agent_hub.audit.period.query_time`); only the bounds against now are this module's: `end` at most
+  `FUTURE` after now, `start` at most `MAX_AGE` before now;
 - `limit` 1 to `MAX_LIMIT` (default `DEFAULT_LIMIT`), `direction` `backward` (default) or `forward`, `step` 1 to
   `MAX_STEP` seconds (optional);
 - no other field.
 
-`parse(params, now)` answers the `Query` or raises `Invalid` with the JSON pointers of every field concerned.
+`parse(params, now)` answers the `Query` or raises `Invalid` with the names of every field concerned.
 """
 
 from __future__ import annotations
@@ -23,7 +25,10 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
+
+from agent_hub.analysis.reads import period
+from agent_hub.errors import HubError
 
 MAX_QUERY = 2048
 DEFAULT_SINCE_MINUTES = 60
@@ -37,17 +42,17 @@ MAX_STEP = 3600
 DIRECTIONS = ("backward", "forward")
 FIELDS = frozenset({"query", "since_minutes", "start", "end", "limit", "direction", "step"})
 QUERY_RE = re.compile(r"[ -~]{1,2048}")
-TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
-TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+NAMES = {"/since": "start", "/until": "end"}
+"""The parameters of `analysis.reads.period` and the fields of a query they are."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class Invalid(Exception):
-    """The parameters break a rule of the module docstring; `pointers` names the fields."""
+    """The parameters break a rule of the module docstring; `names` are the fields."""
 
-    def __init__(self, pointers: list[str]) -> None:
-        super().__init__(pointers)
-        self.pointers = pointers
+    def __init__(self, names: list[str]) -> None:
+        super().__init__(names)
+        self.names = names
 
 
 @dataclass(frozen=True)
@@ -91,17 +96,8 @@ def _count(value: Any, low: int, high: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
-def _time(value: Any) -> datetime | None:
-    if not isinstance(value, str) or TIME_RE.fullmatch(value) is None:
-        return None
-    try:
-        return datetime.strptime(value, TIME_FORMAT).replace(tzinfo=UTC)
-    except ValueError:
-        return None
-
-
 def _fields(params: Mapping[str, Any]) -> list[str]:
-    """The names of the fields that break a rule of their own."""
+    """The names of the fields that break a rule of their own (the times are read with the range)."""
     bad = sorted(set(params) - FIELDS)
     query = params.get("query")
     if not isinstance(query, str) or QUERY_RE.fullmatch(query) is None:
@@ -111,8 +107,8 @@ def _fields(params: Mapping[str, Any]) -> list[str]:
         "limit": lambda value: _count(value, 1, MAX_LIMIT),
         "step": lambda value: _count(value, 1, MAX_STEP),
         "direction": lambda value: value in DIRECTIONS,
-        "start": lambda value: _time(value) is not None,
-        "end": lambda value: _time(value) is not None,
+        "start": lambda value: isinstance(value, str),
+        "end": lambda value: isinstance(value, str),
     }
     bad.extend(name for name, rule in rules.items() if name in params and not rule(params[name]))
     return bad
@@ -126,21 +122,25 @@ def _range(params: Mapping[str, Any], now: datetime) -> tuple[datetime, datetime
         return now - timedelta(minutes=params["since_minutes"]), now
     if "start" not in params and "end" not in params:
         return now - timedelta(minutes=DEFAULT_SINCE_MINUTES), now
-    start, end = _time(params.get("start")), _time(params.get("end"))
-    if start is None or end is None:
+    if "start" not in params or "end" not in params:
         raise Invalid(["start", "end"])
+    try:
+        found = period({"since": params["start"], "until": params["end"]}, now, since_required=True, max_span=MAX_SPAN)
+    except HubError as refused:
+        pointers = cast(dict[str, list[str]], refused.detail)["pointers"]  # always named by `period`
+        raise Invalid([NAMES[pointer] for pointer in pointers]) from None
     bad = []
-    if end <= start or end - start > MAX_SPAN or end > now + FUTURE:
+    if found.until > now + FUTURE:
         bad.append("end")
-    if end - start > MAX_SPAN or start < now - MAX_AGE:
+    if found.since < now - MAX_AGE:
         bad.append("start")
     if bad:
-        raise Invalid(sorted(bad))
-    return start, end
+        raise Invalid(bad)
+    return found.since, found.until
 
 
 def parse(params: Any, now: datetime) -> Query:
-    """The checked query of `params` (module docstring); `Invalid` with the pointers otherwise."""
+    """The checked query of `params` (module docstring); `Invalid` with the names otherwise."""
     if not isinstance(params, Mapping):
         raise Invalid([""])
     bad = _fields(params)
@@ -155,8 +155,3 @@ def parse(params: Any, now: datetime) -> Query:
         direction=params.get("direction", DIRECTIONS[0]),
         step=params.get("step"),
     )
-
-
-def pointers(names: list[str]) -> list[str]:
-    """The JSON pointers of the fields `names` below `params` of the request."""
-    return [f"/params/{name}" if name else "/params" for name in names]

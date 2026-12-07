@@ -46,6 +46,5 @@
   "logs.none": "Noch keine Log-Abfragen.",
   "logs.more": "Mehr",
   "logs.running": "läuft",
-  "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}",
-  "logs.failed": "Die Produktionslogs konnten nicht geladen oder geändert werden ({code})."
+  "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}"
 }

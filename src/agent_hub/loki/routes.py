@@ -43,6 +43,10 @@ SLOW = "The log store did not answer in time; try again later."
 BROKEN = "The log store answered with something that is no query result."
 LOGIN = "The log store refused the platform's login; an operator renews it. Nothing was read."
 PATH = "The log store does not admit the platform's login to the query path; an operator fixes it."
+TOO_LARGE = (
+    "The answer of the log store is larger than the platform reads at once; narrow the selector, shorten the time"
+    " range, lower the limit or use a larger step."
+)
 
 
 class QueryRequest(BaseModel):
@@ -89,21 +93,30 @@ def refusal(refused: client.Refused, login: LokiLogin) -> tuple[str, dict[str, A
     return "upstream_error", failed("upstream_error", texts.get(refused.status, BROKEN))
 
 
+def _shaped(status: int, body: bytes, admission: Admission) -> dict[str, Any]:
+    """The result of a fetched answer (`client.read`, `answer.shape`): CPU work, run in a worker thread."""
+    return answer.shape(client.read(status, body), admission.query)
+
+
 async def run(login: LokiLogin, admission: Admission) -> tuple[str, int, dict[str, Any]]:
-    """`(outcome, entries, answer)` of one admitted query at the store."""
+    """`(outcome, entries, answer)` of one admitted query at the store: the network on the event loop, the parsing and
+    shaping of the answer in a worker thread."""
     try:
-        result = answer.shape(await client.query(login, admission.query.request()), admission.query)
+        status, body = await client.fetch(login, admission.query.request())
+        result = await asyncio.to_thread(_shaped, status, body, admission)
     except client.Refused as refused:
-        outcome, body = refusal(refused, login)
-    except httpx.TimeoutException:
-        outcome, body = "timeout", failed("timeout", SLOW, retryable=True)
+        outcome, found = refusal(refused, login)
+    except (TimeoutError, httpx.TimeoutException):
+        outcome, found = "timeout", failed("timeout", SLOW, retryable=True)
     except httpx.TransportError:
-        outcome, body = "upstream_error", failed("upstream_error", BUSY, retryable=True)
+        outcome, found = "upstream_error", failed("upstream_error", BUSY, retryable=True)
+    except client.TooLarge:
+        outcome, found = "upstream_error", failed("upstream_error", TOO_LARGE)
     except answer.Broken:
-        outcome, body = "upstream_error", failed("upstream_error", BROKEN)
+        outcome, found = "upstream_error", failed("upstream_error", BROKEN)
     else:
         return "ok", int(result["rows_total"]), {"outcome": "ok", "result": result}
-    return outcome, 0, body
+    return outcome, 0, found
 
 
 def _admit(context: HubContext, device: UUID, request: service.Request) -> Admission | dict[str, Any]:

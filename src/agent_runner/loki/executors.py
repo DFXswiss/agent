@@ -12,8 +12,10 @@ parameters and its bounds, queries the log store with its own login and answers:
   hub's refusals and the log store's, in plain words);
 - anything else is `upstream_error` (`BROKEN`).
 
-A hub that cannot be reached, refuses the request or does not know this device's operation is `hub_unreachable`,
-retryable. Nothing of the result is logged on this device; the hub writes the audit `loki.read`.
+A hub that cannot be reached, or answers `429` or `5xx`, is `hub_unreachable`, retryable. Any other refusal of the hub
+(`404 not_found`: the hub does not know this operation of this device's session; `400`, `403`) is `upstream_error`
+naming the hub's code, not retried: a repetition would be refused the same way. Nothing of the result is logged on
+this device; the hub writes the audit `loki.read`.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ CODES = frozenset({"rights_denied", "limit_exceeded", "params_invalid", "upstrea
 MAX_MESSAGE = 1200
 UNREACHABLE = "The platform could not reach the hub for the log query; try again."
 BROKEN = "The hub answered the log query with something that is no result."
+REFUSED = "The hub refused the log query of this device ({code}); nothing was read."
 
 
 def _message(value: Any) -> str | None:
@@ -67,8 +70,12 @@ async def query(ctx: OperationContext) -> dict[str, Any]:
     }
     try:
         answer = await sync.client.request("POST", TARGET, body)
-    except (HubTransportError, HubRefusal):
+    except HubTransportError:
         raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+    except HubRefusal as refused:
+        if refused.status == 429 or refused.status >= 500:
+            raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+        raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
     return outcome(answer)
 
 

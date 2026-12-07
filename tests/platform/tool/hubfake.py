@@ -136,11 +136,13 @@ class HubFake:
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
         self.vm_per_task: set[str] = set()
+        """The test workgroups (ADR-112)."""
         self.logs_released: dict[str, tuple[str, str]] = {}
         """The workgroups released for production logs (ADR-723): `(set_by, set_at)`."""
         self.log_queries: dict[str, list[Json]] = {}
+        """The log queries the hub recorded per workgroup (ADR-723)."""
         self.logs_refusal: tuple[int, Json] | None = None
-        """The test workgroups (ADR-112)."""
+        """A refusal of the next `PUT /v1/workgroups/{wg}/logs`."""
         self.no_device: set[str] = set()
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}

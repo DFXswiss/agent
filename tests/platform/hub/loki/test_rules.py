@@ -24,7 +24,7 @@ def text(moment: datetime) -> str:
 def invalid(found: Any) -> list[str]:
     with pytest.raises(params.Invalid) as error:
         params.parse(found, NOW)
-    return error.value.pointers
+    return error.value.names
 
 
 def test_the_defaults_and_the_request() -> None:
@@ -85,8 +85,9 @@ def test_fields_that_break_their_own_rule(found: Any, names: list[str]) -> None:
         ({"query": LOGQL, "since_minutes": 5, "end": text(NOW)}, ["since_minutes", "end"]),
         ({"query": LOGQL, "start": text(NOW)}, ["start", "end"]),
         ({"query": LOGQL, "end": text(NOW)}, ["start", "end"]),
-        ({"query": LOGQL, "start": text(NOW), "end": text(NOW)}, ["end"]),
-        ({"query": LOGQL, "start": text(NOW - timedelta(hours=25)), "end": text(NOW)}, ["end", "start"]),
+        # `end` after `start` and the span: the period of the hub's analysis reads (it names `since`, the start)
+        ({"query": LOGQL, "start": text(NOW), "end": text(NOW)}, ["start"]),
+        ({"query": LOGQL, "start": text(NOW - timedelta(hours=25)), "end": text(NOW)}, ["start"]),
         ({"query": LOGQL, "start": text(NOW), "end": text(NOW + timedelta(seconds=61))}, ["end"]),
         (
             {"query": LOGQL, "start": text(NOW - timedelta(days=30, minutes=1)), "end": text(NOW - timedelta(days=30))},
@@ -96,10 +97,6 @@ def test_fields_that_break_their_own_rule(found: Any, names: list[str]) -> None:
 )
 def test_fields_that_break_a_rule_together(found: Any, names: list[str]) -> None:
     assert invalid(found) == names
-
-
-def test_the_pointers() -> None:
-    assert params.pointers(["", "query"]) == ["/params", "/params/query"]
 
 
 def shaped(result_type: str, result: list[Any], **fields: Any) -> dict[str, Any]:

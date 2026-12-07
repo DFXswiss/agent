@@ -93,11 +93,29 @@ def test_an_answer_outside_the_contract_is_an_upstream_error(answer: dict[str, A
     )
 
 
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(404, "not_found"), (400, "request_invalid"), (403, "forbidden")],
+)
+def test_a_refusal_of_the_hub_is_not_retried(store_dsn: str, status: int, code: str) -> None:
+    async def body(env: Env, op_env: OpEnv) -> None:
+        serve(env.hub, [(status, {"error": code})])
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.message, failed.retryable) == (
+            "upstream_error",
+            executors.REFUSED.format(code=code),
+            False,
+        )
+
+    run(store_dsn, body)
+
+
 def test_a_hub_that_cannot_be_reached_is_retried(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
-        serve(env.hub, [(404, {"error": "not_found"})])
-        failed = await _fails(env, op_env)
-        assert (failed.code, failed.message, failed.retryable) == ("hub_unreachable", executors.UNREACHABLE, True)
+        serve(env.hub, [(503, {"error": "unavailable"}), (429, {"error": "rate_limited"})])
+        for _busy in range(2):
+            failed = await _fails(env, op_env)
+            assert (failed.code, failed.message, failed.retryable) == ("hub_unreachable", executors.UNREACHABLE, True)
         env.hub.tamper.insert(0, "bad_signature")  # an answer that does not verify: a transport error
         serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})])
         failed = await _fails(env, op_env)

@@ -43,7 +43,10 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 `TRUSTED_PROXIES` (comma-separated addresses or networks; empty = none) and `FORWARDED_HEADER` (`x-forwarded-for`
 default, or `forwarded`; refused without trusted proxies): behind a trusted reverse proxy the source address of the
 per-source limits is the rightmost untrusted address of that one header (KOR-06). `DOWNLOADS_DIR` (absolute path of an
-existing directory; no default, unset = no downloads): the download area of an own device (ADR-074 §7, below). Any
+existing directory; no default, unset = no downloads): the download area of an own device (ADR-074 §7, below).
+`LOKI_URL` (an `https` base URL of the log store), `LOKI_USER` (default `agent-hub`) and `LOKI_PASSWORD` (the secret,
+from the operator's vault through the deployment): the hub's one read login for `loki.query` (ADR-723 §2); URL and
+password together or not at all (none: every log query is refused `upstream_error`). Any
 other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).** `GET /downloads/runner/{name}` (anon, outside `/v1/` like `/agents.md` and
