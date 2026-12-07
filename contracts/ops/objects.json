@@ -245,7 +245,7 @@
             "none",
             "key"
           ],
-          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
+          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, or for a GitHub App as company account by GitHub (the App's commit names no author, committer or signature, ADR-681), else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
         },
         "merge": {
           "type": "boolean",
@@ -2943,8 +2943,8 @@
                 "$ref": "../common.json#/$defs/uuid"
               },
               "login": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9-]{1,39}$"
+                "$ref": "#/$defs/github_login",
+                "description": "the account's login; a company record that holds a GitHub App is its bot user, <slug>[bot] (ADR-681)"
               },
               "owner_kind": {
                 "type": "string",
@@ -2961,7 +2961,7 @@
               },
               "signing": {
                 "type": "boolean",
-                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03); false: a commit with it is refused"
+                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03), or it is a company account's GitHub App, whose commits GitHub signs (ADR-681; whether it may write a given repository is decided per repository by its installation of that repository); false: a commit with it is refused"
               },
               "source": {
                 "type": "string",

@@ -1,6 +1,6 @@
 # Business logic in the web client: inventory and moves
 
-Status: working basis, 2026-12-04, read at `develop` 843a3c2. Owner's decision [E-57](KONZEPT.md#e-57) (2026-12-04): a
+Status: working basis, 2026-12-04, read at `develop` 843a3c2. Owner's decision [E-58](KONZEPT.md#e-58) (2026-12-04): a
 business figure, state or rule is computed once, by the hub, and served on a route; the web client shows it, and the agent tool
 (`src/agent_platform`) prints the same field. Neither client computes it a second time.
 
