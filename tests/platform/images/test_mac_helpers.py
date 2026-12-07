@@ -47,18 +47,39 @@ def entry(name: str, uid: int, gid: int = 20) -> pwd.struct_passwd:
 class Runs:
     """`subprocess.run` of a helper: records argv and input; `code` is the exit and `stdout` the output of every
     call, except that a call whose argv starts with `failing` (a program, or a program and its first arguments, joined
-    by spaces) exits 1."""
+    by spaces) exits 1, and a call whose argv starts with a key of `outputs` (the same form) prints its value."""
 
-    def __init__(self, code: int = 0, stdout: str = "", failing: str | None = None) -> None:
+    def __init__(
+        self, code: int = 0, stdout: str = "", failing: str | None = None, outputs: dict[str, str] | None = None
+    ) -> None:
         self.code = code
         self.stdout = stdout
         self.failing = failing
+        self.outputs = outputs or {}
         self.calls: list[tuple[list[str], str | None, dict[str, Any]]] = []
 
     def __call__(self, argv: list[str], *, input: str | None = None, **kwargs: Any) -> Any:
         self.calls.append((list(argv), input, kwargs))
-        failed = self.failing is not None and argv[: len(self.failing.split())] == self.failing.split()
-        return types.SimpleNamespace(returncode=1 if failed else self.code, stdout=self.stdout)
+        failed = self.failing is not None and starts(argv, self.failing)
+        stdout = next((text for prefix, text in self.outputs.items() if starts(argv, prefix)), self.stdout)
+        return types.SimpleNamespace(returncode=1 if failed else self.code, stdout=stdout)
+
+
+def starts(argv: list[str], prefix: str) -> bool:
+    return argv[: len(prefix.split())] == prefix.split()
+
+
+PF_INFO = "No ALTQ support in kernel\nStatus: Enabled for 0 days 00:00:03           Debug: Urgent\n"
+PF_RULES = "".join(
+    f"block drop in quick on ! lo0 proto {proto} from any to any port = {port}\n"
+    for proto in ("tcp", "udp")
+    for port in ("5900", "3283")
+)
+
+
+def guarded(info: str = PF_INFO, rules: str = PF_RULES) -> dict[str, str]:
+    """The `outputs` of `Runs` for pf: its state and the rules of the screen anchor."""
+    return {"/sbin/pfctl -s info": info, "/sbin/pfctl -a com.apple/agent-mac.screen -s rules": rules}
 
 
 def listening(*addresses: str, state: str = "LISTEN", proto: str = "tcp4") -> str:
@@ -153,6 +174,28 @@ def test_the_probe_reports_a_screen_sharing_listener_off_the_loopback(
     assert json.loads(capsys.readouterr().out)["screen_local"] is local
 
 
+@pytest.mark.parametrize(
+    ("pf", "local"),
+    [
+        (guarded(), True),  # the anchor in force keeps a listener on every address on the loopback
+        (guarded(info="Status: Disabled for 0 days 00:00:03\n"), False),  # pf not enabled
+        (guarded(rules=""), False),  # the anchor is empty
+        (guarded(rules=PF_RULES.replace("port = 3283", "port = 3284")), False),  # a port missing
+        (guarded(rules=PF_RULES.replace("on ! lo0", "on en0")), False),  # not every interface
+    ],
+)
+def test_the_probe_counts_a_listener_on_every_address_as_local_only_behind_the_anchor(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pf: dict[str, str], local: bool
+) -> None:
+    Path(mac.GENERATION).write_text("5C0FFEE0-0000-4000-8000-00000000000A\n", encoding="utf-8")
+    monkeypatch.setattr(mac.pwd, "getpwall", lambda: [])
+    runs = Runs(stdout=listening("*.5900", proto="tcp46"), outputs=pf)
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    mac.main(["probe"])
+    assert json.loads(capsys.readouterr().out)["screen_local"] is local
+    assert [argv for argv, _given, _kwargs in runs.calls][1][:3] == ["/sbin/pfctl", "-s", "info"]
+
+
 def test_the_probe_without_a_generation_file_or_netstat_fails(
     mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -212,7 +255,7 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
     mac.main(["screen-start"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    [(local, _, _), (argv, given, _kwargs), (check, _, _)] = runs.calls
+    [(local, _, _), (anchor, rules, _), (enable, _, _), (argv, given, _kwargs), (check, _, _)] = runs.calls
     # Loopback only, set before Screen Sharing starts: the runner reaches 127.0.0.1:5900 through its SSH connection.
     assert local == [
         "/usr/bin/defaults",
@@ -222,6 +265,9 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
         "-bool",
         "yes",
     ]
+    assert anchor == ["/sbin/pfctl", "-a", "com.apple/agent-mac.screen", "-f", "-"]
+    assert rules == "block drop in quick on ! lo0 proto { tcp udp } from any to any port { 5900 3283 }\n"
+    assert enable == ["/sbin/pfctl", "-E"]
     assert argv[0] == mac.KICKSTART
     assert argv[argv.index("-users") + 1] == NAME
     assert argv[argv.index("-vncpw") + 1] == "Ab3dEf7h"
@@ -229,10 +275,50 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
     assert check == [mac.NETSTAT, "-an", "-p", "tcp"]  # the listeners are checked after the start
     mac.main(["screen-stop"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    assert runs.calls[3][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+    assert runs.calls[5][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+
+
+def test_the_screen_starts_on_every_address_behind_the_anchor_once_its_listener_is_up(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
+    runs = Runs(stdout=listening("*.5900", proto="tcp46"), outputs=guarded())
+    looks = iter([listening(), listening(), listening("*.5900", proto="tcp46")])
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        answer = runs(argv, **kwargs)
+        if argv[0] == mac.NETSTAT:  # no listener for two looks, then one on every address
+            answer.stdout = next(looks)
+        return answer
+
+    pauses: list[float] = []
+    monkeypatch.setattr(mac.subprocess, "run", run)
+    monkeypatch.setattr(mac.time, "sleep", pauses.append)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
+    mac.main(["screen-start"])
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    assert pauses == [mac.LISTEN_PAUSE, mac.LISTEN_PAUSE]
+    assert [called(mac, argv) for argv, _given, _kwargs in runs.calls] == [
+        "/usr/bin/defaults",
+        "/sbin/pfctl",
+        "/sbin/pfctl",
+        "kickstart",
+        "/usr/sbin/netstat",
+        "/usr/sbin/netstat",
+        "/usr/sbin/netstat",
+        "/sbin/pfctl",
+        "/sbin/pfctl",
+    ]
 
 
 OFF = ["-deactivate", "-configure", "-access", "-off"]
+
+
+def called(mac: Any, argv: list[str]) -> str:
+    return argv[0] if argv[0] != mac.KICKSTART else "kickstart off" if argv[1:] == OFF else "kickstart"
+
+
+START = ["/usr/bin/defaults", "/sbin/pfctl", "/sbin/pfctl", "kickstart"]
 
 
 @pytest.mark.parametrize(
@@ -240,17 +326,25 @@ OFF = ["-deactivate", "-configure", "-access", "-off"]
     [
         # The setting fails: Screen Sharing is never started.
         ({"code": 1}, "/usr/bin/defaults exit 1", ["/usr/bin/defaults"]),
-        # A listener on every address after the start: switched off again.
+        # The anchor cannot be loaded or pf not enabled: Screen Sharing is never started.
+        ({"failing": "/sbin/pfctl -a"}, "/sbin/pfctl exit 1", ["/usr/bin/defaults", "/sbin/pfctl"]),
+        ({"failing": "/sbin/pfctl -E"}, "/sbin/pfctl exit 1", ["/usr/bin/defaults", "/sbin/pfctl", "/sbin/pfctl"]),
+        # A listener on every address after the start while the anchor is not in force: switched off again.
         (
             {"stdout": listening("*.5900")},
             "screen sharing not on loopback only",
-            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+            [*START, "/usr/sbin/netstat", "/sbin/pfctl", "kickstart off"],
         ),
-        # No listener on the port after the start: switched off again.
+        (
+            {"stdout": listening("*.5900"), "outputs": guarded(rules="")},
+            "screen sharing not on loopback only",
+            [*START, "/usr/sbin/netstat", "/sbin/pfctl", "/sbin/pfctl", "kickstart off"],
+        ),
+        # No listener on the port after every look: switched off again.
         (
             {"stdout": listening()},
             "screen sharing not on loopback only",
-            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+            [*START, *["/usr/sbin/netstat"] * 10, "kickstart off"],
         ),
         # The start itself fails (perhaps after switching Screen Sharing on): switched off again.
         (
@@ -259,13 +353,18 @@ OFF = ["-deactivate", "-configure", "-access", "-off"]
                 " -activate"
             },
             "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart exit 1",
-            ["/usr/bin/defaults", "kickstart", "kickstart off"],
+            [*START, "kickstart off"],
         ),
-        # The check cannot run: switched off again.
+        # The checks cannot run: switched off again.
         (
             {"failing": "/usr/sbin/netstat"},
             "/usr/sbin/netstat exit 1",
-            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+            [*START, "/usr/sbin/netstat", "kickstart off"],
+        ),
+        (
+            {"stdout": listening("*.5900"), "failing": "/sbin/pfctl -s"},
+            "/sbin/pfctl exit 1",
+            [*START, "/usr/sbin/netstat", "/sbin/pfctl", "kickstart off"],
         ),
     ],
 )
@@ -279,13 +378,10 @@ def test_the_screen_never_stays_on_off_the_loopback(
     Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
     runs = Runs(**given)
     monkeypatch.setattr(mac.subprocess, "run", runs)
+    monkeypatch.setattr(mac.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
     assert exits(capsys, mac.main, ["screen-start"]) == f"agent-mac: {error}\n"
-    called = [
-        argv[0] if argv[0] != mac.KICKSTART else "kickstart off" if argv[1:] == OFF else "kickstart"
-        for argv, _given, _kwargs in runs.calls
-    ]
-    assert called == programs
+    assert [called(mac, argv) for argv, _given, _kwargs in runs.calls] == programs
 
 
 def test_the_screen_refuses_a_password_that_is_not_eight_letters_or_digits(

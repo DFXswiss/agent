@@ -10,15 +10,22 @@ the controller account `agentctl`. Every answer is one JSON line (the runner che
                                NAME written to /var/db/agent-mac/account; {"ok": true}
   agent-mac screen-start       reads a one-time password (8 letters or digits) on stdin, enables Screen Sharing for
                                the allocation's account with that VNC password, on the box's loopback only
-                               (`VNCOnlyLocalConnections` of com.apple.RemoteManagement, set before the start);
-                               when the start fails, or `netstat` then shows no listener of it, a listener of it on
-                               another address, or cannot run, switches it off again and fails; {"ok": true}
+                               (`VNCOnlyLocalConnections` of com.apple.RemoteManagement and the pf anchor
+                               `com.apple/agent-mac.screen`, both set before the start); when the start fails, or
+                               `netstat` then shows no listener of it (after up to LISTEN_TRIES looks), a listener of
+                               it off the loopback while the anchor is not in force, or cannot run, switches it off
+                               again and fails; {"ok": true}
   agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
 
 `generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
 proves a new installation. `accounts` are the local accounts with a UID of 501 or more (people's accounts; Apple's own
 have lower UIDs). `screen_local` is false when a TCP listener on the Screen Sharing port is bound to an address other
-than the box's loopback (`netstat`); the runner reaches the screen only through its SSH connection to 127.0.0.1.
+than the box's loopback (`netstat`) and the anchor is not in force; the runner reaches the screen only through its SSH
+connection to 127.0.0.1.
+
+The anchor drops the Screen Sharing ports on every interface but `lo0`, so the screen stays on the loopback whichever
+address macOS binds its listener to (launchd may hold the port on every address); `/etc/pf.conf` of macOS evaluates
+the anchors below `com.apple`. In force means: pf enabled and the anchor holding its drop rule for each port.
 """
 
 from __future__ import annotations
@@ -31,6 +38,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 
 STATE = "/var/db/agent-mac"
 GENERATION = os.path.join(STATE, "generation")
@@ -48,6 +56,13 @@ DEFAULTS = "/usr/bin/defaults"
 NETSTAT = "/usr/sbin/netstat"
 REMOTE_MANAGEMENT = "/Library/Preferences/com.apple.RemoteManagement"
 SCREEN_PORT = "5900"
+PFCTL = "/sbin/pfctl"
+PF_ANCHOR = "com.apple/agent-mac.screen"
+GUARDED_PORTS = (SCREEN_PORT, "3283")  # Screen Sharing and Remote Management
+GUARD_RULES = "block drop in quick on ! lo0 proto { tcp udp } from any to any port { 5900 3283 }\n"
+GUARD_RULE_RE = re.compile(r"^block drop in quick on ! ?lo0 proto tcp from any to any port = ([0-9]+)$")
+LISTEN_TRIES = 10
+LISTEN_PAUSE = 1.0
 
 
 def answer(value: dict) -> None:
@@ -94,6 +109,29 @@ def screen_listeners() -> list[str]:
     return hosts
 
 
+def guard() -> None:
+    """Put the anchor that drops the Screen Sharing ports off the loopback in force (rules, then pf enabled)."""
+    run([PFCTL, "-a", PF_ANCHOR, "-f", "-"], GUARD_RULES)
+    run([PFCTL, "-E"])  # enables pf, counted by reference; never disables what another part of the box enabled
+
+
+def guarded() -> bool:
+    """Whether pf is enabled and the anchor drops every port of GUARDED_PORTS on every interface but the loopback."""
+    if not any(line.startswith("Status: Enabled") for line in run([PFCTL, "-s", "info"]).splitlines()):
+        return False
+    ports = set()
+    for line in run([PFCTL, "-a", PF_ANCHOR, "-s", "rules"]).splitlines():
+        match = GUARD_RULE_RE.match(line.strip())
+        if match:
+            ports.add(match.group(1))
+    return ports >= set(GUARDED_PORTS)
+
+
+def contained(hosts: list[str]) -> bool:
+    """Whether the listeners `hosts` of the Screen Sharing port are reachable on the loopback only."""
+    return all(loopback(host) for host in hosts) or guarded()
+
+
 def cmd_probe() -> None:
     try:
         with open(GENERATION, encoding="utf-8") as handle:
@@ -106,7 +144,7 @@ def cmd_probe() -> None:
             "accounts": people(),
             "workspace": os.path.lexists(WORKSPACE),
             "helper": os.access(HELPER, os.X_OK) and os.path.isfile(CORE),
-            "screen_local": all(loopback(host) for host in screen_listeners()),
+            "screen_local": contained(screen_listeners()),
         }
     )
 
@@ -135,8 +173,9 @@ def cmd_screen_start() -> None:
     with open(ACCOUNT_FILE, encoding="utf-8") as handle:
         name = handle.read().strip()
     run([DEFAULTS, "write", REMOTE_MANAGEMENT, "VNCOnlyLocalConnections", "-bool", "yes"])
-    # Whatever the setting did: a start that fails, no listener, a listener off the loopback, or a check that cannot
-    # run switches the screen off again.
+    guard()
+    # Whatever the setting and the anchor did: a start that fails, no listener, a listener off the loopback without
+    # the anchor in force, or a check that cannot run switches the screen off again.
     local = False
     try:
         run(
@@ -162,7 +201,12 @@ def cmd_screen_start() -> None:
             ]
         )
         hosts = screen_listeners()
-        local = bool(hosts) and all(loopback(host) for host in hosts)
+        for _ in range(LISTEN_TRIES - 1):  # the listener may come up a moment after the restart
+            if hosts:
+                break
+            time.sleep(LISTEN_PAUSE)
+            hosts = screen_listeners()
+        local = bool(hosts) and contained(hosts)
     finally:
         if not local:
             screen_off()

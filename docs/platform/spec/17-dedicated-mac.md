@@ -69,12 +69,16 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   (or from a cached `.xip` of the operator).
 - **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
   helper, screen_local}` (`screen_local` false when `netstat` shows a TCP listener on port 5900 bound to an address
-  other than the box's loopback), `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed,
-  `/workspace` owned by the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time
-  VNC password on stdin; `VNCOnlyLocalConnections` of `com.apple.RemoteManagement` set first, then Screen Sharing for
-  the account, on the box's loopback only: when the start fails, or `netstat` then shows no listener on port 5900, a
-  listener on port 5900 on another address, or cannot run, Screen Sharing is switched off again and the command
-  fails), `screen-stop`.
+  other than the box's loopback and the screen anchor is not in force), `account-add NAME` (`sysadminctl -addUser …
+  -admin`, random password never printed, `/workspace` owned by the account, `/etc/sudoers.d/NAME`,
+  `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin; first `VNCOnlyLocalConnections` of
+  `com.apple.RemoteManagement` and the screen anchor, then Screen Sharing for the account, on the box's loopback only:
+  when the start fails, or `netstat` then shows no listener on port 5900 within 10 looks a second apart, a listener on
+  port 5900 on another address while the anchor is not in force, or a check cannot run, Screen Sharing is switched off
+  again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/agent-mac.screen` (pf
+  enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it is in
+  force when `pfctl -s info` says enabled and the anchor holds the drop rule for each port, so the screen stays on the
+  loopback whichever address macOS binds its listener to.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at each verification (§6).
@@ -140,8 +144,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `agent-runner mac restore <box>`.
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
-  answers, Screen Sharing listens on the loopback only (`screen_local`). Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
-  erase is a row of `runner.mac_erase` (method, start, end, outcome).
+  answers, Screen Sharing is reachable on the loopback only (`screen_local`). Otherwise `failed` with the list of what
+  did not hold (`problem`), and the erase is recorded `failed`. Every erase is a row of `runner.mac_erase` (method, start, end, outcome).
 
 ## 7. Data (runner migration 0052)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
