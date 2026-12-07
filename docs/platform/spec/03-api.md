@@ -363,8 +363,8 @@ in flight** is over its admission's bound after one that is not - the load is th
 `requested` … `prompt_delivering` and `resuming`, every workgroup; not a main session that started without a first
 prompt and waits in `prompt_delivering` for the person until a prompt waits for its delivery), each 75 % of one core;
 a device short of memory (the memory half of the capacity warning below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
-the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
-the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
+the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib` less
+`memory_queued_mib`, `Capacity.host_free_mib`) measured from the device with the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
 every key before it (last resort, catching up, CPU over, memory short, and for the RAM step the CPU step); the level; the most `vm_slots_free`; the most
 free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
 bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
