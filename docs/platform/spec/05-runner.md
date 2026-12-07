@@ -944,8 +944,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and only when no look found it away since the listing began, and a VM deleted because its instance is gone only
   when its slot listed again after that look lacks it too and one more fresh look after those second listings - all
   of them taken at once before the first deletion - finds the volume stayed in place (a look that raised holds every
-  leftover), else the VM stays
-  a leftover for the next round (`deletion_held step=reconcile ...
+  leftover), else the VM stays a leftover for the next round (`deletion_held step=reconcile ...
   cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1); the orphans follow
   a look of their own.
 - **Slot pass** (task `workvm`, every minute after the idle pass; held while the volume of the slot homes is away,
@@ -956,9 +955,9 @@ counts only while its VM is needed, and **the free resources, not a fixed number
     taken once every slot is listed, finds it in place, no look found it away since the listing began and the slot
     listed again after that look lacks the instance too and one more fresh look after those second listings - every
     such slot listed at once before the first deletion - finds the volume stayed in place; else nothing is deleted
-    this round (`deletion_held
-    step=slot_pass ... cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1;
-    a look that raised holds every VM of the pass, logged once);
+    this round (`deletion_held step=slot_pass ...
+    cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1; a look that
+    raised holds every VM of the pass, logged once);
   - `starting` without a request that starts it → deleted (`failed`);
   - `running`/`stopping` but the instance does not run → `stopped` (`workvm.state` `stopped`, reason `failed`; disk
     kept); a run or browser VM is deleted instead (its owner obtains a new one);
