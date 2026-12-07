@@ -53,7 +53,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
@@ -112,9 +112,9 @@ def _path(text: str, *, write: bool = False) -> UUID:
     return found
 
 
-def _after(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -137,10 +137,13 @@ async def get_subscriptions_usage(
     period: str | None = None,
     since: str | None = None,
     until: str | None = None,
+    session: str | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
-    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now))
+    narrow = usage.narrowed(session, task)
+    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
 
 
 @router.get("/v1/me/subscriptions/history", auth="browser", right="user", read_resource="me.subscriptions.history")
@@ -151,9 +154,10 @@ async def get_subscriptions_history(
     since: str | None = None,
     until: str | None = None,
     step: str | None = None,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
-    query = history.checked(since, until, step, now)
+    query = history.checked(since, until, step, now, cursor)
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
@@ -191,7 +195,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {"version": change.version}
 
 
@@ -208,7 +212,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {}
 
 

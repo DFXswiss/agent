@@ -288,8 +288,9 @@ describe('invitation names', () => {
         ).inviteId,
       );
     const [forBob, forCy, forDee] = ids as [string, string, string];
+    // the hub lists each as settled by the account that registered with it (a member now)
     const settle = (id: string, user: string) =>
-      w.hub.invites.set(id, { ...w.hub.invites.get(id)!, registered: true, registered_user: user } as never);
+      w.hub.invites.set(id, { ...w.hub.invites.get(id)!, registered: true, status: 'settled', accepted_by: user });
     settle(forBob, bob.id);
     settle(forCy, cy.id);
     settle(forDee, dev2.id);
@@ -303,7 +304,7 @@ describe('invitation names', () => {
         wraps: [],
         events: [],
       });
-      w.hub.invites.get(forBob)!.state = 'revoked';
+      Object.assign(w.hub.invites.get(forBob)!, { state: 'revoked', status: 'revoked', accepted_by: null });
       return { seq: result.head.seq };
     });
     mount(w, screens, `/o/${w.org}/members`);

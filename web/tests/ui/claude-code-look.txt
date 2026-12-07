@@ -11,7 +11,7 @@
 
 ## header
 {claude| ▐}{claude,bg=black|▛███▛█}   {b|Claude Code} {inactive|v2.1.330}
-{claude|▝▜}{claude,bg=black|█████}{claude|█▀}  {inactive|Opus 5.5 · Claude subscription}
+{claude|▝▜}{claude,bg=black|█████}{claude|█▀}  {inactive|Opus 5.5 · own subscription}
 {claude| ▝▝   ▝▝ }  {inactive|/srv/sessions/0190f000-0000-7000-8000-0000000000a1/work}
 
 ## prompt

@@ -4238,6 +4238,45 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "topic.fields",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "label.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "view.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "entry",
           "task": "empty",
           "wg": "empty"
@@ -4395,6 +4434,20 @@
         "kind": "task.meta",
         "note": "only as result of the operation task.set_title or person.request",
         "right": "device_assigned_wg",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "empty",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "task.fields",
+        "right": "wg_write",
         "scope": "wg"
       },
       {
@@ -4672,6 +4725,21 @@
         "kind": "mac.state",
         "right": "device_assigned_wg_session",
         "scope": "wg"
+      },
+      {
+        "authors": [
+          "device"
+        ],
+        "header": {
+          "ref": "set",
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "ci.check",
+        "note": "only for a run this device wrote first, under the same task (hub)",
+        "right": "device_ci_run",
+        "scope": "wg"
       }
     ],
     "notify_allowed": [
@@ -4680,6 +4748,7 @@
     "rights": {
       "device_assigned_wg": "author device is assigned to the workgroup",
       "device_assigned_wg_session": "author device is assigned to the workgroup and the session runs on it",
+      "device_ci_run": "author device is assigned to the workgroup; at the hub also: the header's session belongs to its task and runs on the author device or registered a pull-request link, and no event of another device or task names the run",
       "local_session_starter": "author (an agent: its user) has write access to the workgroup and started the header's local session",
       "org_admin": "author is an admin of the org",
       "org_member": "author is a member of the org",

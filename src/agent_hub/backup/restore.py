@@ -17,7 +17,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    with its header (the org's log head, the platform-log and audit heads);
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
-   rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
+   rollup cursor, the market prices of ADR-477 and the start of the time matching of prompts and steps,
+   `prompt_steps_by_time`) is empty; the seeded rows are replaced by the exported ones;
 7. `conflict`: no org appears twice (`file:duplicate_org`); no audited change and no unaudited deletion of a row
    several files hold lies between the exports (decision DR-01 5) - all files name the same platform-log and audit
    heads, and every file holds each row its export selects (its rule with the file's selection) that an older file or

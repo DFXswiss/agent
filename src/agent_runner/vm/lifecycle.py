@@ -88,7 +88,9 @@ Every placement is logged with the chosen VM, its size, the room measured there,
 reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`; `disk`: the guest's free disk is below
 `VM_DISK_FREE_MIN_MIB`, ADR-539 - a VM without room like a full one) and the reason of the choice:
 `runner.vm.placement wg_id= vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib=
-fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]` -
+fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]
+[wg_wait_ms=]` - `wg_wait_ms` (from `WG_WAIT_NOTED_S` on) the time the placement waited for the workgroup's lock,
+behind the choices, clones and restarts of the workgroup's other sessions;
 `moved` names the full (or closed) preferred VM left (`from=`) and how the new one was found (`via=`), `stay=` why a
 session stayed on a preferred VM without room or closed, `cordoned=` that the chosen VM is closed for new sessions.
 Such a placement (`fits=no|unknown`) also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay=
@@ -190,6 +192,9 @@ RECONCILE_WAIT_S = 60.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
 # it but not yet named it on the session row never loses it.
 DEDICATED_GRACE_S = 300.0
+WG_WAIT_NOTED_S = 1.0
+"""From this wait for the workgroup's lock on, the placement line names it (`wg_wait_ms`): a start whose step `vm`
+took minutes waited behind the clones and restarts of other sessions of its workgroup, not for its own clone."""
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
@@ -215,6 +220,9 @@ class Placement:
     outdated: list[VmRow] = field(default_factory=list)
     """The preferred VMs a new subagent passed over as `golden` (ADR-075 addendum 9): first in the fallback of
     `capacity_exhausted`, before the other VMs of an older golden; never a closed VM."""
+    waited_s: float = 0.0
+    """How long the placement waited for the workgroup's lock: every choice of the workgroup - with the clone or restart
+    it ends in - runs under it, one after the other (logged as `wg_wait_ms` from `WG_WAIT_NOTED_S` on)."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
@@ -321,9 +329,10 @@ class VmManager:
 
     async def report(self) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
-        section 2 (`cpus` and `disk_free_mib` only when known) and both inputs of the capacity warning, the memory free
-        for a new VM and the CPU load with the admission's bound (contracts/changes/DEVICE-CPU.md); no free slot
-        without a ready golden and a VM."""
+        section 2 (`cpus` and `disk_free_mib` only when known) and every input of the capacity warning - the memory free
+        for a new VM, the really free memory, the promise and its bound, the queue, and the CPU load with the
+        admission's bound (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md); no free slot without a ready golden and
+        a VM."""
         env = self.env
         admission = env.admission
         load = await admission.cpu_load()
@@ -340,8 +349,16 @@ class VmManager:
             "vms_running": vms,
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
-            # the work VMs waiting here will take their RAM: a device with a queue ranks after one without (E-50)
-            "memory_free_mib": max(0, capacity.memory_free_mib - admission.queued_mib()),
+            # every input of the warning on its own, so the hub names what is short (contracts/changes/
+            # CAPACITY-STATE.md): the room `vm_slots_free` comes from, the really free RAM, the promise and its bound,
+            # and the queue - the work VMs waiting here will take their RAM, so the hub ranks a device with a queue
+            # after one without (E-50)
+            "memory_free_mib": capacity.memory_free_mib,
+            "memory_measured_free_mib": capacity.measured_free_mib,
+            "memory_promised_mib": capacity.promised_mib,
+            "memory_promise_max_mib": capacity.promise_max_mib,
+            "memory_queued_mib": admission.queued_mib(),
+            "vms_queued": admission.queued(),
             **cpu_percents(load, admission.cpu_load_max),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
@@ -412,8 +429,10 @@ class VmManager:
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
+        asked = self.env.clock()
         with requesting(task_id or dedicated):
             async with self.lock(wg_id):
+                placement.waited_s = self.env.clock() - asked
                 try:
                     if dedicated is None:
                         row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
@@ -815,6 +834,8 @@ class VmManager:
             fields["cordoned"] = placement.cordoned[row.id]  # a session tied to a closed VM, or the last resort
         if code is not None:
             fields["code"] = code
+        if placement.waited_s >= WG_WAIT_NOTED_S:
+            fields["wg_wait_ms"] = round(placement.waited_s * 1000)
         env.log("vm.placement", fields)
         if row is not None and placement.room is not None and not placement.room.fits:
             alert: dict[str, str | int] = {"vm_id": row.id, "wg_id": wg_id, "stay": str(placement.stay)}
@@ -887,9 +908,11 @@ class VmManager:
         if await records.is_broken(self.env.db, row.id):
             raise RunnerError("vm_set_aside", step)
 
-    async def stop_for_switch(self, row: VmRow) -> VmRow:
-        """Stop a running VM; the retire hooks take the final checkpoints of its sessions first."""
-        return await self._stop(row)
+    async def stop_for_switch(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
+        """Stop a running VM; the retire hooks take the final checkpoints of its sessions first. `still` is asked after
+        them, right before `limactl stop`: when it answers False (something on the VM works now), the VM is not stopped
+        and the row comes back as it was, `running` (`golden_switch`, 2026-12-04)."""
+        return await self._stop(row, still=still)
 
     async def _clone(self, golden: GoldenRef, org_id: str, wg_id: str, *, evict: bool = True) -> VmRow:
         env = self.env
@@ -1159,11 +1182,14 @@ class VmManager:
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 
-    async def _stop(self, row: VmRow) -> VmRow:
-        """`running` -> `stopping` -> `limactl stop` -> `stopped` (caller holds the workgroup lock)."""
+    async def _stop(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
+        """`running` -> `stopping` -> `limactl stop` -> `stopped` (caller holds the workgroup lock); `still` (the
+        switch's last check, `stop_for_switch`) False after the retire hooks leaves the VM running."""
         env = self.env
-        self._recovered.discard(row.id)
         await self.retire.flush(row)
+        if still is not None and not await still(row):
+            return row  # left running: its mark of an unhealthy restart (`_recovered`) stays as it is
+        self._recovered.discard(row.id)
         stopping = await env.set_state(row, "stopping")
         try:
             await env.blocking(env.lima.stop, row.lima_name)

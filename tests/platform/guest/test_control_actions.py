@@ -289,7 +289,20 @@ def test_suspend_stops_the_unit_and_keeps_the_session(
     assert len(states(context)) == 1
 
 
-@pytest.mark.parametrize("state", ["sandbox_ready", "agent_starting", "prompt_delivering", "working", "stopped"])
+@pytest.mark.usefixtures("manager")
+def test_suspend_also_from_a_session_waiting_in_its_terminal(
+    context: ControlContext, control_client: ControlClient, pane: KeyPane, system: FakeSystem
+) -> None:
+    """KONZEPT E-56: a session started or woken without a prompt waits in `prompt_delivering`; the runner suspends it
+    after the idle time like an idle one."""
+    put(context, "prompt_delivering")
+    assert post(control_client, "suspend") == (200, {})
+    assert current(context) == "suspended"
+    assert system.stopped == [f"agent-session-{SESSION_ID}"] * 2
+    assert pane.keys == []
+
+
+@pytest.mark.parametrize("state", ["sandbox_ready", "agent_starting", "working", "stopped"])
 def test_suspend_only_from_idle(
     context: ControlContext, control_client: ControlClient, pane: KeyPane, manager: sessions.SessionManager, state: str
 ) -> None:

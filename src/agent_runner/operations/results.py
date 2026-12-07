@@ -8,12 +8,17 @@
 - `original_outcome(conn, storage_key, operation_id, wg_id=..., op_type=...)`: the final outcome of an operation of
   the same workgroup from the local row when it ran on this device (same type; `succeeded`/`failed`), else from its
   stored `operation.result` event of that workgroup (opened into memory); None while neither is final or known.
+- `task_commits(...)` / `own_commits(...)`: the commits a task created on any device of its workgroup - this device's
+  rows, and the results of the operations the hub registered for the task on another device (a session that moved
+  devices), opened from the same stored events (`github.push`, `github.rebase`).
+- `task_pulls(...)`: the pull requests a task opened or found with `github.create_pull_request`, the same way (the
+  run a `github.rerun` names must belong to one of them, ADR-552).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +27,8 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.operations import records
 from agent_runner.operations.stored import open_stored
+from agent_runner.orgs.db import session as store_session
+from agent_runner.queries import device_api
 
 INVALID = "result_invalid"
 ERROR_STATUSES = frozenset({"failed", "rejected", "denied", "expired"})
@@ -113,3 +120,122 @@ async def original_outcome(
         return None
     body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
     return None if body is None else outcome_of(body)
+
+
+async def task_commits(
+    conn: AsyncConnection[Any],
+    task_id: str,
+    *,
+    wg_id: str,
+    storage_key: bytes,
+    attested: Sequence[records.Attested] = (),
+) -> set[str]:
+    """Commit SHAs the task created, on whichever device of its workgroup it ran (`github.push`, `github.rebase`;
+    `records.created_commit` of its succeeded `github.commit` and `github.rebase` operations).
+
+    Those of this device come from its rows (`records.task_commits`). Those of another device - a session that moved
+    devices made its commits there - come from `attested`, the hub's registration: the hub accepts an operation only
+    from the device its session runs on and a `result_event_id` only when it names that device's own `operation.result`
+    of that operation (`agent_hub.outbox.handlers_operation`). The result itself is the verified event this device
+    keeps (`runner.operation_result`, every device of the workgroup, `keep`): exactly the attested event, opened again
+    with its signature, and its signed header must name the task, its body the operation, in the task's workgroup.
+    Nothing else attributes a commit: a device of the workgroup cannot attribute one by sending events alone."""
+    found = await records.task_commits(conn, task_id)
+    for op_type, result in await _attested_results(
+        conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=records.TASK_COMMIT_TYPES
+    ):
+        sha = records.created_commit(op_type, result)
+        if sha is not None:
+            found.add(sha)
+    return found
+
+
+async def _attested_results(
+    conn: AsyncConnection[Any],
+    task_id: str,
+    *,
+    wg_id: str,
+    storage_key: bytes,
+    attested: Sequence[records.Attested],
+    types: Sequence[str],
+) -> list[tuple[str, dict[str, Any]]]:
+    """The succeeded results of the attested operations of `types` (`task_commits`): exactly the attested pair of
+    operation and result event, opened again with its signature, whose signed header names the task and whose result
+    has the exact shape of the type the hub named (`records.shaped`)."""
+    # each attested pair of operation and result event, with the type the hub named for it
+    pairs = {(item.operation_id, item.result_event_id): item.type for item in attested if item.type in types}
+    cur = await conn.execute(
+        "SELECT operation_id::text, event_id::text, author_sig, sealed FROM runner.operation_result"
+        " WHERE event_id = ANY(%s::uuid[]) AND wg_id = %s AND sealed->'header'->>'task' = %s",
+        ([event for _operation, event in pairs], wg_id, str(task_id)),
+    )
+    found = []
+    for operation_id, event_id, author_sig, sealed in await cur.fetchall():
+        op_type = pairs.get((operation_id, event_id))
+        if op_type is None:  # the event of another attested operation: exactly the attested pair counts
+            continue
+        body = await open_stored(conn, storage_key, wg_id, sealed, str(author_sig))
+        outcome = None if body is None or body.get("operation_id") != operation_id else outcome_of(body)
+        result = None if outcome is None else outcome.result
+        # the signed result must show the type the hub named: its exact shape (`records.shaped`)
+        if result is not None and records.shaped(op_type, result):
+            found.append((op_type, result))
+    return found
+
+
+PULL_TYPE = "github.create_pull_request"
+_PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
+
+
+async def task_pulls(
+    context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes, hub: bool = False
+) -> set[tuple[str, int]]:
+    """The pull requests of the task as `(repo in lower case, number)` (`github.rerun`, ADR-552): every pull request a
+    `github.create_pull_request` of the task opened or found open (`existing`, the pull request a person or another
+    device opened) on this device - a succeeded operation, or a duplicate whose original succeeded (`original_outcome`)
+    - and, with `hub`, those of its operations the hub registered on another device of the workgroup (a session that
+    moved devices; the repository from the pull request's `url` of the signed result, `_attested_results`). A hub that
+    does not answer adds nothing (fail closed)."""
+    found: set[tuple[str, int]] = set()
+    async with store_session(pool) as conn:
+        cur = await conn.execute(
+            "SELECT params->>'repo', state, result, duplicate_of::text FROM runner.operation WHERE task_id = %s"
+            " AND type = %s AND (state = 'succeeded' OR (state = 'duplicate' AND duplicate_of IS NOT NULL))",
+            (task_id, PULL_TYPE),
+        )
+        for repo, state, stored, duplicate_of in await cur.fetchall():
+            result = stored
+            if state == "duplicate":
+                original = await original_outcome(conn, storage_key, duplicate_of, wg_id=wg_id, op_type=PULL_TYPE)
+                result = None if original is None else original.result
+            number = None if result is None else result.get("number")
+            if type(number) is int:
+                found.add((str(repo).lower(), number))
+    if not hub:
+        return found
+    attested = await device_api.succeeded_operations(context, task_id, (PULL_TYPE,))
+    async with store_session(pool) as conn:
+        results = await _attested_results(
+            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(PULL_TYPE,)
+        )
+    for _op_type, result in results:
+        match = _PULL_URL_RE.fullmatch(str(result["url"]))
+        if match is not None and int(match.group(2)) == result["number"]:
+            found.add((match.group(1).lower(), int(result["number"])))
+    return found
+
+
+async def own_commits(
+    context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes, needed: str | None = None
+) -> set[str]:
+    """The commits of the task (`task_commits`, store `pool`): this device's rows first; the hub's registration of the
+    task's operations (`queries.device_api.succeeded_operations`) is read only when `needed` is not among them (`None`:
+    always), so a session that never moved costs no hub read. A hub that does not answer leaves this device's rows
+    (fail closed)."""
+    async with store_session(pool) as conn:
+        found = await records.task_commits(conn, task_id)
+    if needed is not None and needed in found:
+        return found
+    attested = await device_api.succeeded_operations(context, task_id, records.TASK_COMMIT_TYPES)
+    async with store_session(pool) as conn:
+        return await task_commits(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested)

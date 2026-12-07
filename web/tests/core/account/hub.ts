@@ -46,8 +46,11 @@ export interface SimUser {
   prfSeen: Set<string>;
   settings: { model_access: string; model_id: string | null; locale: string };
   orgs: string[];
-  /** A recovery registered a new passkey: the recovery slot may be replaced once (HUB-03 decision 19). */
-  recoveryRotation?: boolean;
+  /**
+   * The passkey a recovery registered: a session signed in with it may replace the recovery slot once without an
+   * assertion (HUB-03 decision 19, KOR-01 16a); null once replaced.
+   */
+  recoveryRotation?: string | null;
 }
 
 export interface SimOrg {
@@ -223,10 +226,14 @@ export class SimHub {
       };
     }
     if (method === 'PUT' && path === '/v1/me/bundles/recovery') {
-      return (body, user) => {
+      return (body, user, _target, key) => {
         const data = body as { bundle_ct: string; new_recovery_id: string; assertion?: Record<string, string> };
         if (data.assertion === undefined) {
-          if (user!.recoveryRotation !== true) throw new HubFailure(403, 'forbidden');
+          // only the session of the passkey the recovery registered, like `allowed_after_recovery`
+          const rotation = user!.recoveryRotation ?? null;
+          if (rotation === null || this.sessions.get(key!)?.credential !== rotation) {
+            throw new HubFailure(403, 'forbidden');
+          }
         } else {
           // KOR-01: an assertion of this user's passkey for its own ceremony (challenge and signature are checked
           // by the hub's tests; the fake authenticator signs nothing)
@@ -235,7 +242,7 @@ export class SimHub {
           if (ceremony?.kind !== 'rotate' || ceremony.user !== user!.id) throw new HubFailure(400, 'ceremony_invalid');
           if (!user!.credentials.has(data.assertion.credential_id!)) throw new HubFailure(400, 'credential_invalid');
         }
-        user!.recoveryRotation = false;
+        user!.recoveryRotation = null;
         user!.recoveryId = data.new_recovery_id;
         user!.bundles.set('recovery', data.bundle_ct);
         return {};
@@ -424,7 +431,7 @@ export class SimHub {
       const further = this.users.get(ceremony.user!)!;
       further.credentials.add(String(credential.id));
       this.credentialUser.set(String(credential.id), further.id);
-      if (ceremony.kind === 'recovery') further.recoveryRotation = true;
+      if (ceremony.kind === 'recovery') further.recoveryRotation = String(credential.id);
       return { user_id: further.id, credential_id: credential.id };
     }
     const identity = data.identity as { kem_pub: string; sig_pub: string };

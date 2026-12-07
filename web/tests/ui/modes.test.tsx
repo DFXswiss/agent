@@ -3,6 +3,7 @@
 // needed modes, the refusals, the notice line, and the chips of the task lists and the situation view.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import SHARED from '../../../contracts/fixtures/api/modes-list.response/valid/needs-all.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { Store } from '../../src/core/store/store';
@@ -31,6 +32,7 @@ const entry = (name: string, en: string, de: string, needs: string[] = []) => ({
   accesses: [],
   passes_on: false,
   test: false,
+  needs_all: needs,
 });
 
 const CATALOGUE = {
@@ -131,6 +133,20 @@ describe('the working modes of a new task', () => {
     expect(second!.task_id).not.toBe(first!.task_id);
   });
 
+  it('names every mode the hub lists in needs_all, as the agent tool prints it', async () => {
+    // E-58: the shared fixture the hub test produces and `agent-platform modes list` prints
+    // (tests/platform/hub/modes/test_routes.py, tests/platform/tool/test_modes.py)
+    await composer(SHARED);
+    const rows = await screen.findAllByTestId('composer.mode');
+    expect(rows.map((node) => node.dataset.mode)).toEqual(['a38', 'merge_lane', 'train']);
+    expect(within(rows[0]!).queryByTestId('composer.mode.needs')).toBeNull();
+    expect(within(rows[1]!).getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38');
+    expect(within(rows[2]!).getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38, Merge-Spur');
+    fireEvent.click(within(rows[2]!).getByTestId('composer.mode.with-needs'));
+    const checks = screen.getAllByTestId('composer.mode.check');
+    expect(checks.map((check) => (check as HTMLInputElement).checked)).toEqual([true, true, true]);
+  });
+
   it('shows no field and sends no modes where the hub offers none', async () => {
     const t = await composer(null);
     await waitFor(() => expect(t.client.of('GET /v1/modes')).toHaveLength(1));
@@ -143,9 +159,12 @@ describe('the working modes of a new task', () => {
 });
 
 describe('the working modes of a task', () => {
-  async function page(modes: unknown[] | undefined, options: { writer?: boolean; locale?: 'en' | 'de' } = {}) {
+  async function page(
+    modes: unknown[] | undefined,
+    options: { writer?: boolean; locale?: 'en' | 'de'; catalogue?: unknown } = {},
+  ) {
     const t = await taskWorld();
-    t.client.on('GET /v1/modes', () => CATALOGUE);
+    t.client.on('GET /v1/modes', () => options.catalogue ?? CATALOGUE);
     const row = taskRow(t, modes === undefined ? {} : { modes }) as TaskRow;
     putTasks(t.store, [row, taskRow(t, { task_id: ORIGIN, number: 7 }) as TaskRow]);
     const element = <Page store={t.store} writer={options.writer ?? true} />;
@@ -238,6 +257,30 @@ describe('the working modes of a task', () => {
       ]),
     );
     expect(screen.queryByTestId('task.modes.select')).toBeNull();
+  });
+
+  it('switches the needed modes on in the hub order of needs_all, each after the modes it needs', async () => {
+    // X needs [A, B] and B needs A: needs_all of X is [A, B] in dependency order, so the web sends A, B, X
+    const x = { ...entry('x', 'X', 'X', ['a38', 'merge_lane']), needs_all: ['a38', 'merge_lane'] };
+    const { t } = await page([], { catalogue: { modes: [...CATALOGUE.modes, x] } });
+    const direct: Record<string, string[]> = { a38: [], merge_lane: ['a38'], x: ['a38', 'merge_lane'] };
+    const order: string[] = [];
+    for (const name of Object.keys(direct)) {
+      t.client.on(`PUT /v1/tasks/${TASK}/modes/${name}`, () => {
+        // as the hub: a mode whose direct needs are off is refused
+        const off = direct[name]!.filter((need) => !order.includes(need));
+        if (off.length > 0) throw new HubError('mode_needs', 409, { modes: off });
+        order.push(name);
+        return { mode: mode(name, { changed_at: '2026-11-26T12:00:00.000Z' }) };
+      });
+    }
+    fireEvent.change(await screen.findByTestId('task.modes.select'), { target: { value: 'x' } });
+    const both = screen.getByTestId('task.modes.on-both');
+    expect(both).toHaveTextContent('Switch on together with A38, Merge lane');
+    fireEvent.click(both);
+    await waitFor(() => expect(order).toEqual(['a38', 'merge_lane', 'x']));
+    for (const name of Object.keys(direct)) expect(t.client.of(`PUT /v1/tasks/${TASK}/modes/${name}`)).toHaveLength(1);
+    expect(screen.queryByTestId('task.modes.error')).toBeNull();
   });
 
   it('names the modes a 409 mode_needs asks for and switches them on in one step', async () => {
