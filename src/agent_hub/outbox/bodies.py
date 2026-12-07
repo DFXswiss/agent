@@ -14,6 +14,7 @@ rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
@@ -921,6 +922,11 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
 }
 
 
+CI_JOB_TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
+"""The target of `ci.job` (spec 16 section 18.1): an opaque keyed ID of a head or check, never a pull request number,
+commit or check name."""
+
+
 class AuditBody(Strict):
     """`audit`: one runner-side audit row of the closed list; the detail is checked against its action's schema."""
 
@@ -971,6 +977,8 @@ class AuditBody(Strict):
     def _detail_of_the_action(self) -> AuditBody:
         _absent_not_null(self, ("task_id", "session_id"))
         AUDIT_DETAILS[self.action].model_validate(self.detail)
+        if self.action == "ci.job" and CI_JOB_TARGET.fullmatch(self.target_id) is None:
+            raise ValueError("ci.job target is not opaque")
         return self
 
 
