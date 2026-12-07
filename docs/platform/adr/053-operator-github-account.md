@@ -8,7 +8,7 @@ further users, as the consequences below describe, is no longer possible.
 Amended by ADR-079 (2026-11-24): the platform no longer protects `main`, `master`, `develop` and `release/*` by
 default; for the operator's account, as for every account, GitHub's own branch protection applies, and a workgroup may
 set its own list.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): the token file is replaced by a GitHub identity record of the operator.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): the token file is replaced by a GitHub identity record of the operator.
 
 - [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: yes (as ADR-015)

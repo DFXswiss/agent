@@ -1,7 +1,7 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
 Status: Accepted (2026-11-24)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

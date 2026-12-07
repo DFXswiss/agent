@@ -1,7 +1,7 @@
 # ADR-325: Dedicated Mac – a session orders a whole physical Mac mini like a work VM; erased and set up again before the next task
 
 Status: Accepted (2026-11-26) · Decision of the client · Specification: `docs/platform/spec/17-dedicated-mac.md`
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): §6a: the operator's MDM connector (`MAC_MDM_COMMAND`) runs in the central executor, not on the Mac controller of the platform; the controller asks it for the erase of its box and keeps the DFU restore (§2, P4).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): §6a: the operator's MDM connector (`MAC_MDM_COMMAND`) runs in the central executor, not on the Mac controller of the platform; the controller asks it for the erase of its box and keeps the DFU restore (§2, P4).
 
 - [KONZEPT](../KONZEPT.md): [E-08](../KONZEPT.md#e-08), [E-05](../KONZEPT.md#e-05), [A5](../KONZEPT.md#a-5), [Idee 35](../KONZEPT.md#k-idee-35), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

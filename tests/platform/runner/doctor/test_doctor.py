@@ -719,7 +719,7 @@ def test_without_a_readable_pin_the_version_is_reported_with_a_warning(case: Cas
     assert login_cli(case) == (0, [("warn", "pin_missing", PIN)])
 
 
-# --- hardware_only (rule E-59, ADR-538) -----------------------------------------------------------------------------
+# --- hardware_only (rule E-61, ADR-538) -----------------------------------------------------------------------------
 
 
 def hardware_only(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:

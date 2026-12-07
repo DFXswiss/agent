@@ -1,7 +1,7 @@
 # ADR-100: Subscriptions logged in side by side – an own mailbox per subscription, every login in its own browser sandbox, a check for humans done by the owner, registration of a new account
 
 Status: Accepted (2026-11-26)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): the logins run in the central executor, not on a runner device of the platform; §3: the login VMs (`LOGIN_SANDBOX=vm`, one per login) run on the central executor's host, isolated from its keys, and leave the runner devices with P6 (§2); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): the logins run in the central executor, not on a runner device of the platform; §3: the login VMs (`LOGIN_SANDBOX=vm`, one per login) run on the central executor's host, isolated from its keys, and leave the runner devices with P6 (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

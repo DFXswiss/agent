@@ -54,7 +54,7 @@ Record the results (versions, run IDs, pass counts, PERF numbers) in the change'
 Merge the pin change, then release the golden on every runner device
 ([golden-image-release.md](golden-image-release.md)) and install the same Claude Code version on each runner host
 ([runner-installation.md §1](runner-installation.md#1-prerequisites); the subscription login runs it there, doctor
-`login_cli`; legacy path of rule [E-59](../KONZEPT.md#e-59) until the strip of
+`login_cli`; legacy path of rule [E-61](../KONZEPT.md#e-61) until the strip of
 [ADR-538](../adr/538-a-runner-is-only-hardware.md), a stripped device has no Claude Code on the host). Running workgroup VMs move to the new golden at their next start
 (05 §3.5). Rollback = rebuild from the previous pin ([golden-image-release.md](golden-image-release.md#retire)); release
 on one runner device first and on the others after a day without incidents.

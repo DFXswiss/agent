@@ -110,7 +110,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   Assistant waits on <pane>"; a command `error`, a box the MDM does not know or no new enrollment within 2 h →
   `failed`. The ADE profile the MDM must hold: `EnrollmentSettings.profile()` (`await_device_configuration`,
   `skip_setup_items`, supervised, not removable, hidden administrator `agentctl`).
-- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-59](../KONZEPT.md#e-59), step P4): the
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-61](../KONZEPT.md#e-61), step P4): the
   connector and the operator's MDM credential it uses run in the central executor, with every verb below and the MDM
   follow-up of `MdmEraser` (also after a restore); the Mac controller asks it for the erase and the follow-up of its
   box, reads the state from it and keeps the DFU restore. The connector below describes the state built today.
@@ -174,7 +174,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `mac`; a task Mac is shared by the task's holding sessions, a session Mac belongs to its session. Erase time is not
   billed.
 - Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`). Target of
-  [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-59](../KONZEPT.md#e-59), step P4): `devices` and the
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-61](../KONZEPT.md#e-61), step P4): `devices` and the
   MDM part of `erase` call the MDM through the central executor, which holds the connector and the operator's MDM
   credential; the controller's command only asks it. This line describes the state built today.
 

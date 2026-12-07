@@ -95,7 +95,7 @@ replicas, no second worker.
 As in [runbooks/runner-installation.md](runbooks/runner-installation.md): a dedicated unprivileged runner account,
 Lima ≥ 2.3 with `vz`, PostgreSQL binaries, Python 3.12, **Claude Code on the host at the golden's pin**
 (`claude_code` in `images/versions.json`; the subscription login runs `claude setup-token` on the host, not in a VM;
-the legacy path of rule [E-59](KONZEPT.md#e-59) until the strip of [ADR-538](adr/538-a-runner-is-only-hardware.md)),
+the legacy path of rule [E-61](KONZEPT.md#e-61) until the strip of [ADR-538](adr/538-a-runner-is-only-hardware.md)),
 the agent checkout at the release commit with `pip install -e ".[platform]"` in a virtual environment with pip,
 `agent-runner service install --profile platform --user <runner account>` from an administrator account writing
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` (`UserName` = runner account). The runner only connects

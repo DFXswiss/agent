@@ -62,7 +62,7 @@ Two facts shape the design:
    org use the org's own access (operator subscriptions, platform model access). Superseded for **platform devices** by
    [ADR-470](470-platform-key.md) (rule [E-50](../KONZEPT.md#e-50)): they receive every person's `CK` through the
    platform key; this decision stays for the devices of organizations. Target of
-   [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-59](../KONZEPT.md#e-59), steps P5 and P6): among platform
+   [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-61](../KONZEPT.md#e-61), steps P5 and P6): among platform
    devices only the central executors receive a person's `CK`; runner devices of the platform none.
 4. **Hub checks at append** (besides L1–L8): `pub` equals the subject's registered identity of an active user, the
    anchors are still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the

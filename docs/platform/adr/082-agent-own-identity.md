@@ -249,7 +249,7 @@ ADR-071 §3; the recovering agent then holds the identity again.
    consent this way - it joins again with its own invitation. The hub accepts `trust` only while every active device of
    the organization announced `log.trust` (`409 peer_outdated`, as for `log.support`). A certified platform device can
    also receive the key through the platform key (ADR-470), but only once a certified platform device that is a
-   credential reader of the user has sealed it for the platform key (target of ADR-538, rule E-59, steps P5 and P6:
+   credential reader of the user has sealed it for the platform key (target of ADR-538, rule E-61, steps P5 and P6:
    among platform devices only the central executors receive it, through the central platform key). When a device can receive the key in neither way, `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
    once and name this confirmation (command and web path) as the repair (`identity.NOT_READER`).
 

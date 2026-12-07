@@ -6,7 +6,7 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
 (`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
 
-**A runner device is only hardware** ([KONZEPT E-59](../KONZEPT.md#e-59),
+**A runner device is only hardware** ([KONZEPT E-61](../KONZEPT.md#e-61),
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
 credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
@@ -177,7 +177,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
 | `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6) |
-| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-59, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand). Expected on the legacy path; after the strip it must read `clean` (§7) |
+| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-61, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
@@ -224,7 +224,7 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 
 ## 7. Strip an existing runner device
 
-Rule E-59 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). This
+Rule E-61 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). This
 section strips **platform devices only** (installed with the platform profile, §3a). Every device of an organization -
 installed with the org profile or from the own-device package - is the recorded exception of ADR-538 §6 until open
 decision D-538-1: do not strip it. Strip one device, watch it for a day, then the next. Never strip a device before every precondition holds: its sessions would
@@ -243,11 +243,13 @@ lose model access.
    central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.
 3. A release that contains P6 is published (it refuses the credential settings and its first start deletes the
-   credential rows of the store). Do not update the device's checkout to it yet: step 2 does that after the settings
-   are removed, so the daemon never starts with that release and the old settings.
+   credential rows of the store). Do not update the device's checkout to it yet: step 2 does that with the daemon
+   stopped and starts it again with the kept settings only, so the daemon never runs that release with the old
+   settings.
 4. Every VM of every runner device of the platform - not only of this device - runs a guest of P3 or later
-   (`agent-platform platform fleet` lists the guest stand of every VM). Only then are the rules of the next point put
-   in force, because they end the old path of older guests on every runner device at once (ADR-538 §5).
+   (on every runner device of the platform `agent-runner doctor` reports `guest_stand` as `supported` with the minimum
+   stand of P3 and `agent-runner status` lists no VM of an older stand, as in precondition 5). Only then are the rules
+   below put in force, because they end the old path of older guests on every runner device at once (ADR-538 §5).
    The hub and the central executors run the release of P6 with the recipient rule of ADR-538 §5 ("Nothing
    credential-related stays addressed to a runner device's key"): no `cred` wrap and no platform-key wrap is addressed
    to a platform device without a central certificate; the hub has deleted the sealed `CK` rows of every epoch of the
@@ -275,11 +277,11 @@ lose model access.
    (a Mac controller only). Write down the paths the file settings name (`OPENROUTER_KEY_FILE`,
    `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `MAC_MDM_COMMAND` with
    the MDM credential its connector reads): `doctor` cannot see these files once their settings are gone.
-2. As the runner account, update the checkout to the release of precondition 3 and install it again in `<venv>`
-   (`pip install -e ".[platform]"`, §1), and right after it, without a restart of the daemon in between, install the
-   service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
-   running sessions are suspended with `device_restart` and resume on the central relay with their next prompt; their
-   guests have a boot key by precondition 5).
+2. Stop the daemon (`sudo launchctl bootout system/swiss.dfx.agent-runner`; running sessions are suspended with
+   `device_restart`). Then, as the runner account, update the checkout to the release of precondition 3 and install it
+   again in `<venv>` (`pip install -e ".[platform]"`, §1). Then install the service again with the kept settings only
+   (§3 step 3; the plist is rewritten and the daemon is bootstrapped again; the suspended sessions resume on the
+   central relay with their next prompt; their guests have a boot key by precondition 5).
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
    on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the

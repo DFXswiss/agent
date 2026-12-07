@@ -113,7 +113,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-59, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-61, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -134,7 +134,7 @@ in an older `runner.env` they are ignored, never `config_invalid`, and the start
 (`runner.config.ignored name=<NAME> reason=fixed_limit_removed`). The device admission (§3.8) decides by free RAM,
 CPU and disk.
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-59](../KONZEPT.md#e-59), step P6): the
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-61](../KONZEPT.md#e-61), step P6): the
 > credential settings in the table below (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
 > `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
 > `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
@@ -421,7 +421,7 @@ is logged (`runner.platform_join refused org=… code=…`) and the item skipped
 the next run, which fetches and verifies the organization's log; the devices and clients that hold its keys wrap them
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
 there (`keys_pending`). Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule
-[E-59](../KONZEPT.md#e-59), step P7): a runner device of the platform no longer receives organization and workgroup
+[E-61](../KONZEPT.md#e-61), step P7): a runner device of the platform no longer receives organization and workgroup
 keys; the scheduler judges it by the sealed-session feature its release announces and by a central executor holding
 the workgroup's current key instead, and the guest's boot key is a precondition for delivering a session, not for
 placing it.
@@ -442,7 +442,7 @@ package, never one taken through the platform key) is sealed for it
 halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
 verified platform log (§2.6). A device of an organization never runs the step.
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-59](../KONZEPT.md#e-59)): from step P5 a
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-61](../KONZEPT.md#e-61)): from step P5 a
 > runner device seals no `CK` for the platform key any more (the desired state says so); `CK` go to the central
 > platform key (04-crypto.md §4.15), which only central executors hold. From the strip (P6) this step no longer runs on
 > a runner device: it holds no platform key, and the hub refuses its credential reads. This section describes the
@@ -450,7 +450,7 @@ verified platform log (§2.6). A device of an organization never runs the step.
 
 ### 2.6 Credential cache
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-59](../KONZEPT.md#e-59), step P6): a runner
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-61](../KONZEPT.md#e-61), step P6): a runner
 > device of the platform has no credential cache; the records are fetched and opened by the central executor. This
 > section describes the state built today.
 
@@ -1435,7 +1435,7 @@ Each transition carries the device timestamp; the hub stores its receive time.
 
 ### 6.2 Prompt delivery (follow-up)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-59](../KONZEPT.md#e-59), step P7): the
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-61](../KONZEPT.md#e-61), step P7): the
 > runner of the platform no longer decrypts a prompt; it carries the prompt sealed to the guest's session key by the
 > party open decision D-538-3 names (recommendation: the central executor, which checks the author's signature
 > first). The steps below describe the state built today.
@@ -1740,7 +1740,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
   (`runner.context_pr_involvement` keeps the state of each operation). Target of
-  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-59](../KONZEPT.md#e-59), step P7): the links and
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-61](../KONZEPT.md#e-61), step P7): the links and
   the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who
   registers them then is open decision D-538-3 (recommendation: the central executor). These two items describe the
   state built today.
@@ -1752,7 +1752,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up). Target of
-  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-59](../KONZEPT.md#e-59), step P4): a runner
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-61](../KONZEPT.md#e-61), step P4): a runner
   device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
   acting identity and reports it; the runner holds no identity for it. This item describes the state built today.
 
@@ -1790,6 +1790,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-61](../KONZEPT.md#e-61), step P4): the
+  owner's personal rules below and the GitHub login line of the context block ("connected as …") are opened by the
+  central executor and handed to the guest sealed to its boot key; a runner device of the platform no longer opens the
+  owner's `personal_rules` or `github` record (a guest without a boot key keeps today's path until its VM moves). The
+  text below describes the state built today.
 - Personal rules of the task owner (ADR-344, rule E-48): the request amender `rules.personal` opens the owner's
   `personal_rules` credential record (cached, else fetched once within 0.5 s) for every session start – main session,
   subagent, restart – and sends the text as `harness.personal_rules` (guest 0.17.0 and later); the guest renders it
@@ -1831,7 +1836,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-59](../KONZEPT.md#e-59)): a runner device of
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-61](../KONZEPT.md#e-61)): a runner device of
 > the platform holds no provider credential; the gateway's upstream becomes the central model relay, and selection,
 > quota measurement, renewal and the operator pool run in the central executor. Devices of an organization keep
 > today's model provisioning until open decision D-538-1 (ADR-538 §3, §6). This section describes the state built
@@ -2184,7 +2189,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 ## 11. Credentials, device requests, subscription login (ADR-011)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-59](../KONZEPT.md#e-59)): every device
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-61](../KONZEPT.md#e-61)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
 > `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
 > platform; such a device holds no credential record. Devices of an organization are the recorded exception of
@@ -2306,7 +2311,7 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-59](../KONZEPT.md#e-59), step P2):
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-61](../KONZEPT.md#e-61), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
 > from its keys); the login VMs leave the runner devices of the platform with P6.
 > `session` and `mac` stay on the runner device. This section describes the state built today.
@@ -2522,7 +2527,7 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 
 ## 12. Operations (ADR-012)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-59](../KONZEPT.md#e-59), step P4): every
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-61](../KONZEPT.md#e-61), step P4): every
 > operation of this section that needs a credential (the GitHub operations, `mail.find` of §12.2, `dfx.debug` of
 > §12.3) is executed by the central executor for sessions on platform devices, never with a credential opened on a
 > runner device of the platform; the runner keeps the operations that act on VMs and carries only ciphertext for the
@@ -2910,7 +2915,7 @@ payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test
 No `GUEST_OPERATOR_ROOT`: an own device is an org device, so the operator's root in its guest VMs is off (§1.3,
 ADR-465 addendum); the package offers no way to change a setting, and an update writes the plist again.
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 and §9 (rule [E-59](../KONZEPT.md#e-59)): an own
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 and §9 (rule [E-61](../KONZEPT.md#e-61)): an own
 > device is a device of an organization and the recorded exception of ADR-538 §6 until open decision D-538-1 is taken;
 > with that decision the root helper no longer installs Claude Code for the host, the signed manifest no longer
 > carries the `claude-code` entry and the update removes the copy installed before. This section describes the state
@@ -3055,7 +3060,7 @@ its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pa
 
 ### 17.7 The hosted orchestrator across a pause and a VM switch (ADR-320 §4)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-59](../KONZEPT.md#e-59), step P4): the
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-61](../KONZEPT.md#e-61), step P4): the
 > guest seals the orchestrator's state to the central executor, which opens it for the move and seals it to the boot
 > key of the new VM's guest; the runner stores that ciphertext in a table of its own and no longer seals it under
 > `CK` (the state of a guest without a boot key the runner seals to the central executor's public key itself); from P4

@@ -1365,7 +1365,7 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-59](../KONZEPT.md#e-59), step P4): the
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-61](../KONZEPT.md#e-61), step P4): the
 > private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
 > requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
 > on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
@@ -1620,7 +1620,7 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-59](../KONZEPT.md#e-59), step P7): a
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-61](../KONZEPT.md#e-61), step P7): a
 > runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
 > `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
 > This section describes the state built today.

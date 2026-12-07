@@ -5,7 +5,7 @@ CI" without the platform browser, starting it and checking that the pull request
 commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
 
-**Legacy path until ADR-538 P4** (rule [E-59](../KONZEPT.md#e-59), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
+**Legacy path until ADR-538 P4** (rule [E-61](../KONZEPT.md#e-61), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
 device. Until the central executor takes them, the steps below that create the App key file and let the controller
 call GitHub stay as they are; the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))

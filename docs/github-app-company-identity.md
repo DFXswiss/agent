@@ -6,7 +6,7 @@ App and makes it the default, every GitHub step of a task - reads, branches, com
 reviews - acts as the App's bot user `<slug>[bot]`. GitHub signs the App's commits, and the person who gave the
 instruction is named in a `Co-authored-by` trailer.
 
-> Target of [ADR-538](platform/adr/538-a-runner-is-only-hardware.md) (rule E-59): for sessions on platform devices the
+> Target of [ADR-538](platform/adr/538-a-runner-is-only-hardware.md) (rule E-61): for sessions on platform devices the
 > central executor of the platform holds the App's private key and mints the installation tokens, never a runner
 > device; "the runner" and "the organization's devices" below describe the state built today (from P6 the platform
 > devices among the readers of the key are the central executors only).
