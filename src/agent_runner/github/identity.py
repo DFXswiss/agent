@@ -167,9 +167,9 @@ CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
 KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
 """The task owner's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
-UNRELEASED: ContextVar[bool] = ContextVar("github_unreleased", default=False)
-"""The task owner's own record exists but is not released to the session's workgroup (the resolution that is
-running)."""
+REFUSED_OWN: ContextVar[str | None] = ContextVar("github_refused_own", default=None)
+"""Why the task owner's own record exists but may not act (the resolution that is running): `not_released` (not
+released to the session's workgroup) or `owner_left` (the owner no longer writes in it)."""
 KEY_MISSING = (
     "The GitHub connection of the task owner exists, but this device has not received the owner's credential key yet;"
     " the operation waits for it and continues by itself once the key arrives."
@@ -197,8 +197,27 @@ def not_released() -> CheckFailed:
     return CheckFailed("identity_unavailable", message=acting.NOT_RELEASED)
 
 
-def unreleased(error: Exception) -> bool:
-    return isinstance(error, CredentialUnavailable) and error.reason == acting.NOT_RELEASED_REASON
+def owner_left() -> CheckFailed:
+    """The task owner no longer writes in the workgroup, so the owner's own record never acts for the task (not held:
+    waiting does not bring the owner back, ADR-636)."""
+    return CheckFailed("identity_unavailable", message=acting.OWNER_LEFT)
+
+
+OWN_REFUSALS = {acting.NOT_RELEASED_REASON: not_released, acting.OWNER_LEFT_REASON: owner_left}
+"""The refusal of each reason the task owner's own record may not act for (`acting.opened`)."""
+
+
+def own_refusal(reason: str | None) -> CheckFailed | None:
+    """The refusal of an own record that may not act (`OWN_REFUSALS`), None for any other reason."""
+    refusal = OWN_REFUSALS.get(reason or "")
+    return None if refusal is None else refusal()
+
+
+def refused_own(error: Exception) -> str | None:
+    """The reason of `OWN_REFUSALS` the error carries, None for any other error."""
+    if isinstance(error, CredentialUnavailable) and error.reason in OWN_REFUSALS:
+        return error.reason
+    return None
 
 
 async def waiting_helps(context: Any, user: str) -> bool:
@@ -313,17 +332,18 @@ def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
 
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
     """The record opens for the operation with a token or as a company record's App (and, with `operator`, is the
-    operator's token). The task owner's own record that is not released to the workgroup is refused with the remedy
-    (`not_released`); a primary record the hub refuses to answer is no missing release, so that record does not open
-    (held as not connected, like any record the hub refuses)."""
+    operator's token). The task owner's own record that is not released to the workgroup, or whose owner no longer
+    writes in it, is refused with its text (`own_refusal`); a primary record the hub refuses to answer is no missing
+    release, so that record does not open (held as not connected, like any record the hub refuses)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
             if operator:
                 return valid_token(body) and body.get("source") == "operator"
             return valid_body(body, found.owner_kind)
     except CredentialUnavailable as unavailable:
-        if unreleased(unavailable):
-            raise not_released() from None
+        refusal = own_refusal(refused_own(unavailable))
+        if refusal is not None:
+            raise refusal from None
         return False
     except HubRefusal:
         return False
@@ -368,7 +388,7 @@ async def _default(
 async def primary(context: Any, operation: Any) -> Resolved | None:
     """The task owner's own primary record when it opens with a token and is released to the workgroup. A record this
     device cannot open for want of the owner's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d), one
-    that is not released likewise (`UNRELEASED`)."""
+    that may not act - not released, or its owner no longer writes in the workgroup - likewise (`REFUSED_OWN`)."""
     try:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
@@ -377,8 +397,9 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
     except (CredentialUnavailable, HubRefusal) as unavailable:
         if isinstance(unavailable, CredentialUnavailable) and unavailable.reason == "key_missing":
             KEY_ABSENT.set(True)
-        if unreleased(unavailable):
-            UNRELEASED.set(True)
+        reason = refused_own(unavailable)
+        if reason is not None:
+            REFUSED_OWN.set(reason)
         return None
     async with store_session(context.pool) as conn:
         record_id = await acting.primary_record_id(conn, operation)
@@ -616,11 +637,12 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     except Held:
         raise not_connected() from None
     KEY_ABSENT.set(False)
-    UNRELEASED.set(False)
+    REFUSED_OWN.set(None)
     own = await primary(context, operation)
     found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
-    if found is None and UNRELEASED.get():
-        raise not_released()  # only the owner's release helps: not held
+    refusal = None if found is not None else own_refusal(REFUSED_OWN.get())
+    if refusal is not None:
+        raise refusal  # only the owner's release or write access helps: not held
     if found is None:
         # waiting helps only a device that may receive H's credential key; any other never receives H's connection
         if not await waiting_helps(context, user):

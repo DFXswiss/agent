@@ -523,6 +523,31 @@ def test_the_connection_request_answers_for_the_acting_users_own_record(
     run(store_dsn, body, github)
 
 
+def test_an_owner_who_no_longer_writes_is_refused_and_not_held(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-636 (Review 2 of #636): the owner's own records - the primary one and a further one chosen explicitly - act
+    only while the owner still writes in the workgroup; otherwise the resolution and the verified connection refuse
+    `identity_unavailable` with `acting.OWNER_LEFT`, not held. The verified log's answer stands in here
+    (`acting._owner_writes`); against the real log: `test_owner_left.py`."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await legacy(env)
+        further = hub.add(identity_body(login="octo-second", user_id=102), owner=ALICE)
+
+        async def gone(_context: Any, _operation: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(acting, "_owner_writes", gone)
+        for params in (None, {"github_identity": further}):
+            with pytest.raises(CheckFailed) as left:
+                await resolve(env, params)
+            assert (left.value.code, left.value.message) == ("identity_unavailable", acting.OWNER_LEFT)
+        with pytest.raises(CheckFailed) as left:
+            await precheck.verified_connection(request_of(env))
+        assert (left.value.code, left.value.message) == ("identity_unavailable", acting.OWNER_LEFT)
+
+    run(store_dsn, body)
+
+
 def test_a_record_without_the_key_on_this_device_says_why(store_dsn: str) -> None:
     """ADR-470 section 6 d: the person's own record exists, but this device holds no `CK` to open it yet."""
 
@@ -607,6 +632,7 @@ def test_identity_client_opens_exactly_the_resolved_record_for_the_acting_user(s
     ("failure", "expected"),
     [
         (cache.CredentialUnavailable(acting.NOT_RELEASED_REASON), ops.NotReleased),
+        (cache.CredentialUnavailable(acting.OWNER_LEFT_REASON), ops.OwnerLeft),
         (cache.CredentialUnavailable("missing"), ops.NotConnected),
         (HubRefusal(403, "forbidden"), ops.NotConnected),
         (HubTransportError("hub_unreachable"), GitHubError),

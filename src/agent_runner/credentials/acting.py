@@ -125,6 +125,7 @@ from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import app, operator
 from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal
 
 PERSONAL_KINDS = frozenset({"github"})
@@ -140,6 +141,15 @@ NOT_RELEASED = (
     " it. The task owner releases it in the web (Settings, GitHub: the workgroups where the agents of your tasks act)"
     f" or with {RELEASE_COMMAND}; until then only a company account enabled for this workgroup or the operator's"
     " account acts (`github.list_identities`)."
+)
+OWNER_LEFT_REASON = "owner_left"
+"""`CredentialUnavailable.reason` of the task owner's own record while the owner no longer writes in the operation's
+workgroup (removed from the organization or without write access there, `still_acting`)."""
+OWNER_LEFT = (
+    "The task owner no longer writes in this workgroup (removed from the organization or without write access), so"
+    " the owner's own GitHub account no longer acts for the task. Only a company account enabled for this workgroup"
+    " or the operator's account acts (`github.list_identities`); otherwise a writer of the workgroup continues the"
+    " work in a task of their own. Nothing was sent."
 )
 OWNER_UNKNOWN = (
     "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
@@ -320,15 +330,29 @@ async def still_acting(context: Any, conn: AsyncConnection[Any], session_id: str
     if found is None:
         return None
     org_id, wg_id = found
+    return person if await _writes(context, conn, org_id, wg_id, person) else None
+
+
+async def _writes(context: Any, conn: AsyncConnection[Any], org_id: str, wg_id: str, person: str) -> bool:
+    """The person may write in the workgroup by the verified logs (`still_acting`)."""
     book = book_for(context)
     await book.ensure_loaded(conn)  # a check before the daemon's first load reads the stored copies, never none
     log = book.log(org_id)
     if log is None:
-        return None
+        return False
     state = log.state
-    if state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id):
-        return person
-    return None
+    return bool(state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id))
+
+
+async def _owner_writes(context: Any, operation: Acting) -> bool:
+    """The task owner still writes in the operation's workgroup (`still_acting`): an own record of an owner who was
+    removed or lost write access never acts for the task (ADR-636). A stand-in without its organization - the branch
+    keeper's, which opens the owner only after `writing_owner` - is checked by its caller."""
+    org_id, wg_id, owner = getattr(operation, "org_id", None), getattr(operation, "wg_id", None), operation.owner_id
+    if not isinstance(org_id, str) or not isinstance(wg_id, str) or owner is None:
+        return True
+    async with store_session(context.pool) as conn:
+        return await _writes(context, conn, org_id, wg_id, owner)
 
 
 async def writing_owner(context: Any, conn: AsyncConnection[Any], session: OwnedSession) -> str | None:
@@ -401,11 +425,19 @@ def _own_read(operation: Acting) -> bool:
     return getattr(operation, "own_read", False) is True
 
 
-def _check_release(operation: Acting, body: Mapping[str, Any]) -> None:
-    """`not_released` unless the body is released to the operation's workgroup, the read is a person's own, or the
-    body is a copy of the operator's account (`source:"operator"`, ADR-053: no personal connection of the owner)."""
-    if _own_read(operation) or body.get("source") == "operator":
+def _exempt(operation: Acting, body: Mapping[str, Any]) -> bool:
+    """A person's own read or a copy of the operator's account (`source:"operator"`, ADR-053: no personal connection of
+    the owner) needs neither the owner's release nor the owner's write access."""
+    return _own_read(operation) or body.get("source") == "operator"
+
+
+async def _check_release(context: Any, operation: Acting, body: Mapping[str, Any]) -> None:
+    """`owner_left` while the owner no longer writes in the operation's workgroup (`_owner_writes`), `not_released`
+    unless the body is released to it - neither for an exempt body (`_exempt`)."""
+    if _exempt(operation, body):
         return
+    if not await _owner_writes(context, operation):
+        raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
     if not released(body, getattr(operation, "wg_id", None)):
         raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
 
@@ -448,7 +480,7 @@ async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[di
             raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if operator.foreign_copy(context, user, body.get("token")):
             raise cache.CredentialUnavailable("shared")
-        _check_release(operation, body)
+        await _check_release(context, operation, body)
         yield body
 
 
@@ -468,9 +500,11 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
                 raise cache.CredentialUnavailable("app_form")
             if operator.foreign_copy(context, record.owner, body.get("token")):
                 raise cache.CredentialUnavailable("shared")
-            exempt = _own_read(operation) or body.get("source") == "operator"
-            if not exempt and not await _primary_released(context, operation, record.owner):
-                raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
+            if not _exempt(operation, body):
+                if not await _owner_writes(context, operation):
+                    raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
+                if not await _primary_released(context, operation, record.owner):
+                    raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
         yield body
 
 

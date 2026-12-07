@@ -36,7 +36,12 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    ADR-078 skips an unreleased own record like a missing one; explicit choices, defaults, company records of the
    organization and the operator's account keep their order. When nothing else acts the step is refused
    `identity_unavailable` with the remedy (`acting.NOT_RELEASED`, not held: only the owner's release helps). The
-   person of the turn's own account is never used for a task (it is no record of the task's owner). The owner releases
+   person of the turn's own account is never used for a task (it is no record of the task's owner). The owner's own
+   records act, besides the release, only while the owner still writes in the operation's workgroup by the verified
+   log (`acting._owner_writes`, the check of `still_acting`; else `CredentialUnavailable("owner_left")`): an owner
+   removed from the organization or without write access there is refused `identity_unavailable` (`acting.OWNER_LEFT`,
+   not held), before any request reaches GitHub - for every operation, as `writing_owner` does for the background
+   work (Review 2 of #636). A person's own read and the operator's copy stay exempt. The owner releases
    with `agent-platform credentials release-github --wg <wg>... | --none` (`agent_platform.creds.release_github`): the
    record, written by the device that made the connection, is opened, its release changed and sealed again as the
    owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of

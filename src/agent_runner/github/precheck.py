@@ -60,6 +60,8 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
             answer = await client.request("GET", "/user")
     except ops.NotReleased:
         raise identity.not_released() from None  # only the owner's release helps: not held (ADR-636)
+    except ops.OwnerLeft:
+        raise identity.owner_left() from None  # waiting does not bring the owner back: not held (ADR-636)
     except ops.NotConnected:
         # held only while the connection may still reach this device (`identity.waiting_helps`)
         user = acting.identity_user(request.operation)

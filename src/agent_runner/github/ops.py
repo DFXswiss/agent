@@ -69,6 +69,11 @@ class NotReleased(NotConnected):
     """The task owner's own GitHub record exists but is not released to the operation's workgroup (ADR-636)."""
 
 
+class OwnerLeft(NotConnected):
+    """The task owner's own GitHub record exists but the owner no longer writes in the operation's workgroup
+    (ADR-636)."""
+
+
 def quota_owner(body: Mapping[str, Any], label: str) -> str:
     """Whose rate gate a client uses (HOT-52): GitHub counts requests per account, so every record of one GitHub
     account (`user_id`, the account ID the identity check of ADR-078 section 4 confirmed) shares one gate - a person's
@@ -208,6 +213,8 @@ async def actor_client(context: Any, operation: Operation) -> AsyncIterator[GitH
     except CredentialUnavailable as unavailable:
         if unavailable.reason == acting.NOT_RELEASED_REASON:
             raise NotReleased from None
+        if unavailable.reason == acting.OWNER_LEFT_REASON:
+            raise OwnerLeft from None
         raise NotConnected from None
     except HubRefusal:
         raise NotConnected from None

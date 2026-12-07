@@ -2471,8 +2471,10 @@ Pipeline for every `request_operation`:
    organization; the operator's account for members of its organization, checked against the verified membership
    log). The human is the task owner (ADR-636; an unknown owner: `identity_forbidden`); without any identity while the
    owner's own record is not released the operation is rejected `identity_unavailable` with the remedy
-   (`agent-platform credentials release-github`). Choices and defaults come from the desired
-   state and are kept in the store (`github_selection`, `github_default`), so a restart without the hub never falls back
+   (`agent-platform credentials release-github`); the owner's own records act only while the owner still writes in
+   the workgroup by the verified log, an owner removed or without write access there is rejected
+   `identity_unavailable` (`acting.OWNER_LEFT`, not held) before GitHub is asked. Choices and defaults come from the
+   desired state and are kept in the store (`github_selection`, `github_default`), so a restart without the hub never falls back
    to another account; identity records are fetched by ID (`GET /v1/device/github-identities/{id}`), verified like
    every credential record (a company record only with an active admin of its organization as author) and opened with
    the user's `CK` or the org key of the record's epoch. An explicit choice the human may not use is rejected with
