@@ -2,7 +2,8 @@
 
 Status: Proposed (2026-12-04; concept only – nothing is built until the owner takes the decisions of §10 and orders
 the steps of §9). On acceptance it amends [ADR-098](098-working-modes.md) §5 (outside messages are content-free) by the
-one exception `report.mail` (§4).
+one exception `report.mail` (§4); the Telegram channel of [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)
+is a channel of the user's own conversation, not an outside message.
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [§12 Punkt 5](../KONZEPT.md#k-12-b5), [A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15), [A22](../KONZEPT.md#a-22)
 - Deviates from DESIGN.md: no
@@ -362,7 +363,7 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
 | Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so the intersection of ADR-089 cannot widen (§3.3) |
 | Urgency and quota pauses (task 01a2421b, #639) | urgency `low`; paused first, resumed by itself |
-| Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57), bound to the mode `business`, only to the owner, only once a day |
+| Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57) among outside messages, bound to the mode `business`, only to the owner, only once a day; the hosted orchestrator's Telegram channel ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)) is a channel of the user's own conversation, not an outside message |
 
 ### 8. What is built and what is new
 
