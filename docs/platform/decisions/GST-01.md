@@ -51,7 +51,9 @@ Small decisions of the guest-core package (05-runner.md §5.1, §4.4, §4.6 nos.
     Kinds that need control-side checks get dedicated ops in later packages (prompt origin with `prompt_registry`,
     `operation.request`/`platform.query` only through `pending.create`, file records read as root), so a compromised
     API process cannot forge transcript output, session states or prompt acceptances. A `session_id` must name an
-   active session (not `stopped`/`failed`), as for `pending.create`.
+   active session (not `stopped`/`failed`), as for `pending.create`; a `usage` record may also name a session that
+   ended meanwhile, because the model gateway reads an answer to its end after its session stopped (GST-04 decision
+   13).
 11. The API process binds `127.0.0.1` only (not configurable). Port: `AGENT_GUEST_API_PORT`, default 7700, `0` for
     tests. Handler limit 10 s (05 §5.1, hooks and MCP) through a worker thread; a route may set its own `timeout`
     because 03 §12 lets MCP `request_operation` wait 20 s and `get_operation` up to 30 s (the two sections differ;

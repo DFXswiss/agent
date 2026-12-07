@@ -169,6 +169,37 @@ def test_an_automatic_login_signs_in_with_the_given_address(
     )
 
 
+def test_an_automatic_login_the_program_reports_for_another_account_is_not_stored(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """The mailbox automation signs in with the subscription's address, the program reports another account: the
+    login ends `token_invalid` and the record stays as it was."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+
+    def install(env: Any) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        hubs[0].add(subscription_body(email=USER, mailbox=mailbox_body(login)), owner=ALICE, record_id=RECORD)
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        assert run.bodies()[-1] == {"step": "failed", "code": "token_invalid"}
+        assert "token" in login.auth.state()["milestones"]  # the automation signed in and the program finished
+        assert hubs[0].puts == []
+        assert "automation_failed" not in run.env.log()
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "automatic", "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login, "--variant", "other-account")},
+        automation=True,
+        before=install,
+    )
+
+
 @pytest.mark.parametrize("unreadable", [True, False])
 def test_no_address_is_handed_on_when_the_record_cannot_be_read_or_holds_none(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], unreadable: bool

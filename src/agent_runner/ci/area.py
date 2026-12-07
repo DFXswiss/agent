@@ -5,7 +5,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 | Operation | Body | Answer |
 |---|---|---|
-| `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
+| `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
+| `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
 | `capacity` | `size` | `fits`: a CI VM would start now (`can_start`, kind `ci`) or the hub hints `handover_room` |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
@@ -14,9 +15,14 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 
-- **pull**: a pull request counts only when a session of this device created it: a succeeded
-  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
-  is that operation's task, workgroup and organization, and its session bears the runtime.
+- **pull**: a pull request counts only when a session of the platform created it: a succeeded
+  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number that did not
+  adopt a pull request open already (`result.existing`, D-12), else - a
+  session of another device - the link that session's runner registered at the hub, read and opened with the
+  workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
+  is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
+- **review**: this device's record of the defect-free Review 1 comment only; the controller reads a Review 1 comment
+  posted on another device from GitHub itself (`controller.Controller._reviewed`).
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
@@ -72,7 +78,7 @@ from agent_runner.ci.repos import repo_name
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records
+from agent_runner.workvm import full_suite, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -91,6 +97,7 @@ DEFER_S = 300.0
 `handover_room` came on again (`CiHandover.room_epoch`): the hint may disagree with the decision for one task
 (`agent_hub.handover.target.room_hint`), and the controller asks every few seconds."""
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -251,6 +258,9 @@ class Area:
     """ADR-631 section 8: size -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
     _reports: set[asyncio.Future[None]] = field(default_factory=set)
     """Reports of taken checks cancelled before they began (kept until they ran)."""
+    pulls: Any = None
+    """The pull requests other devices' sessions created (`ci.links.HubPulls`, spec 16 section 18.6); None: only this
+    device's records count."""
 
     @property
     def db(self) -> Any:
@@ -259,6 +269,7 @@ class Area:
     async def handle(self, op: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         handlers: dict[str, Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]] = {
             "pull": self.pull,
+            "review": self.review,
             "capacity": self.capacity,
             "check": self.check,
             "result": self.result,
@@ -275,23 +286,34 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        repo, number = repo_name(body.get("repo")), body.get("number")
+        repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
+            raise LinkRefused("request_invalid")
+        if org is not None and (not isinstance(org, str) or UUID.fullmatch(org) is None):
             raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
                 "SELECT org_id::text, wg_id::text, task_id::text, session_id::text FROM runner.operation"
                 " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND org_id IS NOT NULL"
+                " AND (result->'existing') IS DISTINCT FROM 'true'::jsonb"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
                 " ORDER BY updated_at DESC, id LIMIT 1",
                 (repo, number),
             )
             row = await cursor.fetchone()
-        if row is None:
-            return {"owner": None}
-        return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
+        if row is not None:
+            return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
+        found = None if self.pulls is None else await self.pulls.find(repo, number, org)
+        return {"owner": None if found is None else found.body()}
+
+    async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        repo, sha = repo_name(body.get("repo")), body.get("sha")
+        if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+            raise LinkRefused("request_invalid")
+        async with self.db.connection() as conn:
+            return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         size = body.get("size")

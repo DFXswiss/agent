@@ -48,7 +48,7 @@ from agent_runner.crypto.log.platform import (
     apply_platform,
     verify_platform_log,
 )
-from agent_runner.crypto.log.state import ORG, WG, OrgState, Principal, Roster
+from agent_runner.crypto.log.state import ORG, USER, WG, OrgState, Principal, Roster
 from agent_runner.crypto.log.verify import VerifiedLog, apply, verify_log
 from agent_runner.sync import outbox
 
@@ -399,6 +399,30 @@ class OrgBook:
         else:
             await outbox.set_state(conn, stop_key(org), code)
             self.stopped[org] = code
+
+
+def user_member(book: OrgBook, org: str, user: str) -> bool:
+    """`user` is an active user member of the acting org `org` (decertified devices are never users)."""
+    log = book.log(org)
+    found = None if log is None else log.state.member(user)
+    return found is not None and found.kind == USER
+
+
+def private_refusal(book: OrgBook, org: str, owner: str | None) -> str | None:
+    """Why `org` is not the private organization of `owner` in the verified log this device acts in (None when it
+    is): `org_not_acting`, `not_private`, `owner_unknown` (no active user member `owner`) or `not_sole_user` (another
+    active user member). The test of the main orchestrator's keys (ADR-082 section 9.6, `orchestrator.work`) and of
+    the hosted orchestrator's model access (`model.hosted`)."""
+    log = book.log(org)
+    if log is None:
+        return "org_not_acting"
+    if not log.state.private:
+        return "not_private"
+    found = None if owner is None else log.state.member(owner)
+    if found is None or found.kind != USER:
+        return "owner_unknown"
+    users = [principal.id for principal in log.state.principals.values() if principal.kind == USER and principal.active]
+    return None if users == [found.id] else "not_sole_user"
 
 
 def book_for(context: Any) -> OrgBook:

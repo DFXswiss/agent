@@ -19,18 +19,21 @@ concurrency:
 
 jobs:
   shard:
-    name: pytest ${{ matrix.shard }}/2
+    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
+    # four keep every job well within its 7.
+    name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: agent
+          POSTGRES_DB: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
@@ -39,10 +42,27 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The record tests of agent_core need a server that holds no user database but their own (RECORD-PROTOCOL.md
+      # section 14, step `writer` of section 11.4), while the xdist workers create the databases of the agent_cli tests
+      # on the server above at the same time; this one serves only the record tests.
+      record:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
+      AGENT_CORE_TEST_POSTGRES: host=127.0.0.1 port=5433 user=agent dbname=postgres
       A38_TEST_DOCKER: '1'
-      PYTEST_SHARD: ${{ matrix.shard }}/2
+      PYTEST_SHARD: ${{ matrix.shard }}/4
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -72,6 +92,8 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: agent
+          # without it the image creates a database `agent`, and step `writer` of a record test refuses the server
+          POSTGRES_DB: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432

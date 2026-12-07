@@ -7,9 +7,14 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 1. **Open pull requests** (`AppGitHub.open_pulls`). A head the controller follows whose pull request is no longer open
    ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks
    (`superseded`; their statuses become `error` "superseded by a newer head").
-2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
+2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
+   a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
-   `denied`), counted, and nothing runs, no status is written.
+   `denied`), counted, and nothing runs, no status is written. First, though, a release rule of the repository
+   (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06): a pull request from the
+   repository's own branch (equal repository IDs, no fork) with exactly a rule's head and base branch is served
+   whoever opened it, attributed to the fixed task (audited `accepted` with basis `repository_task` and reason
+   `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and is never held for Review 1.
 3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
    not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
@@ -17,9 +22,27 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
    `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
    and runs nothing.
+6. **Release pull requests** (`_releases`, spec 16 section 18.2, stage R4): for each release rule `(head, base)` of
+   the repository, when the complete list of step 1 holds no open pull request of exactly that pair from the
+   repository's own branch (equal repository IDs; a fork's pull request does not count, one a person opened does),
+   the controller asks GitHub how many commits the head branch has that the base branch lacks
+   (`AppGitHub.ahead`) and, when there are any, opens the pull request itself through the app
+   (`AppGitHub.open_release`, title `Release: <head> -> <base>`, `release_body`). It never merges, pushes or touches a
+   fork; a missing branch opens nothing (`ci.release_branch_missing rule=<index>`, logged once until it changes). The
+   next poll serves the new pull request by its release rule (step 2), under the fixed task. GitHub keeps at most one
+   open pull request per head and base, so a restart or a second controller opens no duplicate; GitHub's refusal is
+   counted and logged like every failed call (`call=release_compare`, `call=release_open`).
 
 Every `TICK_S` seconds (`advance`), for every check:
 
+- **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head exists: the
+  runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
+  queued and the answer was no), else - a comment posted on another device - the pull request's comments at GitHub
+  that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
+  `poll_seconds`; spec 16 section 18.6). Until then its status says "waiting for the defect-free Review 1 comment of
+  this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
+  well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
+  commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission) or the hub
   hints that another device would take it now (`handover_room`, ADR-631 section 8): the controller takes a check
   only for capacity there is (spec 16 section 6.6); otherwise it waits (`agent_ci_checks_deferred_total`). A check
@@ -32,12 +55,13 @@ Every `TICK_S` seconds (`advance`), for every check:
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
-are only ever written by the app on the commit of the head: the app has no other write right.
+A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
+writes only statuses on the commit of a head and the release pull requests of step 6.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
-`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
+`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
+`agent_ci_checks_ended_total{state}`, `agent_ci_release_pulls_total{outcome}` (`opened`, `branch_missing`),
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
@@ -52,6 +76,7 @@ import asyncio
 import contextlib
 import os
 import secrets
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -61,7 +86,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from agent_runner.ci.area import DEFERRED, Owner
-from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
+from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
 from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
@@ -74,6 +100,8 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
 EVENT = "pull_request"
+HELD = "waiting for the defect-free Review 1 comment of this head"
+"""The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
 
@@ -87,6 +115,8 @@ class GitHub(Protocol):
 
     async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
 
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool: ...
+
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
     async def status(
@@ -99,6 +129,35 @@ class GitHub(Protocol):
         description: str,
         target_url: str | None = None,
     ) -> None: ...
+
+    async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
+
+    async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int: ...
+
+
+def release_title(head: str, base: str) -> str:
+    """The title of a release pull request the controller opens (module docstring step 6)."""
+    return f"Release: {head} -> {base}"
+
+
+def release_body(head: str, base: str, commits: int) -> str:
+    """The text of a release pull request the controller opens: the commit count and the checklist of the release
+    workflows it replaces (no personal names)."""
+    target = "production" if base == "main" else base
+    return "\n".join(
+        [
+            "## Automatic Release PR",
+            "",
+            f"This PR was opened by agent.dfx.swiss because {head} has commits that {base} lacks.",
+            "",
+            f"**Commits:** {commits} new commit(s)",
+            "",
+            "### Checklist",
+            "- [ ] Review all changes",
+            "- [ ] Verify CI passes",
+            f"- [ ] Approve and merge when ready for {target}",
+        ]
+    )
 
 
 @dataclass
@@ -129,6 +188,10 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    reviewed: bool = False
+    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
+    review_read_at: float | None = None
+    """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
 
     @property
     def done(self) -> bool:
@@ -140,8 +203,10 @@ class Metrics:
     accepted: int = 0
     invalid: int = 0
     deferred: int = 0
+    held: int = 0
     refused: Counter[str] = field(default_factory=Counter)
     ended: Counter[str] = field(default_factory=Counter)
+    releases: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
     github: Counter[str] = field(default_factory=Counter)
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
@@ -177,7 +242,16 @@ class Metrics:
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
             counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
             counter("agent_ci_checks_deferred_total", "Ticks a queued check waited for capacity.", None, self.deferred),
+            counter(
+                "agent_ci_checks_held_total", "Ticks a queued check waited for the Review 1 comment.", None, self.held
+            ),
             counter("agent_ci_checks_ended_total", "Checks that ended, by state.", "state", self.ended),
+            counter(
+                "agent_ci_release_pulls_total",
+                "Release pull requests opened, and polls a release rule found a branch missing.",
+                "outcome",
+                self.releases,
+            ),
             counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
@@ -224,12 +298,16 @@ def describe(state: str, reason: str | None, duration_ms: int, summary: object) 
 
 @dataclass
 class RunnerPulls:
-    """The `Pulls` port over the runner's `pull` (only pull requests a session of the device created)."""
+    """The `Pulls` port over the runner's `pull` (pull requests a session of the platform created), naming the
+    repository's organization so the runner asks the hub only in that organization's workgroups."""
 
     link: Link
+    config: CiConfig
 
     async def find(self, repo: str, number: int) -> Owner | None:
-        answer = await self.link.call("pull", repo=repo, number=number)
+        repository = self.config.repository(repo)
+        org = {} if repository is None else {"org_id": repository.org_id}
+        answer = await self.link.call("pull", repo=repo, number=number, **org)
         value = answer.get("owner")
         if not isinstance(value, dict):
             return None
@@ -249,13 +327,17 @@ class Controller:
     heads: dict[tuple[str, int], Head] = field(default_factory=dict)
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
     """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
+    unattributed: set[tuple[str, int]] = field(default_factory=set)
+    """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
+    missing: set[tuple[str, str, str]] = field(default_factory=set)
+    """Release rules `(repository key, head, base)` whose branch was missing at the last look (logged once)."""
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
 
     @property
     def pulls(self) -> Pulls:
-        return RunnerPulls(self.link)
+        return RunnerPulls(self.link, self.config)
 
     # -- audit -----------------------------------------------------------------------------------------------------
 
@@ -271,11 +353,12 @@ class Controller:
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
+        basis: str = "pull_request",
     ) -> bool:
         detail = {
             "stage": stage,
             "event": EVENT,
-            "basis": None if stage == "refused" else "pull_request",
+            "basis": None if stage == "refused" else basis,
             "reason": reason,
             "result": state,
             "size": size,
@@ -292,7 +375,7 @@ class Controller:
     # -- polling ---------------------------------------------------------------------------------------------------
 
     async def poll(self) -> None:
-        """Module docstring steps 1-4 for every repository."""
+        """Module docstring steps 1-6 for every repository."""
         complete = True
         for repository in self.config.repositories:
             try:
@@ -307,9 +390,49 @@ class Controller:
                 await self._pull(repository, pull)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
+            await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
+
+    async def _releases(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Module docstring step 6: open the release pull request of each rule that has none open and whose head
+        branch has commits the base branch lacks. `pulls` is the complete list of the open pull requests (`open_pulls`
+        fails rather than answer part of it)."""
+        for index, (head_ref, base_ref) in enumerate(repository.releases):
+            rule = (repository.key, head_ref, base_ref)
+            if any(pull.same_repository and pull.head_ref == head_ref and pull.base_ref == base_ref for pull in pulls):
+                self.missing.discard(rule)
+                continue
+            try:
+                ahead = await self.github.ahead(repository, base_ref, head_ref)
+            except GitHubUnavailable as error:
+                self.metrics.github["release_compare"] += 1
+                self.log(f"ci.github_failed call=release_compare error={error.kind}")
+                continue
+            if ahead is None:
+                self.metrics.releases["branch_missing"] += 1
+                if rule not in self.missing:
+                    self.missing.add(rule)
+                    self.log(f"ci.release_branch_missing rule={index}")
+                continue
+            self.missing.discard(rule)
+            if ahead == 0:
+                continue
+            try:
+                number = await self.github.open_release(
+                    repository,
+                    head_ref,
+                    base_ref,
+                    title=release_title(head_ref, base_ref),
+                    body=release_body(head_ref, base_ref, ahead),
+                )
+            except GitHubUnavailable as error:
+                self.metrics.github["release_open"] += 1
+                self.log(f"ci.github_failed call=release_open error={error.kind}")
+                continue
+            self.metrics.releases["opened"] += 1
+            self.log(f"ci.release_opened number={number} commits={ahead} task_id={repository.task_id}")
 
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
         for key, head in list(self.heads.items()):
@@ -318,6 +441,9 @@ class Controller:
                 del self.heads[key]
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
+        self.unattributed -= {
+            key for key in self.unattributed if key[0] == repository.key and key[1] not in open_numbers
+        }
 
     async def _end_head(self, head: Head, reason: str) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request."""
@@ -352,11 +478,21 @@ class Controller:
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
+        release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
+        if release is not None:
+            await self._accept(repository, pull, release)
+            return
         try:
             decision = await attribute(repository.repo, pull.number, self.config, self.pulls)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.attribution_failed number={pull.number} error={type(error).__name__}")
             return  # asked again on the next poll
+        if isinstance(decision, Refusal) and self._link_may_come(pull, decision):
+            if key not in self.unattributed:
+                self.unattributed.add(key)
+                self.log(f"ci.head_unattributed number={pull.number} wait_s={int(LINK_WAIT_S)}")
+            return  # asked again on the next poll: the creating device may not have registered its link yet
+        self.unattributed.discard(key)
         if isinstance(decision, Refusal):
             self.refused[key] = pull.head_sha
             self.metrics.refused[decision.reason] += 1
@@ -371,6 +507,13 @@ class Controller:
             return
         await self._accept(repository, pull, decision)
 
+    def _link_may_come(self, pull: Pull, refusal: Refusal) -> bool:
+        """A pull request without an owner yet that is younger than `LINK_WAIT_S`: the device that created it registers
+        its hub link asynchronously (`contexts.prlinks`, retried with backoff), so "no link" is not final yet."""
+        if refusal.reason != "pull_request_not_from_agent" or pull.created_at is None:
+            return False
+        return self.wall() - pull.created_at < LINK_WAIT_S
+
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
         try:
             raw = await self.github.definition(repository, pull.head_sha)
@@ -378,7 +521,8 @@ class Controller:
             self.metrics.github["definition"] += 1
             self.log(f"ci.github_failed call=definition error={error.kind}")
             return
-        head = Head(repository, pull.number, pull.head_sha, attribution)
+        # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
+        head = Head(repository, pull.number, pull.head_sha, attribution, reviewed=attribution.release)
         if raw is None:
             self.heads[(repository.key, pull.number)] = head  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -404,24 +548,67 @@ class Controller:
         head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
         self.heads[(repository.key, pull.number)] = head
         self.metrics.accepted += 1
-        self.log(f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}")
-        await self._audit(attribution.owner.task_id, target_of(pull.number, pull.head_sha), "accepted")
+        rule = f" rule={RELEASE_RULE}" if attribution.release else ""
+        self.log(
+            f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}{rule}"
+        )
+        await self._audit(
+            attribution.owner.task_id,
+            target_of(pull.number, pull.head_sha),
+            "accepted",
+            basis=attribution.basis,
+            reason=RELEASE_RULE if attribution.release else None,
+        )
         await self._post(head)
 
     # -- checks ----------------------------------------------------------------------------------------------------
 
     async def advance(self) -> None:
-        """Start queued checks while there is capacity, read the running ones, post the statuses."""
+        """Start queued checks while there is capacity and their head has its Review 1 comment, read the running ones,
+        post the statuses."""
         fits: dict[str, bool] = {}
         for head in list(self.heads.values()):
+            if not head.reviewed and any(run.state == "queued" for run in head.runs):
+                head.reviewed = await self._reviewed(head)
             for run in head.runs:
-                if run.state == "queued":
+                if run.state == "queued" and not head.reviewed:
+                    run.want = ("pending", HELD)
+                    self.metrics.held += 1
+                elif run.state == "queued":
+                    if run.want == ("pending", HELD):
+                        run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
                     await self._start(head, run, fits)
                 elif run.state == "running":
                     await self._follow(head, run)
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
+
+    async def _reviewed(self, head: Head) -> bool:
+        """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
+        (`review`) every tick, else GitHub at most once per `poll_seconds` (`first_review`, a Review 1 comment posted
+        on another device; spec 16 section 18.6). A runner or GitHub that does not answer holds the checks."""
+        try:
+            answer = await self.link.call("review", repo=head.repository.repo, sha=head.sha)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.review_unknown number={head.number} error={type(error).__name__}")
+            answer = {}
+        if answer.get("first") is True:
+            self.log(f"ci.review_found number={head.number} source=runner")
+            return True
+        now = self.clock()
+        if head.review_read_at is not None and now - head.review_read_at < self.config.poll_seconds:
+            return False
+        head.review_read_at = now
+        try:
+            found = await self.github.first_review(head.repository, head.number, head.sha)
+        except GitHubUnavailable as error:
+            self.metrics.github["review"] += 1
+            self.log(f"ci.github_failed call=review error={error.kind}")
+            return False
+        if found:
+            self.log(f"ci.review_found number={head.number} source=github")
+        return found
 
     async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
         size = run.check.size
@@ -504,6 +691,7 @@ class Controller:
             size=run.check.size,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
+            basis=head.attribution.basis,
         )
 
     async def _post(self, head: Head) -> None:
@@ -601,9 +789,18 @@ def _owner_of(repository: Repository) -> dict[str, str]:
     }
 
 
-async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[[str], None], api: Any = None) -> int:
-    """`agent-ci setup` (`setup.py`): create the app in the first repository's organisation, install it in every
-    organisation of the configuration and write client ID and installation IDs into the configuration."""
+async def setup(
+    config: CiConfig,
+    config_path: Path,
+    link: Link,
+    line: Callable[[str], None],
+    api: Any = None,
+    *,
+    name: str | None = None,
+) -> int:
+    """`agent-ci setup [--name <app name>]` (`setup.py`): create the app in the first repository's organisation,
+    install it in every organisation of the configuration and write client ID and installation IDs into the
+    configuration."""
     from agent_runner.ci.setup import AppApi, AppSetup, RunnerBrowser, SetupFailed, update_config  # noqa: PLC0415
 
     flow = AppSetup(
@@ -614,7 +811,7 @@ async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[
     )
     organisations = config.organisations
     try:
-        app = await flow.create(organisations[0], public=len(organisations) > 1)
+        app = await flow.create(organisations[0], public=len(organisations) > 1, name=name)
         installations = await flow.install(app, organisations)
     except (SetupFailed, LinkDown, LinkRefused) as error:
         line(f"ci.setup failed code={getattr(error, 'code', type(error).__name__)}")
@@ -624,29 +821,132 @@ async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[
     return 0
 
 
-def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run) -> int:
-    """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
-    `agent-ci --config <file> setup`: create and install the GitHub App (`setup`)."""
-    from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
-    from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
-    from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
+async def operator_setup(
+    config: CiConfig,
+    config_path: Path,
+    args: argparse.Namespace,
+    line: Callable[[str], None],
+    read: Callable[[], str],
+    *,
+    api: Any = None,
+) -> int:
+    """`agent-ci setup manifest|convert|finish` (`setup.py`, "By the operator"): the app made by the operator without
+    the platform browser."""
+    from agent_runner.ci.setup import AppApi, SetupFailed, begin, convert, finish  # noqa: PLC0415
+
+    client = api or AppApi(config.api_url)
+    organisations = config.organisations
+    try:
+        if args.step == "manifest":
+            begin(organisations, config_path, args.org or organisations[0], line, form=args.form, name=args.name)
+        elif args.step == "convert":
+            await convert(organisations, config_path, config.key_file, read(), line=line, api=client)
+        else:
+            await finish(organisations, config.client_id, config_path, config.key_file, line=line, api=client)
+            line("ci.setup done")
+    except (SetupFailed, OSError) as error:
+        line(f"ci.setup failed code={getattr(error, 'code', type(error).__name__)}")
+        return 1
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    from agent_runner.ci.install import ACCOUNT, BASE, PROGRAM_DIR, RUNNER_ACCOUNT  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--textfile-dir", type=Path, default=None)
-    parser.add_argument("command", nargs="?", choices=("serve", "setup"), default="serve")
-    args = parser.parse_args(argv)
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("serve", help="the controller service (default; launchd starts it)")
+    setup_parser = commands.add_parser("setup", help="create and install the GitHub App")
+    setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
+    setup_parser.add_argument("--org", default=None)
+    setup_parser.add_argument("--form", type=Path, default=None)
+    setup_parser.add_argument("--name", default=None, help='the app\'s name (default "agent CI")')
+    install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
+    install_parser.add_argument("--repository", action="append", default=[])
+    install_parser.add_argument("--task-url", default=None)
+    install_parser.add_argument("--poll-seconds", type=int, default=None)
+    install_parser.add_argument("--account", default=ACCOUNT)
+    install_parser.add_argument("--runner-account", default=RUNNER_ACCOUNT)
+    install_parser.add_argument("--runner-home", type=Path, default=None)
+    install_parser.add_argument("--base", type=Path, default=BASE)
+    program = install_parser.add_mutually_exclusive_group()
+    program.add_argument("--program", type=Path, default=None)
+    program.add_argument("--source", default=None)
+    install_parser.add_argument("--python", type=Path, default=None)
+    install_parser.add_argument("--program-dir", type=Path, default=PROGRAM_DIR)
+    install_parser.add_argument("--start", action="store_true")
+    install_parser.add_argument("--dry-run", action="store_true")
+    uninstall_parser = commands.add_parser("uninstall", help="remove what install created (root)")
+    uninstall_parser.add_argument("--base", type=Path, default=BASE)
+    uninstall_parser.add_argument("--purge", action="store_true")
+    uninstall_parser.add_argument("--dry-run", action="store_true")
+    return parser
+
+
+def _install(args: argparse.Namespace, line: Callable[[str], None], host: Any) -> int:
+    from agent_runner.ci import install  # noqa: PLC0415
+
+    if args.command == "uninstall":
+        return install.uninstall(args.base, args.config, line, purge=args.purge, dry_run=args.dry_run, host=host)
+    try:
+        repositories = tuple(install.repository_option(text) for text in args.repository)
+    except install.InstallFailed as error:
+        line(f"agent-ci install failed: {error.code} {error.detail}")
+        return 2
+    options = install.Options(
+        config=args.config,
+        program=None if args.program is None else (str(args.program.absolute()),),
+        source=args.source,
+        python=args.python,
+        program_dir=args.program_dir,
+        repositories=repositories,
+        task_url=args.task_url,
+        poll_seconds=args.poll_seconds,
+        account=args.account,
+        runner_account=args.runner_account,
+        runner_home=args.runner_home,
+        base=args.base,
+        textfile_dir=args.textfile_dir,
+        start=args.start,
+        dry_run=args.dry_run,
+    )
+    return install.install(options, line, host)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run,
+    host: Any = None,
+    read: Callable[[], str] | None = None,
+) -> int:
+    """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
+    `agent-ci --config <file> setup [manifest|convert|finish]`: create and install the GitHub App (`setup`, or the
+    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`).
+    `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
+    from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
+    from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
+    from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
+
+    args = _parser().parse_args(argv)
+
+    def line(text: str) -> None:
+        print(text, flush=True)
+
+    if args.command in ("install", "uninstall"):
+        return _install(args, line, host)
     try:
         config = load(args.config)
     except ConfigError as error:
         print(f"agent-ci: {error}", flush=True)
         return 2
 
-    def line(text: str) -> None:
-        print(text, flush=True)
-
+    if args.command == "setup" and args.step is not None:
+        return int(run(operator_setup(config, args.config, args, line, read or sys.stdin.read)))
     if args.command == "setup":
-        return int(run(setup(config, args.config, RunnerLink(config.socket), line)))
+        return int(run(setup(config, args.config, RunnerLink(config.socket), line, name=args.name)))
     if not config.ready:
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
@@ -666,3 +966,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
 
     run(service())
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,7 +2,8 @@
 // `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the link the tool handed to its browser
 // stand-in in the user's page and confirms with the passkey; the page then hands the secret over to the tool's
 // loopback listener (T1: browser and tool on one machine). `agentTool` runs any other command and returns the JSON
-// object it printed; `agentToolRun` returns the whole run (exit code and output) for commands that are meant to fail.
+// object it printed; `agentToolRun` returns the whole run (exit code and output) for commands that are meant to fail;
+// `agentToolFile` puts a file of that computer's user there (a GitHub App's key file, E2E-60).
 // `copyAgentHome` copies one computer's agent state to a new computer; `agentState` reads a computer's stored state and
 // private keys (what an attacker holding that copy has).
 import { expect, type Page } from '@playwright/test';
@@ -58,6 +59,16 @@ export async function agentToolRun(
 /** The agent state of the computer `from` on a new computer `to` (a second copy of the same paired agent). */
 export async function copyAgentHome(orchestrator: Orchestrator, from: string, to: string): Promise<void> {
   await orchestrator.call('POST', '/agent-tool/copy-home', { from, to });
+}
+
+/** A file of the user of the computer `home` (mode 0600), e.g. a GitHub App's private key (E2E-60); its path. */
+export async function agentToolFile(
+  orchestrator: Orchestrator,
+  home: string,
+  name: string,
+  text: string,
+): Promise<string> {
+  return (await orchestrator.call<{ path: string }>('POST', '/agent-tool/file', { home, name, text })).path;
 }
 
 /** The stored agent state of the computer `home` (`state.json`) and its private keys (`agent.key`, null without). */
