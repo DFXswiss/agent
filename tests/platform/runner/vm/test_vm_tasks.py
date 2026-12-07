@@ -191,7 +191,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
         pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
-        cpu_load_max_percent=80, guest_operator_root=True,
+        cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096,
     )  # fmt: skip
     ctx = context(fake_clock)
     ctx.config = config
@@ -357,7 +357,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             ctx.config = SimpleNamespace(
                 vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, pool_size=POOL_SIZE,
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
-                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False,
+                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False, vm_disk_free_min_mib=4096,
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)

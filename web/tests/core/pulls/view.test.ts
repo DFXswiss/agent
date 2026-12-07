@@ -11,7 +11,7 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
+import { canFix, displayOf, isMigrationId, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -96,6 +96,9 @@ describe('displayOf', () => {
     expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
     expect(migrationNumber(49)).toBe('0049');
     expect(migrationNumber(12345)).toBe('12345');
+    // ADR-504: an ID has 14 digits
+    expect(migrationNumber(20261203101530)).toBe('20261203101530');
+    expect([isMigrationId(20261203101530), isMigrationId(49), isMigrationId(null)]).toEqual([true, false, false]);
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {

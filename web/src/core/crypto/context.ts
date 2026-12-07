@@ -13,7 +13,8 @@
 //   with the repository in lower case,
 // - sealed link body (section 4.11a, ADR-084): `k_body = HKDF(WK_e, info=P || "pr-link-body")`, `sealed =
 //   b64u(nonce(12) || AES-256-GCM(k_body, pad(canonical({"number": n, "repo": "<owner>/<name>"})), AAD))` with the
-//   repository as GitHub spells it, zero-padded to `PR_LINK_BODY_BYTES`, `AAD = P || "pr-link-body\0" || wg_id ||
+//   repository as GitHub spells it, zero-padded to `PR_LINK_BODY_BYTES` (a pull request the session adopted:
+//   `canonical({"adopted": true, "number": n, "repo": ...})`), `AAD = P || "pr-link-body\0" || wg_id ||
 //   "\0" || epoch || "\0" || tag || "\0" || task_id || "\0" || origin`, `origin` = `device:<session_id>` or
 //   `user:<linked_by>`. `openPrLink` refuses another length (`header_invalid`), a body that does not open
 //   (`decrypt_failed`), a padding or plaintext not exactly in sealed form and a recomputed tag other than the row's
@@ -213,20 +214,21 @@ export function prLinkBodyAad(binding: PrLinkBinding): Uint8Array<ArrayBuffer> {
   return concat(label(LABEL_PR_LINK_BODY), utf8(parts.join('\0')));
 }
 
-/** `canonical({"number": n, "repo": repo})` with the repository as given (checked like `prLinkText`). */
-export function prLinkBodyText(repo: unknown, number: unknown): Uint8Array<ArrayBuffer> {
+/** `canonical({"number": n, "repo": repo})` with the repository as given (checked like `prLinkText`); for a pull
+ * request the session adopted (it was open already) `canonical({"adopted": true, "number": n, "repo": repo})`. */
+export function prLinkBodyText(repo: unknown, number: unknown, adopted = false): Uint8Array<ArrayBuffer> {
   prLinkText(repo, number);
-  return canonical({ number, repo });
+  return adopted ? canonical({ adopted: true, number, repo }) : canonical({ number, repo });
 }
 
 /** The b64u `sealed` body of a link; `nonce` is fixed only by the test vectors. */
 export async function sealPrLink(
   bodyKey: CryptoKey,
-  link: PrLinkBinding & { repo: string; number: number },
+  link: PrLinkBinding & { repo: string; number: number; adopted?: boolean },
   nonce?: Uint8Array,
 ): Promise<string> {
   const aad = prLinkBodyAad(link);
-  const text = prLinkBodyText(link.repo, link.number);
+  const text = prLinkBodyText(link.repo, link.number, link.adopted === true);
   const padded = concat(text, new Uint8Array(PR_LINK_BODY_BYTES - text.length));
   return b64uEncode(await aead.sealBlob(bodyKey, padded, aad, nonce));
 }
@@ -244,10 +246,12 @@ export async function openPrLink(
   let end = padded.length;
   while (end > 0 && padded[end - 1] === 0) end -= 1;
   const text = padded.subarray(0, end);
-  const body = F.requireKeys(parseJson(text), ['number', 'repo']);
+  const data = parseJson(text);
+  const adopted = typeof data === 'object' && data !== null && !Array.isArray(data) && 'adopted' in data;
+  const body = F.requireKeys(data, adopted ? ['adopted', 'number', 'repo'] : ['number', 'repo']);
   const { repo, number } = body;
   if (
-    fromUtf8(prLinkBodyText(repo, number)) !== fromUtf8(text) ||
+    fromUtf8(prLinkBodyText(repo, number, adopted)) !== fromUtf8(text) ||
     (await prLinkTag(linkKey, repo, number)) !== binding.tag
   ) {
     fail('header_invalid');

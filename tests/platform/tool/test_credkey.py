@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -118,6 +119,18 @@ def test_rotation_owed() -> None:
     assert credkey.rotation_owed(lost(now - timedelta(seconds=10)), now, now) is True
     # a loss a rotation handled is not owed again (even within the margin)
     assert credkey.rotation_owed(lost(now - timedelta(seconds=10)), now, now, ["d at"]) is False
+
+
+def test_every_replaced_agent_handled_is_kept() -> None:
+    """`resigned_for` has no cap: a replaced agent stays in the logs, so one dropped would be owed at every command."""
+    saved: list[dict[str, Any]] = []
+    account: Any = SimpleNamespace(state={"resigned_for": ["a0", 7]}, home=SimpleNamespace(save=saved.append))
+    agents = [f"a{n}" for n in range(credkey.HANDLED_MAX + 10)]
+    credkey.remember_resigned(account, agents)
+    assert credkey.resigned_for(account) == agents
+    assert saved == [account.state]
+    account.state["resigned_for"] = "x"
+    assert credkey.resigned_for(account) == []
 
 
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:

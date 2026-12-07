@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -313,6 +313,32 @@ def test_the_heartbeat_follows_the_idle_cores_not_the_load_average(harness: Harn
     idle[0] = 0.5
     short = harness.run(rows_only(body), reconcile=False)
     assert (short["vm_slots_free"], short["cpu_load_pct"], short["cpu_load_max_pct"]) == (0, 106, 94)
+
+
+def test_a_device_with_waiting_work_vms_reports_their_ram_as_taken(harness: Harness) -> None:
+    """Owner, 2026-12-03 (a full device makes the start go elsewhere): the work VMs waiting in this device's queue will
+    take their RAM, so the heartbeat's `memory_free_mib` - the hub's order of the devices - leaves it out, never below
+    0; the hold of a refused session is not counted (its next attempt is placed by the hub anyway)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> list[int]:
+        admission = manager.env.admission
+
+        async def free() -> int:
+            return int(cast(int, (await manager.report())["memory_free_mib"]))
+
+        found = [await free()]
+        await admission.refused("session", 8192)
+        found.append(await free())
+        async with admission.waits("work", 2 * 8400):
+            found.append(await free())
+            async with admission.waits("work", 1_000_000):
+                found.append(await free())
+        return found
+
+    free, with_hold, queued, overfull = harness.run(rows_only(body), reconcile=False)
+    assert free > 2 * 8400
+    assert (with_hold, queued, overfull) == (free, free - 2 * 8400, 0)
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:

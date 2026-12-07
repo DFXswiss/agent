@@ -11,7 +11,8 @@ import type { Orchestrator } from './orchestrator.ts';
 import { navTo } from './nav.ts';
 
 export const ORG_PATH = /\/o\/([0-9a-f-]{36})$/;
-export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})$/;
+/** A task page; after an agent was started the client goes to its tab "Claude Code" (`?tab=terminal`, ADR-105). */
+export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})(?:\?tab=terminal)?$/;
 /** Start states of a session in their order (`02-data-model.md` section 2.4); `prompt_delivering` may be skipped. */
 export const START_STATES = [
   'requested',
@@ -187,7 +188,7 @@ export async function home(page: Page): Promise<void> {
 
 /**
  * Sends `prompt` from the composer of the current page; returns the task ID of the task page it lands on. The page
- * opens on the tab "Claude Code" (KONZEPT E-43); with `tab` `chat` (the default) the step then opens the Chat tab, where
+ * opens on the tab "Claude Code" (`?tab=terminal`, ADR-105); with `tab` `chat` (the default) the step then opens the Chat tab, where
  * the specs read prompts, outputs and cards.
  */
 export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'terminal' = 'chat'): Promise<string> {
@@ -200,7 +201,7 @@ export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'term
   return task;
 }
 
-/** Opens the Chat tab of the task page (the second tab since KONZEPT E-43). */
+/** Opens the Chat tab of the task page (the third tab, after "Details" and "Claude Code"; ADR-105). */
 export async function openChat(page: Page): Promise<void> {
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat')).toBeVisible();
@@ -324,7 +325,7 @@ export async function hubTablesContaining(orchestrator: Orchestrator, needles: r
 
 /** The answer `text` shows in the task's chat (06-web.md section 5.2: a `session.output` item). */
 export async function expectAnswerInChat(page: Page, text: string): Promise<void> {
-  // on the task page the chat is the second tab (KONZEPT E-43): opened when another tab shows
+  // on the task page the chat is the third tab (ADR-105): opened when another tab shows
   const chatTab = page.getByTestId('task.tabs.chat');
   if ((await chatTab.count()) > 0 && (await chatTab.getAttribute('aria-current')) !== 'page') await openChat(page);
   await expect(page.getByTestId('chat.output').filter({ hasText: text })).toBeVisible({ timeout: 60_000 });

@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -242,10 +242,26 @@ class SessionService:
         if session.vm_id is not None:
             self._spawn(session.id, stop_guest(self.env, session.id))
 
-    async def vm_unreachable(self, row: VmRow) -> None:
+    async def _each(self, vm_id: str | None = None) -> AsyncIterator[tuple[Any, records.LocalSession]]:
+        """The local sessions (of one VM), each read again in a transaction of its own that its change runs in: such a
+        transaction locks one session row only. A journal page locks the rows of its sessions in the order of its
+        records, so a transaction that locked several of them in another order waited for the page while the page
+        waited for it (the lock-order cycle of 2026-12-03, `model.merge`). A session that ended, vanished or - for
+        one VM - moved to another VM since the listing is left out."""
         async with self.env.transaction() as conn:
-            for session in await records.listed(conn, vm_id=row.id):
-                await fail(conn, self.env.outbox, session.id, "guest_unreachable", at=self.env.at())
+            listed = [session.id for session in await records.listed(conn, vm_id=vm_id)]
+        for session_id in listed:
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+                if session is None or session.state in records.FINAL:
+                    continue  # ended or gone meanwhile
+                if vm_id is not None and session.vm_id != vm_id:
+                    continue  # moved to another VM meanwhile (a resume): not this VM's any more
+                yield conn, session
+
+    async def vm_unreachable(self, row: VmRow) -> None:
+        async for conn, session in self._each(row.id):
+            await fail(conn, self.env.outbox, session.id, "guest_unreachable", at=self.env.at())
 
     async def vm_lost(self, row: VmRow) -> int:
         """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
@@ -256,18 +272,17 @@ class SessionService:
         `guest_unreachable`. Returns the number of sessions changed."""
         env = self.env
         ended: list[tuple[str, str]] = []
-        async with env.transaction() as conn:
-            for session in await records.listed(conn, vm_id=row.id):
-                if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
-                    continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
-                if session.depth == 0 and session.state in ("working", "idle"):
-                    if session.state == "working":
-                        await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
-                    await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=VM_LOST)
-                    ended.append((session.id, f"suspended reason={VM_LOST}"))
-                else:
-                    await fail(conn, env.outbox, session.id, "guest_unreachable", at=env.at())
-                    ended.append((session.id, "failed reason=guest_unreachable"))
+        async for conn, session in self._each(row.id):
+            if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
+                continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
+            if session.depth == 0 and session.state in ("working", "idle"):
+                if session.state == "working":
+                    await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
+                await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=VM_LOST)
+                ended.append((session.id, f"suspended reason={VM_LOST}"))
+            else:
+                await fail(conn, env.outbox, session.id, "guest_unreachable", at=env.at())
+                ended.append((session.id, "failed reason=guest_unreachable"))
         for session_id, outcome in ended:
             env.line(f"vm_lost session_id={session_id} state={outcome}")
         return len(ended)
@@ -276,15 +291,14 @@ class SessionService:
         """Fail the sessions whose VM is gone after the startup VM reconciliation (module docstring); their number."""
         env = self.env
         lost: list[str] = []
-        async with env.transaction() as conn:
-            for session in await records.listed(conn):
-                if session.vm_id is None or session.state in RESTING:
-                    continue
-                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
-                if (row is None or row.state == "deleted") and await fail(
-                    conn, env.outbox, session.id, "guest_unreachable", at=env.at()
-                ):
-                    lost.append(session.id)
+        async for conn, session in self._each():
+            if session.vm_id is None or session.state in RESTING:
+                continue
+            row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
+            if (row is None or row.state == "deleted") and await fail(
+                conn, env.outbox, session.id, "guest_unreachable", at=env.at()
+            ):
+                lost.append(session.id)
         for session_id in lost:
             env.line(f"vm_lost session_id={session_id}")
         return len(lost)
@@ -294,23 +308,22 @@ class SessionService:
         number."""
         env = self.env
         ended: list[tuple[str, str]] = []
-        async with env.transaction() as conn:
-            for session in await records.listed(conn):
-                if session.depth != 0 or session.vm_id is None or session.state not in STRANDED:
-                    continue
-                if session.id in self.tasks:
-                    continue
-                row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
-                if row is None or row.state != "stopped":
-                    continue
-                if session.state in STRANDED_START:
-                    if await fail(conn, env.outbox, session.id, "device_shutdown", at=env.at()):
-                        ended.append((session.id, "failed reason=device_shutdown"))
-                    continue
-                if session.state == "working":
-                    await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=DEVICE_RESTART)
-                if await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=DEVICE_RESTART):
-                    ended.append((session.id, f"suspended reason={DEVICE_RESTART}"))
+        async for conn, session in self._each():
+            if session.depth != 0 or session.vm_id is None or session.state not in STRANDED:
+                continue
+            if session.id in self.tasks:
+                continue
+            row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
+            if row is None or row.state != "stopped":
+                continue
+            if session.state in STRANDED_START:
+                if await fail(conn, env.outbox, session.id, "device_shutdown", at=env.at()):
+                    ended.append((session.id, "failed reason=device_shutdown"))
+                continue
+            if session.state == "working":
+                await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=DEVICE_RESTART)
+            if await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=DEVICE_RESTART):
+                ended.append((session.id, f"suspended reason={DEVICE_RESTART}"))
         for session_id, outcome in ended:
             env.line(f"vm_stopped session_id={session_id} state={outcome}")
         return len(ended)

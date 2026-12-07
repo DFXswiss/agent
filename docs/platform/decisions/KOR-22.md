@@ -43,6 +43,9 @@ ADR-055 records the design; this file records the smaller decisions.
    `passkeys.prf-required.*` in `de` and `en`. Provider statements are limited to what has a source (report): built-in
    passkeys of Apple (iCloud Keychain, iOS 18 / macOS 15 and later) and Google (Password Manager), and Bitwarden
    "currently" without PRF for stored passkeys. 1Password and Windows Hello are not named (sources weaker or newer).
+   *Superseded by ADR-563 §6 (rule E-55, 2026-12-04; built by AUTH-06):* a passkey without PRF is no longer refused;
+   `PrfRequired` gives way to the non-blocking notice and the passphrase field of `06-web.md` §3.7, and the provider
+   statements become information on that notice.
 7. **The unset recovery slot** (`nonce_unset = HKDF(ed25519 seed, P‖"recovery-unset\0"‖user_id)[:12]`, zero
    plaintext of the bundle's length) is now the slot of every new account. The label exists only in the browser
    (`labels.ts`); hub and runner neither produce nor read it, so the shared vectors do not cover it.

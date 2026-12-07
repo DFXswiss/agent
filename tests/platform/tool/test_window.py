@@ -1,14 +1,13 @@
-"""The window of a cloud task (KONZEPT E-51, ADR-484): `window install|new|open|list|log|input` against the hub double,
-with a `Local` whose programs, terminal and clock are fakes; at the end the window on a real tmux, and the task going on
-when the window and its processes are gone. The task is created, prompted and read through the real code of
-`task create`, `task prompt` and `task follow`."""
+"""The window of a cloud task (KONZEPT E-51 and E-56, ADR-484 and ADR-544): `window install|new|open|log` against the
+hub double, with a `Local` whose programs, terminal, clock and connection (`terminal.attach`) are fakes; at the end the
+removal of the old local sessions on a real tmux. The task is created and read through the real code of `task create`
+and `task follow`; the connection itself runs for real in `tests/platform/hub/stream/test_terminal_e2e.py`."""
 
 from __future__ import annotations
 
 import argparse
 import io
 import os
-import pty
 import shutil
 import signal
 import stat
@@ -23,15 +22,14 @@ from typing import Any
 
 import pytest
 
-from agent_platform import local as localcmd
-from agent_platform import localhost, tasks, window
+from agent_platform import tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
-from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.ids import is_uuid7, uuid7
 
 from .conftest import Tool, wait_for
-from .fakes.sessions import add_session, device_event, state_of
+from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 
@@ -47,7 +45,6 @@ class Mac:
     codes: dict[str, int] = field(default_factory=dict)
     stdout: str = ""
     calls: list[list[str]] = field(default_factory=list)
-    execs: list[list[str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
     answers: list[Any] = field(default_factory=list)
     """Lines typed in the terminal; an exception class is raised instead (EOFError: Ctrl-D, KeyboardInterrupt:
@@ -55,8 +52,11 @@ class Mac:
     tty: bool = True
     present: set[str] = field(default_factory=lambda: {TMUX})
     slept: list[float] = field(default_factory=list)
+    killed: list[tuple[int, int]] = field(default_factory=list)
+    gone: set[int] = field(default_factory=set)
+    """Processes that ended before the signal (`ProcessLookupError`)."""
 
-    def make(self) -> localcmd.Local:
+    def make(self) -> window.Local:
         def ask(question: str) -> str:
             self.said.append(question)
             answer = self.answers.pop(0) if self.answers else EOFError
@@ -71,10 +71,14 @@ class Mac:
             word = next((part for part in argv if part in self.codes), None)
             return subprocess.CompletedProcess(argv, self.codes[word] if word else 0, self.stdout, "")
 
-        return localcmd.Local(
+        def kill(pid: int, number: int) -> None:
+            if pid in self.gone:
+                raise ProcessLookupError(pid)
+            self.killed.append((pid, number))
+
+        return window.Local(
             {"HOME": str(self.root / "home"), "PATH": "/usr/bin"},
             run=run,
-            execv=lambda program, argv: self.execs.append([program, *argv]),
             exists=lambda path: path in self.present,
             which=lambda _name: None,
             isatty=lambda: self.tty,
@@ -84,11 +88,12 @@ class Mac:
             program=PROGRAM,
             ask=ask,
             say=self.said.append,
+            kill=kill,
         )
 
     @property
-    def socket(self) -> str:
-        return str(localhost.socket_path(os.getuid(), self.root).parent / "window")
+    def private(self) -> Path:
+        return self.root / f"dfx-agent-{os.getuid()}"
 
     def text(self) -> str:
         return "".join(self.said)
@@ -124,14 +129,9 @@ class Cut:
         self.account.call = call  # type: ignore[method-assign]
 
 
-BURST = window.burst
-"""The real check for a paste (`test_a_paste_is_one_text`); the other tests type line by line."""
-
-
 @pytest.fixture(autouse=True)
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window, "FOLLOW_WAIT_S", 0)
-    monkeypatch.setattr(window, "burst", lambda descriptor=0: False)
 
 
 def closed(mac: Mac) -> None:
@@ -159,20 +159,6 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     assert window.window_install(account_, mac.make(), None, wg)["done"] == []
     path.write_text("changed", encoding="utf-8")
     assert window.window_install(account_, mac.make(), None, wg)["done"] == ["icon"]
-    # without tmux it comes from Homebrew, and only that
-    mac.present = {"/opt/homebrew/bin/brew"}
-    assert window.window_install(account_, mac.make(), None, wg)["done"] == ["tmux"]
-    assert mac.calls == [["/opt/homebrew/bin/brew", "install", "tmux"]]
-    mac.codes["install"] = 1
-    with pytest.raises(PlatformError) as failed:
-        window.window_install(account_, mac.make(), None, wg)
-    assert (failed.value.code, failed.value.fields["reason"]) == ("tmux_missing", "window_brew_failed")
-    assert "`agent-platform window install` again" in str(failed.value.to_json()["next"])
-    mac.present = set()
-    with pytest.raises(PlatformError) as missing:
-        window.window_install(account_, mac.make(), None, wg)
-    assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_no_homebrew")
-    assert "local install" not in str(missing.value.to_json()["next"])
     # with several organizations the question names this program, not local sessions
     assert tool.run("org", "create", "--name", "Acme")[0] == 0
     asked = Mac(tmp_path, answers=["1"])
@@ -182,131 +168,546 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     assert chosen["org_id"] in hub.orgs
 
 
+LSOF = "/usr/sbin/lsof"
+
+
+def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-484 (the local session is removed): `window install` removes the old icon `DFX Agent.command` - only that
+    file -, ends the old tmux server of local sessions with the Claude Code in it and the process holding the old
+    bridge's lock, says each in words, and touches neither the windows' own server nor another file."""
+    mac = Mac(tmp_path)
+    mac.private.mkdir(mode=0o700)
+    old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
+    mac.present |= {old_server, lock, LSOF}
+    mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
+    desktop = tmp_path / "home" / "Desktop"
+    desktop.mkdir(parents=True)
+    (desktop / "DFX Agent.command").write_text("#!/bin/sh\nexec agent-platform local start --attach\n")
+    (desktop / "DFX Agent copy.command").write_text("kept")
+    account_ = signed_in(tool)
+    done = window.window_install(account_, mac.make(), None, None)
+    assert done["ended"] == ["icon", "local_sessions", "bridge:4242"]
+    assert sorted(path.name for path in desktop.iterdir()) == ["DFX Agent copy.command", "DFX Cloud Task.command"]
+    assert mac.calls == [[TMUX, "-S", old_server, "kill-server"], [LSOF, "-t", "--", lock]]
+    assert mac.killed == [(4242, signal.SIGTERM)]
+    said = mac.text()
+    assert 'Removed the old icon "DFX Agent" from the desktop: DFX Cloud Task.command replaces it.' in said
+    assert 'Ended the local sessions of the old "DFX Agent" on this computer' in said
+    assert "Ended the old bridge of the local sessions (process 4242)." in said
+    # nothing left: no server (tmux says so), the bridge gone already, no lock; a link named like the icon goes, its
+    # target and a directory of that name stay
+    target = tmp_path / "elsewhere.command"
+    target.write_text("kept")
+    (desktop / "DFX Agent.command").symlink_to(target)
+    mac.codes["kill-server"] = 1
+    mac.gone = {4242}
+    mac.said.clear()
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == ["icon"]
+    assert target.read_text() == "kept"
+    (desktop / "DFX Agent.command").mkdir()
+    mac.present -= {lock}
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    assert (desktop / "DFX Agent.command").is_dir()
+    assert mac.killed == [(4242, signal.SIGTERM)]
+
+
+def test_install_trusts_no_private_directory_another_account_could_have_prepared(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In `/tmp` another account may create the private directory first: open to others, as a link or unreadable, its
+    server and its lock (a link to a file many processes hold open) are not trusted - nothing is ended, and the window
+    says why. A missing directory holds nothing of an old installation."""
+    mac = Mac(tmp_path)
+    account_ = signed_in(tool)
+    mac.present |= {str(mac.private / "tmux"), str(mac.private / "bridge.lock"), LSOF}
+    mac.stdout = "4242\n"
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []  # no directory: nothing to end
+    assert "Left" not in mac.text()
+    mac.private.mkdir(mode=0o755)
+    mac.private.chmod(0o755)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    mac.private.symlink_to(elsewhere)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.unlink()
+    mac.private.mkdir(mode=0o700)
+    real_lstat = os.lstat
+
+    def unreadable(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and Path(path) == mac.private:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", unreadable)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    monkeypatch.undo()
+    assert mac.calls == []
+    assert mac.killed == []
+    assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 3
+
+
+@dataclass
+class Places:
+    """An account's organizations and their workgroups, as `choose_workgroup` reads them (the names of the company
+    organization cannot be read)."""
+
+    orgs: dict[str, list[str]]
+
+    def me(self) -> dict[str, Any]:
+        return {"orgs": [{"org_id": org} for org in self.orgs]}
+
+    def org_log(self, org: str) -> Any:
+        return argparse.Namespace(state=argparse.Namespace(default_wg=self.orgs[org][0]))
+
+    def names(self, org: str) -> Any:
+        if org == next(iter(self.orgs)):
+            raise PlatformError("hub_refused")
+        return argparse.Namespace(org="Private")
+
+
+def test_the_workgroup_is_named_or_chosen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person is in two organizations (the company and the private one): `--org` and `--wg` name the place,
+    otherwise a terminal asks and an agent gets the candidates (moved here from the removed `local install`)."""
+    company, private, company_wg, other_wg, private_wg = (uuid7() for _ in range(5))
+    places = Places({company: [company_wg, other_wg], private: [private_wg]})
+    monkeypatch.setattr(window, "find_org", lambda _account, wg: company if wg in (company_wg, other_wg) else private)
+    account_ = places  # stands in for the account: only what `choose_workgroup` reads
+    mac = Mac(tmp_path)
+    made = mac.make()
+    assert window.choose_workgroup(account_, made, None, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, company, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, private, None) == (private, private_wg)  # type: ignore[arg-type]
+    mac.answers = ["2"]
+    assert window.choose_workgroup(account_, mac.make(), None, None) == (private, private_wg)  # type: ignore[arg-type]
+    assert f"  1. {company} ({company})\n" in mac.said
+    assert f"  2. Private ({private})\n" in mac.said
+    for org, wg, reason in (("nope", None, None), (None, "7", None), (private, company_wg, "wg_not_in_org")):
+        with pytest.raises(PlatformError) as refused:
+            window.choose_workgroup(account_, made, org, wg)  # type: ignore[arg-type]
+        assert refused.value.fields.get("reason") == reason
+    mac.answers = ["9"]
+    with pytest.raises(PlatformError) as wrong:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert (wrong.value.fields.get("reason"), wrong.value.fields.get("orgs")) == ("org_ambiguous", [company, private])
+    mac.tty = False
+    with pytest.raises(PlatformError) as ambiguous:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert ambiguous.value.to_json()["orgs"] == [company, private]
+    assert "`agent-platform window install` asks" in str(ambiguous.value.to_json()["next"])
+    with pytest.raises(PlatformError) as none:
+        window.choose_workgroup(Places({}), made, None, None)  # type: ignore[arg-type]
+    assert none.value.code == "no_org"
+
+
+def test_local_for_reads_the_environment(tmp_path: Path) -> None:
+    found = window.local_for({"HOME": str(tmp_path)})
+    assert (found.home, found.private.name) == (tmp_path, f"dfx-agent-{os.getuid()}")
+
+
+def test_install_ends_nothing_when_the_old_server_does_not_end(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    mac = Mac(tmp_path, codes={"kill-server": 1})
+    mac.private.mkdir(mode=0o700)
+    mac.present = {TMUX, str(mac.private / window.OLD_SERVER)}
+    assert window.window_install(signed_in(tool), mac.make(), None, None)["ended"] == []
+    assert mac.calls == [[TMUX, "-S", str(mac.private / window.OLD_SERVER), "kill-server"]]
+    assert "Ended the local sessions" not in mac.text()
+    # no old server file, or no tmux at all: nothing to end, nothing run
+    for present in ({TMUX}, {str(mac.private / window.OLD_SERVER)}):
+        mac.calls.clear()
+        mac.present = present
+        assert window.window_install(signed_in(tool), mac.make(), None, None)["ended"] == []
+        assert mac.calls == []
+
+
+def test_new_looks_a_lost_task_up_before_it_sends_it_again(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-484: one task ID for every try; after a lost answer the window asks for the task first, so a retry never
+    starts a second task (and a second session)."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    real = tasks.task_create
+    sent: list[str] = []
+    plan = ["lost", "away", "lost", "send"]
+
+    def create(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "send":
+            return real(account_, wg_, text, **options)
+        if step == "lost":  # the hub stored it, its answer did not come back
+            real(account_, wg_, text, **options)
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", create)
+    mac = Mac(tmp_path, tty=False, present=set())
+    created = window.window_new(signed_in(tool), mac.make(), wg)
+    assert created["task_id"] == sent[0]
+    assert sent == [sent[0]]  # found after the first lost answer: never sent again
+    assert mac.text().count("agent.dfx.swiss is not reachable (network or hub).") == 1
+    # the hub away at the lookup too: sent again under the same ID until it answers
+    plan[:] = ["away", "away", "send"]
+    sent.clear()
+    lookups = iter([PlatformError("hub_unreachable"), None])
+    real_answer = tasks.task_answer
+
+    def answer(account_: Any, task: str) -> dict[str, Any]:
+        found = next(lookups, None)
+        if isinstance(found, BaseException):
+            raise found
+        return real_answer(account_, task)
+
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    again = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert len(set(sent)) == 1
+    assert again["task_id"] == sent[0]
+
+    # any other refusal is the person's to see
+    def refuse(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(tasks, "task_create", refuse)
+    with pytest.raises(PlatformError) as refused:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert refused.value.code == "hub_refused"
+
+
+def test_new_looks_again_while_the_hub_is_away_and_takes_a_conflict_for_a_lost_send(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-484: a lookup that meets the hub away is asked again (never taken as "not there"), and a send that was still
+    in flight when the lookup answered `not_found` makes the next one `id_conflict`, which is looked up, not shown."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    real = tasks.task_create
+    sent: list[str] = []
+    plan: list[str] = []
+
+    def create(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "send":
+            return real(account_, wg_, text, **options)
+        if step == "lost":
+            real(account_, wg_, text, **options)
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", create)
+    lookups: Any = iter([])
+    real_answer = tasks.task_answer
+
+    def answer(account_: Any, task: str) -> dict[str, Any]:
+        found = next(lookups, None)
+        if isinstance(found, BaseException):
+            raise found
+        return real_answer(account_, task)
+
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    # stored, and the hub away at the first lookup: looked up again, never sent again (no conflict with itself)
+    plan[:] = ["lost"]
+    sent.clear()
+    lookups = iter([PlatformError("hub_unreachable"), None])
+    stored = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert sent == [stored["task_id"]]
+    # a send still in flight when the lookup answered not_found: the hub answers the next one id_conflict, and the
+    # window looks the task up instead of showing a conflict
+    plan[:] = ["away", "conflict"]
+    lookups = iter([PlatformError("hub_refused", hub_error="not_found"), None])
+
+    def conflicting(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "conflict":
+            real(account_, wg_, text, **options)  # the first send arrived meanwhile
+            raise PlatformError("hub_refused", hub_error="id_conflict")
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", conflicting)
+    sent.clear()
+    found = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert found["task_id"] == sent[0] == sent[1]
+    # a conflict that the lookup does not confirm is the person's to see
+    plan[:] = ["away", "conflict"]
+    missing = PlatformError("hub_refused", hub_error="not_found")
+    lookups = iter([missing, missing])
+
+    def phantom(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        if plan.pop(0) == "conflict":
+            raise PlatformError("hub_refused", hub_error="id_conflict")
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", phantom)
+    with pytest.raises(PlatformError) as unconfirmed:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert unconfirmed.value.fields.get("hub_error") == "id_conflict"
+
+
+def test_new_shows_a_lookup_the_hub_refuses_for_another_reason(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+
+    def away(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_unreachable")
+
+    def refused(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(tasks, "task_create", away)
+    monkeypatch.setattr(tasks, "task_answer", refused)
+    with pytest.raises(PlatformError) as looked:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert looked.value.code == "hub_refused"
+
+
 # --- a new task ---
 
 
-def test_new_asks_for_the_text_and_creates_a_normal_task(
+def test_new_starts_a_task_without_a_question_and_opens_its_window(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
-    mac = Mac(tmp_path, answers=["", "Fix the login bug\\", "with details"], codes={"has-session": 1})
-    result = window.window_new(signed_in(tool), mac.make(), None, None)
-    task = result["task_id"]
-    # the text is the task (its title) and its first prompt, exactly as with `task create`
-    assert result["title"] == "Fix the login bug"
-    assert chat(tool, task) == ["Fix the login bug\nwith details"]
-    row = hub.tasks[task]["task"]
-    assert (row["state"], row["placement"]) == ("scheduling", None)
-    assert "Task created: Fix the login bug" in mac.text()
-    # its window: this terminal becomes the tmux client of one attached `new-session` with the text log above and the
-    # prompt line below; `destroy-unattached` in the same chain
-    name = f"w-{task}"
-    assert mac.calls == [[TMUX, "-S", mac.socket, "has-session", "-t", f"={name}"]]
-    (created,) = mac.execs
-    assert created[:8] == [TMUX, TMUX, "-S", mac.socket, "new-session", "-s", name, "--"]
-    assert created[8:12] == [PROGRAM, "window", "log", task]
-    assert [";", "split-window", "-v", "-l", "6", "-t", f"={name}:", "--", PROGRAM, "window", "input", task] == (
-        created[12:24]
-    )
-    assert created[24:] == [
-        ";", "set-option", "-t", f"={name}:", "remain-on-exit", "on",
-        ";", "set-option", "-t", f"={name}:", "status-right", f"agent.dfx.swiss task {task[:8]}",
-        ";", "set-option", "-t", f"={name}:", "destroy-unattached", "on",
-    ]  # fmt: skip
-    assert (result["window"], result["opened"]) == (name, "attached")
-    # a text given on the command line is not asked for; an input that ends without a text creates nothing
-    given = Mac(tmp_path)
-    assert chat(tool, window.window_new(signed_in(tool), given.make(), None, "Second")["task_id"]) == ["Second"]
-    assert given.said[0].startswith("Task created")
-    with pytest.raises(PlatformError) as ended:
-        window.window_new(signed_in(tool), Mac(tmp_path, answers=[" "]).make(), None, None)
-    assert (ended.value.code, ended.value.fields["reason"]) == ("invalid_argument", "text")
-    assert len(hub.tasks) == 2
-
-
-def test_a_lost_answer_is_looked_up_never_sent_twice(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    account_ = signed_in(tool)
+    """E-56: no text is asked; the task's main session starts without a first prompt (`start`) and the window opens
+    (here outside a terminal and without the Terminal app: the command is named)."""
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
-    calls: list[str] = []
-    original = account_.call
-
-    def creating(method: str, path: str, body: Any = None) -> dict[str, Any]:
-        if (method, path) == ("POST", "/v1/tasks"):
-            calls.append(path)
-            if len(calls) == 1:
-                original(method, path, body)  # created at the hub, but the answer is lost
-                raise PlatformError("hub_unreachable")
-        return original(method, path, body)
-
-    account_.call = creating  # type: ignore[method-assign]
-    # the first lookup gets no answer either, the second finds the task
-    Cut(account_, "/v1/tasks/", times=1, method="GET")
-    mac = Mac(tmp_path, answers=["", ""])
-    created = window._create(account_, mac.make(), wg, "Lost answer")
-    assert calls == ["/v1/tasks"]  # sent once
-    assert created == {"task_id": created["task_id"], "wg_id": wg, "title": "Lost answer"}
-    assert chat(tool, created["task_id"]) == ["Lost answer"]
-    assert "Creating the task did not finish: agent.dfx.swiss is not reachable" in mac.text()
-    assert "Whether the task was created is not known yet: agent.dfx.swiss is not reachable" in mac.text()
-    # not created at all: the lookup does not find it, and it is sent again (the same task ID)
-    account_ = signed_in(tool)
-    Cut(account_, "/v1/tasks", times=1, method="POST")
-    again = window._create(account_, Mac(tmp_path, answers=[""]).make(), wg, "Sent again")
-    assert chat(tool, again["task_id"]) == ["Sent again"]
-    assert hub.tasks[again["task_id"]]["task"]["state"] == "scheduling"
-    # without a terminal, or for a refusal, it ends with the error
-    account_ = signed_in(tool)
-    Cut(account_, "/v1/tasks", times=1, method="POST")
-    with pytest.raises(PlatformError) as unattended:
-        window._create(account_, Mac(tmp_path, tty=False).make(), wg, "No terminal")
-    assert unattended.value.code == "hub_unreachable"
-    hub.no_device.add(wg)
-    mac = Mac(tmp_path)
-    with pytest.raises(PlatformError) as refused:
-        window._create(signed_in(tool), mac.make(), wg, "Refused")
-    assert refused.value.code == "no_device"
-    assert "refused it: no_device" in mac.text()
+    mac = Mac(tmp_path, tty=False, present=set())
+    created = window.window_new(signed_in(tool), mac.make(), wg)
+    task = created["task_id"]
+    assert created["opened"] == "none"
+    assert created["open"] == f"{PROGRAM} window open {task}"
+    assert created["title"].startswith("DFX Cloud Task ")
+    assert mac.said == []  # nothing was asked, nothing said
+    stored = [item["event"] for item in hub.events[wg] if item["event"]["header"].get("task") == task]
+    assert [event["header"]["kind"] for event in stored] == ["task.meta"]
+    assert chat(tool, task) == []
 
 
 # --- the window ---
 
 
-def test_open_any_readable_task_and_several_side_by_side(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+SSH = "/usr/bin/ssh"
+DEVICE = "0193a000-0000-7000-8000-0000000000d1"
+KEYS = (b"k" * 32, b"s" * 32)
+
+
+def answer_of(task: str, state: str | None, device: str | None = DEVICE, task_state: str = "working") -> dict[str, Any]:
+    """`GET /v1/tasks/{task}` as the window reads it: the task and its main session in `state` (none without)."""
+    session = "0193a000-0000-7000-8000-0000000000e1"
+    row = {"task_id": task, "wg_id": uuid7(), "state": task_state, "state_reason": None, "main_session_id": None}
+    sessions: list[dict[str, Any]] = []
+    if state is not None:
+        row["main_session_id"] = session
+        sessions = [{"session": {"session_id": session, "state": state, "device_id": device, "vm_id": None}}]
+    return {"task": row, "sessions": sessions, "attention": None}
+
+
+@dataclass
+class Person:
+    """What the person's terminal does in the window: the answers of the hub one after the other, the device's
+    features and keys, and the end of each connection (`terminal.Attached`, or an exception it raises)."""
+
+    answers: list[dict[str, Any]]
+    ends: list[Any]
+    features: frozenset[str] = frozenset({"terminal"})
+    keys: Any = KEYS
+    attached: list[tuple[Any, ...]] = field(default_factory=list)
+    wgs: list[str | None] = field(default_factory=list)
+    """The workgroup each connection put dragged or pasted files into (None: the keys went to `ssh` unchanged)."""
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: self.answers.pop(0))
+        monkeypatch.setattr(terminal, "device_features", lambda _account, _device: self.features)
+        monkeypatch.setattr(window, "device_keys", lambda _account, _device: self.keys)
+
+    def attach(
+        self, account: Any, session: str, slot: str, target: Any, *, ssh: str, wg: str | None = None
+    ) -> terminal.Attached:
+        self.attached.append((session, slot, target, ssh))
+        self.wgs.append(wg)
+        end = self.ends.pop(0)
+        if isinstance(end, BaseException):
+            raise end
+        return terminal.Attached("0193a000-0000-7000-8000-0000000000f1", terminal.Joined("local_closed"), end)
+
+
+def test_the_window_attaches_as_soon_as_claude_code_runs_and_ends_with_a_detach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    other, _bob, _org, wg = reader(tool, hub, tmp_path)
-    task = new_task(tool, wg, "Created in the browser")  # a task not created by the program
-    mac = Mac(tmp_path)
-    opened = window.window_open(signed_in(other), mac.make(), task)  # on another person's computer that may read it
-    assert opened == {"task_id": task, "window": f"w-{task}", "opened": "attached"}
-    assert [call[3] for call in mac.calls] == ["has-session"]  # a window of it runs: attached again, not created
-    attach = [TMUX, TMUX, "-S", mac.socket, "attach-session", "-t", f"=w-{task}"]
-    assert mac.execs == [[*attach, ";", "set-option", "-t", f"=w-{task}:", "destroy-unattached", "on"]]
-    second = new_task(tool, wg, "Another one")
-    window.window_open(signed_in(tool), mac.make(), second)
-    assert [argv[6] for argv in mac.execs] == [f"={'w-' + task}", f"={'w-' + second}"]
-    # without a terminal a Terminal window opens and runs `window open`
-    lone = Mac(tmp_path, tty=False, present={TMUX, localcmd.OSASCRIPT})
-    assert window.window_open(signed_in(tool), lone.make(), task)["opened"] == "terminal"
-    assert lone.calls[0][0] == localcmd.OSASCRIPT
-    assert f'do script "{PROGRAM} window open {task}"' in lone.calls[0][2]
-    # no terminal and no Terminal app: the command that opens it, nothing run
-    linux = Mac(tmp_path, tty=False)
-    found = window.window_open(signed_in(tool), linux.make(), task)
-    assert (found["opened"], found["open"], linux.calls) == ("none", f"{PROGRAM} window open {task}", [])
-    # a task that is not readable; not a task ID
-    with pytest.raises(PlatformError) as unknown:
-        window.window_open(signed_in(tool), mac.make(), uuid7())
-    assert unknown.value.fields["hub_error"] == "not_found"
-    with pytest.raises(PlatformError):
-        window.window_open(signed_in(tool), mac.make(), "not-a-task")
-
-
-def test_list_names_the_windows_of_this_computer(tmp_path: Path) -> None:
     task = uuid7()
-    mac = Mac(tmp_path, stdout=f"w-{task} 1\ns-{task} 0\nw-x 0\nw-{task} n\n\nother\n")
-    assert window.window_list(mac.make()) == {"windows": [{"task_id": task, "attached": 1}]}
-    assert mac.calls == [[TMUX, "-S", mac.socket, "list-sessions", "-F", "#{session_name} #{session_attached}"]]
-    assert window.window_list(Mac(tmp_path, codes={"list-sessions": 1}, stdout="x").make()) == {"windows": []}
+    person = Person(
+        [answer_of(task, None), answer_of(task, None), answer_of(task, "requested", None), answer_of(task, "idle")],
+        [0],
+    )
+    person.install(monkeypatch)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task) == {
+        "task_id": task,
+        "opened": "attached",
+        "connections": 1,
+    }
+    text = mac.text()
+    # no session yet: the situation and that the window attaches; then the start; then the attach
+    assert text.index(window.AGAIN) < text.index(window.STARTING) < text.index("Ctrl-b d leaves it")
+    assert text.count(window.AGAIN) == 1  # said once, not at every look
+    ((session, slot, target, ssh),) = person.attached
+    assert (session, target, ssh) == ("0193a000-0000-7000-8000-0000000000e1", (DEVICE, KEYS), SSH)
+    assert is_uuid7(slot)  # the window's own slot
+    assert mac.slept == [window.RETRY_S, window.RETRY_S, window.RETRY_S]
+    assert person.wgs == [None]  # a device without `terminal.files`: the keys go to ssh unchanged
+
+
+def test_files_go_into_the_tasks_workgroup_only_for_a_device_that_places_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-544 "Files into the window": the window filters a dragged file or a pasted image only for a device that
+    announced `terminal.files`, and puts them into the workgroup of the task it shows."""
+    task = uuid7()
+    working = answer_of(task, "working")
+    odd = answer_of(task, "working")
+    odd["task"]["wg_id"] = None  # an answer without the workgroup: no files, the keys go on unchanged
+    person = Person([working, odd], [255, 0], features=frozenset({"terminal", "terminal.files"}))
+    person.install(monkeypatch)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["connections"] == 2
+    assert person.wgs == [working["task"]["wg_id"], None]
+
+
+def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = uuid7()
+    working = answer_of(task, "working")
+    person = Person(
+        [working] * 12,
+        [255, terminal.GONE, KeyboardInterrupt(), 0],
+    )
+    person.install(monkeypatch)
+    features = iter([frozenset({"terminal"})] * 3 + [frozenset()] + [frozenset({"terminal"})] * 3)
+    monkeypatch.setattr(terminal, "device_features", lambda _account, _device: next(features))
+    keys = iter([KEYS, KEYS, None, KEYS, KEYS])
+    monkeypatch.setattr(window, "device_keys", lambda _account, _device: next(keys))
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["connections"] == 3
+    text = mac.text()
+    assert "The connection to Claude Code broke (local_closed); it keeps running there." in text
+    assert window.GONE in text
+    assert "The device of this session runs an older runner" in text
+    assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
+    assert window.INTERRUPTED in text
+    assert len({slot for _session, slot, _target, _ssh in person.attached}) == 1  # the same window, the same slot
+
+
+def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agent_guest.attach.FAILED` (4): the tmux client failed while the pane is there - not a detach, the window
+    connects again."""
+    task = uuid7()
+    person = Person([answer_of(task, "working")] * 4, [4, 0])
+    person.install(monkeypatch)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["connections"] == 2
+    assert window.FAILED in mac.text()  # said as what it is, not as a broken connection
+
+
+def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it: the window
+    reads the task again and attaches to the next main session instead of asking for the old one for ever."""
+    task = uuid7()
+    old = answer_of(task, "working")
+    new = answer_of(task, "working")
+    new["sessions"][0]["session"]["session_id"] = "0193a000-0000-7000-8000-0000000000e2"
+    new["task"]["main_session_id"] = "0193a000-0000-7000-8000-0000000000e2"
+    answers: list[Any] = [old, PlatformError("hub_unreachable"), new]
+
+    def answer(_account: Any, _task: str) -> dict[str, Any]:
+        found = answers.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return dict(found)
+
+    refused = PlatformError("device_request_failed", failure="no_terminal")
+    person = Person([], [refused, refused, 0])
+    person.install(monkeypatch)
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["opened"] == "attached"
+    assert window.NO_TERMINAL.format(task=task) in mac.text()  # said in words, not as an error code
+    assert "refused it: device_request_failed" not in mac.text()
+    assert [session for session, _slot, _target, _ssh in person.attached] == [
+        "0193a000-0000-7000-8000-0000000000e1",
+        "0193a000-0000-7000-8000-0000000000e1",
+        "0193a000-0000-7000-8000-0000000000e2",
+    ]
+
+
+def test_a_task_whose_session_ended_says_its_situation_and_the_hub_away_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = uuid7()
+    calls: list[Any] = [
+        answer_of(task, "stopped", task_state="idle"),
+        PlatformError("hub_unreachable"),
+        answer_of(task, "idle"),
+    ]
+
+    def answer(_account: Any, _task: str) -> dict[str, Any]:
+        found = calls.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return dict(found)
+
+    person = Person([], [0])
+    person.install(monkeypatch)
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    window.Window(signed_in_stub(), local, task, SSH, uuid7()).run(calls.pop(0))
+    text = mac.text()
+    assert f"The session finished its turn and waits for the next prompt. {window.AGAIN}" in text
+    assert "agent.dfx.swiss is not reachable (network or hub). Claude Code goes on there" in text
+
+
+def test_open_outside_a_terminal_opens_terminal_or_names_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = uuid7()
+    monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, None))
+    mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
+    assert window.window_open(signed_in_stub(), mac.make(), task) == {"task_id": task, "opened": "terminal"}
+    assert mac.calls[0][0] == window.OSASCRIPT
+    assert f"{PROGRAM} window open {task}" in mac.calls[0][2]
+    bare = Mac(tmp_path, tty=False, present=set())
+    assert window.window_open(signed_in_stub(), bare.make(), task)["opened"] == "none"
+    with pytest.raises(PlatformError):
+        window.window_open(signed_in_stub(), bare.make(), "not-a-task")
+
+
+def test_without_ssh_the_window_says_how_to_get_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = uuid7()
+    monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, "working"))
+    with pytest.raises(PlatformError) as missing:
+        window.window_open(signed_in_stub(), Mac(tmp_path, present=set()).make(), task)
+    assert missing.value.code == "ssh_missing"
+    assert "/usr/bin/ssh" in str(missing.value.to_json()["next"])
+    assert Mac(tmp_path, present={SSH}).make().ssh() == SSH
+
+
+def signed_in_stub() -> Any:
+    """An account the window only hands on (the hub's answers come from the test)."""
+    return argparse.Namespace()
 
 
 # --- the text log ---
@@ -433,9 +834,9 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         ({"state": "starting", "state_reason": None}, None, "The session is starting in its work VM."),
         ({"state": "working"}, None, "The session works."),
         ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "question"},
-         "The session waits for an answer of a person: write it below"),
+         "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."),
         ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "approval"},
-         "The session waits for an answer of a person: write it below (/approve or /decline for an approval)."),
+         "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."),
         ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "merge"},
          "The session finished its turn; its pull request waits for the merge."),
         ({"state": "working"}, {"task_id": task, "category": "needs_decision", "reason": "quota_choice"},
@@ -455,15 +856,15 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle"},
          "The session finished its turn and waits for the next prompt."),
         ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "unstarted"},
-         "Nobody has started an agent on this task yet; a prompt written below starts it."),
+         "Nobody has started an agent on this task yet; a prompt starts it."),
         ({"state": "idle"}, None, "The session finished its turn and waits for the next prompt."),
         ({"state": "failed", "state_reason": "model_access_unavailable"}, None,
          "The session failed (model_access_unavailable): Connect the model access"),
         ({"state": "failed", "state_reason": None}, None,
          "The session failed (no reason given): Send the prompt again"),
         ({"state": "closed"}, {"task_id": task, "category": "needs_decision"},
-         "The task is closed. A prompt written below opens it again."),
-        ({"state": "closed"}, None, "The task is closed. A prompt written below opens it again."),
+         "The task is closed. A prompt opens it again."),
+        ({"state": "closed"}, None, "The task is closed. A prompt opens it again."),
     ]  # fmt: skip
     for fields, attention, said in expected:
         row.update(fields)
@@ -536,121 +937,23 @@ def test_problem_words() -> None:
     assert unknown_key.startswith("agent.dfx.swiss refused it: not_paired (key_unknown). ")
 
 
-# --- the prompt line ---
-
-
-def test_a_prompt_of_the_window_is_the_prompt_of_task_prompt(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path
-) -> None:
-    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
-    task = new_task(tool, wg, "Prompted")
-    too_long = "x" * (tasks.PROMPT_MAX + 1)
-    answers = ["Run the tests\\", "again.", "", "/approve", too_long, "", "/decline Not now.", "/help"]
-    mac = Mac(tmp_path, answers=answers, tty=False)
-    assert window.window_input(signed_in(tool), mac.make(), task) == {"task_id": task, "sent": 3}
-    # a text longer than a prompt may be is said at once and not kept (the empty line after it sends nothing)
-    assert f"NOT sent: the text has {tasks.PROMPT_MAX + 1} characters, a prompt at most {tasks.PROMPT_MAX}." in (
-        mac.text()
-    )
-    # the same `prompt` events on the same route as `task prompt` and the browser's composer, in order
-    assert chat(tool, task) == ["Prompted", "Run the tests\nagain.", "Approved.", "Declined.\n\nNot now."]
-    shown = tool.run("task", "show", "--task", task)[1]["events"]
-    assert {event["kind"] for event in shown} == {"prompt"}
-    assert {event["author"] for event in shown} == {account.id}
-    # queued as every prompt: the window does not claim to be first
-    assert mac.text().count("Sent. The session takes it after the prompts that wait before it, as every prompt") == 3
-    assert "position" not in mac.text()
-    assert f"agent-platform task queue --task {task} lists them" in mac.text()
-    assert mac.text().count("/approve or /decline [comment] answer an approval") == 2  # at the start and for /help
-
-
-def test_input_keeps_a_prompt_that_was_not_sent(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
-    task = new_task(tool, wg, "Kept")
-    account_ = signed_in(tool)
-    Cut(account_, "/prompts", times=3)
-    # /help while a text is kept replaces nothing
-    answers = ["First", "/help", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt, closed]
-    mac = Mac(tmp_path, answers=answers, tty=True)
-    assert window.window_input(account_, mac.make(), task)["sent"] == 1  # ends when the terminal is gone
-    text = mac.text()
-    assert "Ctrl-C does not close this window" in text  # said in words, and the prompt line went on
-    # no answer of the hub: it may have arrived all the same, and the log above would show it
-    unsure = "NOT confirmed: agent.dfx.swiss is not reachable (network or hub). It may have arrived all the same"
-    assert text.count(unsure) == 3
-    assert text.count("Your text is kept: press Enter on an empty line to send it again") == 3
-    # a new text that replaces the kept one says so; the same text again does not
-    assert text.count("The text that was not sent is replaced by this one.") == 1
-    assert "Ctrl-D does not close this window" in text
-    assert chat(tool, task) == ["Kept", "Second"]  # sent with Enter on an empty line, once; "First" was replaced
-    # Ctrl-C while sending: not confirmed, kept, and the prompt line goes on
-    account_ = signed_in(tool)
-    real = account_.call
-    pressed = [True]
-
-    def interrupted(method: str, path: str, body: Any = None) -> dict[str, Any]:
-        if pressed and path.endswith("/prompts"):
-            pressed.clear()
-            raise KeyboardInterrupt
-        return real(method, path, body)
-
-    account_.call = interrupted  # type: ignore[method-assign]
-    mac = Mac(tmp_path, answers=["Third", ""], tty=False)
-    assert window.window_input(account_, mac.make(), task)["sent"] == 1
-    assert "NOT confirmed: Sending was interrupted with Ctrl-C. It may have arrived all the same" in mac.text()
-    assert chat(tool, task)[-1] == "Third"
-    # a refusal of the hub: not sent, with the hub's code and the next step
-    hub.hooks[("POST", f"/v1/tasks/{task}/prompts")] = lambda _body, _request: (403, {"error": "forbidden"})
-    mac = Mac(tmp_path, answers=["Refused"], tty=False)
-    assert window.window_input(signed_in(tool), mac.make(), task)["sent"] == 0
-    assert "NOT sent: agent.dfx.swiss refused it: hub_refused (forbidden)." in mac.text()
-    assert "Your text is kept: press Enter on an empty line" in mac.text()
-
-
-def test_piped_text_is_sent_when_the_input_ends(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    """A text piped into the window (no terminal) ends with the input: the real check for a paste reports the end of a
-    pipe as readable, and the lines read until then are the text."""
-    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
-    reading, writing = os.pipe()
-    os.close(writing)
-    try:
-        assert BURST(reading) is True  # the end of a pipe is readable
-
-        def ended() -> bool:
-            return BURST(reading)
-
-        piped = Mac(tmp_path, answers=["Piped task", "with a second line"], tty=False)
-        created = window.window_new(signed_in(tool), piped.make(), wg, None, ended)
-        assert chat(tool, created["task_id"]) == ["Piped task\nwith a second line"]
-        assert created["opened"] == "none"  # no terminal and no Terminal app: the command is named
-        prompted = Mac(tmp_path, answers=["Piped prompt"], tty=False)
-        assert window.window_input(signed_in(tool), prompted.make(), created["task_id"], ended)["sent"] == 1
-        assert chat(tool, created["task_id"])[-1] == "Piped prompt"
-    finally:
-        os.close(reading)
-
-
 # --- the command line ---
 
 
 def test_commands_run_the_window_on_this_computer(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    mac = Mac(tmp_path, codes={"has-session": 1})
-    monkeypatch.setattr(localcmd, "local_for", lambda _environ: mac.make())
+    mac = Mac(tmp_path, tty=False, present=set())
+    monkeypatch.setattr(window, "local_for", lambda _environ: mac.make())
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
-    code, made = tool.run("window", "new", "--wg", wg, "--text", "-", stdin="From stdin")
+    code, made = tool.run("window", "new", "--wg", wg)
     assert code == 0, made
     task = made["task_id"]
-    assert chat(tool, task) == ["From stdin"]
-    assert tool.run("window", "open", task)[1]["opened"] == "attached"
-    assert tool.run("window", "list")[1] == {"ok": True, "windows": []}
+    assert made["opened"] == "none"
+    assert tool.run("window", "open", task)[1]["opened"] == "none"
     assert tool.run("window", "install", "--wg", wg)[1]["done"] == ["icon"]
-    mac.answers = ["Asked"]
-    assert chat(tool, tool.run("window", "new", "--wg", wg)[1]["task_id"]) == ["Asked"]
-    mac.tty = False
-    mac.answers = ["From the prompt line"]
-    assert tool.run("window", "input", task)[1]["sent"] == 1
+    assert tool.run("window", "list")[0] != 0  # gone with the two-pane window
+    assert tool.run("window", "input", task)[0] != 0
     seen: list[Any] = []
 
     def log(_account: Any, _local: Any, task_: str) -> dict[str, Any]:
@@ -660,51 +963,7 @@ def test_commands_run_the_window_on_this_computer(
     monkeypatch.setattr(window, "window_log", log)
     assert tool.run("window", "log", task)[1]["task_id"] == task
     assert seen == [task]
-
-
-def test_window_name_and_clean() -> None:
-    task = uuid7()
-    assert window.window_name(task) == f"w-{task}"
-    with pytest.raises(PlatformError):
-        window.window_name("s-x")
     assert window.clean("a\x1b[31mb\x07c\x9bd\n\te") == "a[31mbcd\n\te"
-
-
-def test_a_paste_is_one_text(tmp_path: Path) -> None:
-    """The lines of a paste arrive in one burst and stay one text; a line typed after Enter is a text of its own."""
-    waiting = [True, True, False]
-    mac = Mac(tmp_path, answers=["First line", "second line", "third line", "Next"])
-    assert window.read_text(mac.make(), lambda: waiting.pop(0)) == "First line\nsecond line\nthird line"
-    assert window.read_text(mac.make(), lambda: False) == "Next"
-    # the check itself: input that is waiting on the descriptor, and none
-    reading, writing = os.pipe()
-    try:
-        assert BURST(reading) is False
-        os.write(writing, b"more\n")
-        assert BURST(reading) is True
-    finally:
-        os.close(reading)
-        os.close(writing)
-    # the line editor of the questions is the standard library's, where Python has it
-    window.line_editor()
-
-
-def test_the_window_names_its_own_install_for_tmux_and_the_directory(tmp_path: Path) -> None:
-    task = uuid7()
-    lacking = Mac(tmp_path, present=set())
-    with pytest.raises(PlatformError) as missing:
-        window.window_list(lacking.make())
-    assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_tmux")
-    assert "`agent-platform window install`" in str(missing.value.to_json()["next"])
-    unsafe = tmp_path / "unsafe"
-    (unsafe / f"dfx-agent-{os.getuid()}").mkdir(parents=True, mode=0o755)
-    (unsafe / f"dfx-agent-{os.getuid()}").chmod(0o755)
-    shared = Mac(unsafe)
-    with pytest.raises(PlatformError) as refused:
-        window.window_list(shared.make())
-    assert (refused.value.code, refused.value.fields["reason"]) == ("local_unavailable", "window_socket_dir_unsafe")
-    assert "The task on agent.dfx.swiss is not affected." in str(refused.value.to_json()["next"])
-    assert window.window_name(task) == f"w-{task}"
 
 
 def test_task_create_takes_a_given_task_id(tool: Tool, hub: HubFake, account: User) -> None:
@@ -713,6 +972,11 @@ def test_task_create_takes_a_given_task_id(tool: Tool, hub: HubFake, account: Us
     assert tasks.task_create(signed_in(tool), wg, "Given", task=task)["task_id"] == task
     with pytest.raises(PlatformError):
         tasks.task_create(signed_in(tool), wg, "Given", task="x")
+    # without a text (the window's start, E-56) only with a title and never an analysis
+    for options in ({}, {"title": "T", "analysis": {"scope": "wg"}}):
+        with pytest.raises(PlatformError) as refused:
+            tasks.task_create(signed_in(tool), wg, None, **options)  # type: ignore[arg-type]
+        assert refused.value.code == "invalid_argument"
 
 
 # --- a real tmux ---
@@ -753,80 +1017,60 @@ def _alive(pids: list[int]) -> list[int]:
     return found
 
 
-@pytest.mark.skipif(not BINARIES, reason="no tmux on this machine")
+REAL_LSOF = shutil.which("lsof")
+HOLD_LOCK = (
+    "import fcntl, os, sys, time\n"
+    "descriptor = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+    "fcntl.flock(descriptor, fcntl.LOCK_EX)\n"
+    "print('locked', flush=True)\n"
+    "time.sleep(600)\n"
+)
+"""The old bridge of the local sessions as it held its lock (`fcntl.flock` on `bridge.lock`) while it ran."""
+
+
+@pytest.mark.skipif(not BINARIES or REAL_LSOF is None, reason="no tmux or lsof on this machine")
 @pytest.mark.parametrize("binary", BINARIES)
-def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
+def test_with_a_real_tmux_install_ends_the_old_local_sessions(
     short_root: Path, binary: str, tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """The window on a real tmux, for a task whose main session works on a device: a client that cannot attach (no
-    terminal) creates nothing; a Terminal (a pseudo terminal) creates the window, whose two panes run the agent tool
-    against the hub double, and a line typed into the lower pane arrives as a prompt; when the Terminal is gone the
-    window and both of its processes end - and the session is untouched: still working, no control, no stop, no close,
-    no withdrawal reached the hub, and a prompt from elsewhere still reaches the task."""
-    _org, wg, device = assign_device(tool, hub, account)
-    task = new_task(tool, wg, "Runs in the cloud")
-    session = add_session(hub, task, device=device, state="working")
-    seen: list[tuple[str, str]] = []
-    real_handle = hub.handle
-
-    def handle(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
-        seen.append((method, target))
-        return real_handle(method, target, headers, raw)
-
-    hub.handle = handle  # type: ignore[method-assign]
-    program = short_root / "agent-platform"
-    program.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m agent_platform "$@"\n', encoding="utf-8")
-    program.chmod(stat.S_IRWXU)
-    environ = {**tool.env, "HOME": str(short_root), "TERM": "xterm-256color", "PYTHONPATH": os.pathsep.join(sys.path)}
-    execs: list[list[str]] = []
-    made = localcmd.Local(
-        environ,
-        execv=lambda _program, argv: execs.append(argv),
-        exists=lambda _path: False,
-        which={"tmux": binary}.get,
-        isatty=lambda: True,
-        socket_root=short_root,
-        program=str(program),
+    """ADR-484 on a real tmux and lsof: the old private server of local sessions with a Claude Code stand-in in it and
+    the process holding the old bridge's lock end; a window on the windows' own server in the same directory goes
+    on."""
+    private = short_root / f"dfx-agent-{os.getuid()}"
+    private.mkdir(mode=0o700)
+    old, own = str(private / "tmux"), str(private / "window")
+    session = f"s-{uuid7()}"
+    for socket, name in ((old, session), (own, f"w-{uuid7()}")):
+        started = subprocess.run([binary, "-S", socket, "new-session", "-d", "-s", name, "sleep", "600"], check=False)
+        assert started.returncode == 0
+    claude = int(subprocess.run(
+        [binary, "-S", old, "list-panes", "-t", f"={session}:", "-F", "#{pane_pid}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip())  # fmt: skip
+    bridge = subprocess.Popen(
+        [sys.executable, "-c", HOLD_LOCK, str(private / "bridge.lock")], stdout=subprocess.PIPE, text=True
     )
-    assert window.window_open(signed_in(tool), made, task)["opened"] == "attached"
-    socket = str(localhost.socket_path(os.getuid(), short_root).parent / "window")
-    name = f"w-{task}"
-
-    def tmux(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([binary, "-S", socket, *args], capture_output=True, text=True, check=False)
-
-    client_env = {**environ, "PATH": os.environ.get("PATH", "")}
-    # a client without a terminal cannot attach, and then nothing is created that would stay
-    failed = subprocess.run(execs[0], stdin=subprocess.DEVNULL, capture_output=True, env=client_env, check=False)
-    assert failed.returncode != 0
-    assert tmux("has-session", "-t", f"={name}").returncode != 0
-    # a Terminal window (a pseudo terminal) becomes the client: the window with its two panes
-    parent, child = pty.openpty()
-    client = subprocess.Popen(execs[0], stdin=child, stdout=child, stderr=child, env=client_env)
-    os.close(child)
-    wait_for(lambda: tmux("show-options", "-v", "-t", f"={name}:", "destroy-unattached").stdout.strip() == "on", 15)
-    panes = tmux("list-panes", "-t", f"={name}:", "-F", "#{pane_index} #{pane_pid}").stdout.split("\n")
-    pids = [int(line.split()[1]) for line in panes if line]
-    assert len(pids) == 2
-    # a line typed into the prompt line arrives at the hub as the task's prompt (the pane's terminal keeps the keys
-    # until the agent tool reads them)
-    assert tmux("send-keys", "-t", f"={name}:.1", "-l", "--", "Run the tests again.").returncode == 0
-    assert tmux("send-keys", "-t", f"={name}:.1", "Enter").returncode == 0
-    wait_for(lambda: chat(tool, task) == ["Runs in the cloud", "Run the tests again."], seconds=30)
-    # the Terminal goes away (closed, slept or switched off): the window and its processes end
-    client.send_signal(signal.SIGHUP)
-    client.wait(10)
-    os.close(parent)
-    wait_for(lambda: tmux("has-session", "-t", f"={name}").returncode != 0, 15)
-    wait_for(lambda: not _alive(pids), 15)
-    # the session goes on: still working, and nothing but reads and the prompt reached the hub from the window
-    assert state_of(hub).rows[session]["state"] == "working"
-    assert hub.tasks[task]["task"]["state"] == "scheduling"
-    writes = [target for method, target in seen if method != "GET"]
-    assert not [target for target in writes if "/sessions/" in target or target.endswith(("/close", "/withdraw"))]
-    assert f"/v1/tasks/{task}/prompts" in writes
-    assert tool.run("task", "prompt", "--task", task, "--text", "Still there?")[0] == 0
-    assert chat(tool, task)[-1] == "Still there?"
+    try:
+        assert bridge.stdout is not None
+        assert bridge.stdout.readline() == "locked\n"
+        mac = window.Local(
+            {"HOME": str(short_root), "PATH": os.environ.get("PATH", "")},
+            exists=lambda path: path not in window.TMUX_CANDIDATES and os.path.exists(path),
+            which={"tmux": binary, "lsof": REAL_LSOF}.get,
+            isatty=lambda: False,
+            socket_root=short_root,
+            program="/opt/dfx/agent-platform",
+            say=lambda _text: None,
+        )
+        done = window.window_install(signed_in(tool), mac, None, None)
+        assert done["ended"] == ["local_sessions", f"bridge:{bridge.pid}"]
+        assert bridge.wait(10) == -signal.SIGTERM
+    finally:
+        bridge.kill()
+        bridge.wait()
+    assert subprocess.run([binary, "-S", old, "has-session"], capture_output=True, check=False).returncode != 0
+    wait_for(lambda: not _alive([claude]), 15)
+    assert subprocess.run([binary, "-S", own, "has-session"], capture_output=True, check=False).returncode == 0
 
 
 @dataclass

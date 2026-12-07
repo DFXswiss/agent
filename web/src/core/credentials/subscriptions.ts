@@ -6,7 +6,10 @@
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK`; signature, the
 //   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
 //   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
-//   `own sessions`; a record that does not open is `unverifiable` with its code. Most room first, unknown last.
+//   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
+//   is unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet,
+//   ADR-082 section 9.14).
+//   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) that announced `subscriptions`; the online one first.
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
@@ -45,7 +48,9 @@ import {
   type RequestsContext,
   submitRequest,
 } from '../requests/client';
+import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
+import { meOrgs } from '../account/session';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -99,8 +104,10 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). */
-export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable';
+/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). `unchecked`: an author the
+ *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
+ *  yet. */
+export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
   readonly measuredAt: string;
@@ -262,7 +269,12 @@ export async function openSubscription(
 const errorCode = (error: unknown): string =>
   error instanceof RequestError || error instanceof HubError ? error.code : 'unverifiable';
 
-async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnKey[]): Promise<Subscription | null> {
+async function entryOf(
+  context: RequestsContext,
+  meta: Meta,
+  keys: readonly OwnKey[],
+  incomplete: boolean,
+): Promise<Subscription | null> {
   const answer = await fetchSubscription(context, meta.id);
   if (answer === null) return null;
   const reading = readingOf(meta.reading);
@@ -272,7 +284,10 @@ async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnK
     opened = await openSubscription(context, meta.id, answer, keys);
   } catch (error) {
     const blank = { name: null, note: null, email: null, use: null, mailbox: null };
-    return { ...base, ...blank, status: 'unverifiable', code: errorCode(error) };
+    const code = errorCode(error);
+    // an author the logs do not name is no verdict while a log is missing (`unchecked`, ADR-082 section 9.14)
+    const status = code === 'author_not_writer' && incomplete ? 'unchecked' : 'unverifiable';
+    return { ...base, ...blank, status, code };
   }
   const { body } = opened;
   let status: SubscriptionStatus = 'logged_in';
@@ -297,9 +312,14 @@ export async function loadSubscriptions(context: RequestsContext): Promise<Subsc
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const keys = listed.length === 0 ? [] : await ownKeys(context, userId, identity);
+  const { me, orgs } = context.store.getState();
+  const incomplete = logsIncomplete(
+    orgs,
+    meOrgs(me.profile).map((item) => item.org_id),
+  );
   const found: Subscription[] = [];
   for (const meta of listed) {
-    const entry = await entryOf(context, meta, keys);
+    const entry = await entryOf(context, meta, keys, incomplete);
     if (entry !== null) found.push(entry);
   }
   const room = (item: Subscription) => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;
@@ -458,28 +478,88 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** Starts one login per entry at once on a parallel device (module comment); each entry has its own outcome. */
-export function addSubscriptions(
+/** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
+export const MAX_BATCH = 200;
+
+/** The requests of one start of a batch: the record read (`GET /v1/subscriptions/{id}`), the own keys
+ *  (`GET /v1/wraps`), the record written, the login posted and the first read of its row (`watchRequest`). */
+export const START_REQUESTS = 5;
+
+/** The starts of a batch per minute at most, in requests: a quarter of what the hub allows a browser session (600,
+ *  `agent_hub.http.limits`). With the fallback reads of the open rows (`FALLBACK_READS_PER_MINUTE`, another quarter)
+ *  the planned requests stay at half of it; the rest carries the reads of pushed responses and the list reloads. */
+export const START_REQUESTS_PER_MINUTE = 150;
+
+/** The pause between two starts of a batch (2 s). */
+export const START_SPACING_MS = (START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE;
+
+/** Attempts of one start the hub refuses for the rate (`rate_limited`): each waits its `Retry-After` first. */
+export const START_ATTEMPTS = 3;
+
+/** The wait before the next attempt when a `rate_limited` refusal names no `Retry-After` (seconds): the session
+ *  bucket refills 10 requests a second, so one second frees two starts (the agent tool waits the same,
+ *  `agent_platform.subscriptions.RATE_RETRY_FALLBACK_S`; `community/engine.ts` `RETRY_FALLBACK_S` waits 6 s for the
+ *  community bucket, which refills one post every 6 s, ADR-069). */
+export const RATE_RETRY_FALLBACK_S = 1;
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export interface BatchOptions {
+  /** How a pause is waited (tests). */
+  readonly wait?: (ms: number) => Promise<void>;
+  /** Called with each start as soon as it is known, so its progress can be shown at once. */
+  readonly onStarted?: (started: BatchStarted) => void;
+  /** Asked before each start: false starts no further login (the dialog was closed). */
+  readonly active?: () => boolean;
+}
+
+/** One start of a batch: refused for the rate (`rate_limited`), it waits the refusal's `Retry-After` and tries again,
+ *  `START_ATTEMPTS` times in all (the record is written once: a further attempt finds it, `createSubscription`). */
+async function startOne(
+  context: RequestsContext,
+  device: string,
+  input: LoginInput,
+  wait: (ms: number) => Promise<void>,
+): Promise<BatchStarted> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return {
+        subscriptionId: input.subscriptionId,
+        prepared: await startSubscriptionLogin(context, device, input, true),
+      };
+    } catch (error) {
+      const limited = error instanceof HubError && error.code === 'rate_limited';
+      if (!limited || attempt >= START_ATTEMPTS)
+        return { subscriptionId: input.subscriptionId, error: errorCode(error) };
+      await wait((error.retryAfter ?? RATE_RETRY_FALLBACK_S) * 1000);
+    }
+  }
+}
+
+/** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
+ *  entry has its own outcome, reported as it is known (`onStarted`); once `active` says false no further one starts. */
+export async function addSubscriptions(
   context: RequestsContext,
   device: string,
   entries: readonly BatchEntry[],
+  options: BatchOptions = {},
 ): Promise<BatchStarted[]> {
-  return Promise.all(
-    entries.map(async (entry): Promise<BatchStarted> => {
-      const subscriptionId = newSubscriptionId();
-      const input: LoginInput = {
-        subscriptionId,
-        mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
-        create: entry.record,
-        ...(entry.account !== undefined && { account: entry.account }),
-      };
-      try {
-        return { subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) };
-      } catch (error) {
-        return { subscriptionId, error: errorCode(error) };
-      }
-    }),
-  );
+  const wait = options.wait ?? pause;
+  const found: BatchStarted[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (index > 0) await wait(START_SPACING_MS);
+    if (options.active?.() === false) break;
+    const input: LoginInput = {
+      subscriptionId: newSubscriptionId(),
+      mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
+      create: entry.record,
+      ...(entry.account !== undefined && { account: entry.account }),
+    };
+    const started = await startOne(context, device, input, wait);
+    found.push(started);
+    options.onStarted?.(started);
+  }
+  return found;
 }
 
 // --- changes by the owner ---

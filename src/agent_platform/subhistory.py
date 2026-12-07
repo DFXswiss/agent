@@ -3,11 +3,13 @@
 
 `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
 for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
-ends with the step that holds now) and computes, as the web does, per step, category and provider the mean of the one
-figure of the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the
-shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
-of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement and an unreadable one count in
-no total). The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
+ends with the step that holds now) page by page (`read_pages`) and computes, as the web does, per step, category and
+provider the mean of the one figure of the subscriptions listed by `subscriptions list` (`net` of the page: per
+subscription the product of the shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the
+fuller of the week and the week of Fable -, 0 % while the hub's state counts it as not usable; one without a
+measurement, an unreadable one and one whose record does not verify - `unverifiable`, ADR-082 section 9.14 - count in
+no total).
+The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
 and `view` ("View only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step
 with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one
 before the range); a step in which no subscription was measured - none in the step and none at most `STALE_MS` before
@@ -58,6 +60,10 @@ PROVIDER = ("claude", "Claude")
 WORKSPACE, VIEW = "workspace", "view"
 CATEGORIES = (WORKSPACE, VIEW)
 """The categories of the page (`CATEGORIES` of the web): what sessions may use, what is only to look at."""
+FIRST = "start"
+"""The `cursor` of the first page of the history (`agent_hub.subscriptions.history.FIRST`)."""
+MAX_PAGES = 256
+"""Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions."""
 
 
 def _ms(value: object) -> int | None:
@@ -299,6 +305,8 @@ def rows_of(
     names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
     rows = []
     for entry in entries:
+        if entry.get("status") == "unverifiable":
+            continue  # counts in no total, whatever the hub measured of it (ADR-082 section 9.14, ADR-091 section 1)
         name = _record_name(entry)
         rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
     pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
@@ -310,6 +318,38 @@ def members(rows: list[tuple[Any, ...]], category: str) -> list[tuple[Any, ...]]
     return [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
 
 
+def _own_rows(answer: dict[str, Any]) -> list[Any]:
+    found = answer.get("subscriptions")
+    if not isinstance(found, list):
+        raise unverified("response_invalid")
+    return found
+
+
+def read_pages(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/history` page by page (`cursor`, 2026-12-04: the one answer of a user with many
+    subscriptions is larger than the signed client accepts): the own records of every page in order, the token files
+    of the first. The cursors of a hub must grow and end within `MAX_PAGES` pages (`response_invalid`). A hub from
+    before knows no `cursor` (`request_invalid`): it is read in one answer, as before."""
+    target = "/v1/me/subscriptions/history?"
+    try:
+        answer = account.call("GET", target + urlencode({**query, "cursor": FIRST}))
+    except PlatformError as error:
+        if error.fields.get("hub_error") != "request_invalid":
+            raise
+        answer = account.call("GET", target + urlencode(query))
+        _own_rows(answer)
+        return answer
+    found = list(_own_rows(answer))
+    cursor, previous, pages = answer.get("next_cursor"), "", 1
+    while cursor is not None:
+        if not isinstance(cursor, str) or cursor <= previous or pages >= MAX_PAGES:
+            raise unverified("response_invalid")
+        page = account.call("GET", target + urlencode({**query, "cursor": cursor}))
+        found.extend(_own_rows(page))
+        previous, cursor, pages = cursor, page.get("next_cursor"), pages + 1
+    return {**answer, "subscriptions": found}
+
+
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
@@ -319,10 +359,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     # the window ends with the step that holds now, as the web's `seriesWindow`
     until = (now // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
-    query = urlencode({"since": _text(since), "until": _text(until), "step": str(step)})
-    answer = account.call("GET", f"/v1/me/subscriptions/history?{query}")
-    if not isinstance(answer.get("subscriptions"), list):
-        raise unverified("response_invalid")
+    answer = read_pages(account, {"since": _text(since), "until": _text(until), "step": str(step)})
     records, files = parsed(account, answer, step, since)
     entries = overview(account)["subscriptions"] if records or files else []
     rows = rows_of(entries, records, files)

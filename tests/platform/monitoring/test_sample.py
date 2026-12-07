@@ -34,8 +34,9 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
     # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
     # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
-    # start threads or open files + the admission's longest wait and idle cores (Release 44)
-    assert len(names) == 96
+    # start threads or open files + the admission's longest wait and idle cores (Release 44) + the free disk inside a
+    # VM, its minimum and its alarm (ADR-539)
+    assert len(names) == 99
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
@@ -56,11 +57,14 @@ def test_capacity_low_variant(tmp_path: Path) -> None:
     assert values(text, "agent_runner_device_capacity_low") == [1]
     assert values(text, "agent_runner_device_vm_slots_free") == [0]
     assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
+    assert values(text, "agent_runner_vm_disk_low") == [1]  # ... and below its free disk minimum (ADR-539)
 
 
 def test_the_running_vm_has_memory_inside_without_an_alarm(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0).read_text(encoding="utf-8")
     assert values(text, "agent_runner_vm_memory_alarm") == [0]
+    assert values(text, "agent_runner_vm_disk_low") == [0]
+    assert values(text, "agent_runner_vm_guest_disk_free_bytes") == [12 * 1024**3]
     assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="ok"} 1' in text
 
 

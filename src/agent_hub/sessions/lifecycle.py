@@ -67,17 +67,14 @@ def create_main_session(
     reopen: bool = False,
     reason: str | None = None,
     triggered_by: UUID | None = None,
-    local: bool = False,
 ) -> TaskRow:
     """A new main session of the task, placed by `decision` (module docstring); `reason` is the reason of its first
     transition (`capacity_exhausted` for the hub's attempt after a refusal, `agent_hub.sessions.retry`),
-    `triggered_by` the author of the first prompt it is created for, `local` a local session on its starter's own
-    computer (ADR-308, second revision): no device and no hint - `decision` is not applied; the starter's agent reports
-    it (`agent_hub.sessions.localinput.report`)."""
+    `triggered_by` the author of the first prompt it is created for."""
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, agent_kind, created_at,"
-        " triggered_by, local_session) VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s, %s, %s, %s)",
-        (session_id, task.id, task.org_id, task.wg_id, task.owner_id, AGENT_KIND, now, triggered_by, local),
+        " triggered_by) VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s, %s, %s)",
+        (session_id, task.id, task.org_id, task.wg_id, task.owner_id, AGENT_KIND, now, triggered_by),
     )
     connection.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
@@ -94,7 +91,4 @@ def create_main_session(
         session_id=session_id,
         target=("session", session_id),
     )
-    if local:
-        effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
-        return refresh_task(connection, task, now, actor, effects, reopen=reopen)
     return place(connection, task, session_id, decision, now, actor=actor, effects=effects, reopen=reopen)

@@ -45,8 +45,6 @@ SPEC_ERRORS: dict[int, str] = {
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
-    # ADR-308 (contracts/changes/E-47.md)
-    " input_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -60,8 +58,6 @@ SPEC_ERRORS: dict[int, str] = {
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
-    # ADR-308 (contracts/changes/E-47.md)
-    " session_ended session_local"
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs",
     410: "invite_expired",
@@ -111,6 +107,8 @@ SPEC_SESSION_FAILURES = (
     " stalled"
     # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
     " local_unreachable"
+    # ADR-484 (contracts/changes/ADR-484.md): a local session still live when the local session was removed
+    " local_session_removed"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -147,6 +145,8 @@ SPEC_AUDIT_FIXED = (
     " session.context_refused session.pr_linked"
     # ADR-083 (KOR-46): withdrawing a waiting prompt
     " prompt.withdraw session.prompt_withdrawn"
+    # CI-02: a session seals its pull-request link again (an adopted pull request)
+    " session.pr_resealed"
 )
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
@@ -190,6 +190,9 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+
+ADR544_AUDIT = "terminal.connect terminal.close"
+"""ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
@@ -272,6 +275,9 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    # ADR-478 section 2 (contracts/changes/ADR-478.md)
+    ("rules.org", "org", "user", "org_admin"),
+    ("rules.workgroup", "wg", "user", "wg_write"),
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
@@ -311,6 +317,7 @@ SPEC_EVENT_KINDS = (
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
+    " rules.org rules.workgroup"  # ADR-478 section 2
 )
 
 

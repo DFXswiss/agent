@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics.memory import VmMemory
@@ -24,6 +25,10 @@ ROW: Any = SimpleNamespace(id="vm-0000000a", cpus=4)
 MB = 1000 * 1000
 
 
+FREE_MIB = 15 * 1024
+"""The free disk of `measured` VMs: 15 GiB of 20, far above `VM_DISK_FREE_MIN_MIB`."""
+
+
 def measured(
     used_gib: float,
     load1: float,
@@ -32,9 +37,11 @@ def measured(
     total_gib: float = 8,
     pressure: tuple[float, float] | None = None,
     swap_used_mib: int | None = None,
+    disk_free_mib: int = FREE_MIB,
 ) -> GuestMetrics:
     """A guest answer: `pressure` is `(some avg60, full avg60)` in percent (None: an older guest without PSI),
-    `swap_used_mib` the swap in use (None: not reported)."""
+    `swap_used_mib` the swap in use (None: not reported), `disk_free_mib` the free space of its 20 GiB root file
+    system."""
     found = sessions or {}
     pairs = list(found.items()) if isinstance(found, dict) else [("working", memory) for memory in found]
     listed = tuple(
@@ -52,16 +59,24 @@ def measured(
         psi_full_avg60=full,
         swap_used_bytes=None if swap_used_mib is None else swap_used_mib * MIB,
     )
-    return GuestMetrics({"mem_total_bytes": total, "mem_used_bytes": used}, load1, listed, memory)
+    vm = {
+        "mem_total_bytes": total,
+        "mem_used_bytes": used,
+        "disk_total_bytes": 20 * GIB,
+        "disk_used_bytes": 20 * GIB - disk_free_mib * MIB,
+    }
+    return GuestMetrics(vm, load1, listed, memory)
 
 
 def test_one_more_session_fits_while_the_vms_ram_and_cpu_last() -> None:
     # no measured session yet: only the reserve stays available (2 GiB of 8 GiB, ADR-364 addendum 1)
-    assert room.judge(measured(2, 1.0), cpus=4, load_max=0.85) == room.Room(True, 6 * 1024, 0, 0.25, 0.25, 0, 2048)
+    found = room.judge(measured(2, 1.0), cpus=4, load_max=0.85)
+    assert found == room.Room(True, 6 * 1024, 0, 0.25, 0.25, 0, 2048, disk_free_mib=FREE_MIB)
     # the largest task that has not ended is what one more needs (no fixed number); without known tasks every session
     # is a task of its own; its CPU share is the load per open session (1.0 / 2) times its sessions
     busy = measured(4, 1.0, {"working": 2 * GIB, "idle": 1 * GIB, "stopped": 3 * GIB})
-    assert room.judge(busy, cpus=4, load_max=0.85) == room.Room(True, 4 * 1024, 2048, 0.25, 0.375, 0, 2048)
+    found = room.judge(busy, cpus=4, load_max=0.85)
+    assert found == room.Room(True, 4 * 1024, 2048, 0.25, 0.375, 0, 2048, disk_free_mib=FREE_MIB)
     # 3 GiB available, 2 GiB needed: 1 GiB would be left, less than the reserve
     assert room.judge(measured(5, 1.0, {"working": 2 * GIB}), cpus=4, load_max=0.85).fits is False
     # 1.5 GiB free, 2 GiB needed: no more session on this VM
@@ -95,9 +110,9 @@ def test_a_session_the_guest_does_not_report_yet_holds_one_more_largest_task() -
     starting = ["0193000a-0000-7000-8000-0000000000aa", "0193000a-0000-7000-8000-0000000000bb"]
     vm = measured(4, 1.0, [GIB])  # 4 GiB available, one task of 1 GiB
     alone = room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a"})
-    assert alone == room.Room(True, 4096, 1024, 0.25, 0.5, 0, 2048)
+    assert alone == room.Room(True, 4096, 1024, 0.25, 0.5, 0, 2048, disk_free_mib=FREE_MIB)
     one = room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a", starting[0]: "b"})
-    assert one == room.Room(True, 3072, 1024, 0.5, 0.75, 1, 2048)
+    assert one == room.Room(True, 3072, 1024, 0.5, 0.75, 1, 2048, disk_free_mib=FREE_MIB)
     assert one.fields()["pending"] == 1
     # two starting hold 2 GiB: the next 1 GiB would leave 1 GiB, less than the reserve of 2 GiB (and 100 % load)
     two = room.judge(vm, cpus=4, load_max=0.85, tasks={reported: "a", starting[0]: "b", starting[1]: "c"})
@@ -152,8 +167,8 @@ GUEST_ANSWER = {
         "cpu_usage_usec": 1,
         "mem_used_bytes": 2 * GIB,
         "mem_total_bytes": 8 * GIB,
-        "disk_used_bytes": 1,
-        "disk_total_bytes": 2,
+        "disk_used_bytes": 5 * GIB,
+        "disk_total_bytes": 20 * GIB,
         "net_rx_bytes": 0,
         "net_tx_bytes": 0,
         "uptime_seconds": 5,
@@ -200,7 +215,7 @@ def test_the_checker_logs_its_judgement_and_an_unmeasured_vm_has_no_room() -> No
     env = SimpleNamespace(
         client=client, settings=SimpleNamespace(cpus=16), log=lambda n, f: logs.append((n, f)), held={}, clock=lambda: 0
     )
-    check = room.checker(env, load_max=0.85, tasks_of=tasks_of)
+    check = room.checker(env, load_max=0.85, tasks_of=tasks_of, disk_min_mib=VM_DISK_FREE_MIN_MIB_DEFAULT)
     found = asyncio.run(check(ROW))
     assert (found.fits, found.measured) == (True, True)
     assert asyncio.run(check(ROW)) == room.Room(False)  # not measured: no room
@@ -208,7 +223,7 @@ def test_the_checker_logs_its_judgement_and_an_unmeasured_vm_has_no_room() -> No
     assert logs == [
         # the VM's own 4 vCPUs, not the 16 of a new VM: 0.5 / 4
         ("vm.session_room", {"vm_id": "vm-0000000a", "fits": "yes", "available_mib": 6144, "need_mib": 0,
-                             "load_pct": 12, "reserve_mib": 2048, "after_pct": 12}),
+                             "load_pct": 12, "reserve_mib": 2048, "after_pct": 12, "disk_free_mib": FREE_MIB}),
         ("vm.session_room", {"vm_id": "vm-0000000a", "fits": "unknown"}),
     ]  # fmt: skip
 
@@ -256,7 +271,9 @@ def test_the_finding_of_2026_11_27_is_full() -> None:
         "load_pct": 108,
         "reserve_mib": 2048,
         "after_pct": 117,
+        "disk_free_mib": FREE_MIB,
     }
+    assert found.result == "full"
     # the same use in a VM of 16 vCPUs: 27 % per vCPU, and that VM's RAM decides
     assert room.judge(measured(5, 4.3, [450 * MB] * 11), cpus=16, load_max=0.85).fits is True
 
@@ -367,3 +384,46 @@ def test_a_resume_tied_to_its_vm_needs_room_for_itself_only() -> None:
     stalled = room.judge(measured(2, 1.0, [GIB], pressure=(0.5, 0.0)), cpus=4, load_max=0.85)
     assert (stalled.stalled, stalled.takes_resume()) == (True, False)
     assert room.UNMEASURED.takes_resume() is False
+
+
+def test_a_vm_whose_disk_is_short_has_no_room_whatever_its_ram_and_load() -> None:
+    """ADR-539, the incident of 2026-12-03: a VM whose root file system was full (0 bytes free) kept taking sessions,
+    because only RAM and load were measured, and each failed `sandbox_failed`. Below `VM_DISK_FREE_MIN_MIB` free a VM
+    has no room; at the minimum it has."""
+    idle = room.judge(measured(1, 0.0, disk_free_mib=0), cpus=4, load_max=0.85)
+    assert (idle.fits, idle.disk_low, idle.result) == (False, True, "disk")
+    assert idle.takes_resume() is False  # a resume tied to it waits as well: its sandbox could not start there
+    assert idle.fields() == {
+        "fits": "no",
+        "available_mib": 7168,
+        "need_mib": 0,
+        "load_pct": 0,
+        "reserve_mib": 2048,
+        "after_pct": 0,
+        "disk_free_mib": 0,
+        "disk": "low",
+    }
+    edge = VM_DISK_FREE_MIN_MIB_DEFAULT  # the default of the setting, also `judge`'s when a caller names none
+    assert room.judge(measured(1, 0.0, disk_free_mib=edge - 1), cpus=4, load_max=0.85).result == "disk"
+    assert room.judge(measured(1, 0.0, disk_free_mib=edge), cpus=4, load_max=0.85).fits is True
+    # the minimum is a setting (`VM_DISK_FREE_MIN_MIB`)
+    assert room.judge(measured(1, 0.0, disk_free_mib=edge), cpus=4, load_max=0.85, disk_min_mib=edge + 1).disk_low
+    # a VM full by RAM is `full`, not `disk`; an unmeasured one is `unmeasured`
+    assert room.judge(measured(7.5, 0.0), cpus=4, load_max=0.85).result == "full"
+    assert room.UNMEASURED.result == "unmeasured"
+
+
+def test_the_checker_uses_the_configured_minimum() -> None:
+    logs: list[tuple[str, dict[str, Any]]] = []
+
+    async def client(_row: Any) -> Client:
+        return Client(GUEST_ANSWER)  # 15 GiB free
+
+    async def tasks_of(_row: Any) -> dict[str, str]:
+        return {}
+
+    env = SimpleNamespace(client=client, log=lambda n, f: logs.append((n, f)), held={}, clock=lambda: 0)
+    check = room.checker(env, load_max=0.85, tasks_of=tasks_of, disk_min_mib=16 * 1024)
+    found = asyncio.run(check(ROW))
+    assert (found.fits, found.result) == (False, "disk")
+    assert logs[0][1]["disk"] == "low"

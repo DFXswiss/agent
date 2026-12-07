@@ -212,9 +212,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "agent_gen_mismatch",
                         "placement_forbidden",
                         "placement_invalid",
-                        "input_forbidden",
-                        "session_ended",
-                        "session_local",
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
@@ -341,6 +338,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "owner_kind": [{"type": "string", "enum": ["user", "org"]}],
+            "wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": ["kind", "version"],
     },
@@ -362,6 +362,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "owner_kind": [{"type": "string", "enum": ["user", "org"]}],
+            "wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "app_slug": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"}],
         },
         "required": ["kind", "version"],
     },
@@ -408,6 +413,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -429,6 +435,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -450,6 +457,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -471,6 +479,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -492,6 +501,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -535,6 +545,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "rules.org",
+                        "rules.workgroup",
                         "support.info",
                         "task.meta",
                         "task.agent_name",
@@ -1455,9 +1467,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "agent_gen_mismatch",
                         "placement_forbidden",
                         "placement_invalid",
-                        "input_forbidden",
-                        "session_ended",
-                        "session_local",
                         "identity_forbidden",
                         "not_watched",
                         "orchestrator_unavailable",
@@ -1558,11 +1567,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
+    "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.platform_log": {"properties": {}, "required": []},
     "read.device.pull": {"properties": {}, "required": []},
@@ -1580,6 +1591,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device_request": {"properties": {}, "required": []},
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
+    "read.personal_rules": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
@@ -1591,6 +1603,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
@@ -2025,6 +2038,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "local_session_removed",
                     ],
                 }
             ],
@@ -2092,6 +2106,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["since"],
     },
+    "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -2140,6 +2158,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "local_session_removed",
                     ],
                 }
             ],
@@ -2185,6 +2204,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "local_session_removed",
                     ],
                 }
             ],
@@ -2309,6 +2329,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "rules.org",
+                        "rules.workgroup",
                         "support.info",
                         "task.meta",
                         "task.agent_name",
@@ -2374,7 +2396,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
-            "local": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
     },
@@ -2452,6 +2473,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "terminal.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "terminal.connect": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "access": [{"type": "string", "enum": ["read", "write"]}],
+        },
+        "required": ["session_id", "access"],
     },
     "vm.switch_requested": {
         "properties": {

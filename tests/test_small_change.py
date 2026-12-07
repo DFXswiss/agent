@@ -229,12 +229,23 @@ class EvidenceHeadTests(unittest.TestCase):
         self.assertEqual(evidence_head(EVIDENCE_PREFIX + sha + " and more"), sha)
         self.assertEqual(evidence_head(EVIDENCE_PREFIX + sha + "; note"), sha)
 
+    def test_valid_sha256_head(self) -> None:
+        sha = "b" * 64
+        self.assertEqual(evidence_head(EVIDENCE_PREFIX + sha), sha)
+        self.assertEqual(evidence_head(EVIDENCE_PREFIX + sha + " and more"), sha)
+        self.assertEqual(evidence_head(EVIDENCE_PREFIX + sha + "; note"), sha)
+
     def test_invalid(self) -> None:
         self.assertIsNone(evidence_head(None))
         self.assertIsNone(evidence_head("no prefix " + "a" * 40))
         self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "A" * 40))
         self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "a" * 39))
         self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "a" * 40 + "x"))
+        # a longer hex run is no id: never its first 40 (or 64) digits
+        self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "a" * 41))
+        self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "a" * 63))
+        self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "a" * 65))
+        self.assertIsNone(evidence_head(EVIDENCE_PREFIX + "A" * 64))
 
 
 class ParseRawZTests(unittest.TestCase):

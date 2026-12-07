@@ -52,7 +52,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import hashlib
 import io
 import json
 import os
@@ -164,17 +163,25 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
-async def tree_files(github: GitHubClient, repo: str, commit: str) -> Files:
-    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing)."""
+async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
+    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
+    repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
+    or entry ID of another format - from separate answers of GitHub - is an invalid answer (`upstream_error`)."""
+    if fmt is None:
+        fmt = gitobj.object_format(commit)
+    elif gitobj.object_format(commit) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     if listing.get("truncated") is True:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
     items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None])
+        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
     except ValueError:
         raise ops.invalid() from None
 
@@ -205,13 +212,14 @@ def workspace_view(files: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     }
 
 
-async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapshot.Snapshot | None:
-    """One export of the repository directory into `scratch` (None when the directory does not exist)."""
+async def _export(request: PrecheckRequest, repo: str, scratch: Path, fmt: str) -> snapshot.Snapshot | None:
+    """One export of the repository directory into `scratch` with blob SHAs of the object format `fmt` (None when the
+    directory does not exist)."""
     context = request.context
     try:
         guest = await snapshot.guest_for(snapshot.env_of(context), request.session)
         async with guest:
-            return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
+            return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch, fmt=fmt)
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     except GuestRefused as error:
@@ -226,7 +234,9 @@ async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapsho
         raise CheckFailed("upstream_error", message="The workspace export was not valid.") from None
 
 
-async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+async def _exported(
+    request: PrecheckRequest, repo: str, fmt: str
+) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """`(path -> blob, skipped paths, path -> mode)` of the repository directory in the workspace (empty when it does
     not exist); skipped are links, special and unreadable files and protected names the session created there. The
     exported contents stay in the operation's scratch directory (`blobs/`): the executor takes the head's files from
@@ -235,7 +245,7 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
     await bulkio.run(snapshot.sweep, context)
     scratch = await bulkio.run(snapshot.fresh, context, op_id)
     try:
-        snap = await _export(request, repo, scratch)
+        snap = await _export(request, repo, scratch, fmt)
     except BaseException:
         await bulkio.run(snapshot.remove, context, op_id)
         raise
@@ -303,7 +313,7 @@ async def _pushed(github: GitHubClient, repo: str, head: str, known: merge_prep.
 
 async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pull: Mapping[str, str]) -> None:
     """The workspace protection (module docstring, step 3)."""
-    files, skipped, modes = await _exported(request, repo)
+    files, skipped, modes = await _exported(request, repo, gitobj.object_format(pull["head_sha"]))
     if skipped:
         raise _dirty(sorted(skipped))
     if not files:
@@ -336,7 +346,7 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        await access.repository(github, repo, write=True)
+        info = await access.repository(github, repo, write=True)
         pull = await _pull(github, repo, number)
         if protected(pull["head_ref"], request.settings.protected_branches):
             raise CheckFailed("branch_protected", message="The head branch of the pull request is protected.")
@@ -350,7 +360,10 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     modes = await checkout.keeps_modes(request)
+    # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
+    public = info.get("private") is False
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date, "modes": modes}
+    data["public"] = public
     return PrecheckResult(data=data)
 
 
@@ -359,10 +372,12 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
 
 @dataclass
 class Store:
-    """Contents by blob SHA in `<scratch>/blobs` (each written once, always checked against its SHA)."""
+    """Contents by blob SHA in `<scratch>/blobs` (each written once, always checked against its SHA); `fmt` is the
+    repository's object format (`gitobj`), the format of every SHA the store computes."""
 
     root: Path
     known: set[str] = field(default_factory=set)
+    fmt: str = gitobj.SHA1
 
     def __post_init__(self) -> None:
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -373,7 +388,7 @@ class Store:
         return self.root / sha
 
     def put(self, data: bytes) -> str:
-        sha = gitobj.blob_sha(data)
+        sha = gitobj.blob_sha(data, self.fmt)
         if sha not in self.known:
             self.path(sha).write_bytes(data)
             self.known.add(sha)
@@ -394,7 +409,7 @@ def _take(store: Store, plain: Path, wanted: set[str]) -> None:
                 continue
             temporary = store.root / ".incoming"
             with temporary.open("wb") as out:
-                sha = _copy(entry.reader, entry.size, out)
+                sha = _copy(entry.reader, entry.size, out, store.fmt)
             if sha in wanted and sha not in store.known:
                 os.replace(temporary, store.path(sha))
                 store.known.add(sha)
@@ -402,15 +417,16 @@ def _take(store: Store, plain: Path, wanted: set[str]) -> None:
                 temporary.unlink()
 
 
-def _copy(reader: Any, size: int, out: Any) -> str:
-    digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+def _copy(reader: Any, size: int, out: Any, fmt: str = gitobj.SHA1) -> str:
+    digest = gitobj.hasher(fmt)
+    digest.update(f"blob {size}\0".encode("ascii"))
 
     def write(chunk: bytes) -> None:
         digest.update(chunk)
         out.write(chunk)
 
     tarsafe.copy_exact(reader, size, write)
-    return digest.hexdigest()
+    return str(digest.hexdigest())
 
 
 async def _archive(context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
@@ -427,7 +443,7 @@ async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
         )
     except binascii.Error:
         content = None
-    if content is None or gitobj.blob_sha(content) != sha:
+    if content is None or not ops.SHA_RE.fullmatch(sha) or gitobj.blob_sha(content, gitobj.object_format(sha)) != sha:
         raise ops.invalid()
     return content
 
@@ -728,16 +744,17 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     written after it (`import_merged`)."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
-    o = await tree_files(github, repo, data["merge_base_sha"])
-    a = await tree_files(github, repo, data["head_sha"])
-    b = await tree_files(github, repo, data["base_sha"])
+    fmt = gitobj.object_format(data["head_sha"])
+    o = await tree_files(github, repo, data["merge_base_sha"], fmt)
+    a = await tree_files(github, repo, data["head_sha"], fmt)
+    b = await tree_files(github, repo, data["base_sha"], fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     progress.phase("trees", files=len(a), content=len(plan.content))
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
     # the pre-check's export, when there was one
     await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
-    store = await bulkio.run(Store, scratch / "blobs")
+    store = await bulkio.run(Store, scratch / "blobs", set(), gitobj.object_format(data["head_sha"]))
     wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
     source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)

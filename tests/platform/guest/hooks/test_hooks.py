@@ -22,7 +22,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import hooks, registry, sessions
+from agent_guest import delivery, hooks, registry, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import ConfigError, GuestConfig, load_config
 from agent_guest.control import ControlContext
@@ -319,15 +319,22 @@ def register_prompt(
 
 
 def test_user_prompt_submit_accepts_registered_prompts_once(
-    hook_client: HookClient, context: ControlContext, session: Session
+    hook_client: HookClient, context: ControlContext, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     register_prompt(context, session.id, "What is 2+2?")
     first = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="What is 2+2?"))
+    # the same text again is typed text (KONZEPT E-52): a turn of no platform prompt
     second = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="What is 2+2?"))
-    assert (first.json(), second.json()) == ({}, {"decision": "block", "reason": BLOCK_REASON})
+    assert (first.json(), second.json()) == ({}, {})
     states = bodies(context, "session.state")
-    assert [state["state"] for state in states] == ["prompt_accepted", "prompt_refused"]
+    assert [state["state"] for state in states] == ["prompt_accepted", "prompt_accepted"]
     assert states[0]["prompt_id"] == PROMPT_ID
+    assert states[1]["prompt_id"] != PROMPT_ID
+    # while the guest delivers a prompt into the pane, other text is refused
+    monkeypatch.setattr(delivery, "delivering", lambda *_args: True)
+    third = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="What is 2+2?"))
+    assert third.json() == {"decision": "block", "reason": BLOCK_REASON}
+    assert bodies(context, "session.state")[-1]["state"] == "prompt_refused"
 
 
 def test_the_accepted_prompt_carries_its_sender_line(
@@ -337,9 +344,9 @@ def test_the_accepted_prompt_carries_its_sender_line(
     answer = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="What is 2+2?")).json()
     assert answer == {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": SPEAKER}}
     assert schemas.errors(schema_of("UserPromptSubmit", "response"), answer) == []
-    # a forged line typed into the pane is no registered prompt: blocked, no line
+    # a line typed into the pane is no registered prompt: a turn without author (E-52) and without a sender line
     forged = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt=SPEAKER)).json()
-    assert forged == {"decision": "block", "reason": BLOCK_REASON}
+    assert forged == {}
 
 
 def test_user_prompt_submit_refuses_a_prompt_of_another_session(
@@ -348,7 +355,9 @@ def test_user_prompt_submit_refuses_a_prompt_of_another_session(
     context.state.save_session(make_session(OTHER_SESSION_ID, OTHER_TOKEN))
     register_prompt(context, OTHER_SESSION_ID, "theirs")
     reply = hook_client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="theirs"))
-    assert reply.json() == {"decision": "block", "reason": BLOCK_REASON}
+    # the other session's registration never matches here: typed text of this session, under a prompt ID of its own
+    assert reply.json() == {}
+    assert bodies(context, "session.state")[-1]["prompt_id"] != PROMPT_ID
     other = HookClient(hook_client.port, OTHER_TOKEN).post(
         "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="theirs")
     )
@@ -525,10 +534,11 @@ def test_addon_notice_is_attached_to_tool_and_prompt_answers(
 
 
 def test_addon_text_is_never_attached_to_a_block_or_to_stop(
-    with_addons: Callable[..., HookClient], context: ControlContext, session: Session
+    with_addons: Callable[..., HookClient], context: ControlContext, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[HookCall] = []
     client = with_addons(("ping", recording(calls)))
+    monkeypatch.setattr(delivery, "delivering", lambda *_args: True)  # a delivery writes: typed text is refused
     assert client.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="typed")).json() == closed_answer(
         "UserPromptSubmit"
     )

@@ -23,6 +23,7 @@ import {
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
@@ -151,6 +152,33 @@ describe('loadSubscriptions', () => {
     expect(codes[C]).toBe('author_not_writer');
     expect(codes[wrongKey]).toBe('unverifiable');
     expect(codes[stale]).toBe('epoch_stale');
+  });
+
+  it('gives no verdict on an author the logs do not name while a log is missing', async () => {
+    // ADR-082 section 9.14: with every log the record is "not verifiable"; with a log blocked it is not checked yet
+    const { t, hub } = await world();
+    await hub.add(C, body(), { author: await actor('stranger') });
+    const entry = async () => (await loadSubscriptions(t.context)).find((item) => item.id === C)!;
+    expect(await entry()).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    // an empty platform log is never stored: no gap while no log of the user's orgs has a platform device
+    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    expect(await entry()).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
+    expect(await entry()).toMatchObject({ status: 'unchecked', code: 'author_not_writer', name: null, use: null });
+  });
+
+  it('needs the platform log only for a log with a platform device', () => {
+    const log = (platformSeq: number | null) => ({ state: { principals: new Map([['d', { platformSeq }]]) } });
+    const orgs = (found: unknown, platform: unknown): OrgsState =>
+      ({
+        byId: { o: { id: 'o', log: found, blocked: null, keys: new Map(), refusedWraps: new Map() } },
+        platform,
+      }) as unknown as OrgsState;
+    expect(logsIncomplete(orgs(log(null), null), ['o'])).toBe(false);
+    expect(logsIncomplete(orgs(log(3), null), ['o'])).toBe(true);
+    expect(logsIncomplete(orgs(log(3), {}), ['o'])).toBe(false);
+    expect(logsIncomplete(orgs(null, {}), ['o'])).toBe(true);
+    expect(logsIncomplete(orgs(log(null), null), [])).toBe(false);
   });
 
   it('refuses a malformed list and an unknown user', async () => {

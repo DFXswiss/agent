@@ -4,19 +4,24 @@ The CI controller (`controller.Controller.poll`) hands each repository's open pu
 
 1. Per base branch the declaration `.agent/migrations.json` of the base (`migration_numbers.read_series`); a base
    without it is not checked and gets no status.
-2. Per head the pull request's files (`read_changes`), read once per head.
+2. Per head the pull request's files (`read_changes`), read once per head, and of its new files in a series the base
+   names in `.agent/migration-ids.json` (ADR-504 section 6) the `-- requires:` lines (`blob`, one blob per file and
+   head, kept with the head).
 3. Per base and declared directory the file names on the base (`read_listing`), read on every poll while a pull request
    on that base touches a migration: the base moves under a pull request that does not (GitHub's `304` for an
-   unchanged directory is not counted, `GitHubClient` cache).
-4. The assessment (`migration_numbers.assess`) and the overlaps with the other open pull requests on the same base
-   become the status `agent/migrations` on the head: `failure` "not mergeable: ..." with the number to take, or
-   `success` (also "no migration", so the context can be a required check of the branch). A status is posted again
-   only when it changes, for example when the base took the number meanwhile.
+   unchanged directory is not counted, `GitHubClient` cache). For a series a pull request renames a file in (the
+   repair of a duplicate, ADR-504 section 7) also `released.txt` of that directory, once per poll and base.
+4. The assessment (`migration_numbers.settle`: in ID series with the tie-break against the IDs the other open pull
+   requests on the same base add) and the overlaps with them become the status `agent/migrations` on the head:
+   `failure` "not mergeable: ..." with the number or ID to take, or `success` (also "no migration", so the context
+   can be a required check of the branch; a late ID is named as information). A status is posted again only when it
+   changes, for example when the base took the number meanwhile.
 
-It runs nothing of the repository and reads only names, so it covers every open pull request - also one the
-controller refuses to check because no session of the platform created it. A read that fails leaves the pull request
-as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`); log lines name numbers and codes, no
-repository or file.
+It runs nothing of the repository and reads only names and the headers of new ID migrations, so it covers every open
+pull request - also one the controller refuses to check because no session of the platform created it. A read that
+fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`) - on a
+base with an ID series every pull request of that base that adds an ID, since the unread one could share it; log
+lines name numbers and codes, no repository or file.
 """
 
 from __future__ import annotations
@@ -31,12 +36,17 @@ from agent_runner.github.migration_numbers import (
     CONTEXT,
     Assessment,
     Change,
+    Inputs,
+    Released,
     Series,
     SeriesError,
-    assess,
     describe,
     overlaps,
     relevant,
+    renamed_in,
+    requirements_of,
+    settle,
+    wanted,
 )
 
 
@@ -46,6 +56,10 @@ class Reads(Protocol):
     async def listing(self, repository: Repository, ref: str, directory: str) -> tuple[str, ...]: ...
 
     async def changes(self, repository: Repository, number: int) -> tuple[Change, ...]: ...
+
+    async def blob(self, repository: Repository, sha: str) -> bytes: ...
+
+    async def released(self, repository: Repository, ref: str, directory: str) -> Released: ...
 
     async def status(
         self,
@@ -66,6 +80,8 @@ class Followed:
     sha: str
     changes: tuple[Change, ...]
     posted: tuple[str, str] | None = None
+    requires: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
+    """The requirements of its new files in ID series that were read (path -> stems, None for a malformed line)."""
 
 
 @dataclass
@@ -93,13 +109,16 @@ class MigrationGate:
             except (GitHubUnavailable, SeriesError) as error:
                 self._fail("series", error)
         ready: list[tuple[Pull, Followed]] = []
+        unread: set[str] = set()
         for pull in pulls:
             if not declared.get(pull.base_ref):
                 continue
             followed = await self._follow(repository, pull)
-            if followed is not None:
+            if followed is None:
+                unread.add(pull.base_ref)
+            else:
                 ready.append((pull, followed))
-        assessed = await self._assess(repository, declared, ready)
+        assessed = await self._assess(repository, declared, ready, unread)
         for pull, followed in ready:
             own = assessed.get(pull.number)
             if own is None:
@@ -124,18 +143,66 @@ class MigrationGate:
         self.heads[key] = Followed(pull.head_sha, changes)
         return self.heads[key]
 
+    async def _requires(
+        self, repository: Repository, series: tuple[Series, ...], followed: Followed
+    ) -> dict[str, tuple[str, ...] | None] | None:
+        """The requirements of the head's new files in ID series, each blob read once per head; None when a read
+        fails (the pull request waits for the next poll)."""
+        for change in wanted(series, followed.changes):
+            if change.path in followed.requires:
+                continue
+            assert change.sha is not None  # `wanted` takes only files with a blob
+            try:
+                followed.requires[change.path] = requirements_of(await self.reads.blob(repository, change.sha))
+            except GitHubUnavailable as error:
+                self._fail("blob", error)
+                return None
+        return followed.requires
+
+    async def _released(
+        self,
+        repository: Repository,
+        ref: str,
+        series: tuple[Series, ...],
+        followed: Followed,
+        records: dict[tuple[str, str], Released | None],
+    ) -> dict[str, Released] | None:
+        """`released.txt` on `ref` of each series the head renames a file in, read once per poll and base
+        (`records`); None when a read fails (the pull request waits for the next poll)."""
+        found: dict[str, Released] = {}
+        for entry in renamed_in(series, followed.changes):
+            key = (ref, entry.dir)
+            if key not in records:
+                try:
+                    records[key] = await self.reads.released(repository, ref, entry.dir)
+                except GitHubUnavailable as error:
+                    self._fail("released", error)
+                    records[key] = None
+            record = records[key]
+            if record is None:
+                return None
+            found[entry.name] = record
+        return found
+
     async def _assess(
         self,
         repository: Repository,
         declared: dict[str, tuple[Series, ...]],
         ready: Sequence[tuple[Pull, Followed]],
+        unread: set[str],
     ) -> dict[int, Assessment]:
+        """The assessments of the pull requests whose reads succeeded, per base with the tie-break among them. On a
+        base with an ID series, a pull request that could not be read (`unread`: its files, the base's directory, a blob
+        or `released.txt`) could share an ID with any other one, so no pull request of that base that adds an ID is
+        assessed in this poll; the others do not depend on it."""
         listings: dict[tuple[str, str], tuple[str, ...] | None] = {}
-        assessed: dict[int, Assessment] = {}
+        records: dict[tuple[str, str], Released | None] = {}
+        groups: dict[str, dict[int, Inputs | None]] = {}
         for pull, followed in ready:
             series = declared[pull.base_ref]
+            group = groups.setdefault(pull.base_ref, {})
             if not relevant(series, followed.changes):
-                assessed[pull.number] = Assessment()
+                group[pull.number] = None
                 continue
             base: dict[str, tuple[str, ...]] = {}
             for entry in series:
@@ -148,10 +215,26 @@ class MigrationGate:
                         listings[key] = None
                 names = listings[key]
                 if names is None:
+                    unread.add(pull.base_ref)
                     break
                 base[entry.name] = names
             else:
-                assessed[pull.number] = assess(series, base, followed.changes)
+                requires = await self._requires(repository, series, followed)
+                released = (
+                    None
+                    if requires is None
+                    else await self._released(repository, pull.base_ref, series, followed, records)
+                )
+                if requires is None or released is None:
+                    unread.add(pull.base_ref)
+                else:
+                    group[pull.number] = Inputs(series, base, followed.changes, dict(requires), released)
+        assessed: dict[int, Assessment] = {}
+        for ref, group in groups.items():
+            settled = settle(group)
+            if ref in unread and any(entry.ids for entry in declared[ref]):
+                settled = {number: item for number, item in settled.items() if not item.new_ids}
+            assessed.update(settled)
         return assessed
 
     async def _post(self, repository: Repository, followed: Followed, want: tuple[str, str]) -> None:

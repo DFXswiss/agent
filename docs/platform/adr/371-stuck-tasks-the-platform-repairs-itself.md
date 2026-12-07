@@ -1,6 +1,7 @@
 # ADR-371: Stuck tasks – the platform starts its own failures again and bounds every transitional state
 
 Status: Accepted (2026-12-01)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of ADR-308 is removed, so neither the automatic attempt nor the watchdog excludes it any more.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -78,15 +79,22 @@ What existed (and is reused, not duplicated):
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the
   interrupted session of ADR-087 §3.7) and `oom` (the session's own work).
-- **When**: the failed session is the newest main session of an open task, not a local session (ADR-308), no user
+- **When**: the failed session is the newest main session of an open task, no user
   stopped it and it was not `stopping`. Decided in the transaction that stores the failure, before it is stored, like
   the capacity attempt; the task never shows `failed` in between.
 - **What it takes**: the undelivered prompts in order, and when the turn was running (`working`, not interrupted by a
-  user) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
+  user; since the addendum of 2026-12-04 also a turn the platform cut off when no prompt reached the hub after the
+  cut) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
   is then `failover_of` that session with the newest checkpoint pinned, so the runner hands that prompt over once more
   (ADR-087 §3.4) and does not wait for a final checkpoint of a session whose VM may be gone (ADR-087 §3.5; the restore
   note then speaks of a device failure or restart, which is what a lost VM is to the session). Nothing to take (no
   instruction is unanswered): no attempt - a session without an instruction would only wait. The attempt acts for the author of the first prompt it takes (`triggered_by`).
+  Addendum 2026-12-04 (attempts that waited in `prompt_delivering` for an instruction that never came): an attempt
+  after a session that itself continued an earlier one (`failover_of` set) and delivered nothing keeps that session's
+  `failover_of` and `restore_object`, like the attempt after a capacity refusal - the device still holds the
+  instruction as accepted by the earlier session, and it hands that row only to a session whose `failovers` entry names
+  its holder (ADR-087 section 3.4). Before, the attempt got no `failover_of`, the row stayed with the earlier session
+  and nothing in the runner's log said why.
 - **Limit against loops**: `MAX_ATTEMPTS` = 3 automatic attempts in a row since the last session a person caused (a
   session whose first transition has no reason); the hub's other attempts in between neither count nor break the row.
   Attempt n waits `BACKOFF_SECONDS[n-1]` = 30 s, 120 s, 600 s (`not_before`); the task is meanwhile `scheduling` with
@@ -110,7 +118,7 @@ What existed (and is reused, not duplicated):
   well above a slow but working start (fourteen starts at once took 5 to 8 minutes on 2026-12-01, HOT-42), far below
   the hours a lost one stayed. (The owner's list says `starting`: that is the task state of the start chain and
   `resuming`; the watch is on the session states behind it.)
-- Not watched: a local session, a session marked interrupted and a session whose device is not online – a device that
+- Not watched: a session marked interrupted and a session whose device is not online – a device that
   is away is the device failure's (ADR-087), which moves or keeps its sessions.
 - A start, resume or delivery beyond its maximum: the hub ends the session `failed` with the new reason **`stalled`**
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state
@@ -159,7 +167,7 @@ What existed (and is reused, not duplicated):
   turn's acting user became unknown, and every `github.*` operation of the turn was refused with
   `github_not_connected` (`acting.NO_ACTOR`).
 - Now the renewal sentence is recorded first with the person of the interrupted turn (`acting.turn_actor`, cause
-  `model`), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
+  `model`; only while that person still writes in the session's workgroup, `acting.still_acting`, else nobody), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
   person. A structural test keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`,
   and every module that hands over a prompt with a platform sender line records its person first.
 - The other continuation paths keep the person already: a runner restart keeps `runner.session.turn_actor` in the
@@ -180,6 +188,29 @@ What existed (and is reused, not duplicated):
   `session.recovery_exhausted` row that says so; stage 2 counts and alarms them.
 - A start that is legitimately slower than its maximum (a heavily loaded device) is ended and started again: the
   maxima are generous and are lowered once HOT-42 has made starts fast.
+
+## Addendum (2026-12-04): a turn the platform cut off counts as running
+
+### Finding
+After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC). As
+05-runner.md section 6.3 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
+failed only afterwards: two `agent_exited` (the guest reported the agents the stop had ended), one `sandbox_failed`
+(its resume). Section 1 took the interrupted instruction again only when the failed session was `working` at the
+failure; these were `suspended` or `resuming`, nothing else was pending, so no attempt was made, and a person
+restarted all three by hand.
+
+### Decision
+`recovery.planned` takes the last accepted prompt again also when the platform had cut the newest turn off:
+the transition right after the session's newest `working` is `idle` with a reason of `recovery.CUT_REASONS`
+(`device_restart`, `vm_lost`; `recovery.cut_by_platform`), and no prompt reached the hub for the session after that
+cut: a later prompt replaces the cut instruction - a successful resume would have handed over only that one - so the
+attempt takes only the later prompt. Everything else of section 1 applies unchanged: the cause must be one of
+`CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn that ended
+normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
+
+### Consequences
+- The three sessions of the finding would have been started again after 30 s with their interrupted instruction.
+- No contract change: the reasons are the runner's existing ones.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

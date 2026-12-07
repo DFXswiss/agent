@@ -761,7 +761,10 @@ def test_every_phase_of_a_cold_start_is_logged_and_counted(world: World) -> None
     [line] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
     parts = dict(part.split("=", 1) for part in line.split()[2:])
     assert (parts["scope"], parts["pooled"]) == ("task", "0")
-    assert set(parts) == {"workvm_id", "scope", "pooled", "total_ms"} | {f"{phase}_ms" for phase in START_PHASES}
+    assert set(parts) == {"workvm_id", "scope", "pooled", "total_ms", "held_back"} | {
+        f"{phase}_ms" for phase in START_PHASES
+    }
+    assert parts["held_back"] == "none"  # nothing held it back in the queue
     assert all(int(parts[f"{phase}_ms"]) >= 0 for phase in START_PHASES)
     assert (times.starts, times.cold) == (1, 1)
     assert set(times.seconds) == set(START_PHASES)

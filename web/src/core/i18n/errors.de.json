@@ -41,8 +41,8 @@
   },
   "author_not_writer": {
     "title": "Autor ohne Schreibrecht",
-    "body": "Der Eintrag stammt von jemandem ohne Schreibrecht und wird nicht angezeigt.",
-    "action": "Keine Aktion nötig."
+    "body": "Der Eintrag stammt von jemandem ohne (oder nicht mehr mit) Schreibrecht und wird weder angezeigt noch verwendet.",
+    "action": "Hat ihn ein früherer, inzwischen ersetzter Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu. Sonst ist keine Aktion nötig."
   },
   "branch_exists": {
     "title": "Branch existiert",
@@ -136,8 +136,8 @@
   },
   "credit_exhausted": {
     "title": "Guthaben aufgebraucht",
-    "body": "Bezahlte Ressourcen sind pausiert, bis der Betreiber Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
-    "action": "Bitte den Betreiber, Guthaben aufzuladen."
+    "body": "Bezahlte Ressourcen sind pausiert, bis DFX Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
+    "action": "Bitte DFX, Guthaben aufzuladen."
   },
   "decrypt_failed": {
     "title": "Nicht lesbar",
@@ -244,11 +244,6 @@
     "body": "Es gibt kein Konto mit dieser Kennung oder ID, das direkt aufgenommen werden kann.",
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
-  "input_forbidden": {
-    "title": "Nur wer sie gestartet hat, schreibt hier",
-    "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
-    "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
-  },
   "invite_code_invalid": {
     "title": "Ungültiger Einladungscode",
     "body": "Der Einladungscode ist nicht gültig.",
@@ -324,10 +319,15 @@
     "body": "Ein Plattform-Limit wurde erreicht.",
     "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
   },
+  "local_session_removed": {
+    "title": "Lokale Session entfernt",
+    "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",
+    "action": "Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen. Auf deinem Mac legt „agent-platform window install“ das Programm DFX Cloud Task auf den Schreibtisch und beendet, was von der alten lokalen Session übrig ist."
+  },
   "local_unreachable": {
     "title": "Lokale Session nicht erreichbar",
     "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
-    "action": "Die Session ist hier beendet. Starte auf diesem Rechner mit „DFX Agent“ eine neue; beende dort das alte Claude Code, falls es noch läuft."
+    "action": "Die lokale Session gibt es nicht mehr (das Programm DFX Cloud Task ersetzt sie). Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen."
   },
   "log_accept": {
     "title": "Ungültige Annahme",
@@ -557,11 +557,11 @@
   "platform_access_denied": {
     "title": "Keine Plattform-Geräte",
     "body": "Diese Organisation darf keine Ausführungsgeräte der Plattform verwenden.",
-    "action": "Füge ein eigenes Gerät hinzu oder bitte den Betreiber um Plattformzugang."
+    "action": "Füge ein eigenes Gerät hinzu oder bitte DFX um Plattformzugang."
   },
   "platform_access_required": {
     "title": "Noch kein Ausführungsgerät",
-    "body": "Diese Organisation hat noch kein Ausführungsgerät – der Betreiber wurde benachrichtigt.",
+    "body": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
     "action": "Keine Aktion nötig; du kannst auch ein eigenes Gerät hinzufügen."
   },
   "platform_invite_required": {
@@ -592,7 +592,7 @@
   "quota_exceeded": {
     "title": "Speichergrenze erreicht",
     "body": "Der gesicherte Kontext dieser Aufgabe überschreitet die Speichergrenze.",
-    "action": "Bitte den Betreiber, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
+    "action": "Bitte DFX, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
   },
   "rate_limited": {
     "title": "Zu viele Versuche",
@@ -664,20 +664,10 @@
     "body": "Jemand anderes hat die Mitgliedschaften inzwischen geändert.",
     "action": "Versuche es noch einmal; der neueste Stand wird geladen."
   },
-  "session_ended": {
-    "title": "Session beendet",
-    "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
-    "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
-  },
   "session_expired": {
     "title": "Sitzung abgelaufen",
     "body": "Deine Sitzung ist abgelaufen.",
     "action": "Melde dich erneut an."
-  },
-  "session_local": {
-    "title": "Lokale Session",
-    "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
-    "action": "Schreib als Starter im Chat oder im lokalen Terminal."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",
@@ -766,7 +756,7 @@
   },
   "vm_set_aside": {
     "title": "VM der Workgroup ausgesondert",
-    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+    "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für DFX beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
     "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
   },
   "vm_start_failed": {
@@ -787,7 +777,7 @@
   "workvm_unavailable": {
     "title": "Arbeits-VM nicht verfügbar",
     "body": "Dieses Gerät kann gerade keine Arbeits-VM starten (kein Platz eingerichtet, kein Arbeits-Image oder die Prüfung der Netzgrenze ist fehlgeschlagen).",
-    "action": "Versuche es später noch einmal oder bitte den Betreiber, das Gerät zu prüfen."
+    "action": "Versuche es später noch einmal oder bitte DFX, das Gerät zu prüfen."
   },
   "wrap_unauthorized": {
     "title": "Unberechtigte Freigabe",

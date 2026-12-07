@@ -130,6 +130,8 @@ def test_up_to_date_touches_nothing(store_dsn: str, start_github: Any, tmp_path:
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         assert (op.result["up_to_date"], op.result["conflicts"], op.result["files"]) == (True, [], 0)
+        assert op.checked is not None
+        assert op.checked["data"]["public"] is False  # ADR-552: a private repository keeps its tests in the work VMs
         assert not root_of(r, sid).exists()
         assert await prep_of(r, sid) is None
         params = {"repo": REPO, "branch": "feature", "message": "Merge.", "merge": True}

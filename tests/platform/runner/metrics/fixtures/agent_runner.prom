@@ -64,6 +64,7 @@ agent_runner_vm_placements_total{reason="refused"} 0
 # TYPE agent_runner_vm_room_checks_total counter
 agent_runner_vm_room_checks_total{result="room"} 7
 agent_runner_vm_room_checks_total{result="full"} 1
+agent_runner_vm_room_checks_total{result="disk"} 0
 agent_runner_vm_room_checks_total{result="unmeasured"} 0
 agent_runner_vm_room_checks_total{result="size"} 0
 agent_runner_vm_room_checks_total{result="golden"} 0
@@ -220,6 +221,15 @@ agent_runner_vm_sessions{vm="vm-0000dead",wg="01930002-0000-7000-8000-0000000000
 agent_runner_vm_sessions{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a",state="stopping"} 0
 agent_runner_vm_sessions{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a",state="stopped"} 0
 agent_runner_vm_sessions{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a",state="failed"} 0
+# HELP agent_runner_vm_guest_disk_free_bytes Free bytes of the root file system inside the VM (its guest).
+# TYPE agent_runner_vm_guest_disk_free_bytes gauge
+agent_runner_vm_guest_disk_free_bytes{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 3221225472
+# HELP agent_runner_vm_guest_disk_min_free_bytes Free disk a VM keeps to take sessions (VM_DISK_FREE_MIN_MIB).
+# TYPE agent_runner_vm_guest_disk_min_free_bytes gauge
+agent_runner_vm_guest_disk_min_free_bytes{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 4294967296
+# HELP agent_runner_vm_disk_low 1 while the free disk inside the VM is below its minimum: it takes no session.
+# TYPE agent_runner_vm_disk_low gauge
+agent_runner_vm_disk_low{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1
 # HELP agent_runner_session_cpu_ratio CPU of the session unit in cores.
 # TYPE agent_runner_session_cpu_ratio gauge
 agent_runner_session_cpu_ratio{vm="vm-0a1b2c3d",session="01a1ee56-5e00-7003-8f1b-340691d99f03"} 0.5

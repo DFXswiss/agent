@@ -373,6 +373,36 @@ def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harne
     ]
 
 
+def test_on_a_vm_short_of_disk_a_resume_tied_to_it_waits_and_a_new_session_leaves(harness: Harness) -> None:
+    """ADR-539 with ADR-364 addendum 1: a VM below `VM_DISK_FREE_MIN_MIB` would fail every new sandbox at once
+    (`sandbox_failed`, 2026-12-03). A new main session of a task that works there leaves it (passed over as `disk`); a
+    resumed child is tied to it (its conversation exists there only) but does not start there although the RAM has room
+    for it (`Room.takes_resume`): it waits for the disk (`vm_full`) and is alerted."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+    short = Room(False, 4096, 480, 0.35, 0.4, 0, 2048, disk_free_mib=100, disk_low=True)
+
+    async def body(manager: VmManager) -> Any:
+        full, other = await two_vms(harness, rooms)(manager)
+        rooms[full] = short
+        parent = paused(harness, full)
+        task = task_of(harness, parent)
+        harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
+        sibling = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1, full))
+        return full, other, sibling.id, (caught.value.code, caught.value.name)
+
+    full, other, sibling, waits = harness.run(body)
+    assert sibling == other
+    assert waits == ("vm_full", "subagent_resume")
+    moved, refused = placements(harness)[-2:]
+    assert (moved["reason"], moved["passed_over"], moved["from"]) == ("moved", f"{full}:disk", full)
+    assert (refused["reason"], refused["stay"], refused["disk"]) == ("refused", "subagent_resume", "low")
+    assert [(alert["vm_id"], alert["stay"]) for alert in alerts(harness)] == [(full, "subagent_resume")]
+
+
 def test_a_new_session_whose_move_finds_no_vm_is_refused(harness: Harness) -> None:
     """No other VM with room and no ready golden for a new one: a new session is refused with the code
     (`capacity_exhausted`, the hub places the next attempt) - it never goes back to the full VM."""

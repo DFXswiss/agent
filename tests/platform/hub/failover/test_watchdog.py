@@ -18,6 +18,7 @@ from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
 
 START_CHAIN = ("vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
@@ -120,6 +121,48 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
         assert not watchdog.handle(connection, UUID(quota_task), UUID(quota), desk.hub.clock(), Effects())
 
 
+def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
+    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
+    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
+    a stalled delivery like any other."""
+    writer = desk.scene.writer
+    task = new_id()
+    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    session = response.json()["session"]["session_id"]
+    placed = desk.session(session)["device_id"]
+    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    desk.walk(
+        session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
+    )
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
+    assert desk.session(session)["state"] == "prompt_delivering"
+    assert desk.prompt(writer, task).json()["session_id"] == session  # now something waits to be delivered
+    keep_online(desk)
+    assert run(desk) == 0  # the delivery counts from the prompt's arrival, not from the long wait at the terminal
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+    assert watchdog.at_terminal("prompt_delivering", 0, None)
+    assert not watchdog.at_terminal("prompt_delivering", 1, None)
+    assert not watchdog.at_terminal("agent_starting", 0, None)
+
+
+def test_delivering_since() -> None:
+    since = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    later = since + timedelta(hours=3)
+    assert watchdog.delivering_since(since, None) == since
+    assert watchdog.delivering_since(since, later) == later
+    assert watchdog.delivering_since(later, since) == later  # a prompt older than the state: the state counts
+
+
 def test_lost_prompt() -> None:
     now = datetime(2026, 12, 1, 19, 0, tzinfo=UTC)
     limit = timedelta(seconds=watchdog.PROMPT_SECONDS)
@@ -188,12 +231,10 @@ def test_a_stop_that_does_not_end_is_ended(desk: Desk, published: MemoryPublishe
 
 
 def test_what_is_not_watched(desk: Desk) -> None:
-    """A working session, a session waiting for a device (not placed), a local session, an interrupted session and a
-    session whose device is offline: the watchdog leaves them alone."""
+    """A working session, a session waiting for a device (not placed), an interrupted session and a session whose
+    device is offline: the watchdog leaves them alone."""
     working_task, working = desk.started()
     desk.walk(working, "vm_assigning", "prompt_delivering", "working")
-    _local_task, local = desk.started()
-    desk.execute("UPDATE hub.session SET local_session = true WHERE id = %s", local)
     _interrupted_task, interrupted = desk.started()
     desk.execute("UPDATE hub.session SET interrupted_at = created_at WHERE id = %s", interrupted)
     _waiting_task, waiting = desk.started()
@@ -207,7 +248,7 @@ def test_what_is_not_watched(desk: Desk) -> None:
     desk.hub.clock.advance(max(watchdog.MAX_SECONDS.values()) + 1)
     assert run(desk) == 0
     assert desk.task(working_task)["state"] == "working"
-    assert all(desk.session(item)["state"] != "failed" for item in (local, interrupted, waiting, gone))
+    assert all(desk.session(item)["state"] != "failed" for item in (interrupted, waiting, gone))
 
 
 def test_a_session_another_writer_holds_or_that_moved_on_is_left(desk: Desk) -> None:
