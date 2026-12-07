@@ -400,7 +400,7 @@ def register(tree: Tree) -> None:
         "model",
         _task_model,
         "choose the task's model, or default: the main session runs on it from its next turn (an orchestrator's, or"
-        " one with a terminal window attached, at its next start)",
+        " one with a terminal window attached, at its next start or resume)",
         writes=True,
         example="agent-platform task model --task <task_id> --model <model_id>",
         words="modell wechseln ändern aufgabenmodell taskmodel change model switch default",
