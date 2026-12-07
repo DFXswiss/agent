@@ -237,8 +237,11 @@ def subscription_usage(
     span: Span,
     caller: UUID,
     narrow: Narrow = Narrow(),
+    details: bool = True,
 ) -> dict[str, Any]:
-    """One entry of the answer (module docstring)."""
+    """One entry of the answer (module docstring). Without `details` (`_window_use`, which needs the figures only) no
+    per-session breakdown is read: the entry is only `since`, `until`, `measured` and `people` (each `user_id` and
+    `SHARED_FIGURES`), with no total."""
     bounds = (record, slot_of(span.since), span.until)
     rows = connection.execute(PEOPLE, bounds).fetchall()
     people: list[dict[str, Any]] = [{"user_id": str(row[0]), **_figures(tuple(row[1:6]), int(row[6]))} for row in rows]
@@ -258,6 +261,14 @@ def subscription_usage(
         total = _figures(tuple(sums[name] for name in COUNTS), int(sessions[0]))
     else:
         people = [person for person in people if person["user_id"] == str(caller)]
+    if not details:
+        people = [{name: person[name] for name in ("user_id", *SHARED_FIGURES)} for person in people]
+        return {
+            "since": format_time(span.since),
+            "until": format_time(span.until),
+            "measured": span.measured,
+            "people": people,
+        }
     detail = _by_session(connection, record, bounds[1:], narrow, caller=caller, own=own) if people else {}
     for person in people:
         rows = detail.get(person["user_id"], [])
@@ -319,7 +330,7 @@ def answer(
 def _window_use(connection: Connection, shared: Shared, span: Span, caller: UUID) -> dict[str, Any]:
     """The caller's use of another owner's subscription in one running window (`shared_rows`)."""
     entry = subscription_usage(
-        connection, record=shared.id, owner=shared.owner, primary=False, span=span, caller=caller
+        connection, record=shared.id, owner=shared.owner, primary=False, span=span, caller=caller, details=False
     )
     use: dict[str, Any] = {
         "requests": 0,
@@ -333,14 +344,15 @@ def _window_use(connection: Connection, shared: Shared, span: Span, caller: UUID
     return {"since": entry["since"], "until": entry["until"], "measured": entry["measured"], **use}
 
 
-def _tasks(connection: Connection, shared: Shared, span: Span, caller: UUID) -> tuple[list[dict[str, Any]], bool]:
+def _tasks(
+    connection: Connection, shared: Shared, span: Span, caller: UUID, readable: dict[UUID, bool]
+) -> tuple[list[dict[str, Any]], bool]:
     """The caller's tasks with their sessions on the subscription in `span`, the newest use first, and whether the bound
     `MAX_SESSIONS` left sessions out (`shared_rows`). Only tasks whose workgroup the caller reads (`wg_access`, as
-    `readable` of `by_session`): a task of a workgroup the caller left or does not read is not named; its use still
-    counts in `mine`."""
+    `readable` of `by_session`; `readable` caches it across the subscriptions of one answer): a task of a workgroup the
+    caller left or does not read is not named; its use still counts in `mine`."""
     bounds = (shared.id, caller, slot_of(span.since), span.until, MAX_SESSIONS + 1)
     rows = connection.execute(TASKS, bounds).fetchall()
-    readable: dict[UUID, bool] = {}
     tasks: dict[str, dict[str, Any]] = {}
     for task, wg, org, session, last in rows[:MAX_SESSIONS]:
         if wg not in readable:
@@ -358,10 +370,11 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
     """`shared` and `shared_truncated` of `GET /v1/me/subscriptions` (ADR-703; module docstring)."""
     usable = usable_by(connection, caller, platform)
     found = []
+    readable: dict[UUID, bool] = {}
     for shared in usable.found:
         reading = reading_of(connection, shared.id, shared.owner, False)
         spans = {name: window_span(name, reading, now) for name in WINDOWS}
-        tasks, cut = _tasks(connection, shared, spans["week"], caller)
+        tasks, cut = _tasks(connection, shared, spans["week"], caller, readable)
         found.append(
             {
                 "id": str(shared.id),

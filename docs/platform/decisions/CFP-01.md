@@ -34,7 +34,7 @@ Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through
    device at its own network or keep it busy.
 10. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); a new
     migration takes the next free number of the series when the branch is brought up to date with develop, so the
-    kind's migration is `0089_cloudflare_pages_credential` (develop ends at `0088_hosted_orchestrator_tasks`) rather than the
+    kind's migration is `0090_cloudflare_pages_credential` (develop ends at `0089_invite_creator_ended`) rather than the
     0079 named in the order. The runner needs no migration.
 11. **One check for released credentials.** `dfx.debug` and the Pages operations ask the same question: may the task
     owner's sealed, released credential serve this operation in this workgroup? `agent_runner.credentials.released`

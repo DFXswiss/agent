@@ -41,12 +41,19 @@ Status: Accepted (2026-12-03)
    directly below a paragraph line). Below a blank line, a `#` or HTML heading, a thematic break (also a spaced one,
    `- - -`, which is no list item), code, a list item or a block quote - also below a line that continues the item or
    quote, wrapped, lazy or as the item's next paragraph after a blank line, as CommonMark reads it - such a line is a
-   thematic break or text and counts as a line. A line indented by four spaces or a tab below a paragraph line - also
-   one with `#` marks - continues that paragraph and counts as a line. A line of `=` or `-` directly below a section's
-   own paragraph heading (`**Depends on**`, also continued over lines) is that heading's underline and counts nothing;
-   below a section's own `#` or HTML heading it counts as a line. Nor may an `EN:` / `DE:` label (`summary_labels`). A
-   text whose only visible text is a section has no summary (`summary_missing`, as before); a section before a summary
-   that follows later is `summary_missing` with the fix to move the summary above the sections.
+   thematic break or text and counts as a line. Only a list item or block quote whose text is a paragraph is continued
+   by the lines below it; one that is empty or holds a heading or a rule is not (`> ## Q`, `>`, `> ---`) - the line
+   directly below it is still a thematic break or text, but a later paragraph line may carry a heading, except a list
+   item's indented next paragraph after a blank line, which still belongs to the item - and an
+   ordered item other than `1.` directly below a paragraph line is text of that paragraph, as in CommonMark.
+   The refusal of a setext heading names the line of `=` or `-` and the fix (a blank line above it, or no such line);
+   an `EN:` / `DE:` label after a section gets its own message. A line indented by four spaces or a tab below a
+   paragraph line - also one with `#` marks - continues that paragraph and counts as a line. A line of `=` or `-`
+   directly below a section's own paragraph heading (`**Depends on**`, also continued over lines) is that heading's
+   underline and counts nothing; below a section's own `#` or HTML heading it counts as a line. Nor may an `EN:` /
+   `DE:` label (`summary_labels`). A text whose only visible text is a section has no summary (`summary_missing`, as
+   before); a section before a summary that follows later is `summary_missing` with the fix to move the summary above
+   the sections.
 4. **How long.** Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
    (ADR-382 section 3: each non-blank visible line at least one sentence; the heading line counts only the text after
    its `:`); more is `section_too_long`. Six is the template's longest section (five bullets of one sentence) plus one,
@@ -87,5 +94,8 @@ shape).
   (after another section it is `section_unknown`), and the `</h2>` line counts into the section. The gate reads a list
   item's next paragraph by its indent alone (two spaces or a tab after a blank line), not by the item's content
   column, and an indented line below a list item as that item's text; a `#` line indented by four spaces below a `#`
-  heading is code in CommonMark but is refused here as a heading. These cases are rare and err on the strict side or
-  within a section's bound.
+  heading is code in CommonMark but is refused here as a heading. A line of `-` below a line the gate reads as a
+  paragraph but CommonMark does not - an HTML block (`<div>`), a link reference definition (`[a]: http://x`), an empty
+  bullet followed by an indented line - is refused as a setext heading, and `Notes`, `    ---`, `===` passes, because
+  the gate judges the stripped indented line. These cases are rare and err on the strict side or within a section's
+  bound.
