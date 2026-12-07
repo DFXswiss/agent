@@ -63,8 +63,9 @@ def refused(broken: list[text_rules.Broken]) -> CheckFailed:
 
 def vendor_free(request: PrecheckRequest) -> None:
     """Refuse a text that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI
-    (`vendor_names`, ADR-657): `params_invalid` with the pointer of the parameter and the place in it. Pure: it runs
-    before any request to GitHub."""
+    (`vendor_names`, ADR-657): `params_invalid` with the pointer of the parameter and the place in it. Pure: it sends
+    no request itself; the pre-checks run it after the identity resolution (`identity.resolved`, which reads the
+    account at GitHub) and before the repository check and anything that is written."""
     fields = TEXT_FIELDS.get(request.operation.type, ())
     found = vendor_names.first_refusal({name: request.params[name] for name in fields if name in request.params})
     if found is not None:

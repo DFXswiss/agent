@@ -157,6 +157,16 @@ def test_the_refusal_is_short() -> None:
     assert f"(and {500 - vendor_names.SHOWN} more)" in message
 
 
+def test_a_refusal_of_a_disguised_name_stays_printable_ascii() -> None:
+    message = vendor_names.refusal("body", vendor_names.findings(C[:2] + chr(0x200B) + C[2:]))
+    assert f'"{C[:2]}?{C[2:]}"' in message
+    assert all(" " <= char <= "~" for char in message)
+
+
+def test_a_co_author_address_at_a_vendor_of_ai_is_found_by_its_domain() -> None:
+    assert codes("Fix.\n\nCo-authored-by: Helper <bot@x" + ".ai>") == ["ai_co_author"]
+
+
 def test_a_refusal_longer_than_its_limit_is_cut() -> None:
     message = vendor_names.refusal("x" * vendor_names.LIMIT, vendor_names.findings(C))
     assert len(message) == vendor_names.LIMIT
@@ -339,7 +349,8 @@ def test_a_refused_pull_request_text_reaches_the_session_as_params_invalid() -> 
 
 
 def _request(op_type: str, params: dict[str, Any]) -> Any:
-    """A request whose context fails on use: the rule is pure and refuses before anything else runs."""
+    """A request whose context fails on use: behind the identity resolution the rule refuses before the repository
+    check and before anything is written."""
     return SimpleNamespace(
         context=None, operation=SimpleNamespace(id="op", type=op_type), session=None, settings=None, params=params
     )
@@ -375,7 +386,9 @@ def test_the_rule_refuses_with_the_pointer_of_the_field(op_type: str, params: di
 
 
 @pytest.mark.parametrize(("op_type", "params", "field"), CASES)
-def test_the_wired_pre_check_refuses_before_any_request(op_type: str, params: dict[str, Any], field: str) -> None:
+def test_the_wired_pre_check_refuses_before_the_repository_check(
+    op_type: str, params: dict[str, Any], field: str
+) -> None:
     """The pre-check behind `identity.resolved` refuses with the context unused (it is None here)."""
     inner = PRECHECKS[op_type].__wrapped__  # type: ignore[attr-defined]
     with pytest.raises(CheckFailed) as failed:

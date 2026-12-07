@@ -31,7 +31,7 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    (`github.commit` `co_authors`) stay allowed.
 2. **Pre-checks.** Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
    `github.update_pull_request`, `github.create_issue`, `github.update_issue`, `github.commit` - refuses such a text
-   before anything else (`text_gate.vendor_free`, the parameters of `text_gate.TEXT_FIELDS`: titles, texts, labels,
+   after the identity resolution, before the repository check and before anything is written (`text_gate.vendor_free`, the parameters of `text_gate.TEXT_FIELDS`: titles, texts, labels,
    messages). The refusal is `params_invalid` with the pointer of the parameter and a message
    `vendor_names=<codes>: <field> line <n> column <m>: "<word>" ...` and the fix, so the session can correct the text
    and send it again. It is a local rejection like the comment gate's (ADR-382): no dedupe slot is taken.

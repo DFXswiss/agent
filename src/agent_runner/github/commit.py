@@ -649,7 +649,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
     (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
     elapsed_ms=`), so a commit that stays `received` names where it waited."""
-    text_gate.vendor_free(request)  # ADR-657: no vendor or model name of AI in the message, before any request
+    text_gate.vendor_free(request)  # ADR-657: no vendor or model name of AI in the message, before anything is written
     log = merge_base.line_writer(request.context)
     progress = merge_base.Progress(what="commit", operation_id=request.operation.id, log=log)
     try:
