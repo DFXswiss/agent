@@ -104,7 +104,7 @@ def test_the_body_channel_is_opened_with_the_prompt(rig: Rig) -> None:
                 with pytest.raises(verify.PromptRefused) as refused:
                     await opened(event_id)
                 assert refused.value.code == verify.UNREADABLE
-        assert verify.CHANNELS == frozenset({"telegram"})
+        assert frozenset({"telegram"}) == verify.CHANNELS
 
     run(rig, body)
 

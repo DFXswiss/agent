@@ -91,9 +91,7 @@ def test_a_session_that_does_not_run_is_a_state_conflict(
     assert len(tool.calls) == calls
 
 
-def test_a_session_whose_task_the_guest_does_not_know_is_a_state_conflict(
-    ready: Orchestrator, tool: FakeTool
-) -> None:
+def test_a_session_whose_task_the_guest_does_not_know_is_a_state_conflict(ready: Orchestrator, tool: FakeTool) -> None:
     ready.task = lambda session_id: None
     calls = len(tool.calls)
     assert refused(lambda: ready.telegram(SESSION_ID, TEXT)).code == "state_conflict"

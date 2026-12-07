@@ -105,7 +105,7 @@ def writes(hub: HubFake, since: int) -> list[tuple[str, str]]:
 
 
 def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_channel(
-    orch: Tool, tool: Tool, hub: HubFake, account: User, vm_relay: RelayFake, placed: dict[str, str]
+    orch: Tool, tool: Tool, hub: HubFake, vm_relay: RelayFake, placed: dict[str, str]
 ) -> None:
     lines = len(vm_relay.lines)
     since = len(hub.requests)
@@ -130,7 +130,8 @@ def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_cha
     assert code == 0, shown
     assert shown["unverified"] == 0
     prompt = shown["events"][-1]
-    assert (prompt["id"], prompt["kind"], prompt["author"]) == (document["event_id"], "prompt", account.id)
+    owner = task_row["task"]["owner_id"]
+    assert (prompt["id"], prompt["kind"], prompt["author"]) == (document["event_id"], "prompt", owner)
     assert prompt["body"] == {"attachments": [], "text": TEXT, "channel": "telegram"}
     # the text left the VM sealed only: not in the relay lines (what the guest journals), the hub's bodies or the answer
     relayed = json.dumps(vm_relay.lines)
@@ -210,9 +211,7 @@ def test_a_malformed_input_is_refused_before_the_hub_is_asked(
     assert len(vm_relay.lines) == lines
 
 
-def test_only_the_guests_exact_command_line_in_session_mode(
-    orch: Tool, tool: Tool, placed: dict[str, str]
-) -> None:
+def test_only_the_guests_exact_command_line_in_session_mode(orch: Tool, tool: Tool, placed: dict[str, str]) -> None:
     given = stdin(placed["task"])
     for argv in (["telegram-prompt"], ["telegram-prompt", "--session", "--x"], ["telegram-prompt", "-h", "--session"]):
         assert orch.run(*argv, stdin=given)[1]["error"] == "not_in_session", argv
@@ -255,6 +254,10 @@ def test_the_models_mcp_run_refuses_the_command(orch: Tool, tool: Tool, placed: 
 def test_the_command_is_the_guests_own_and_not_in_the_allow_list() -> None:
     assert relay.guest_command(["telegram-prompt", "--session"]) is True
     assert relay.refused_in_session(["telegram-prompt", "--session"]) is False
+    # the guest's other commands stay as they were
+    assert relay.guest_command(["pair", "--session"]) is True
+    assert relay.guest_command(["mcp", "--socket", "/x"]) is True
+    assert relay.guest_command(["task", "prompt"]) is False
     for argv in (["telegram-prompt"], ["telegram-prompt", "--session", "--handover"], ["telegram-prompt", "-x"]):
         assert relay.guest_command(argv) is False
         assert relay.refused_in_session(argv) is True
@@ -309,7 +312,7 @@ def test_the_runners_relay_rule_for_the_orchestrator_is_unchanged() -> None:
 def test_the_guests_withheld_tools_of_the_orchestrator_are_unchanged() -> None:
     assert profiles.ORCHESTRATOR == "orchestrator"
     withheld = ("AskUserQuestion", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write")
-    assert profiles.ORCHESTRATOR_WITHHELD == withheld
+    assert withheld == profiles.ORCHESTRATOR_WITHHELD
     assert frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"}) == (
         profiles.ORCHESTRATOR_READS
     )
