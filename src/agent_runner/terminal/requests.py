@@ -60,6 +60,7 @@ from typing import Any
 from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
+from agent_runner import spawner
 from agent_runner.crypto import attachment as crypto_attachment
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -182,9 +183,10 @@ def limactl_argv(context: Any, name: str, argv: Sequence[str]) -> list[str]:
 
 
 async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float) -> tuple[int, bytes]:
-    """The helper's exit status and its output (at most `ANSWER_LIMIT` bytes are read); 124 after `seconds`."""
-    process = await asyncio.create_subprocess_exec(
-        *limactl_argv(context, name, argv),
+    """The helper's exit status and its output (at most `ANSWER_LIMIT` bytes are read); 124 after `seconds`. Like
+    `vm_spawn` it starts through `agent_runner.spawner` (`posix_spawn`)."""
+    process = await spawner.start(
+        limactl_argv(context, name, argv),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -203,8 +205,8 @@ async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float)
 
 async def vm_spawn(context: Any, name: str, argv: Sequence[str]) -> Any:
     """The helper as a long-lived process in the VM with standard input and output as pipes."""
-    return await asyncio.create_subprocess_exec(
-        *limactl_argv(context, name, argv),
+    return await spawner.start(
+        limactl_argv(context, name, argv),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,

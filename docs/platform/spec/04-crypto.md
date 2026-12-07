@@ -763,13 +763,18 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
 
 ### 5.6 Adding a passkey
 
-Signed-in session with unlocked identity → `POST /v1/passkeys/register/begin {add:true}` (signed) → `create()`
-with PRF → `POST /v1/passkeys/register/finish` → `get()` restricted to the new credential (PRF) →
-`PUT /v1/me/bundles/{slot}`. A new passkey without PRF output is removed again by the previous session
+Signed-in session with unlocked identity → `POST /v1/me/recovery/begin` (signed) → `get()` with an existing passkey
+of the user over its challenge → `POST /v1/passkeys/register/begin {add:true, assertion}` (signed; the hub checks the
+assertion as for the recovery-code replacement, KOR-01, and refuses the request without it: a session alone never
+adds a passkey) → `create()` with PRF → `POST /v1/passkeys/register/finish` (the hub notifies the user of the added
+passkey, `passkey_added`) → `get()` restricted to the new credential (PRF) → `PUT /v1/me/bundles/{slot}`. A new
+passkey without PRF output is removed again by the previous session
 (`DELETE /v1/passkeys/{id}`, KOR-22). Passkey removal: `DELETE /v1/passkeys/{id}` (not the
 last one). With ADR-563 (AUTH-03, AUTH-06): the slot upload carries `method_sig` (§4.18) and the fresh proof of
 §5.14.5; a new passkey without PRF is kept and gets a passphrase (§5.14.4); removal refuses only the account's last
-sign-in method (`last_method`), whatever its kind. Adding a password or an access key: §5.14.5.
+sign-in method (`last_method`), whatever its kind. Adding a password or an access key: §5.14.5. Until §5.14.5 is
+built, the passkey assertion of `POST /v1/me/recovery/begin` is the only fresh proof of a further passkey; §5.14.5's
+`proof` of `POST /v1/me/proof/begin` (which keeps `me/recovery/begin` as its alias) then takes its place.
 
 ### 5.7 Inviting a user or device to an org
 
@@ -1111,7 +1116,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Intercepted invitation code | single use, expiry, revocation, accept visible in the log and the member list | First user of the code wins; channel must be confidential |
 | Active hub or another admin: forced admission (ADR-060) | identities only from root-anchored or invitation-anchored keys (§4.8), the admitter's own anchor in every `admit`, no credential key for orgs without consent, notification and immediate leave | The operator could certify a false identity for an account registered before ADR-060 (the certification of existing accounts rests on the hub's records at that moment unless `--code` is used); the holder of a platform invitation code could have the account of that invitation admitted with keys of its choice together with the hub; an admitter learns the admitted user's display name once it opens the org |
 | Removed member / unpaired device / demoted admin | atomic rotation batch (self-demotion and leaving: background rotation by the remaining admins), immediate refusal at the hub | Content already read |
-| Stolen phone or laptop | UV required on every ceremony; session and device keys non-extractable; 12 h certificates; passkey removal ends every session of the passkey at once | Unlocked open session until expiry or sign-out; a browser that stays signed in (rule E-40, ADR-102) opens without a gesture until the passkey is removed or the session is not used for 30 days – the user's own decision ("Stay signed in", default on; off on shared devices) |
+| Stolen phone or laptop | UV required on every ceremony; session and device keys non-extractable; 12 h certificates; passkey removal ends every session of the passkey at once; a further passkey needs a fresh assertion of an existing one and notifies the user (§5.6) | Unlocked open session until expiry or sign-out; a browser that stays signed in (rule E-40, ADR-102) opens without a gesture until the passkey is removed or the session is not used for 30 days – the user's own decision ("Stay signed in", default on; off on shared devices) |
 | XSS | CSP, no inline script, keys non-extractable after import | XSS can use keys while the page is open |
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
 | Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use. Target of ADR-538 (E-62): from P3 no provider credential reaches the VM (session grant only), from P7 the guest holds only the session keys of its own sessions (ADR-538 §8) |

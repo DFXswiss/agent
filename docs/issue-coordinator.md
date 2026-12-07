@@ -1825,10 +1825,13 @@ validates the trusted-base A38 policy, runs the complete A38 suite in
 report, and posts that report unchanged with the worker GitHub account. A
 failure returns bounded findings to the implementer. The first-slot quality and
 logic gates then run as usual. Their approved result is rendered and validated
-as the `conformity-a` / `logic-a` author comment. The `provider` of each lane in
-that record, and in a model-route second comment, is the `display_name` that
-`drivers.json` gives the driver recorded on the stage; a recorded driver without
-one stops the comment with `driver <driver> recorded on <stage> has no
+as the `conformity-a` / `logic-a` author comment. Every pass lane of that record,
+and of a second comment, names the review session, never a vendor or a model of
+AI: provider `agent`, model `Review session <ID>` and model number `<ID>`, with
+`<ID>` stable per task and run (`coordinator_a38.review_session`); the titles
+take the same text. The driver recorded on the stage still needs a
+`display_name` in `drivers.json`; a recorded driver without one stops the
+comment with `driver <driver> recorded on <stage> has no
 display_name (see drivers.json, docs/ai-accounts.md#drivers)`.
 
 On the external route, the coordinator does not launch model slot `second`. It sends one
@@ -1871,7 +1874,9 @@ strict result through session mail without calling GitHub:
 
 Save that shape with the task, head, model, prompts, and result from the actual
 review, then send it through the existing activity interface. The lane
-`provider`, `model`, `model_number` and `prompt` are published verbatim, so text
+`prompt` is published verbatim; `provider`, `model` and `model_number` are
+checked but published as the review session (`agent`, `Review session <ID>`,
+`<ID>`), never as the vendor or model that ran it. Text
 that redaction would change (a token, an authorization header, a private home
 path) rejects the mail. Both prompts are published twice (review record and
 machine block) and the findings once; together they may use at most 56,000

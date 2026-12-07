@@ -1322,6 +1322,18 @@
         "unsigned_commits": {
           "type": "boolean",
           "description": "github.commit may leave a commit unsigned when its request asks signing none (FIX-03; github.rebase and the branch keeper never write an unsigned commit); default false: every commit of a task is signed or refused"
+        },
+        "fixed_tasks": {
+          "type": "object",
+          "description": "the fixed task of a repository in this workgroup (spec 16 sections 17.3 and 17.9, D-12, CI-04): owner/name lower case -> task ID; the CI area of a runner drives the platform browser of agent-ci setup only for the main session of a task named here; absent or empty: none",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+          },
+          "additionalProperties": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxProperties": 500
         }
       },
       "required": [

@@ -577,6 +577,10 @@
    "LIST_MAX": "page",
    "SESSIONS_MAX": "open"
   },
+  "src/agent_hub/tasks/routes.py": {
+   "EXCLUDED_MAX": "answer",
+   "WG_MAX": "answer"
+  },
   "src/agent_hub/telemetry/cli.py": {
    "MAX_DAYS": "time"
   },
@@ -1740,6 +1744,10 @@
   "contracts/api/me-recovery-begin.response.json": {
    "/properties/options/properties/allowCredentials/maxItems": "answer"
   },
+  "contracts/api/me-tasks-counts.request.json": {
+   "/properties/exclude_org/maxItems": "answer",
+   "/properties/wg/maxItems": "answer"
+  },
   "contracts/api/me-telegram-get.response.json": {
    "/$defs/counter/maximum": "integer"
   },
@@ -2152,6 +2160,7 @@
    "/$defs/body_ci_check/properties/number/maximum": "integer",
    "/$defs/body_mac_state/properties/position/anyOf/0/maximum": "integer",
    "/$defs/body_prompt/properties/attachments/maxItems": "answer",
+   "/$defs/body_settings_workgroup/properties/fixed_tasks/maxProperties": "open",
    "/$defs/body_settings_workgroup/properties/protected_branches/maxItems": "open",
    "/$defs/body_settings_workgroup/properties/repositories/maxItems": "open",
    "/$defs/body_support_info/properties/members/maxProperties": "size",
