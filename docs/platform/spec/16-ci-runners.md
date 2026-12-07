@@ -1438,10 +1438,11 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    expired after an hour) is taken back: it stays queued at the controller (`result` answers `queued`) and starts on
    the source from a later `result` or `check` once a CI VM of its size would start there (`can_start`) - never
    before, since the source is short and its VM queue would end it `error`; a cancel ends it `cancelled` at once. The
-   controller sets the commit status as before. Without a device with room (`target: null`) the check stays queued in the controller (`handover_deferred`);
-   so does a check whose owner is a session of another device (not in the runner's `runner.session`; the hub's pull
-   links, §18.6) or that the room request refuses with `403`: it is never handed and backs off no size, also after a
-   restart of the runner, and it starts here once a CI VM of its size would start (`can_start`, §17.4). The
+   controller sets the commit status as before. Without a device with room (`target: null`) the check stays queued in
+   the controller (`handover_deferred`); so does a check whose owner is a session of another device (not in the
+   runner's `runner.session`; the hub's pull links, §18.6) or that the room request refuses with `403`: it is never
+   handed and backs off no size, also after a restart of the runner, and it starts here once a CI VM of its size would
+   start (`can_start`, §17.4). The
    area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session
    (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs
    the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test
