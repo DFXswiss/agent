@@ -419,8 +419,12 @@ for worker in workers.values():
   `src/agent_cli/coordinator_exec.py`), every variable the operator names in
   the coordinator's `AGENT_CHECK_ENV_KEEP` (names separated by spaces or
   commas, for example the companion checkout and ref variables of an A38
-  compose job), plus the context variables above and the empty
-  `GH_CONFIG_DIR`. The store DSN, model
+  compose job), plus the empty `GH_CONFIG_DIR` and the context variables of
+  the site: `check_argv`, the A38 trusted precheck and `readiness_argv` get
+  the `AGENT_COORDINATOR_*` variables above, the conflict remedy's
+  `check_argv` gets the `AGENT_CONFLICTS_*` variables
+  ([conflict-mandate.md](conflict-mandate.md)), and the A38 suite's `policy`,
+  `run` and `verify` steps get none. The store DSN, model
   and provider keys and every other variable stay with the coordinator; a
   check that needs a secret reads it itself. A delegated check starts the
   trusted operator command with the coordinator's environment and passes the
