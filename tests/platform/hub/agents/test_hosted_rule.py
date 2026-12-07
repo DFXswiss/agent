@@ -1,14 +1,14 @@
-"""U-HUB-agents (acceptance 1: one hosted orchestrator per user is a product rule of the hosted offer only, ADR-320).
+"""U-HUB-agents (acceptance 1: a user has any number of hosted orchestrators, ADR-320 and ADR-432 section 7, next to
+any number of orchestrators made by hand; the Telegram channel of ADR-706 adds no limit).
 
 - Two concurrent `POST /v1/tasks` with `orchestrator: true` of one user, on two connections and threads through the
-  real path: exactly one succeeds, the other is `409 id_conflict`, one row in `hub.hosted_orchestrator`.
-- The rule lives only in `hosted.check_new` and its table: a user with a hosted orchestrator still creates ordinary
-  tasks and still asks for an orchestrator pairing of another of its sessions by hand (ADR-082) without a refusal of
-  the hosted rule; beside its claimed hosted orchestrator it pairs, confirms and claims two more orchestrators of
-  ordinary tasks by hand and holds three active ones (any number of orchestrators per user, ADR-432), while
-  `hub.hosted_orchestrator` keeps its one row and a second hosted one is still refused.
-- Structurally, the only code that refuses a second hosted orchestrator is `hosted.check_new`, called only by the task
-  creation.
+  real path: both succeed, serialised by the user's lock, with the numbers 1 and 2 in `hub.hosted_orchestrator_task`,
+  and the table of 0053 names one of them.
+- A user with a hosted orchestrator still creates ordinary tasks, asks for an orchestrator pairing of another of its
+  sessions by hand (ADR-082), and creates a further hosted orchestrator; beside its claimed hosted orchestrator it
+  pairs, confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
+- Structurally, no code refuses a further hosted orchestrator with `id_conflict`, and `hosted.check_new` is called only
+  by the task creation.
 - `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent.
 """
 
@@ -29,7 +29,7 @@ from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import rows
 from tests.platform.hub.agents.test_hosted import body, create, hosted_scene
-from tests.platform.hub.agents.test_orchestrator import Scene, confirm, hand_over, insert_session, refused, register
+from tests.platform.hub.agents.test_orchestrator import Scene, confirm, hand_over, insert_session, register
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -56,7 +56,7 @@ def waiting(holder: psycopg.Connection[Any]) -> int:
     return int(found[0]) if found is not None else 0
 
 
-def test_two_concurrent_creations_of_one_user_store_exactly_one(world: World, migrated_db: HubDatabase) -> None:
+def test_two_concurrent_creations_of_one_user_store_both(world: World, migrated_db: HubDatabase) -> None:
     user = world.user()
     draft = world.private_org(user)
     sent = [body(draft, user), body(draft, user)]
@@ -79,17 +79,21 @@ def test_two_concurrent_creations_of_one_user_store_exactly_one(world: World, mi
     for thread in threads:
         thread.join(timeout=60)
         assert not thread.is_alive()
-    assert sorted(status for status, _ in outcomes) == [200, 409]
-    [(_, lost)] = [item for item in outcomes if item[0] == 409]
-    assert lost["error"] == "id_conflict"
-    [(_, won)] = [item for item in outcomes if item[0] == 200]
-    assert rows(world.hub, "SELECT user_id::text, task_id::text FROM hub.hosted_orchestrator") == [
-        (user.id, won["task"]["task_id"])
-    ]
-    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'task.create'") == [(1,)]
+    assert [status for status, _ in outcomes] == [200, 200]
+    tasks = sorted(item["task_id"] for item in sent)
+    stored = rows(
+        world.hub,
+        "SELECT task_id::text, number FROM hub.hosted_orchestrator_task WHERE user_id = %s ORDER BY task_id",
+        user.id,
+    )
+    assert [task for task, _ in stored] == tasks
+    assert sorted(number for _, number in stored) == [1, 2]
+    [(newest,)] = rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id)
+    assert newest in tasks
+    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'task.create'") == [(2,)]
 
 
-def test_the_rule_binds_only_the_hosted_offer(world: World, fleet: Fleet) -> None:
+def test_a_hosted_orchestrator_limits_nothing_else(world: World, fleet: Fleet) -> None:
     scene = hosted_scene(world, fleet)
     # an ordinary task of the same user, in the same private organization
     plain = {key: value for key, value in body(scene.draft, scene.user).items() if key != "orchestrator"}
@@ -101,9 +105,11 @@ def test_the_rule_binds_only_the_hosted_offer(world: World, fleet: Fleet) -> Non
     asked = scene.user.browser.post(f"/v1/sessions/{session}/orchestrator", json={})
     assert asked.status_code == 200, asked.text
     assert asked.json()["available"] is True
-    # the hosted orchestrator stays the one it was, and a second hosted one is still refused
-    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(scene.task,)]
-    refused(create(scene.user, body(scene.draft, scene.user)), 409, "id_conflict")
+    # and a further hosted orchestrator
+    further = body(scene.draft, scene.user)
+    assert create(scene.user, further).status_code == 200
+    ordered = "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s ORDER BY number"
+    assert rows(world.hub, ordered, scene.user.id) == [(scene.task,), (further["task_id"],)]
 
 
 def _claimed(scene: Scene, *, gen: int, gesture: bool) -> str:
@@ -136,15 +142,22 @@ def test_beside_the_hosted_one_a_user_holds_several_orchestrators_made_by_hand(w
         world.hub, "SELECT id::text FROM hub.agent WHERE user_id = %s AND state = 'active' ORDER BY id", scene.user.id
     )
     assert active == sorted((agent,) for agent in [hosted_agent, *made])
-    # the hosted rule saw none of them: one hosted orchestrator, the first one, and a second hosted one is refused
-    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(scene.task,)]
-    refused(create(scene.user, body(scene.draft, scene.user)), 409, "id_conflict")
-    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator") == [(1,)]
+    # the orchestrators made by hand are no hosted ones
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task") == [(scene.task,)]
 
 
-def test_the_hosted_rule_keeps_its_own_table(world: World) -> None:
-    """The hosted rule adds no index to `hub.agent` (no unique index on the user alone, ADR-432) and
-    `hub.hosted_orchestrator` keeps one row per user and per task."""
+def test_the_hosted_rows_add_no_limit_to_agents(world: World) -> None:
+    """No unique index on the user alone in `hub.agent` (ADR-432) or in `hub.hosted_orchestrator_task` (one row per
+    task); the table of 0053 keeps one row per user (the newest) and per task."""
+
+    def unique(table: str) -> list[tuple[Any, ...]]:
+        return rows(
+            world.hub,
+            "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid"
+            " AND a.attnum = ANY(i.indkey) WHERE i.indrelid = %s::regclass AND i.indisunique ORDER BY a.attname",
+            table,
+        )
+
     per_user = rows(
         world.hub,
         "SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid = 'hub.agent'::regclass AND indisunique"
@@ -152,12 +165,8 @@ def test_the_hosted_rule_keeps_its_own_table(world: World) -> None:
         " AND attname = 'user_id')",
     )
     assert per_user == []
-    unique = rows(
-        world.hub,
-        "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
-        " WHERE i.indrelid = 'hub.hosted_orchestrator'::regclass AND i.indisunique ORDER BY a.attname",
-    )
-    assert unique == [("task_id",), ("user_id",)]
+    assert unique("hub.hosted_orchestrator_task") == [("task_id",)]
+    assert unique("hub.hosted_orchestrator") == [("task_id",), ("user_id",)]
 
 
 def _called(node: ast.AST) -> str | None:
@@ -169,7 +178,7 @@ def _called(node: ast.AST) -> str | None:
     return None
 
 
-def test_only_check_new_refuses_a_second_hosted_orchestrator() -> None:
+def test_nothing_refuses_a_further_hosted_orchestrator() -> None:
     root = Path(agent_hub.__file__).parent
     refusing: set[str] = set()
     callers: set[str] = set()
@@ -183,7 +192,7 @@ def test_only_check_new_refuses_a_second_hosted_orchestrator() -> None:
                     refusing.add(f"{module}.{node.name}")
             if _called(node) == "check_new":
                 callers.add(module)
-    assert refusing == {"agent_hub.agents.hosted.check_new"}
+    assert refusing == set()
     assert callers == {"agent_hub.tasks.service"}
 
 

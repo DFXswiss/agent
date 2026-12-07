@@ -1,8 +1,9 @@
 """U-HUB-telegram (I4): the device request `telegram.link` - sent by the owner's own browser to the device of the newest
-main session of the owner's hosted orchestrator, stored with the owner as its slot (a new link replaces the open one),
-expiring after 10 minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused:
-another device (also an eligible one), an owner without a hosted orchestrator or whose session has no device yet, and
-any agent of the owner."""
+main session of the owner's newest hosted orchestrator whose task is not closed (any number per owner, ADR-432 section
+7), stored with the owner as its slot (a new link replaces the open one), expiring after 10 minutes, and the only
+request that lets a device write the owner's `telegram_bot` record. Refused: another device (also an eligible one or
+that of an older or closed hosted orchestrator), an owner without an open hosted orchestrator or whose session has no
+device yet, and any agent of the owner."""
 
 from __future__ import annotations
 
@@ -77,8 +78,31 @@ def test_only_the_device_of_the_hosted_orchestrator_serves_the_link(bot: Bot) ->
     assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(1,)]
 
 
+def test_the_newest_open_hosted_orchestrator_serves_the_link(bot: Bot) -> None:
+    # a second hosted orchestrator of the owner (any number, ADR-432 section 7) on another device: the newest serves
+    newer = bot.other_device()
+    bot.hub.clock.advance(1)
+    task, _session = insert_session(bot.hub, bot.scene.draft, bot.user, newer)
+    bot.hosted(task, 2)
+    with bot.hub.pool.connection() as connection:
+        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(newer.id)
+    refused(bot.send(bot.link()), 403, "device_not_assigned")
+    assert bot.send(bot.link(newer)).status_code == 200
+    # closing it hands the channel back to the newest one still open
+    execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
+    with bot.hub.pool.connection() as connection:
+        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(bot.device.id)
+    refused(bot.send(bot.link(newer)), 403, "device_not_assigned")
+    assert bot.send(bot.link()).status_code == 200
+    # and with every one closed nobody serves
+    execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", bot.scene.task)
+    with bot.hub.pool.connection() as connection:
+        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) is None
+    refused(bot.send(bot.link()), 403, "device_not_assigned")
+
+
 def test_an_owner_without_a_hosted_orchestrator_cannot_link(bot: Bot) -> None:
-    execute(bot.hub, "DELETE FROM hub.hosted_orchestrator WHERE user_id = %s", bot.user.id)
+    bot.forget()
     with bot.hub.pool.connection() as connection:
         assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) is None
     refused(bot.send(bot.link()), 403, "device_not_assigned")

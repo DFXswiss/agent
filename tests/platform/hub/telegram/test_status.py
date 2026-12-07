@@ -13,7 +13,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.telegram import routes, store
 from tests.platform.hub.agents.support import stored_agent
-from tests.platform.hub.agents.test_orchestrator import execute, insert_session, refused
+from tests.platform.hub.agents.test_orchestrator import insert_session, refused
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.telegram.support import BOT_ID, NO_CONTRACT, Bot
@@ -109,7 +109,7 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state="requested")
     refused(bot.status(device=moved), 404, "not_found")
-    execute(bot.hub, "DELETE FROM hub.hosted_orchestrator WHERE user_id = %s", bot.user.id)
+    bot.forget()
     refused(bot.status(device=moved), 404, "not_found")
     assert audits(bot) == [
         ("device", moved.id, moved.id, "user", bot.user.id, {"state": "ok", "refused": 0, "blocked": 0})

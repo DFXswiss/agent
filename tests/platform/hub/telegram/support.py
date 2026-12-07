@@ -1,6 +1,8 @@
 """Test support of the Telegram suite (U-HUB-telegram).
 
-`Bot` is the owner of a hosted orchestrator (ADR-320) whose newest main session works on a platform device, built on
+`Bot` is the owner of a hosted orchestrator (ADR-320; a user may hold any number, ADR-432 section 7, and the Telegram
+channel runs on the device of the newest one whose task is not closed) whose newest main session works on a platform
+device, built on
 the scene of `tests/platform/hub/agents/test_orchestrator.py` (private organization, platform device, session); the
 device is assigned to the organization's default workgroup (as a platform device's own `device_assign_org` projects it,
 ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It adds
@@ -10,7 +12,8 @@ ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It
 - `put(...)` / `device_put(...)`: the owner's and the device's writes with the plaintext `bot_id`;
 - `rotate(record)`: the owner's `CK` rotation with its self-wrap (W3) and the record re-encrypted;
 - `link(...)` / `answer(...)`: the `telegram.link` envelope (payload `{code_hash}`) and the device's final response;
-- `status(...)`: the bridge's report `PUT /v1/device/telegram/{owner}`.
+- `status(...)`: the bridge's report `PUT /v1/device/telegram/{owner}`;
+- `hosted(...)` / `forget()`: one more hosted orchestrator of the owner, and none at all.
 """
 
 from __future__ import annotations
@@ -87,13 +90,8 @@ class Bot:
     def build(cls, world: World, fleet: Fleet) -> Bot:
         scene = build(world, fleet)
         hub = world.hub
-        execute(
-            hub,
-            "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
-            scene.user.id,
-            scene.task,
-            hub.clock(),
-        )
+        made = cls(scene, {1: secrets.token_bytes(32)})
+        made.hosted(scene.task, 1)
         eligible(hub, scene.draft.id, scene.draft.default_wg, scene.device)
         execute(
             hub,
@@ -102,7 +100,33 @@ class Bot:
             scene.user.id,
             hub.clock(),
         )
-        return cls(scene, {1: secrets.token_bytes(32)})
+        return made
+
+    def hosted(self, task: str, number: int) -> None:
+        """`task` as one more hosted orchestrator of the owner, now, with `number` (the rows `hosted.mark` writes: one
+        row of `hub.hosted_orchestrator_task`, and the table of 0053 names the newest one, ADR-432 section 7)."""
+        now = self.hub.clock()
+        execute(
+            self.hub,
+            "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)",
+            task,
+            self.user.id,
+            now,
+            number,
+        )
+        execute(
+            self.hub,
+            "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
+            self.user.id,
+            task,
+            now,
+        )
+
+    def forget(self) -> None:
+        """The owner without any hosted orchestrator (no row in either table)."""
+        execute(self.hub, "DELETE FROM hub.hosted_orchestrator_task WHERE user_id = %s", self.user.id)
+        execute(self.hub, "DELETE FROM hub.hosted_orchestrator WHERE user_id = %s", self.user.id)
 
     @property
     def hub(self) -> HubHarness:
