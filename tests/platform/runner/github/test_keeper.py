@@ -543,7 +543,8 @@ def test_every_paragraph_of_a_notice_is_one_line() -> None:
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     merged = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
-    message = keeper.MESSAGE.format(base="develop", branch="feature") + f"\n\nMigration numbers: db/x\n{LOOK_ALIKE}.sql"
+    merge = keeper.MESSAGE.format(base="develop", branch="feature", number=7)  # the fields of either form of it
+    message = merge + f"\n\nMigration numbers: db/x\n{LOOK_ALIKE}.sql"
     client: Any = Commits(message)
     note = asyncio.run(keeper.recall(client, found, pull, merged))
     assert note == f"Migration numbers: db/x\n{LOOK_ALIKE}.sql"  # the commit keeps the name as it is
