@@ -9,9 +9,11 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    `capacity_exhausted` (`host_cpu`, `host_memory`) before any VM is chosen - also a running VM with room, whose room
    check measures that VM only -, and the hub places the next attempt on another device. The attempt right after a
    refusal here (`records.refused_before`) is the hub's last resort: it is placed as without the check
-   (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so
-   the next check counts it. A subagent, a resume, the restart of a failed start (HOT-42) and a test task's own VM
-   pass no such check;
+   (`vm.host_last_resort`). The check and the booking of the start's core (`Admission.booting`) are one step under
+   the device's lock, as for a slot (`_slot`), so new main sessions of several workgroups that arrive together count
+   each other; a start placed on a running VM keeps the core like a boot, a start that takes a slot hands it to the
+   slot's own booking (counted once), and a start that ends otherwise gives it back. A subagent, a resume, the
+   restart of a failed start (HOT-42) and a test task's own VM pass no such check;
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
    (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
@@ -167,6 +169,7 @@ import asyncio
 import contextlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
@@ -228,6 +231,10 @@ DEDICATED_GRACE_S = 300.0
 WG_WAIT_NOTED_S = 1.0
 """From this wait for the workgroup's lock on, the placement line names it (`wg_wait_ms`): a start whose step `vm`
 took minutes waited behind the clones and restarts of other sessions of its workgroup, not for its own clone."""
+_GATED: ContextVar[list[float] | None] = ContextVar("vm_host_gate", default=None)
+"""The core the host check booked for the start the current asyncio task places (`VmManager._host_gate`, at most one
+booking; None outside `ensure_vm`): `_slot` takes it over under the device's lock, `ensure_vm` gives back what is left
+(`VmManager._ungate`)."""
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
@@ -488,13 +495,16 @@ class VmManager:
             while True:
                 placement = Placement()
                 asked = self.env.clock()
-                async with self.lock(wg_id):
+                # `_gating` holds the core the host check books for this start: a slot takes it over (`_slot`), a start
+                # on a running VM books it anew (below), and every other end of this round - a refusal, a failure, a
+                # cancellation, a start whose VM's boot the slot counted already - gives it back
+                async with self.lock(wg_id), self._gating() as booked:
                     placement.waited_s = self.env.clock() - asked
                     if resume:
                         self._release(str(logged))  # a hold of an earlier attempt never counts against the session
                     try:
                         if gate is not None:
-                            await self._host_gate(wg_id, gate)
+                            booked.append(await self._host_gate(wg_id, gate))
                         if dedicated is None:
                             row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                         else:
@@ -509,7 +519,10 @@ class VmManager:
                             await records.assign_session(self.env.db, session_id, row.id)
                             if gate is not None and placement.room is not None:
                                 # a start on a running VM boots no VM: its agent's start holds a core like a boot
-                                # (`START_S`), so the next new session's host check counts it (a start in flight)
+                                # (`START_S`), so the next new session's host check counts it (a start in flight).
+                                # The host check booked that core with its verdict; it is booked anew here, without
+                                # an await in between, so its `START_S` runs from the placement and it counts once
+                                self._ungate()
                                 self.env.admission.booting()
                         elif resume:
                             self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
@@ -537,7 +550,27 @@ class VmManager:
             if not found:
                 del held[vm_id]
 
-    async def _host_gate(self, wg_id: str, bond: Bond) -> None:
+    @contextlib.asynccontextmanager
+    async def _gating(self) -> AsyncIterator[list[float]]:
+        """One round of a placement in `ensure_vm`: yields the place for the booking of its host check (`_GATED`,
+        empty for a start that passes none) and gives back at the end what neither a slot took over nor the placement
+        booked anew (`_ungate`) - on every path, also a refusal, a failure or a cancellation."""
+        booked: list[float] = []
+        token = _GATED.set(booked)
+        try:
+            yield booked
+        finally:
+            self._ungate()
+            _GATED.reset(token)
+
+    def _ungate(self) -> None:
+        """Give back the core the host check booked for the start the current asyncio task places (`_GATED`), once:
+        nothing when no check booked one or it was given back or taken over already."""
+        booked = _GATED.get()
+        while booked:
+            self.env.admission.unbook(booked.pop())
+
+    async def _host_gate(self, wg_id: str, bond: Bond) -> float:
         """The host's check of a new main session before any VM is chosen (ADR-626 addendum of 2026-12-07): the room
         check of a running VM measures that VM only (`vm.room`), so a host over its CPU bound or short of really free
         memory would still take new sessions into the VMs it runs. While the admission would refuse a session's VM for
@@ -552,24 +585,34 @@ class VmManager:
         hub's `resume_from` decide, not a hold in memory that may run out before the hub's next attempt
         (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be up to a day) or end with a restart, and not an age: each device refuses
         a task at most once in a row however long the hub waits, so no task is refused for ever, and a refusal followed
-        by a session that ran elsewhere lets nothing through."""
+        by a session that ran elsewhere lets nothing through.
+
+        The check and the booking of the start's core are one step under the device's lock (`pool.slot_lock`, the
+        admission's one transaction, as `_slot` does; taken inside the workgroup's lock like there, and nothing waits
+        for a workgroup's lock under it): the workgroup's lock alone would let new main sessions of several workgroups
+        that arrive together all pass on the same idle cores (review 2 of 61ae9fb1). Returns the booking
+        (`Admission.booting`) of a session that passes, also as the last resort; `ensure_vm` keeps it for a start on a
+        running VM and gives it back otherwise (`_ungate`), and a slot the start takes books its own instead."""
         admission = self.env.admission
         numbers: dict[str, float | int | str]
-        if not await admission.cpu_ok(SESSION):
-            reason, numbers = CPU, await admission.cpu_numbers(SESSION)
-        else:
-            capacity = await self.capacity()
-            if not capacity.measured_short:
-                return
-            reason = MEMORY
-            numbers = {"measured_free_mib": capacity.measured_free_mib, "budget_mib": capacity.budget_mib}
-        if await records.refused_before(self.env.db, bond.task_id, bond.session_id, bond.resume_from):
-            fields: dict[str, str | int] = {"wg_id": wg_id, "reason": reason}
-            fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
-            self.env.log("vm.host_last_resort", fields)
-            return
-        await admission.refused(SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=reason)
-        self._refuse(wg_id, f"host_{reason}", **numbers)
+        async with self.pool.slot_lock:
+            if not await admission.cpu_ok(SESSION):
+                reason, numbers = CPU, await admission.cpu_numbers(SESSION)
+            else:
+                capacity = await self.capacity()
+                if not capacity.measured_short:
+                    return admission.booting()
+                reason = MEMORY
+                numbers = {"measured_free_mib": capacity.measured_free_mib, "budget_mib": capacity.budget_mib}
+            if await records.refused_before(self.env.db, bond.task_id, bond.session_id, bond.resume_from):
+                fields: dict[str, str | int] = {"wg_id": wg_id, "reason": reason}
+                fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
+                self.env.log("vm.host_last_resort", fields)
+                return admission.booting()
+            await admission.refused(
+                SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=reason
+            )
+            self._refuse(wg_id, f"host_{reason}", **numbers)
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -1297,8 +1340,11 @@ class VmManager:
         # back one after the other (`room_lock`, not the device's lock): two of them never pick the same idle victim.
         # A refusal for a passing peak is waited for by `ensure_vm`, outside every lock. The boot core is booked under
         # the lock with the slot (`Admission.booting`): a start judged while this one still gives room back counts it
-        # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
+        # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot. A new main session's
+        # host check booked a core for this start already (`_host_gate`): it is given back first, under the same lock,
+        # so the check below does not count the start against itself and the boot is counted once.
         async with self.pool.slot_lock:
+            self._ungate()
             short = await self._free_slot(wg_id)
             self.reserved += 1
             booked = self.env.admission.booting()

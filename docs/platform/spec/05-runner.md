@@ -574,7 +574,10 @@ point 9).
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
   still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
-  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
+  attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
+  boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
+  arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
+  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt right after such a refusal is the hub's last resort - it found no better
   device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
@@ -1163,7 +1166,11 @@ use it up to 100 %.
   A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
-  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). This wait is for the slot
+  of a VM only: the host check of a new main session (§3.3; `host_cpu`, `host_memory`) runs before it and refuses at
+  once, also for a CPU peak that would pass within those 60 s - a burst of boots included, whose cores it counts like
+  the slot's check -, because the hub places the next attempt on another device and the attempt that comes back
+  passes as the last resort. Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
   budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
