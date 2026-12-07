@@ -9,14 +9,15 @@ any org in which the owner joined by its own entry, not by `admit` (section 2, A
 inherited read of an admin does not spread credentials; ADR-060: an admission without consent does not either).
 Decertified platform devices are passed as `excluded`. The owner's active agents (ADR-082) are credential readers in
 every org in which the owner is an active member (consent concerns devices only), unless they are revoked
-(`revoked_agents`: superseded by a higher generation of the same user, or removed by the user, an agent of the user or
-itself, in any of the verified logs); an org whose user entry (`genesis`/`accept`) was signed by a revoked agent gives
-no consent - unless the user confirmed that membership explicitly (`trust`, signed by the user or by an agent that is
-not revoked; section 9.1 as amended). `unconfirmed` names the orgs that wait for such a confirmation. The `cred` scope
-of an **organization** (the org credential key of its company credentials, KM-35, ADR-078) has devices as its only
-readers: every active device assigned to a workgroup of that org (no user, no agent, not even an admin). An active admin
-of the org may additionally wrap it (the admin creates each epoch with the company record it seals and wraps it to the
-reader devices, but never receives it).
+(`revoked_agents`: superseded by a higher generation of the same user that was added without `alongside`, or
+removed by the user, an agent of the user or itself, in any of the verified logs; an agent added `alongside`
+supersedes nobody, ADR-432); an org whose user entry (`genesis`/`accept`) was signed by a revoked agent gives no
+consent - unless the user confirmed that membership explicitly (`trust`, signed by the user or by any of its agents
+that is not revoked; section 9.1 as amended, ADR-432). `unconfirmed` names the orgs that wait for such a
+confirmation. The `cred` scope of an **organization** (the org credential key of its company credentials, KM-35,
+ADR-078) has devices as its only readers: every active device assigned to a workgroup of that org (no user, no agent,
+not even an admin). An active admin of the org may additionally wrap it (the admin creates each epoch with the
+company record it seals and wraps it to the reader devices, but never receives it).
 
 Support (ADR-096): a person of the verifier's support roster is entitled to every epoch `1 <= e <= current` of a
 workgroup released to support (`OrgState.support_reads`); the wrapper is a holder of that epoch from the org (support
@@ -72,26 +73,32 @@ def _org_state(states: Iterable[OrgState], owner: str) -> OrgState | None:
 
 def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     """Agents that are no agent of their user any more (ADR-082 section 9.1), judged over the verified states of
-    several logs: superseded (an agent of the same user with a higher generation exists in any state) or removed by its
-    user, an agent of its user or itself in any state. A removal by an admin only ends its membership in that org."""
+    several logs: superseded (an agent of the same user with a higher generation that was added without `alongside`
+    exists in any state; ADR-432: an agent added `alongside` supersedes nobody) or removed by its user, an agent of
+    its user or itself in any state. A removal by an admin only ends its membership in that org."""
     agents = [p for state in states for p in state.principals.values() if p.parent is not None]
     newest: dict[str, int] = {}
     for found in agents:
-        newest[cast(str, found.parent)] = max(newest.get(cast(str, found.parent), 0), cast(int, found.gen))
-    return frozenset(p.id for p in agents if cast(int, p.gen) < newest[cast(str, p.parent)] or p.removed_by_owner)
+        if not found.alongside:
+            newest[cast(str, found.parent)] = max(newest.get(cast(str, found.parent), 0), cast(int, found.gen))
+    return frozenset(
+        p.id for p in agents if cast(int, p.gen) < newest.get(cast(str, p.parent), 0) or p.removed_by_owner
+    )
 
 
 def anchored(member: Principal, revoked: frozenset[str]) -> bool:
     """The user's membership gives consent (ADR-082 section 9.1 as amended): joined by its own key, or by an agent that
-    is not revoked, or confirmed explicitly by the user (`trust`, its `anchor`: the user or an agent that is not
-    revoked). A re-pairing, an agent adding itself or a clean-up never confirms; only the person does, org by org."""
-    joined, anchor = member.join_agent, member.anchor
-    return joined is None or joined not in revoked or (anchor is not None and anchor not in revoked)
+    is not revoked, or confirmed explicitly by the user (`trust`, its `anchors`: the user, or any of its agents that is
+    not revoked - with several agents, ADR-432, one revoked signer does not withdraw the confirmation of another). A
+    re-pairing, an agent adding itself or a clean-up never confirms; only the person does, org by org."""
+    joined = member.join_agent
+    return joined is None or joined not in revoked or any(anchor not in revoked for anchor in member.anchors)
 
 
 def unconfirmed(states: Iterable[OrgState], owner: str) -> list[str]:
     """The orgs among `states` in which the user `owner` joined by its own entry through an agent that is revoked
-    since and has not confirmed its membership (`trust`): their devices are no readers of its `CK` until it does."""
+    since and has not confirmed its membership (`trust` by the user or by any of its agents that is not revoked, over
+    every agent of the user in `states`, ADR-432): their devices are no readers of its `CK` until it does."""
     known = list(states)
     revoked = revoked_agents(known)
     return sorted(
@@ -124,9 +131,7 @@ def cred_readers(states: Iterable[OrgState], owner: str, excluded: Iterable[str]
         member = state.member(owner)
         if member is None:
             continue
-        agent = state.agent_of(owner)
-        if agent is not None and agent.id not in revoked:
-            found.add(agent.id)
+        found.update(agent.id for agent in state.agents_of(owner) if agent.id not in revoked)
         if not member.consented or not anchored(member, revoked):
             continue
         for device in state.principals.values():

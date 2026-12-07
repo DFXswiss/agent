@@ -43,6 +43,7 @@ from agent_runner.store.cluster import (
     ROLE,
     ClusterTools,
     admits_without_password,
+    cluster_running,
     device_tools,
     durable_wal_sync_method,
     ensure_connections,
@@ -533,6 +534,8 @@ TABLES = {
         "mdm_command",
         "mdm_sent_at",
         "package_command",
+        # 0074_mac_erase_confirmed: when the erase's source confirmed it
+        "confirmed_at",
     ],
     # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
@@ -1094,8 +1097,10 @@ def test_a_cluster_an_older_daemon_left_running_is_restarted_once(tmp_path: Path
         start_store(pg_dir, tools)
         assert restart_inherited(pg_dir, ClusterTools()) is False  # a shared server is never stopped
         assert pg.cluster_running(pg_dir) is True
+        assert cluster_running(pg_dir) is True  # the daemon's probe answers like the legacy one on a real cluster
         assert restart_inherited(pg_dir, tools) is True
         assert pg.cluster_running(pg_dir) is False
+        assert cluster_running(pg_dir) is False
         assert restart_inherited(pg_dir, tools) is False  # stopped already
     finally:
         stop_store(pg_dir)

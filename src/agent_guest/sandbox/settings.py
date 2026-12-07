@@ -8,7 +8,8 @@ and is identical in every VM of that golden image. The settings allow only the f
 Claude Code's own web search (refused per session for the platform access), deny every other tool, protect
 configuration and system paths, accept only managed rules, hooks and MCP servers, and send every hook event to the
 guest API (`http://127.0.0.1:7700/hooks/<Event>`). There are no command hooks, no stdio MCP servers and no command
-status line: each would need an exec exception in the OS sandbox.
+status line: each would need an exec exception in the OS sandbox. No session writes a co-author trailer or an
+attribution (`includeCoAuthoredBy` false, both `attribution` texts empty; ADR-657).
 """
 
 from __future__ import annotations
@@ -157,6 +158,8 @@ ENV: tuple[tuple[str, str], ...] = (
     ("DISABLE_ERROR_REPORTING", "1"),
     ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
 )
+# ADR-657: empty attribution texts - no trailer in a commit message, no footer in a pull request text.
+ATTRIBUTION: tuple[tuple[str, str], ...] = (("commit", ""), ("pr", ""))
 
 
 def _hook_entry(event: str) -> dict[str, Any]:
@@ -199,6 +202,9 @@ def build_settings() -> dict[str, Any]:
         "httpHookAllowedEnvVars": [SESSION_TOKEN_ENV],
         "hooks": {event: [_hook_entry(event)] for event in HOOK_EVENTS},
         "env": dict(ENV),
+        # ADR-657: a session never writes a co-author trailer or an attribution line (commits, pull requests)
+        "includeCoAuthoredBy": False,
+        "attribution": dict(ATTRIBUTION),
     }
 
 

@@ -14,11 +14,14 @@ verified with its configured root key, never from the hub:
    it is stored as the user's `CK` of that epoch (scope `cred`, source `platform`, with its wrapper). A user's key from
    a membership log is no wrapper: a key one organization's log names counts only inside that organization (the user
    as wrapper needs the identity anchor of the platform log, ADR-470 section 6 b). A slot the device already holds is
-   left as it is. Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub
+   left as it is, except a slot held by a former agent's key, which the user's key from this source replaces
+   (`orgs.keys`). Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub
    replaces a row whose wrapper is no active platform device any more). Before that, every `CK` the device took this
    way under a wrapper certification its verified log no longer holds valid (also after a new certification of the
    same device) is dropped (`drop`): a wrong `CK` a device sealed ends with
    its decertification and is never sealed again; the user's `CK` then comes again from a certified device's row.
+   A former agent's key above the newest epoch then left from any other source is dropped with it
+   (`orgs.keys.drop_former_above`).
 3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`,
    has no `device_decertify` after it, and the epoch is one more than the number of device decertifications in the
    log, as the operator derives it) is wrapped for every platform device the hub lists as `missing` that the
@@ -29,7 +32,8 @@ verified with its configured root key, never from the hub:
    `MAX_UPLOAD` wraps per run, each slot once per daemon (`done`); a refused request is halved until the refused wraps
    are isolated, and those wait until the verified platform log advances (as the catch-up of `catchup.reconcile`).
 
-Refused items are logged (`runner.platform_key`), never stored. Nothing here changes a key the device already holds.
+Refused items are logged (`runner.platform_key`), never stored. Nothing here changes a key the device already holds,
+except a former agent's key (step 2).
 The step never halts the reconcile run (`step`): a failure is logged and the next run tries again.
 """
 
@@ -233,7 +237,8 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         state = cast(PlatformState, run.book.platform_state)
         if device_key(state, str(item.get("wrapped_by"))) is not None:  # a row of anybody else is sealed anew
             seen.sealed.add((user, cred_epoch, platform_epoch))
-        if (CRED, user, cred_epoch) in held or (SCOPE, SCOPE_ID, platform_epoch) not in held:
+        taken = held.get((CRED, user, cred_epoch))  # a former agent's key is replaced (`orgs.keys`)
+        if (taken is not None and taken != FORMER_AGENT) or (SCOPE, SCOPE_ID, platform_epoch) not in held:
             continue
         if platform_epoch not in opened:  # each epoch's key is opened once per page
             opened[platform_epoch] = await load_scope_key(conn, run.sync.storage_key, SCOPE, SCOPE_ID, platform_epoch)

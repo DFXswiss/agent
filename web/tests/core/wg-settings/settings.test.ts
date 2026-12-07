@@ -446,3 +446,33 @@ describe('unsigned commits (FIX-03)', () => {
     expect(toInput(DEFAULTS).unsignedCommits).toBe(false);
   });
 });
+
+describe('fixed tasks (CI-04)', () => {
+  const BASE = { repositories: '', protectedBranches: '', prDraftDefault: true };
+  const TASK = '0193000c-0000-7000-8000-0000000000c3';
+
+  it('keeps stored fixed tasks through the form and writes none while there are none', () => {
+    const settings = { ...DEFAULTS, fixed_tasks: { 'example-org/example-repo': TASK } };
+    expect(checkBody(settings)).toEqual(settings);
+    expect(checkBody({ ...DEFAULTS, fixed_tasks: {} })).toEqual({ ...DEFAULTS, fixed_tasks: {} });
+    expect(toInput(settings).fixedTasks).toEqual({ 'example-org/example-repo': TASK });
+    expect(parseSettings(toInput(settings))).toEqual({ ok: true, settings });
+    expect(toInput(DEFAULTS).fixedTasks).toEqual({});
+    expect(parseSettings(toInput(DEFAULTS))).toEqual({ ok: true, settings: DEFAULTS });
+    expect(parseSettings(BASE)).toEqual({ ok: true, settings: DEFAULTS });
+  });
+
+  it('refuses a body whose fixed tasks do not fit the contract', () => {
+    const many = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`example-org/r${i}`, TASK]));
+    for (const bad of [
+      [],
+      'x',
+      { 'Example-Org/example-repo': TASK },
+      { 'example-org/example-repo': 'ci-task' },
+      { 'example-org/example-repo': 7 },
+      many,
+    ]) {
+      expect(checkBody({ ...DEFAULTS, fixed_tasks: bad })).toBeNull();
+    }
+  });
+});

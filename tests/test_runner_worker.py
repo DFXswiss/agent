@@ -676,7 +676,7 @@ def test_worker_gathers_facts_runs_one_read_only_lane_and_posts_the_review(
     assert payload["event"] == "COMMENT"
     assert payload["commit_id"] == HEAD
     assert payload["body"].startswith(
-        f"Review at `{HEAD[:12]}` (driver-a, m): approved\n\n"
+        f"Review at `{HEAD[:12]}`: approved\n\n"
     )
     assert "Finding." in payload["body"]
     assert "STATUS:" not in payload["body"]
@@ -928,7 +928,7 @@ def test_log_error_reads_the_thread_runs_one_lane_and_posts_an_analysis(
     assert payload["repo"] == REPO
     assert payload["number"] == 7
     assert payload["body"].startswith(
-        f"Analysis at `{HEAD[:12]}` (driver-a, m): done\n\n"
+        f"Analysis at `{HEAD[:12]}`: done\n\n"
     )
     assert "Likely cause." in payload["body"]
     assert "STATUS:" not in payload["body"]
@@ -1176,7 +1176,7 @@ def test_log_error_posts_a_blocked_analysis_too(
         store.close()
     assert row is not None
     assert row["payload"]["body"].startswith(
-        f"Analysis at `{HEAD[:12]}` (driver-a, m): blocked\n\n"
+        f"Analysis at `{HEAD[:12]}`: blocked\n\n"
     )
     assert row["payload"]["body"].endswith("Need the exact version.")
 

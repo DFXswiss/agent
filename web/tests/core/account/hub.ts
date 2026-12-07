@@ -401,6 +401,14 @@ export class SimHub {
   async #registerBegin(data: Record<string, unknown>, signedIn: SimUser | null): Promise<unknown> {
     if (data.add === true) {
       if (signedIn === null) throw new HubFailure(401, 'unauthorized');
+      // a further passkey needs a fresh assertion of the user's own passkey over its own `me/recovery/begin`
+      // ceremony, as `agent_hub.auth.passkeys_manage.begin_add` (signature and challenge: the hub's own tests)
+      const proof = data.assertion as Record<string, string> | undefined;
+      if (proof === undefined) throw new HubFailure(403, 'forbidden');
+      const rotate = this.ceremonies.get(proof.ceremony_id!);
+      this.ceremonies.delete(proof.ceremony_id!);
+      if (rotate?.kind !== 'rotate' || rotate.user !== signedIn.id) throw new HubFailure(400, 'ceremony_invalid');
+      if (!signedIn.credentials.has(proof.credential_id!)) throw new HubFailure(400, 'credential_invalid');
       const ceremony = uuid7(this.now);
       this.ceremonies.set(ceremony, { kind: 'add', user: signedIn.id });
       const options = await this.#creationOptions(signedIn.id, signedIn.credentials);
