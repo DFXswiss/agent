@@ -808,9 +808,7 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
             reading, state = _stored(at, 40, at + 5 * H)
             database.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
     now = summary.EPOCH + timedelta(milliseconds=NOW)
-    query = summary.checked(
-        {"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now
-    )
+    query = summary.checked({"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now)
     started = time.perf_counter()
     found = summary.compute(summary.Inputs(rows, None, database, []), query, now)
     elapsed = time.perf_counter() - started

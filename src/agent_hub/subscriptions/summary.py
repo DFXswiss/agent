@@ -338,7 +338,12 @@ def for_fable(rows: Sequence[Row], fable: bool) -> list[Row]:
             found.append(replace(row, usage=row.fable_usage, reading=replace(row.reading, windows=windows)))
         else:
             kept = tuple(window for window in row.reading.windows if not is_fable(window.window))
-            found.append(replace(row, reading=replace(row.reading, windows=kept)))
+            # a reading without a week of Fable stays as it is (no copy: the course asks for every row at every step)
+            found.append(
+                row
+                if len(kept) == len(row.reading.windows)
+                else replace(row, reading=replace(row.reading, windows=kept))
+            )
     return found
 
 
@@ -856,8 +861,8 @@ def thresholds(sample: Sample) -> list[int]:
 
 class _Figures:
     """The figure of every row at a step's end (`_part` of the row as its sample measured it, `measured`), computed
-    once per row, variant and stretch between two `thresholds` of its sample: the course of 400 steps needs a figure
-    again only where a window reset, a release passed or a token file's entry changed."""
+    once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
+    steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
 
     def __init__(self, rows: Sequence[Row]) -> None:
         self.rows = rows
@@ -874,9 +879,12 @@ class _Figures:
         kept = self.kept.get((index, fable))
         if kept is not None and kept[0] == id(sample) and kept[1] == passed:
             return kept[2]
-        figure = part_free(for_fable([measured(self.rows[index], sample, at)], fable)[0], at)
-        self.kept[(index, fable)] = (id(sample), passed, figure)
-        return figure
+        # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
+        # figures kept (the course asks for both at every step)
+        made = measured(self.rows[index], sample, at)
+        for variant in (False, True):
+            self.kept[(index, variant)] = (id(sample), passed, part_free(for_fable([made], variant)[0], at))
+        return self.kept[(index, fable)][2]
 
 
 def course_charts(
