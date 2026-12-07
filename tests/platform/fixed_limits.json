@@ -1282,6 +1282,9 @@
   "src/agent_runner/telegram/mirror.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_runner/telegram/store.py": {
+   "OPEN_LIMIT": "page"
+  },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
   },
