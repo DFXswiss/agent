@@ -42,8 +42,16 @@ describe('the span of the bars', () => {
     expect(hourStart(T, 0)).toBe(at('2026-12-02T12:00:00.000Z'));
     expect(hourStart(T, 30)).toBe(at('2026-12-02T11:30:00.000Z'));
     expect(hourStart(at('2026-12-02T12:45:00.000Z'), 45)).toBe(at('2026-12-02T12:45:00.000Z'));
-    expect(hoursWindow(historyRange('24h'), T, 0)).toEqual({ since: at('2026-12-01T12:00:00.000Z'), until: T, minute: 0 });
-    expect(hoursWindow(historyRange('1h'), T, 30)).toEqual({ since: at('2026-12-02T10:30:00.000Z'), until: T, minute: 30 });
+    expect(hoursWindow(historyRange('24h'), T, 0)).toEqual({
+      since: at('2026-12-01T12:00:00.000Z'),
+      until: T,
+      minute: 0,
+    });
+    expect(hoursWindow(historyRange('1h'), T, 30)).toEqual({
+      since: at('2026-12-02T10:30:00.000Z'),
+      until: T,
+      minute: 30,
+    });
     expect(hoursTarget(hoursWindow(historyRange('7d'), T, 15))).toBe(
       '/v1/me/subscriptions/usage/hours?since=2026-11-25T11%3A15%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=15',
     );

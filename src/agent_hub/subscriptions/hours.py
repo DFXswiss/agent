@@ -5,8 +5,9 @@ The rows are exactly those the usage overview counts (`agent_hub.subscriptions.u
 of a subscription the caller **owns** (every person's use) and the caller's own rows on a subscription of another
 owner. `tokens` is the sum of their four token counts, the `tokens` of the overview, so the hours of an answer add up
 to the overview's `total.tokens` of the own subscriptions plus the caller's `tokens` on the others for the answer's
-span (`period=range` from the answer's `since` - the start of the first hour - to its `until`). Only `hub.subscription_usage` holds tokens: a token file of a platform device (the operator's
-subscriptions) has no rows there, so it adds nothing.
+span (`period=range` from the answer's `since` - the start of the first hour - to its `until`). Only
+`hub.subscription_usage` holds tokens: a token file of a platform device (the operator's subscriptions) has no rows
+there, so it adds nothing.
 
 The span: `since` (required) and `until` (default now), at most 92 days (`agent_hub.analysis.reads.period`), and
 `minute` (default 0): the minute after the full UTC hour at which the viewer's hours begin (a multiple of 5 from 0 to

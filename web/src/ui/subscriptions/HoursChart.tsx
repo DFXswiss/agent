@@ -84,7 +84,12 @@ export function HoursChart({
         // the failure and loading texts of the course of "net free" (`FreeChart`)
         <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.hours.failed" data-code={error}>
           {t('monitoring.chart.failed', { title, code: error })}{' '}
-          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="subscriptions.hours.reload">
+          <button
+            type="button"
+            className="min-h-11 underline"
+            onClick={reload}
+            data-testid="subscriptions.hours.reload"
+          >
             {t('subscriptions.reload')}
           </button>
         </p>
