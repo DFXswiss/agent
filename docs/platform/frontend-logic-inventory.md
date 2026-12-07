@@ -55,7 +55,7 @@ end tracks them.
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
 | `core/sessions/runtime.ts:6`, `ui/screens/task/TaskScreen.tsx:254`, `ui/task-tabs/sessions/SessionsTab.tsx:89` | runtime of a task (created to closed) and a session (first working to end); the hub's consumption defines both differently | task and session rows | `cli/sessions.py:142`, `cli/tasks.py:511` | `runtime_ms` on task and session rows, one definition |
-| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four different sets of "ended" session states decide Stop/End and "interrupted" | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | `running` and `controls` on `session_row` |
+| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four copies (three different sets) of the "ended" session states decide Stop/End, the runtime, "interrupted" and the stale-row guard | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | `running` and `controls` on `session_row` |
 | `core/tasks/details.ts:8` `lastChange` | last change = max(state_at, last_activity_at) | task row | `cli/tasks.py:350` | `last_change_at` on the task row |
 | `core/sessions/failover.ts:29` `deviceFailure` | ignores `interrupted_at` of ended sessions | session row | `cli/tasks.py:304` | hub sends `interrupted_at: null` for ended sessions |
 | `SessionsTab.tsx:150` | is the session's device reachable | `GET /v1/orgs/{org}/devices` | `cli/sessions.py:155` | `device_online` on `session_row` |
