@@ -7,7 +7,7 @@
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may
 // "Change" it to "Automatic" or an identity the task may use (ADR-636: the owner is offered their own accounts and the
 // enabled company accounts; another writer, whose browser lists only the writer's own records, the enabled company
-// accounts; no "Change" when there is nothing to choose) – saved with `PUT /v1/tasks/{task}/github-identity`
+// accounts; with a chosen identity always "Automatic"; no "Change" when there is nothing to choose) – saved with `PUT /v1/tasks/{task}/github-identity`
 // (`409 peer_outdated` names the devices to update, `403 identity_forbidden` is refused by the hub).
 import { useState } from 'react';
 import {
@@ -50,7 +50,9 @@ export function TaskIdentity({
     private: isPrivate,
   });
   const acting = chosen ?? automatic;
+  // something to choose: an identity the task may use, or "Automatic" instead of the chosen one
   const choosable =
+    chosen !== null ||
     usableIdentities(identities.identities, identities.enablement, row.owner_id, {
       org: row.org_id,
       wg: row.wg_id,

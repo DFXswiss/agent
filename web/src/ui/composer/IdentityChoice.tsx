@@ -50,7 +50,10 @@ export function IdentityChoice({
   // private until the log is known
   const isPrivate = log === null || log.private;
   const usable = usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
-  if (usable.length === 0) return null;
+  // a chosen identity the task may no longer use (a company account no longer enabled, another writer's view of the
+  // owner's account) stays shown, so the way back to "Automatic" is always there
+  const stale = value !== AUTOMATIC && !usable.some((item) => item.id === value);
+  if (usable.length === 0 && !stale) return null;
   const company = usable.some((item) => item.id === value && item.status === 'company');
   return (
     <div className="flex flex-col gap-1">
@@ -66,6 +69,11 @@ export function IdentityChoice({
         data-testid={testId}
       >
         <option value={AUTOMATIC}>{t('identities.task.automatic')}</option>
+        {stale && (
+          <option value={value} disabled>
+            {t('identities.other')}
+          </option>
+        )}
         {usable.map((item) => (
           <option key={item.id} value={item.id}>
             {text(item)}
