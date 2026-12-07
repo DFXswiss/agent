@@ -726,7 +726,15 @@ def test_repository_options() -> None:
     assert chain == [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
     written = configuration(None, _options(repositories=({**repository_option(REPOSITORY), "releases": chain},)))
     assert parse(written).repositories[0].releases == (("develop", "staging"), ("staging", "main"))
+    assert "statuses" not in repository_option(REPOSITORY)  # the default of the configuration applies
+    assert parse(written).repositories[0].statuses == "both"
+    for mode in ("checks", "both", "aggregate"):
+        entry = repository_option(REPOSITORY + f",statuses={mode}")
+        assert entry["statuses"] == mode
+        assert parse(configuration(None, _options(repositories=(entry,)))).repositories[0].statuses == mode
     for bad in (
+        REPOSITORY + ",statuses=all",
+        REPOSITORY + ",statuses=",
         "repo=example-org/x",
         REPOSITORY + ",color=red",
         REPOSITORY + ",size",

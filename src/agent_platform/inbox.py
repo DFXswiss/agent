@@ -2,9 +2,11 @@
 `web/src/core/notifications/actions.ts`, `credentials/quotas.ts`, `store/slices/monitoring.ts`, `monitoring/series.ts`,
 `store/slices/audit.ts`, `monitoring/audit.ts` and `agents/activity.ts`).
 
-- `notifications list`: `GET /v1/notifications?account=1` newest first (with the account-level rows, as the web);
-  the hub has no unread filter, so `--unread` filters here; `unread` is the count of `GET /v1/me`.
-- `notifications read`: `POST /v1/notifications/read` with `{ids}` (at most 200) or `{all: true}`.
+- `notifications list`: `GET /v1/notifications?account=1` newest first (with the account-level rows, as the web),
+  with `--unread` `&unread=1` (the hub filters); each row is printed with the hub's `detail` and `target` (rule E-58:
+  the tool splits no reference itself, so the row's `ref` is left out); `unread` is the count of `GET /v1/me`.
+- `notifications read`: `POST /v1/notifications/read` with `{ids}` (at most 200) or `{all: true}`; `unread` is the
+  hub's count after it.
 - `notifications push-devices`: `GET /v1/me/push-subscriptions`, the installed apps and browsers that get push
   notifications (malformed rows left out); `notifications push-remove --id`: `DELETE /v1/me/push-subscriptions/{id}`.
   Subscribing is the browser's own step (its consent and its service worker), so the tool has no command for it.
@@ -100,16 +102,35 @@ AUDIT_NULLABLE = (
 # --- notifications ---
 
 
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _notification(row: dict[str, Any]) -> dict[str, Any]:
+    """A row as printed: the hub's fields without `ref` (the hub's `detail` says what it refers to)."""
+    return {key: value for key, value in row.items() if key != "ref"}
+
+
 def notifications_list(account: Account, unread: bool, before: str | None) -> dict[str, Any]:
-    query = {"account": "1", "limit": NOTIFICATIONS_PAGE, **({"before": before} if before else {})}
+    query = {
+        "account": "1",
+        "limit": NOTIFICATIONS_PAGE,
+        **({"unread": "1"} if unread else {}),
+        **({"before": before} if before else {}),
+    }
     answer = account.call("GET", f"/v1/notifications?{urlencode(query)}")
-    rows = [row for row in rows_of(answer, "notifications") if isinstance(row.get("notification_id"), str)]
+    rows = [
+        _notification(row)
+        for row in rows_of(answer, "notifications")
+        if isinstance(row.get("notification_id"), str)
+        and (row.get("detail") is None or isinstance(row.get("detail"), dict))
+        and isinstance(row.get("target"), dict)
+    ]
     following = answer.get("next_before")
-    count = account.me().get("unread_notifications")
     return {
-        "notifications": [row for row in rows if not unread or row.get("read_at") is None],
+        "notifications": rows,
         "next_before": following if isinstance(following, str) else None,
-        "unread": count if isinstance(count, int) else None,
+        "unread": _count(account.me().get("unread_notifications")),
     }
 
 
@@ -117,8 +138,8 @@ def notifications_read(account: Account, ids: list[str], every: bool) -> dict[st
     if every == bool(ids) or len(ids) > READ_MAX:
         raise PlatformError("invalid_argument")
     body: dict[str, Any] = {"all": True} if every else {"ids": [uuid_argument(item) for item in ids]}
-    account.call("POST", "/v1/notifications/read", body)
-    return {"read": "all" if every else len(ids)}
+    answer = account.call("POST", "/v1/notifications/read", body)
+    return {"read": "all" if every else len(ids), "unread": _count(answer.get("unread"))}
 
 
 def _push_row(row: dict[str, Any]) -> bool:

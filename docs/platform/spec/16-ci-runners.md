@@ -1395,7 +1395,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
                 "timeout_seconds": 3600, "cwd": "."}]}
    ```
 
-   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}` (status context `agent/<name>`), `command` up to 4096
+   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
+   status context `agent/<name>`), `command` up to 4096
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
    3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
@@ -1428,8 +1429,23 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
+   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). No line of the output
+   goes to GitHub. A status
    GitHub did not take is posted again on the next tick (10 s).
+   **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
+   one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
+   comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
+   `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
+   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
+   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
+   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
+   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
+   every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
+   repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
+   `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
+   `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
    (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
@@ -1476,7 +1492,10 @@ every acceptance). Each change of a check's state as the page shows it (`held` w
 `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
 encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
 end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
-`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`):
+the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`. The status of a definition that does
+not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with
+`unknown_op` (an older runner, whose page would stay empty), until the controller restarts. The
 log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
 `j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
 was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
@@ -1585,7 +1604,8 @@ Name: "agent CI" is the default name of the manifest; app names are unique on Gi
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
 `name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
 configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
-statuses keep their context `agent/<name>` of the check, whatever the app is called.
+statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` per check, by the repository's
+`statuses` (§18.1 step 6) - whatever the app is called.
 
 ### 18.5 Stages
 | Stage | Content | Exit |
@@ -1717,12 +1737,14 @@ for Review 1; without a rule it is still not checked.
   the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
   default `<base>/metrics`, 0755).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,size=][,release=<head>><base>]...`, the fixed task of each, D-12; `release=`
-  repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair
-  that does not fit), `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing
-  `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the
-  whole entry of its repository, so a later install with `--repository` and without `release=` drops the rule, and
-  one without `--repository` keeps the repositories and their rules.
+  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...`, the fixed task
+  of each, D-12; `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules
+  of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit),
+  `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing `client_id`, `app_id`,
+  `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
+  repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
+  puts the repository back on the default `both` (§18.1 step 6), and one without `--repository` keeps the
+  repositories and their rules.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
   all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
