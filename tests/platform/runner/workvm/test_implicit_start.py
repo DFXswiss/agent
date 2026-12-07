@@ -208,7 +208,7 @@ def test_the_starting_answer_names_the_place_among_the_requests_that_still_wait(
 
     answer = world.run(body)
     assert answer["queue_position"] == 3
-    assert answer["message"].startswith(STARTING + " It waits at place 2 of the device's queue; no work VM started")
+    assert answer["message"].startswith(STARTING + " It waits at place 2 in the queue of this device; no work VM started")
     assert answer["message"].endswith("so no estimate.")
 
 

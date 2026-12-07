@@ -1273,6 +1273,30 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
     ]
 
 
+def test_the_device_name_is_the_label_its_organization_gave_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The texts of the work VM queue name the device as `list_members` shows it: the label of its `device.profile` in
+    the organization of the request, read with the device's own ID from its store."""
+    from agent_runner.orgs import book  # noqa: PLC0415
+    from agent_runner.queries import common, projection  # noqa: PLC0415
+
+    read: list[tuple[Any, bytes, str, str]] = []
+
+    @contextlib.asynccontextmanager
+    async def store(context: Any) -> AsyncIterator[tuple[Any, bytes]]:
+        assert context == "ctx"
+        yield "conn", b"key"
+
+    async def device_label(conn: Any, key: bytes, org_id: str, device_id: str) -> str | None:
+        read.append((conn, key, org_id, device_id))
+        return "Example device"
+
+    monkeypatch.setattr(book, "book_for", lambda context: SimpleNamespace(device_id="device-a"))
+    monkeypatch.setattr(common, "store", store)
+    monkeypatch.setattr(projection, "device_label", device_label)
+    assert asyncio.run(service.DeviceName("ctx")("org-a")) == "Example device"
+    assert read == [("conn", b"key", "org-a", "device-a")]
+
+
 def json_text(value: Any) -> str:
     import json  # noqa: PLC0415
 

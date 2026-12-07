@@ -488,26 +488,95 @@ def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half
     assert "Place 1 of 1" in unknown  # TASK_B's kept place does not wait now: it is not counted
 
 
-def test_a_kept_place_ends_with_its_session_or_after_the_queue_time(world: World) -> None:
+def test_a_kept_place_ends_with_its_session_or_after_the_kept_time(world: World) -> None:
+    """A kept place outlives the wait its answer asks for before the next request (`retry_after`) and ends a queue time
+    after it when nobody took it up; it ends at once with its session."""
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> list[Any]:
         await vms.request(of(TASK), {})
         for task_id in (TASK_B, TASK_C):
-            with pytest.raises(OperationFailed):
+            with pytest.raises(OperationFailed) as timed_out:
                 await vms.request(of(task_id), {})
         kept = sorted(vms.places)
         await vms.session_ended(of(TASK_B))
         after_end = sorted(vms.places)
-        world.now += timedelta(seconds=5)  # past the kept time of TASK_C's place
+        world.now += timedelta(seconds=(retry_after := float(timed_out.value.retry_after or 0)) + 1)
         vms._place(None)
-        return [kept, after_end, sorted(vms.places)]
+        after_wait = sorted(vms.places)
+        world.now += timedelta(seconds=4)  # a queue time after that wait: past the kept time of TASK_C's place
+        vms._place(None)
+        return [kept, after_end, retry_after, after_wait, sorted(vms.places)]
 
-    kept, after_end, expired = world.run(body)
+    kept, after_end, retry_after, after_wait, expired = world.run(body)
     assert kept == [("task", TASK_B), ("task", TASK_C)]
     assert after_end == [("task", TASK_C)]
+    assert retry_after == 4 + 61
+    assert after_wait == [("task", TASK_C)]  # still kept when the session asks again as its answer said
     assert expired == []
+
+
+def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer_names(world: World) -> None:
+    """2026-12-07: one session asked five times in 80 minutes and stood at the back of a queue of 39 to 68 each time; a
+    place kept only as long as the wait before asking again was gone when it asked. The session waits as the answer
+    asks (`retry_after`): its place is still there, its new request goes ahead of a request that came meanwhile, and
+    the answer named the device by the name its organization gave it and how long the place is kept."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=60)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def named(org_id: str) -> str | None:
+        return "Example device" if org_id == ORG else None
+
+    async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        vms.deps.device_name = named
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+        first = vms.places[("task", TASK_B)]
+        world.now += timedelta(seconds=float(timed_out.value.retry_after or 0))  # it waits as the answer asks
+        vms.deps.sleep = no_time
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        await until(lambda: len(vms.queue) == 1, "the request of another task waits")
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        await until(lambda: len(vms.queue) == 2, "the request asked again waits")
+        order = [waiter.place for waiter in vms.queue]
+        continued = vms.places[("task", TASK_B)] is first and first.kept_until is None
+        for pending in (again, other):
+            pending.cancel()
+        await asyncio.gather(again, other, return_exceptions=True)
+        return [timed_out.value, order, continued]
+
+    error, order, continued = world.run(body)
+    assert error.retry_after == 60 + 61
+    assert error.message.startswith('The device "Example device" is busy: no work VM could start yet (waited 1 minute).')
+    assert "The place is kept for 3 minutes: request again within that time and the request continues" in error.message
+    assert order == [("task", TASK_B), ("task", TASK_C)]  # the place asked again goes first
+    assert continued is True
+
+
+def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> None:
+    """The name of the device cannot be read (not enrolled, the store away): the time-out still answers, naming "this
+    device", and the log says why."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def unreadable(org_id: str) -> str | None:
+        raise RuntimeError(org_id)
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        vms.deps.device_name = unreadable
+        await vms.request(of(TASK), {})
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+        return timed_out.value
+
+    error = world.run(body)
+    assert (error.code, error.message.startswith("This device is busy: no work VM could start yet")) == ("timeout", True)
+    assert "runner.workvm device_name_failed error=RuntimeError" in world.logs
 
 
 def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(world: World) -> None:
