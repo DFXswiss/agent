@@ -69,7 +69,15 @@ def test_checked_field_accepts_every_type() -> None:
         ({"id": F1, "name": "X", "type": "integer", "min": 5, "max": 4}, "field_range_invalid"),
         ({"id": F1, "name": "X", "type": "text", "options": []}, "options_invalid"),
         ({"id": F1, "name": "X", "type": "single"}, "options_invalid"),
-        ({"id": F1, "name": "X", "type": "multi", "options": [{"id": O1, "label": "A"}] * 101}, "options_invalid"),
+        (
+            {
+                "id": F1,
+                "name": "X",
+                "type": "multi",
+                "options": [{"id": uuid7(), "label": f"O{n}"} for n in range(cf.OPTIONS_MAX + 1)],
+            },
+            "options_invalid",
+        ),
         ({"id": F1, "name": "X", "type": "single", "options": ["a"]}, "option_invalid"),
         ({"id": F1, "name": "X", "type": "single", "options": [{"id": "x", "label": "A"}]}, "option_invalid"),
         ({"id": F1, "name": "X", "type": "single", "options": [{"id": O1, "label": " "}]}, "option_invalid"),
@@ -87,6 +95,12 @@ def test_checked_field_accepts_every_type() -> None:
 )
 def test_checked_field_refuses(field: object, reason: str) -> None:
     _refused(reason, cf.checked_field, field)
+
+
+def test_checked_field_takes_exactly_the_most_options() -> None:
+    options = [{"id": uuid7(), "label": f"O{n}"} for n in range(cf.OPTIONS_MAX)]
+    field = {"id": F1, "name": "X", "type": "multi", "options": options}
+    assert len(cf.checked_field(field)["options"]) == cf.OPTIONS_MAX
 
 
 def test_a_body_outside_the_contract_is_not_taken() -> None:
@@ -167,7 +181,11 @@ def test_newest_definitions_and_values() -> None:
     # the value forms of the contract: integer, text (an option ID, a text, a date), option IDs, boolean
     every_form = {F1: 3, F2: "SEC-1", F3: [O1, O2], O1: True, O2: -(2**53 - 1)}
     assert cf.stored_values({"values": every_form, "labels": []}) == cf.Stored(every_form, [])
-    for wrong in (2**53, 1.5, None, {"a": 1}, "", "a\nb", "x" * 1001, ["x"], [O1] * 101, [{"id": O1}]):
+    most_options = [uuid7() for _ in range(cf.OPTIONS_MAX)]
+    for right in ("x" * cf.TEXT_MAX, most_options):
+        assert cf.stored_values({"values": {F1: right}, "labels": []}) == cf.Stored({F1: right}, [])
+    too_long, too_many_options = "x" * (cf.TEXT_MAX + 1), [*most_options, uuid7()]
+    for wrong in (2**53, 1.5, None, {"a": 1}, "", "a\nb", too_long, ["x"], too_many_options, [{"id": O1}]):
         assert cf.stored_values({"values": {F1: wrong}, "labels": []}) is None, wrong
     assert cf.stored_values({"values": {uuid7(): 1 for _ in range(cf.VALUES_MAX + 1)}, "labels": []}) is None
     assert cf.stored_values({"values": {}, "labels": [uuid7() for _ in range(cf.LABELS_MAX + 1)]}) is None
@@ -331,6 +349,7 @@ def test_parse_value_of_every_type() -> None:
     assert cf.parse_value(SEVERITY, " 7 ") == 7
     assert cf.parse_value(SEVERITY, "") is None
     assert cf.parse_value(KEY, " SEC-001 ") == "SEC-001"
+    assert cf.parse_value(KEY, "x" * cf.TEXT_MAX) == "x" * cf.TEXT_MAX  # exactly the most; one more is refused below
     assert cf.parse_value(PHASE, "ANALYSE") == O1
     assert cf.parse_value(multi, "analyse; Analyse;") == [O1]
     assert cf.parse_value(date, "2026-12-02") == "2026-12-02"
@@ -351,7 +370,7 @@ def test_parse_value_of_every_type() -> None:
         (date, "2026-02-30", "value_invalid"),
         (date, "02.12.2026", "value_invalid"),
         (flag, "maybe", "value_invalid"),
-        (KEY, "x" * 1001, "value_invalid"),
+        (KEY, "x" * (cf.TEXT_MAX + 1), "value_invalid"),
         ({**KEY, "archived": True}, "SEC-1", "field_archived"),
         (SEVERITY, "3.5", "value_invalid"),
     ):
