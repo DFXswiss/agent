@@ -33,6 +33,8 @@ while [ $# -gt 0 ]; do
   case "$1" in -f) out="$2"; shift 2;; -d) db="$2"; shift 2;; -*) shift 2;; *) db="$1"; shift;; esac
 done
 [ -e "$(dirname "$0")/fail-$db" ] && { echo "dump broken" >&2; exit 3; }
+# the runner store admits only its role with the password of its password file
+case "$db:$PGPASSFILE" in agent_runner:*/pg/pgpass|agent_hub:*) ;; *) echo "password required" >&2; exit 4;; esac
 cp "$(dirname "$0")/$db.sql" "$out"
 """
 PSQL = """#!/bin/sh

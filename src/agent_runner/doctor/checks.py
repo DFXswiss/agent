@@ -6,8 +6,11 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `os`: ok for `darwin` (the only supported OS, KONZEPT section 3); fail `unsupported` otherwise.
 - `lima`: ok for `limactl` >= 2.3.0; fail `lima_missing` / `lima_version`.
 - `vz`: ok when `limactl info` lists the `vz` VM type; fail `vz_unavailable`.
-- `postgresql`: ok when the runner store answers (value `auth=trust_loopback`, 05 section 1.4); warn `store_missing`
-  before the first `run`/`enroll`; fail `store_unavailable`.
+- `postgresql`: ok when the runner store answers and the running server asks for the password at a login of the
+  role `agent` without it (value `auth=scram-sha-256`; `store.cluster.store_auth` over the DSN of the opened store,
+  05 section 1.4); fail `store_auth` when the server lets the role in without a password (value `auth=none`) or gives
+  neither answer (value `auth=unknown`); warn `store_missing` before the first `run`/`enroll`; fail
+  `store_unavailable`.
 - `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
   ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
   `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
@@ -111,6 +114,7 @@ from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
+from agent_runner.store.cluster import AUTH_METHOD
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
@@ -289,12 +293,15 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
     )
 
 
-def check_store(facts: StoreFacts) -> Check:
+def check_store(facts: StoreFacts, auth: str) -> Check:
+    """`postgresql` (module docstring); `auth` is `store.cluster.store_auth` of the runner's cluster."""
     if not facts.exists:
         return Check("postgresql", WARN, "store_missing")
     if not facts.reachable:
         return Check("postgresql", FAIL, "store_unavailable")
-    return Check("postgresql", OK, "reachable", "auth=trust_loopback")
+    if auth != AUTH_METHOD:
+        return Check("postgresql", FAIL, "store_auth", f"auth={auth}")
+    return Check("postgresql", OK, "reachable", f"auth={AUTH_METHOD}")
 
 
 def check_store_connections(facts: StoreFacts) -> Check:

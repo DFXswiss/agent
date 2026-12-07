@@ -1,20 +1,20 @@
-"""The waiting and run time of test runs and work VM jobs and the capacity their VMs reserved (ADR-477 section 6;
-`agent_platform.machines`): the owner's case of a test run that waited 12 min 16 s and ran 9 s, a lost run and a lost
-job, the first job of a work VM that waited for it, a VM still starting, a stopped and restarted VM, and a job of a
-dedicated Mac (no work VM size)."""
+"""The waiting and run time of test runs and work VM jobs, with the size a run reserved from the hub's `sizes` (ADR-477
+section 6; `agent_platform.machines`; the reserved capacity is the hub's): the owner's case of a test run that waited
+12 min 16 s and ran 9 s, a lost run and a lost job, the first job of a work VM that waited for it, a VM still
+starting, a stopped and restarted VM, and a job of a dedicated Mac (no work VM size)."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
-
 from agent_platform import machines, workvm
 from agent_runner.crypto.encoding import format_time
 
 NOW = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
 NOW_MS = int(NOW.timestamp() * 1000)
+SIZES = {"standard": {"cpus": 4, "memory_mib": 8192, "disk_gib": 50}, "xlarge": {"cpus": 16, "memory_mib": 32768}}
+"""The hub's `sizes` (a size it does not name has no cores and memory)."""
 
 
 def at(minutes: float) -> str:
@@ -65,6 +65,7 @@ def test_the_owners_test_run_and_a_lost_one() -> None:
         [],
         [],
         NOW_MS,
+        sizes=SIZES,
     )
     assert [(row["run_id"], row["result"]) for row in found["test_runs"]] == [
         ("tr-000000000003", "failed"),
@@ -90,9 +91,12 @@ def test_the_owners_test_run_and_a_lost_one() -> None:
     )
     assert summary["lost"] == 1
     assert summary["unmeasured"] == {"test_runs": 3, "workvms": 0}  # the use inside a test VM is never measured
-    # reserved while the runs ran: 4 cores x 9066 ms + 16 x 9066 ms + 4 x 2000 ms
-    assert summary["reserved_core_hours"] == pytest.approx((4 * 9066 + 16 * 9066 + 4 * 2000) / 3_600_000)
-    assert summary["reserved_gib_hours"] == pytest.approx((8 * 9066 + 32 * 9066 + 8 * 2000) / 3_600_000)
+    assert (found["test_runs"][1]["cpus"], found["test_runs"][1]["memory_mib"]) == (16, 32768)
+    # a size the hub's table does not name: the run keeps its size, without cores and memory
+    [large] = machines.machines([(at(5), run("tr-000000000009", size="large"))], [], [], NOW_MS, sizes=SIZES)[
+        "test_runs"
+    ]
+    assert (large["size"], large["cpus"], large["memory_mib"]) == ("large", None, None)
 
 
 def test_jobs_wait_for_their_vm_only_once() -> None:
@@ -116,7 +120,7 @@ def test_jobs_wait_for_their_vm_only_once() -> None:
         (at(29), job("j-000000000003", other, 29, state="killed")),
         (at(3), job("j-000000000004", "mac-0a1b2c3d", 3, state="running", duration_ms=1000)),
     ]
-    found = machines.machines([], items, states, NOW_MS)
+    found = machines.machines([], items, states, NOW_MS, sizes=SIZES)
     rows = {row["job_id"]: row for row in found["jobs"]}
     assert [row["job_id"] for row in found["jobs"]] == [
         "j-000000000004",
@@ -147,16 +151,12 @@ def test_jobs_wait_for_their_vm_only_once() -> None:
     assert (vms[other]["waiting_ms"], vms[other]["up_ms"]) == (0, 15 * 60_000)
     assert (vms[waiting]["waiting_ms"], vms[waiting]["up_ms"]) == (5 * 60_000, 0)
     assert (vms[failed]["waiting_ms"], vms[failed]["up_ms"]) == (60_000, 0)
-    # reserved: 8 cores for 28 min, 4 cores for 15 min; a VM that never got ready reserves nothing
-    assert summary["reserved_core_hours"] == pytest.approx((8 * 28 + 4 * 15) / 60)
-    assert summary["reserved_gib_hours"] == pytest.approx((16 * 28 + 8 * 15) / 60)
 
 
 def test_a_running_run_grows_and_a_queued_vm_waits_from_its_request() -> None:
     running = run("tr-000000000005", state="running", started_at=at(2), ready_ms=30_000, duration_ms=0)
-    found = machines.machines([(at(2), running)], [], [], NOW_MS)
+    found = machines.machines([(at(2), running)], [], [], NOW_MS, sizes=SIZES)
     assert (found["test_runs"][0]["run_ms"], found["test_runs"][0]["result"]) == (2 * 60_000, "running")
-    assert found["summary"]["reserved_core_hours"] == pytest.approx(4 * 2 / 60)
     # a VM that waited 10 min in the capacity queue: its row (`started_at`) came after the wait, its request before
     vm = "wvm-0000000f"
     states = [
@@ -166,8 +166,14 @@ def test_a_running_run_grows_and_a_queued_vm_waits_from_its_request() -> None:
     waited = machines.vm_waits(states, NOW_MS)[vm]
     assert (waited["waiting_ms"], waited["up_ms"]) == (11 * 60_000, 10 * 60_000)
     # the use inside a work VM that was up and has no measured row is not measured
-    assert machines.machines([], [], states, NOW_MS)["summary"]["unmeasured"] == {"test_runs": 0, "workvms": 1}
-    assert machines.machines([], [], states, NOW_MS, [vm])["summary"]["unmeasured"] == {"test_runs": 0, "workvms": 0}
+    assert machines.machines([], [], states, NOW_MS, sizes=SIZES)["summary"]["unmeasured"] == {
+        "test_runs": 0,
+        "workvms": 1,
+    }
+    assert machines.machines([], [], states, NOW_MS, sizes=SIZES, measured=[vm])["summary"]["unmeasured"] == {
+        "test_runs": 0,
+        "workvms": 0,
+    }
 
 
 def test_every_state_of_the_contract_and_the_measured_work_vms() -> None:
@@ -190,7 +196,7 @@ def test_an_end_the_state_does_not_name_is_the_time_of_its_event() -> None:
 
 
 def test_nothing_ran() -> None:
-    assert machines.machines([], [], [], NOW_MS) == {
+    assert machines.machines([], [], [], NOW_MS, sizes=SIZES) == {
         "test_runs": [],
         "jobs": [],
         "summary": {
@@ -203,8 +209,6 @@ def test_nothing_ran() -> None:
             "job_waiting_ms": 0,
             "job_run_ms": 0,
             "lost": 0,
-            "reserved_core_hours": 0.0,
-            "reserved_gib_hours": 0.0,
             "unmeasured": {"test_runs": 0, "workvms": 0},
         },
     }
