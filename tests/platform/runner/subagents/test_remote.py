@@ -514,7 +514,7 @@ def test_the_end_of_a_remote_child_settles_before_its_final_text_is_answered(rig
     """ADR-631 section 7.4: the hub lists the child ended before its last message arrived. `get_subagent_result`
     answers it `stopping` and nothing is pinged until its end settled (`settle_s` after the first sight and a pull begun
     after that drained the workgroup's scope), then `stopped` with the last message of its last turn and one end
-    ping with the ID of its open instruction, as for a local child."""
+    ping with the ID of its newest instruction, as for a local child."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -551,6 +551,51 @@ def test_the_end_of_a_remote_child_settles_before_its_final_text_is_answered(rig
             "Final words.",
             request,
         )
+
+    run(rig, body)
+
+
+def test_a_restarted_daemon_pings_the_end_of_a_remote_child_recorded_before_once(rig: Rig) -> None:
+    """The reconcile recorded the end in the store, then the daemon restarted before the end settled: `closing` lived
+    in memory only. The first tick of the new daemon takes the end up again (`_restore`) and pings it once it settled,
+    exactly once, with the stable ping ID of its newest instruction; a child that ended longer ago than
+    `store.RECENT_S` is not pinged again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        old_child = uuid7()
+        state(found, remote_children=[listed(old_child, parent, "agent_starting")])
+        elsewhere = {"state": "accepted", "child_session_id": old_child, "child_elsewhere": True}
+        assert (await found.subagent(parent, child=old_child, decision=elsewhere)).state == "succeeded"
+        await events.mark(child, request)
+        await events.output(child, "Final words.", "msg_a")
+        state(found, remote_children=[listed(child, parent, "stopped"), listed(old_child, parent, "stopped")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert set(found.controller.remote.closing) == {child, old_child}
+        await sql(
+            env,
+            "UPDATE runner.remote_child SET ended_at = ended_at - make_interval(secs => %s) WHERE session_id = %s",
+            store.RECENT_S + 1,
+            old_child,
+        )
+        # the restart: a fresh `Remote` knows nothing of the recorded ends
+        found.controller.remote = remote.Remote(found.controller)
+        remote_ = found.controller.remote
+        assert (remote_.closing, remote_.restored) == ({}, False)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        assert any(f"remote end_restored child_session_id={child} state=stopped" in line for line in found.lines)
+        assert not any(f"end_restored child_session_id={old_child}" in line for line in found.lines)
+        assert (remote_.closing, remote_.restored) == ({}, True)
+        for _ in range(3):
+            await remote_.tick()
+        found.env.clock.now += remote_.settle_max_s
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "Final words.")
 
     run(rig, body)
 

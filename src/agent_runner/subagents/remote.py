@@ -20,10 +20,11 @@ never stop, suspend, read or report it.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
   hub's final state is not listed any more). Its end settles like the end of a turn (`_end_settled`; a `failed` child
   has no final text and needs none): until then `get_subagent_result` answers it `stopping`, then its final state with
-  the last message of its last turn, and an instruction whose turn had not ended yet gets its `subagent.finished` ping
-  then, with its stable ping ID (`tick`). A day after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small
-  row stays (one per child, like `runner.session`), so `get_subagent_result` keeps answering its final state, then with
-  an empty `final_text`. Its
+  the last message of its last turn, and the parent gets its `subagent.finished` ping then, once, with the stable ping
+  ID of its newest instruction (`tick`). A daemon that starts takes up the end pings of the children that ended within
+  `store.RECENT_S` (`_restore`), as a local child that ended before a restart is pinged again with the same ID. A day
+  after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
+  `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
   `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
@@ -81,7 +82,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.store.pool import reader
-from agent_runner.subagents import instructions, results
+from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.extensions import FinishedPing
 from agent_runner.sync.outbox import order_lock
 
@@ -401,7 +402,10 @@ class Remote:
         child as `child:end`."""
         self.closing: dict[str, tuple[RemoteChild, str | None]] = {}
         """The children whose end `reconcile` recorded and whose end ping waits for the end to settle (`tick`), with
-        the ID of their newest instruction."""
+        the ID of their newest instruction; it lives in memory only, so the first `tick` of a daemon fills it again from
+        the store (`_restore`)."""
+        self.restored = False
+        """Whether `tick` took up the end pings of the children that ended before this daemon started (`_restore`)."""
         self.done: set[str] = set()
         """The children whose end settled (`_end_settled`)."""
         self.fresh_s = FRESH_S
@@ -566,9 +570,12 @@ class Remote:
         pinged once per daemon and instruction (module docstring). Not only the newest: the child's device may have
         accepted a later instruction before this device saw the end of an earlier turn - the hub's listing and the inbox
         are two channels - and each turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local
-        child. Then the end ping of every child whose recorded end settled (`closing`, `_end_settled`)."""
+        child. Then the end ping of every child whose recorded end settled (`closing`, `_end_settled`); the first tick
+        of a daemon takes up the end pings of children that ended before it started (`_restore`)."""
         await self.report_jobs()
         async with store_session(self.env.db) as conn:
+            if not self.restored:
+                await self._restore(conn)
             running = {child.session_id: child for child in await live(conn)}
             pending = await instructions.open_delivered(conn, list(running))
         for found in pending:
@@ -590,6 +597,30 @@ class Remote:
             del self.closing[child_id]
             self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
             await self._ping(ended_child, f"{child_id}:end", instruction_id)
+
+    async def _restore(self, conn: AsyncConnection[Any]) -> None:
+        """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
+        `closing` lives in memory only. Every remote child that ended within `store.RECENT_S` and that this daemon has
+        neither put into `closing` nor pinged goes into `closing` with the ID of its newest handed-over instruction, so
+        `tick` pings it once its end settled (`_end_settled`: an end older than `settle_max_s` at once, a younger one
+        like an end seen now), as `controller.Subagents.tick` pings a local child that ended before a restart again
+        with its stable ping ID; the guest drops a repeat."""
+        since = datetime.fromtimestamp(self.env.wall() - store.RECENT_S, UTC)
+        cursor = conn.cursor(row_factory=dict_row)
+        await cursor.execute(
+            f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at >= %s ORDER BY ended_at, session_id", (since,)
+        )
+        ended = [
+            child
+            for child in (RemoteChild(**row) for row in await cursor.fetchall())
+            if child.session_id not in self.closing and f"{child.session_id}:end" not in self.pinged
+        ]
+        newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
+        for child in ended:
+            found = newest.get(child.session_id)
+            self.closing[child.session_id] = (child, None if found is None else found.operation_id)
+            self.line(f"end_restored child_session_id={child.session_id} state={child.state}")
+        self.restored = True
 
     def _end_settled(self, child: RemoteChild) -> bool:
         """Whether the recorded end of `child` settled, so the outputs of its last turn that follow the hub's listing

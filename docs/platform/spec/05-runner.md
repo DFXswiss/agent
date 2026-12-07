@@ -2794,18 +2794,18 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
   sight (the bounds of a local child's end); until then the turn counts as running. The end of the child - the hub
   lists it `stopped` or `failed`, or no longer lists it (then `stopped`) - settles the same way, after which
-  `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, for
-  its open instruction (a `failed` child has no final text and needs no settling); until then it answers `stopping`.
-  The
-  child's device starts a child listed with `parent_elsewhere` from its listed request and hands over its listed
-  instructions one per turn with the parent's sender line, each read from the parent's `operation.params` and answered
-  with step `accepted`; an instruction it can never hand over - the hand-over fails for good, for example the child
-  ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its `operation.params` are not on that
-  device within the bounds of a missing request above (`timeout`) - it answers once with step `refused` and that
-  code (the first answer counts) and goes on with the next one; a retryable failure is tried again at the next
-  reconcile. A kept `operation.params` event is dropped a day after it arrived, never while the hub lists its
-  instruction; the parent's device drops the kept events of a remote child a day after the child ended and keeps its
-  row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, with
+  the ping ID of its newest instruction (a `failed` child has no final text and needs no settling); until then it
+  answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
+  same ping ID, as for a local child. The child's device starts a child listed with `parent_elsewhere` from its listed
+  request and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
+  `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
+  good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
+  `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once
+  with step `refused` and that code (the first answer counts) and goes on with the next one; a retryable failure is
+  tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived, never while the
+  hub lists its instruction; the parent's device drops the kept events of a remote child a day after the child ended and
+  keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
   start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
   ends.
 
