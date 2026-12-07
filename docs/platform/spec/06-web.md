@@ -457,9 +457,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
   (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
   subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
-  the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
-  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
-  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  the own ones under "Used by your tasks, owned by others", their third level with a link to "Who used how much",
+  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
   100 most recently changed; when the hub's bound left some out, a note under them says
   so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60

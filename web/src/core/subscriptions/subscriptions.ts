@@ -16,8 +16,8 @@
 //   the file's reading when the record has none.
 //   The hub gives only their binding window.
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
-//   use (the operator's pool, an organization's share), never named by its owner, with its reading, the hub's
-//   states and the user's own use and tasks on it. They count in "DFX Workspace" like the own ones (the headline,
+//   use (the operator's pool, an organization's share), never named by its owner, with its reading and the hub's
+//   states (the user's own use and tasks on it are on "Who used how much", rule E-61). They count in "DFX Workspace" like the own ones (the headline,
 //   "usable now"); the page lists them apart ("Used by your tasks, owned by others").
 // - Whether a subscription is usable now and the release of an exhausted one are never computed here: they are the
 //   hub's, by the rule of ADR-081 section 6 (`agent_hub.models.quotas`) – `state` (with the switch "Fable"
@@ -133,36 +133,9 @@ export interface Usage {
   readonly release: number | null;
 }
 
-/** The user's own use of another owner's subscription in one running window (ADR-703; the hub's `mine`). */
-export interface WindowUse {
-  readonly window: 'five_hour' | 'week';
-  /** Unix ms: the start of the running window. */
-  readonly since: number;
-  readonly requests: number;
-  readonly tokens: number;
-  readonly sessions: number;
-  /** The user's tokens over every token on it in the window (0 to 1). */
-  readonly tokenShare: number;
-  /** The estimated share of the quota in percent (token share × measured use), null without a measured window. */
-  readonly estimatedPercent: number | null;
-}
-
-/** A task of the user with its sessions on another owner's subscription in the running week (newest use first). */
-export interface SharedTask {
-  readonly taskId: string;
-  /** The task's organization (its page `/o/<org>/t/<task>`). */
-  readonly orgId: string;
-  readonly sessions: readonly string[];
-  /** Unix ms of its newest use. */
-  readonly lastUsedAt: number;
-}
-
-/** What only a subscription of another owner carries (ADR-703): the user's use of it and the user's tasks on it. */
+/** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
+ *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
 export interface SharedUse {
-  readonly windows: readonly WindowUse[];
-  readonly tasks: readonly SharedTask[];
-  /** The hub's bound of sessions left some of the user's tasks out (`tasks_truncated`; ADR-086 section 2). */
-  readonly tasksTruncated: boolean;
   /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
    *  user's sessions may use more than the page counts. */
   readonly truncated: boolean;
@@ -201,7 +174,7 @@ export interface SubscriptionRow {
   readonly need: Need | null;
   /** The record holds its own mailbox: its login runs automatically, with the check for humans shown here. */
   readonly mailbox: boolean;
-  /** A subscription of another owner (`source` `shared`): the user's use of it; absent for every other row. */
+  /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
   readonly shared?: SharedUse;
 }
 
@@ -303,50 +276,13 @@ function parseUse(value: unknown): Use | null {
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
 }
 
-const count = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
-
-/** The user's use of one running window of `mine` (ADR-703), null when malformed. */
-function windowUse(window: WindowUse['window'], value: unknown): WindowUse | null {
-  if (!isRecord(value)) return null;
-  const since = time(value.since);
-  const requests = count(value.requests);
-  const tokens = count(value.tokens);
-  const sessions = count(value.sessions);
-  const share = value.token_share;
-  const estimated = value.estimated_percent;
-  if (
-    since === null ||
-    requests === null ||
-    tokens === null ||
-    sessions === null ||
-    typeof share !== 'number' ||
-    !(estimated === null || typeof estimated === 'number')
-  )
-    return null;
-  return { window, since, requests, tokens, sessions, tokenShare: share, estimatedPercent: estimated };
-}
-
-function sharedTask(value: unknown): SharedTask | null {
-  const lastUsedAt = isRecord(value) ? time(value.last_used_at) : null;
-  if (
-    !isRecord(value) ||
-    typeof value.task_id !== 'string' ||
-    typeof value.org_id !== 'string' ||
-    !Array.isArray(value.sessions) ||
-    lastUsedAt === null
-  )
-    return null;
-  const sessions = value.sessions.filter((session): session is string => typeof session === 'string');
-  return { taskId: value.task_id, orgId: value.org_id, sessions, lastUsedAt };
-}
-
 /**
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
  * sessions may use – the operator's pool, an organization's share. No name, address or owner: the page names them by a
  * sentence with their ID beside it (ADR-073); their use is `via` (so they count in "DFX Workspace", never "view only"); the reading
- * (without its device) and the hub's states as for an own record; `shared` the user's use per running window and
- * tasks. An older hub sends none; a malformed item and a repeated ID are left out.
+ * (without its device) and the hub's states as for an own record; `shared` whether the hub's bound left some out. The
+ * hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61). An older
+ * hub sends none; a malformed item and a repeated ID are left out.
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
@@ -354,14 +290,8 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
   const seen = new Set<string>();
   return body.shared.flatMap((item): SubscriptionRow[] => {
     const use = isRecord(item) ? parseUse(item.via) : null;
-    if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null || !isRecord(item.mine))
-      return [];
+    if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
     seen.add(item.id);
-    const mine = item.mine;
-    const windows = (['five_hour', 'week'] as const)
-      .map((window) => windowUse(window, mine[window]))
-      .filter((found) => found !== null);
-    const tasks = Array.isArray(item.tasks) ? item.tasks.map(sharedTask).filter((found) => found !== null) : [];
     return [
       {
         key: item.id,
@@ -382,7 +312,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { windows, tasks, tasksTruncated: item.tasks_truncated === true, truncated },
+        shared: { truncated },
       },
     ];
   });

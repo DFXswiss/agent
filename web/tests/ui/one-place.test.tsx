@@ -190,7 +190,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     'src/ui/screens/notifications/useOpen.ts',
   ],
-  '/subscriptions/usage': ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+  '/subscriptions/usage': [
+    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
+  ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',

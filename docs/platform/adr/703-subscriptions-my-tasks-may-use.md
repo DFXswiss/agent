@@ -70,8 +70,11 @@ The user decided (2026-12-03):
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every
-   subscription and, on the page, the user's use per window and the tasks, each the task link of the pull requests
-   (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
+   subscription and a link to "Who used how much" (`/subscriptions/usage`), the one place of the user's own use of
+   them and the user's sessions with their tasks (rule E-61, ADR-642; amended 2026-12-07 after the second review of
+   #703: level 3 first repeated the user's use per window and the tasks, which "Who used how much" shows already).
+   The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5). Nothing
+   is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions history` counts them in
    `workspace`, as the page.

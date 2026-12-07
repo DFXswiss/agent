@@ -1047,24 +1047,22 @@ describe('the page', () => {
     expect(fact(id(70), 'use')).toBe('pool');
     expect(fact(id(70), 'listed')).toBe('shared with you');
     expect(pooled.queryByTestId('subscriptions.account.manage')).toBeNull();
-    expect(pooled.getAllByTestId('subscriptions.account.mine.window').map((found) => found.textContent)).toEqual([
-      '5h: 4000 tokens · sessions: 2 · 25% of the tokens · ≈ 12.5% of the quota (estimated)',
-      'Week: 0 tokens · sessions: 0 · 0% of the tokens',
-    ]);
-    const line = pooled.getByTestId('subscriptions.account.mine.task');
-    // the task link of the pull requests: its title once the task is read
-    expect(line).toHaveTextContent('Task: Loading the task… · sessions: 2');
-    expect(within(line).getByRole('link')).toHaveAttribute('href', `/o/${t.org}/t/${task}`);
-    // the hub's bound of sessions cut its tasks: said below them
-    expect(pooled.getByTestId('subscriptions.account.mine.truncated')).toHaveTextContent(
-      'Only your newest 100 sessions on it are listed.',
-    );
+    // the user's own use of it and tasks on it are on "Who used how much", their one place (rule E-61): a link, never
+    // the hub's `mine` and `tasks` a second time
+    const mine = pooled.getByTestId('subscriptions.account.mine');
+    expect(mine).toHaveTextContent('Your use of it and your tasks on it: Who used how much');
+    expect(mine).toHaveAttribute('href', '/subscriptions/usage');
+    expect(pooled.queryByText(/4000 tokens/)).toBeNull();
+    expect(pooled.queryByRole('link', { name: /Loading the task/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: new RegExp(task) })).toBeNull();
     toggle(account(id(71)), true);
     expect(fact(id(71), 'use')).toBe('1 org(s)');
-    expect(within(account(id(71))).getByTestId('subscriptions.account.mine.none')).toHaveTextContent(
-      'Not used by any of your tasks you can open in the running week.',
+    expect(within(account(id(71))).getByTestId('subscriptions.account.mine')).toHaveAttribute(
+      'href',
+      '/subscriptions/usage',
     );
-    expect(within(account(id(71))).queryByTestId('subscriptions.account.mine.truncated')).toBeNull();
+    // an own subscription has no such link: its people are on the same page
+    expect(within(account(id(1))).queryByTestId('subscriptions.account.mine')).toBeNull();
     expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();
     // only shared ones: no own list above them; the hub's bound left some out, and the page says so
