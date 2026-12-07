@@ -452,11 +452,17 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
   `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
   web and by `agent task queue`.
-- **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
-  refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
-  of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place
-  of an instruction of a person; neither is one with the reason `typed_prompt` (a turn of text typed into the pane,
-  KONZEPT E-52, the window of E-56, ADR-544). The device never adopts a delivery it still holds `pending` from
+- **Delivered.** The steps of a main session are its transitions into `working` and its refusals; a transition into
+  `working` with the reason `platform_prompt` (the device reports it for a turn a prompt of the platform started: a
+  branch keeper notice, a continuation) is no step, so a notice never takes the place of an instruction of a person;
+  neither is one with the reason `typed_prompt` (a turn of text typed into the pane, KONZEPT E-52, the window of
+  E-56, ADR-544). Each step, in the order the hub received them, delivers the session's next prompt only when the
+  hub received that prompt before the step (1 s allowed for the clocks of the hub's processes); a step before the
+  next prompt delivers nothing, so a turn counted without a prompt of a person never takes a later prompt for
+  delivered. Steps received before this rule began (`hub.prompt_steps_by_time`) are counted as before - each takes
+  the next of the prompts received before it began - so the routing recorded until then stays as it was. Limit: a
+  stray step received after a prompt but before its delivery still takes it; the device then delivers it from its
+  own queue. The device never adopts a delivery it still holds `pending` from
   `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never

@@ -27,8 +27,16 @@ The hub keeps no prompt table: everything is derived from rows it already has.
 - **Delivery.** A session enters `working` exactly when Claude Code accepted a prompt (the UserPromptSubmit hook,
   05-runner.md section 6.1 step 7 and 6.2 step 4), and prompts of one session are delivered strictly in event order. A
   prompt the guest refused (outbox audit item `session.prompt_refused`, 05-runner.md section 6.2 step 3) is consumed as
-  well (it must never be delivered again, and the next one must not be taken for it). The first n prompts of a session
-  are therefore done when it has n transitions into `working` plus refusals. A transition into `working` with the
+  well (it must never be delivered again, and the next one must not be taken for it). A step - a transition into
+  `working` or a refusal - can only deliver a prompt the hub received before it, so each step, in the order the hub
+  received them, takes the session's next prompt only when that prompt is older than the step (`delivered_count`); a
+  step before the next prompt delivers nothing. Counting the steps alone (the first n prompts done after n steps) took
+  a prompt sent to an idle session as delivered when an earlier turn had been counted without a prompt of a person
+  (2026-12-03: the prompt was never handed to the session, the watchdog saw nothing pending and `task queue` showed
+  nothing, until the same prompt was sent again 25 minutes later). Steps the hub received before the time-matching
+  began (`hub.prompt_steps_by_time`, migration `0082_prompt_steps_by_time`) are still counted by number, only against
+  the prompts received before it, so the routing recorded under the counting rule stays as it was and nothing already
+  delivered becomes pending again. A transition into `working` with the
   reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
   the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
   person as delivered, and the device dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
@@ -66,6 +74,9 @@ from agent_hub.usage import binding
 Connection = psycopg.Connection[Any]
 DELIVERED_KEEP = 100
 TICK = timedelta(microseconds=1)
+STEP_SKEW = timedelta(seconds=1)
+"""How much earlier than a prompt the hub may record the step that delivered it (receive times written by different
+hub processes); a real delivery takes longer than this (hint, pull, registration, typing, hook, journal, outbox)."""
 CARRIED = frozenset({STOPPING, STOPPED})
 """End states whose undelivered prompts go to the next main session."""
 RETRY_REASON = "capacity_exhausted"
@@ -130,7 +141,8 @@ class Main:
     session_id: str
     created_at: datetime
     done: int
-    """Prompts done: transitions into `working` plus refusals."""
+    """Steps counted by number (transitions into `working` plus refusals): all of them without `done_at`, else those
+    the hub received before `since`."""
     state: str
     retry: bool = False
     """The hub's next attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`) or after the owner
@@ -138,15 +150,47 @@ class Main:
     redeliver: str | None = None
     """The prompt the hub hands to its successor again after a device failure (`session.redeliver_event_id`, ADR-087
     section 3): before the undelivered ones."""
+    done_at: tuple[datetime, ...] | None = None
+    """When the hub received each step from `since` on, oldest first (`delivered_count`); None: every step is counted
+    by number (`done`)."""
+    since: datetime | None = None
+    """Since when steps deliver only a prompt received before them (`hub.prompt_steps_by_time`)."""
+
+
+def delivered_count(
+    prompts: Sequence[Prompt], steps: Sequence[datetime], *, counted: int = 0, since: datetime | None = None
+) -> int:
+    """How many of the session's prompts (in event order) its steps delivered (module docstring, "Delivery").
+
+    `counted` steps the hub received before `since` take a prompt each, as the counting rule did, but only of the
+    prompts received before `since`: what that rule counted stays delivered, and a turn it counted without a prompt
+    takes no later prompt. Then each step of `steps` (from `since` on, in the order the hub received them) takes the
+    next prompt only when the hub had received that prompt before the step (`STEP_SKEW` for the clocks of the hub's
+    processes); a step before it delivers nothing, so the prompt stays pending."""
+    before = len(prompts) if since is None else sum(1 for prompt in prompts if prompt.received_at < since)
+    count = min(counted, before)
+    for at in steps:
+        if count < len(prompts) and prompts[count].received_at <= at + STEP_SKEW:
+            count += 1
+    return count
+
+
+def steps_since(connection: Connection) -> datetime | None:
+    """Since when steps are matched by time (`hub.prompt_steps_by_time`, the time its migration ran); None without the
+    row: every step is counted by number."""
+    found = connection.execute("SELECT since FROM hub.prompt_steps_by_time").fetchone()
+    return None if found is None else cast(datetime, found[0])
 
 
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
-    """The main sessions of the tasks, oldest first."""
+    """The main sessions of the tasks, oldest first, with their steps: counted before `steps_since`, by time after."""
+    since = steps_since(connection)
     found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
-        "SELECT s.task_id, s.id, s.created_at, (SELECT count(*) FROM hub.session_transition t"
-        " WHERE t.session_id = s.id AND t.state = 'working' AND NOT COALESCE(t.reason = ANY(%s), false))"
-        " + (SELECT count(*) FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'session.prompt_refused'),"
+        "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
+        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
+        " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
+        " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
         " s.state,"
         " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
         " false), s.redeliver_event_id"
@@ -154,7 +198,13 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
         (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
     ):
         again = None if row[6] is None else str(row[6])
-        found[str(row[0])].append(Main(str(row[1]), row[2], int(row[3]), row[4], bool(row[5]), again))
+        steps: list[datetime] = list(row[3])
+        if since is None:
+            found[str(row[0])].append(Main(str(row[1]), row[2], len(steps), row[4], bool(row[5]), again))
+            continue
+        later = tuple(at for at in steps if at >= since)
+        main = Main(str(row[1]), row[2], len(steps) - len(later), row[4], bool(row[5]), again, later, since)
+        found[str(row[0])].append(main)
     return found
 
 
@@ -167,7 +217,12 @@ def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> 
         until = None if follower is None else follower.created_at
         own = [p for p in prompts if p.received_at >= main.created_at and (until is None or p.received_at < until)]
         mine = [*carried, *own]
-        item = Routed(task_id, main.session_id, tuple(mine[: main.done]), tuple(mine[main.done :]))
+        done = (
+            main.done
+            if main.done_at is None
+            else delivered_count(mine, main.done_at, counted=main.done, since=main.since)
+        )
+        item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]))
         routed.append(item)
         again = tuple(prompt for prompt in item.delivered if prompt.event_id == main.redeliver)
         carried = (*again, *item.pending) if main.state in CARRIED or (follower is not None and follower.retry) else ()
