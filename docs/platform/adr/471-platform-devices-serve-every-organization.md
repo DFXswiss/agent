@@ -133,8 +133,8 @@ platform access (section 1). Work, browser and test VMs of a session run on the 
 chose are unchanged.
 
 *Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
-CPU comes before the RAM - a device whose CPU load with its starts in flight is over its bound after every other one,
-then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+CPU comes before the RAM - after the last resort and the catch-up, which stay the first two keys, a device whose CPU
+load with its starts in flight is over its bound after every device that is not, then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
 free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
 before it (last resort, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
 candidates.*

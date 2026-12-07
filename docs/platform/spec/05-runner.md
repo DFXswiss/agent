@@ -748,8 +748,8 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 
 **What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
-that do not work yet (75 % of one core each) goes after every other device, and the CPU headroom counts in steps of 20
-points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
+that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort and a device
+whose inbox is catching up still go last, as before), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
 VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
 session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
 session elsewhere, and when every device is over its bound a refusal would only delay the task.
