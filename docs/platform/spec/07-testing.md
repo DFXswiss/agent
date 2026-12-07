@@ -440,9 +440,11 @@ example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/tex
 `images/harness/RULES.md`), more
 than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
 other file changed, also a JSON file under `docs/`, the whole suite runs;
-and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py` or a
-workflow file changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its
-required check `pytest` passes without the suite otherwise). Both workflows read the pull request's file list, old
+and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py`, a
+file of the platform areas the legacy run loads (`tests/platform/conftest.py` and its imports
+`tests/platform/threadcheck.py`, `src/agent_runner/__init__.py` and `src/agent_runner/bulkio.py`) or a workflow file
+changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its required check
+`pytest` passes without the suite otherwise, and a cancelled run starts no `pytest` job). Both workflows read the pull request's file list, old
 names of renamed files included, and run everything when the list cannot be read, is empty or is shorter than the
 pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
 every push. A fork's pull request runs `test` and `platform-runner` on GitHub-hosted runners with a read-only token

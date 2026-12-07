@@ -22,7 +22,8 @@ jobs:
   # The check `pytest` is required (.github/pr-guard.json), so this workflow always runs; the legacy suite itself runs
   # only when the pull request touches a file outside the platform areas of ADR-001 (the prefixes of
   # tests/platform/test_legacy_untouched.py), since only those can change its result, scripts/pytest_shard.py, which
-  # its shards load, or a workflow file. A push always runs it.
+  # its shards load, the files of the platform areas it loads (tests/platform/conftest.py and its imports
+  # tests/platform/threadcheck.py and agent_runner.bulkio), or a workflow file. A push always runs it.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -50,6 +51,10 @@ jobs:
               case "$file" in
                 # the legacy shards load the shard plugin themselves
                 scripts/pytest_shard.py) legacy=true ;;
+                # the legacy run loads the root conftest of tests/platform (its pytest_ignore_collect keeps the
+                # platform suites out) and what it imports
+                tests/platform/conftest.py|tests/platform/threadcheck.py) legacy=true ;;
+                src/agent_runner/__init__.py|src/agent_runner/bulkio.py) legacy=true ;;
                 src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
                 tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*) ;;
                 e2e/platform/*|Makefile|.coveragerc-platform) ;;
@@ -166,9 +171,10 @@ jobs:
 
   pytest:
     # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
-    # a pull request that changes no file of the legacy side passes without the suite (scope above)
+    # a pull request that changes no file of the legacy side passes without the suite (scope above); a run a newer
+    # head or push cancelled starts no job here, so it takes no runner and leaves no failed check
     needs: [scope, shard, timing]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
