@@ -60,7 +60,10 @@ async def control_session(
 
 
 def _starts(context: HubContext, user: UUID, org: UUID, task: UUID | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    # one snapshot for every statement of the read: the list, its count (`more`), the creators and the sessions see
+    # the same commits, so a task that leaves meanwhile never makes `more` negative
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return starts.starts(connection, org, user, task=task, now=context.clock())
 

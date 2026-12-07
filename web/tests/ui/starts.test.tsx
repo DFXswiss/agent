@@ -61,11 +61,14 @@ class Hub {
   cut = false;
   failure: HubError | null = null;
   clock = 200;
+  /** How far the browser's clock moves while a read runs (milliseconds). */
+  tick = 0;
 
   constructor(readonly t: TaskWorld) {}
 
   serve(client: FakeClient): void {
     client.on(`GET /v1/orgs/${this.t.org}/session-starts`, (_body, target) => {
+      this.t.clock.now += this.tick;
       if (this.failure !== null) throw this.failure;
       const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
       const tasks = this.tasks
@@ -327,6 +330,32 @@ describe('who started whom', () => {
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(starts(t.client, t)).toHaveLength(2);
   });
+
+  it('asks again after a read that failed or that a new task outran, every 30 seconds', async () => {
+    const { t, hub } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    // a session of an unlisted task newer than every answer (the hub's time stays at 300 s), and 30 s pass per read
+    hub.clock = 300;
+    hub.tick = 30_000;
+    hub.failure = new HubError('unavailable', 503);
+    const row = sessionRow(t, {
+      session_id: sid(450),
+      task_id: '0190f000-0000-7000-8000-000000000105',
+      created_at: at(450),
+    });
+    act(() => putSession(t.store, row as unknown as SessionRow, [], t.clock.now));
+    // the read fails: the page says so and asks again by itself
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByTestId('starts.error')).toBeTruthy());
+    hub.failure = null;
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
+    // the answer does not list the task yet: it asks again, as 30 s passed since the last read
+    hub.tick = 0; // from here no time passes: the read after the next one waits for the 30 seconds
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(4), { timeout: 4000 });
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(starts(t.client, t)).toHaveLength(4);
+  }, 20_000);
 
   it('shows an orchestrator whose own task is not listed as the node at the top', async () => {
     const { t, hub } = await setup();

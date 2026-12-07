@@ -9,6 +9,7 @@ against its contract by the test client."""
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -309,6 +310,30 @@ def test_a_pin_is_stored_centrally_and_audited(situation: Situation) -> None:
     situation.desk.execute("DELETE FROM hub.session WHERE task_id = %s", created)
     situation.desk.execute("DELETE FROM hub.task WHERE id = %s", created)
     assert situation.desk.rows("SELECT count(*) FROM hub.task_pin WHERE task_id = %s", created) == [(0,)]
+
+
+def test_the_read_sees_one_snapshot(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    created, _main = situation.started()
+    original = read.starts
+    seen: list[tuple[str, int]] = []
+
+    def gone_meanwhile(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        # a task leaves the window after the read began (here: another connection closes it three days ago); the
+        # read's statements still see the state of its snapshot, so the list and its count (`more`) agree
+        with situation.hub.pool.connection() as other:
+            other.execute(
+                "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s",
+                (situation.hub.clock() - timedelta(days=3), created),
+            )
+        isolation = connection.execute("SHOW transaction_isolation").fetchone()[0]
+        body = original(connection, *args, **kwargs)
+        seen.append((isolation, body["more"]))
+        return body
+
+    monkeypatch.setattr(read, "starts", gone_meanwhile)
+    body = tree(situation, situation.scene.reader)
+    assert seen == [("repeatable read", 0)]
+    assert _ids(body) == [created]
 
 
 def test_the_limits_of_the_contract() -> None:
