@@ -142,9 +142,16 @@ class _Half:
 
 
 def trim(window: Window, lines: int, size: int) -> bool:
-    """Keep only the last lines of `window` that fit `lines` and `size`; whether lines were dropped."""
+    """Keep only the last lines of `window` that fit `lines` and `size`; whether lines were dropped or cut. A last line
+    larger than `size` alone keeps its beginning that fits, so the window never ends up empty."""
     dropped = False
     while window.lines and (len(window.lines) > lines or window.size > size):
+        if len(window.lines) == 1 and lines >= 1:
+            line = window.lines[0]
+            while line and _size(line) > size:
+                line = line[:-1]
+            window.lines[0] = line
+            return True
         window.lines.pop(0)
         window.first += 1
         dropped = True

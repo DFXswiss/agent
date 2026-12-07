@@ -239,3 +239,22 @@ def test_markers_and_trim() -> None:
     assert (window.first, window.lines) == (6, ["b", "c"])
     assert trim(window, 2, 1000) is False
     assert window.as_json() == {"line": 6, "text": "b\nc"}
+    # a last line larger than the size keeps its beginning; no line at all is allowed: it goes
+    single = joblogs.Window(3, ["abcdef"])
+    assert trim(single, 1, 4) is True
+    assert (single.first, single.lines) == (3, ["abc"])
+    assert trim(joblogs.Window(1, ["abc"]), 1, 0) is True
+    gone = joblogs.Window(1, ["a"])
+    assert trim(gone, 0, 1000) is True
+    assert gone.lines == []
+
+
+def test_a_single_line_larger_than_the_tail_keeps_its_beginning() -> None:
+    # the only window of the tail half is one line of four-byte characters larger than the half: its beginning stays,
+    # at its own line number, and the excerpts say that they are cut
+    found, cut = excerpts(("ok\nFAILED " + "\U0001d11e" * 500 + "\n").encode("utf-8"), size=3072)
+    assert cut is True
+    assert [entry["line"] for entry in found] == [2]
+    text = str(found[0]["text"])
+    assert text.startswith("FAILED \U0001d11e")
+    assert len(text.encode("utf-8")) + 1 <= 3072 // 2

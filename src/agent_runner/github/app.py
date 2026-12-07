@@ -119,12 +119,19 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
     "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
+    # the runs, jobs and job logs of GitHub Actions; a pull request's head or a ref's commit adds a read (`ACTIONS_HEAD`)
+    "github.get_job_logs": {**META, "actions": "read"},
+    # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
+    "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
     "github.read_contents": CONTENTS,
 }
+ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
+"""What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
+`number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
 """What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
 TEXT = frozenset({"contents"})
@@ -328,11 +335,14 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
-    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`)."""
+    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`),
+    `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
     if op_type == "github.get_pull_request" and params.get("brief") is True:
         return BRIEF
+    if op_type == "github.get_job_logs":
+        return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
     if op_type in ("github.create_pull_request", "github.update_pull_request") and isinstance(params.get("body"), str):
         return TEXT
     body = params.get("body")
