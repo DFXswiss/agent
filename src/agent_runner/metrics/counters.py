@@ -22,6 +22,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 | `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
+| `agent_runner_device_loop_stalls_total` | `loopwatch.stalls(context)`: the `loop_stalled` alerts of `loop-watch` |
 | `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
 | `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
@@ -42,7 +43,7 @@ from typing import Any
 from agent_runner.github import identity as github_identity
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import workvm
+from agent_runner.metrics import loopwatch, workvm
 from agent_runner.orgs import audit
 from agent_runner.selfcheck import check as selfcheck
 from agent_runner.sessions import readwatch
@@ -245,6 +246,11 @@ DEVICE_COUNTERS = (
         "agent_runner_workvm_step_failures_total",
         "Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.",
         workvm.step_failures,
+    ),
+    DeviceCounter(
+        "agent_runner_device_loop_stalls_total",
+        "Stalls of the runner's event loop above one second (runner.alert loop_stalled).",
+        loopwatch.stalls,
     ),
     *(
         DeviceCounter(

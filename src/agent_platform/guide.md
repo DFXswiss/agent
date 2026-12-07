@@ -302,7 +302,8 @@ agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # w
 agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
-# one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after
+# one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
+# an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -677,7 +678,7 @@ content). `key: waiting` means another user's client has to hand the key over: i
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
-agent-platform org show --org <org_id>                           # also the invitations: open, opened, registered, settled, accepted
+agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
 agent-platform org invitees [--org <org_id>]                     # who registered through your platform invitations
 agent-platform org admit --org <org_id> --user <account_code> --name "<name>" [--role admin] [--wg <wg_id>:read]  # adds at once
 printf '%s' "<invitation link>" | agent-platform org join         # accept an invitation to an organization
@@ -934,7 +935,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
-agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open)
+agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
@@ -993,10 +994,15 @@ usage` lists per person every session (`by_session`: session, task, `title` wher
 use, requests, tokens); `--session` and `--task` keep only those. `runtime` adds the work VM and dedicated Mac runtime from their sealed events. `machines`
 lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
 `result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
-`summary` (counts by result, summed waiting and run times, `reserved_core_hours` and `reserved_gib_hours`: a
-reservation, never use; `unmeasured`: the test runs and the work VMs without a measured row - the use inside them is
-not measured). A work VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to
-its creation; a test run was requested `ready_ms` before its start; the run time of a running test run or job grows.
+`summary` (counts by result, summed waiting and run times; `unmeasured`: the test runs and the work VMs without a
+measured row - the use inside them is not measured). The reserved capacity is the hub's: the `vcpu` and `memory`
+quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
+once, in the equivalent; a test run's `cpus`/`memory_mib` come from the hub's `sizes`. `total.cache_tokens` (cache
+read + write) and `total.context_share` (the current main session's share of its context window, null when not known)
+are, with the input and output tokens and `value_micro_usd`/`value_bases`, the web's usage strip: the hub computes
+them with one function, which also gives the web its strip with the task and live after each usage report. A work
+VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to its creation; a test
+run was requested `ready_ms` before its start; the run time of a running test run or job grows.
 `equivalent` (in `total` and per session) is the USD equivalent at market prices: `tokens_micro_usd` (the tokens'
 comparison value) plus per resource (`vcpu`, `memory`, `disk`, `mac`) the reserved capacity over the time it was held
 and (`egress`) the GiB the sessions sent in their model requests and their work VMs sent (other traffic of the
@@ -1008,7 +1014,8 @@ the web.
 tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first with `consumption` per row
 (`core_time` and `memory_peak` null when never measured, listed last).
 
-Amounts of `billing` and `task charges` are micro-USD. Credit is added by DFX; there is no payment and no
+Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
+(`token_prices`, `hourly`) are the hub's. Credit is added by DFX; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
