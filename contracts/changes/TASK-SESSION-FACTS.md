@@ -16,7 +16,9 @@ old formula.
   session. The client still offers an action only to a person whose write right it verified itself (zero trust).
 
 ## `session_row` (every session answer and the live frame `session`)
-- `running`: the session has not ended (not `stopped`, `failed`).
+- `running`: the session has not ended (not `stopped`, `failed`). The web client's "Make this session my main
+  orchestrator" is offered only for a running session (it replaces the client's own set `working`, `idle`); the hub's
+  `GET /v1/sessions/{session}/orchestrator` still decides whether the session may become it.
 - `controls`: `interrupt` while `working`, `stop` until it begins to end (`stopping`, `stopped`, `failed`) - the
   actions of `POST /v1/sessions/{session}/control`.
 - `runtime_ms`, `runtime_since`: the runtime from `first_working_at` (else `created_at`) to `ended_at`; an ended session

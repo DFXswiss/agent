@@ -1,5 +1,6 @@
 // "Make this session my main orchestrator" on the session page (11-agent-access.md section 11, ADR-082 sections 6 and
-// 9.6): offered only to the task owner, only for a running main session (`working`, `idle`), and only when the hub
+// 9.6): offered only to the task owner, only for a running main session (the hub's `running` of the session row, an
+// older hub's row without it counts as not running; contracts/changes/TASK-SESSION-FACTS.md), and only when the hub
 // says the session may become it (`GET /v1/sessions/{id}/orchestrator`: a session of the owner's private organization
 // on a platform device; any other session is refused there too). A session that is the main orchestrator already says
 // so instead; a session of an analysis task says why it cannot become it (ADR-097 section 2). The dialog
@@ -15,8 +16,6 @@ import { useAppEnv } from '../../shell/context';
 import OrchestratorDialog from './OrchestratorDialog';
 import '../../../core/i18n/lazy/analysis';
 
-/** The session states in which the session's VM runs and can draw the keys. */
-export const RUNNING: readonly string[] = ['working', 'idle'];
 const BUTTON = 'min-h-11 self-start rounded border border-gray-900 px-4';
 
 /** Why a session of an analysis task cannot become the main orchestrator (ADR-097 section 2). */
@@ -32,9 +31,9 @@ function AnalysisReason() {
 export function OrchestratorAction({ entry, depth }: { readonly entry: SessionEntry; readonly depth: number }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const { session_id: session, task_id: task, state } = entry.row;
+  const { session_id: session, task_id: task, running } = entry.row;
   const owner = useStore((current) => current.tasks.tasks[task]?.owner_id ?? null, app.store);
-  const offered = owner !== null && owner === app.userId && depth === 0 && RUNNING.includes(state);
+  const offered = owner !== null && owner === app.userId && depth === 0 && running === true;
   const [view, setView] = useState<OrchestratorView | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {

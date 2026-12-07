@@ -171,11 +171,22 @@ describe('OrchestratorAction', () => {
     expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Diese Session als Hauptorchestrator');
   });
 
+  it("follows the hub's running state of the session row, not its state", async () => {
+    // a suspended session still runs for the hub (`session_row.running`): the hub's answer decides
+    const s = await scene({ state: 'suspended' });
+    hub(s);
+    mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
+    expect(await screen.findByTestId('orchestrator.make')).toBeInTheDocument();
+    expect(s.entry.row.running).toBe(true);
+  });
+
   it('is not offered to another user, for a subagent, a session that does not run or one the hub refuses', async () => {
     for (const [options, depth] of [
       [{ owner: '01a1ee56-5e00-7000-8000-000000000999' }, 0],
       [{}, 1],
-      [{ state: 'suspended' }, 0],
+      [{ state: 'stopped' }, 0],
+      // an older hub's row carries no `running`: not offered
+      [{ row: { running: undefined } }, 0],
     ] as const) {
       const s = await scene(options);
       hub(s);
