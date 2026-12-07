@@ -542,6 +542,7 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_get),
             ("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_put),
             ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)", self.r_task),
+            ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)/queue", self.r_task_queue),
             ("POST", r"/v1/tasks", self.r_task_create),
             ("POST", r"/v1/tasks/(?P<task>[0-9a-f-]+)/prompts", self.r_task_prompt),
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
@@ -958,6 +959,12 @@ class HubFake:
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)
         return (404, {"error": "not_found"}) if found is None else (200, found)
+
+    def r_task_queue(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
+        """`GET /v1/tasks/{task}/queue`: nothing waiting (a test that needs prompts sets a hook)."""
+        if task not in self.tasks:
+            return 404, {"error": "not_found"}
+        return 200, {"prompts": [], "withdrawals": []}
 
     # --- tasks (the checks of agent_hub/tasks/service.py that the tool's tests rely on) ---
 
