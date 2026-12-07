@@ -17,6 +17,14 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/ci-handovers/room",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/ci-handovers/{handover}/report",
       "rights": [
         "device:session"

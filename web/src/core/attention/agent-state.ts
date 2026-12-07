@@ -116,7 +116,10 @@ export function overviewHint(
 
 type Hint = (row: Pick<TaskRow, 'state'>) => Pick<AttentionRow, 'category' | 'reason'>;
 
-/** What a list filtered by a situation (HOT-53, `?situation=`) knows of a row's record. */
+/**
+ * What a list filtered by a situation (HOT-53, `?situation=`) knows of a row's record. The situation `working` has the
+ * name of the overview `working` and comes through the same parameter, so `overviewHint` answers it before this table.
+ */
 const SITUATION_HINT: Readonly<Record<string, Hint>> = {
   answer: () => ({ category: 'needs_decision', reason: 'question' }),
   person: () => ({ category: 'needs_decision', reason: 'assigned' }),
@@ -126,7 +129,6 @@ const SITUATION_HINT: Readonly<Record<string, Hint>> = {
   paused: () => ({ category: 'blocked', reason: 'quota_wait' }),
   result: () => ({ category: 'done', reason: 'idle' }),
   todo: () => ({ category: 'done', reason: 'unstarted' }),
-  working: (row) => ({ category: 'working', reason: WORKING_PHASE[row.state] ?? '' }),
 };
 
 /** The phase of `working` a task row tells by itself (the start before the agent works). */
