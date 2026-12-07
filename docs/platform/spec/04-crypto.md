@@ -444,8 +444,9 @@ its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`open
 The central conflict watch keeps the merge state of a link at the hub without the pull request, its base or its head,
 and relays a conflict notice to the device of a task's next session (`agent_runner.crypto.prnotice`):
 
-- `k_notice = HKDF(WK_e, info=P‖"pr-notice")` of the link's epoch;
-- `conflict_key = b64u(HMAC-SHA256(k_notice, canonical({"base": base_sha, "head": head_sha, "tag": tag})))` (43
+- one key per purpose of the link's epoch, as the tag and the body of section 4.11a:
+  `k_conflict = HKDF(WK_e, info=P‖"pr-notice-key")` and `k_notice = HKDF(WK_e, info=P‖"pr-notice-body")`;
+- `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))` (43
   characters; SHAs of 40 or 64 lower-case hex digits): equal keys are the same conflict state of the same link;
 - `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext
   `canonical({"actor": actor, "key": conflict_key, "text": text})` (`actor` the UUID of the person the notice's turn

@@ -5,6 +5,7 @@ against the GitHub double, the real guest file code and a hub that records what 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,14 +13,17 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import acting
 from agent_runner.crypto import aead, prnotice
 from agent_runner.crypto.encoding import b64u_encode, canonical
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, ops, pulls, watch
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts import speaker
+from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal
 
 from ..operations.kit import TASK, WG
@@ -27,42 +31,41 @@ from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_keeper import SIGNED, guest, state
 from .test_merge_base import APP, advance, world
-from .test_watch import Hub, assign, checked_out, rows, wg_key, with_hub
+from .test_watch import Hub, assign, checked_out, rows, with_hub
 
 KEY = "B" * 42 + "Q"
 TAG = "T" * 42 + "E"
 
 
-async def relay(r: R10, hub: Hub, sid: str, *, text: str = "Fix it.", **changes: Any) -> None:
+def sealed_notice(link: watch.Link, *, conflict: str = KEY, text: str = "Fix it.", **changes: Any) -> dict[str, Any]:
     sealed = prnotice.seal_notice(
-        prnotice.notice_key(await wg_key(r)),
-        wg_id=WG,
-        epoch=1,
-        tag=TAG,
-        task_id=TASK,
+        link.key,
+        wg_id=link.wg_id,
+        epoch=link.epoch,
+        tag=link.tag,
+        task_id=link.task_id,
         actor=None,
-        conflict=KEY,
+        conflict=conflict,
         text=text,
     )
-    hub.notices = [
-        {
-            "wg_id": WG,
-            "epoch": 1,
-            "tag": TAG,
-            "task_id": TASK,
-            "conflict_key": KEY,
-            "sealed": sealed,
-            "session_id": sid,
-            **changes,
-        }
-    ]
+    return {
+        "wg_id": link.wg_id,
+        "epoch": link.epoch,
+        "tag": link.tag,
+        "task_id": link.task_id,
+        "conflict_key": conflict,
+        "sealed": sealed,
+        "session_id": link.session_id,
+        **changes,
+    }
 
 
 def test_a_notice_waits_while_the_session_cannot_take_it(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session that is starting, whose deliverer lock is taken, whose guest refuses, that is unknown here or of
-    another task, or an epoch whose key the device lacks: the relayed notice waits for a later round."""
+    """A session that is starting, whose deliverer lock is taken, whose guest refuses or without a running VM: a
+    notice waits for a later round; a relayed notice for another session, task, state or conflict is never handed over,
+    nor one that does not open or names another conflict inside."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -73,34 +76,197 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
+        prompt = watch.relayed_id(sid, TAG, KEY)
         await state(r, sid, "requested")
-        await relay(r, hub, sid)
-        assert await watch.run_once(deliverer) == 0  # not up yet
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # not up yet
         await state(r, sid, "idle")
         lock = deliverer.lock(sid)
         await lock.acquire()
-        assert await watch.run_once(deliverer) == 0  # the deliverer hands something over now
-        assert await watch._hand(deliverer, sid, watch.relayed_id(sid, TAG, KEY), "Fix it.", None) is False
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # the deliverer hands over now
         lock.release()
         register = speaker.register
         monkeypatch.setattr(speaker, "register", refused)
-        assert await watch.run_once(deliverer) == 0
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
         assert any("watch notice_failed" in line for line in r.ok.lines)
         monkeypatch.setattr(speaker, "register", register)
-        for changes in ({"session_id": "01930005-0000-7000-8000-0000000000cc"}, {"task_id": WG}, {"epoch": 7}):
-            await relay(r, hub, sid, **changes)
-            assert await watch.run_once(deliverer) == 0, changes
-        assert files.prompts == []
-        await relay(r, hub, sid)
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT vm_id FROM runner.session WHERE id = %s", (sid,))
             vm = (await cur.fetchone() or (None,))[0]
             await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
-        assert await watch.run_once(deliverer) == 0  # no running VM: it waits
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # no running VM: it waits
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET vm_id = %s WHERE id = %s", (vm, sid))
-        assert await watch.run_once(deliverer) == 1
+        assert files.prompts == []
+        # relayed notices: only for the link's session and task, the round's current conflict, readable and its own key
+        await assign(r, hub, sid)
+        [link] = (await watch.assignment(deliverer) or ([], []))[0]
+        current = watch.Found(watch.CONFLICT, conflict_key=KEY, base_sha="c" * 40)
+        for notice, found in (
+            (sealed_notice(link), watch.Found(watch.CLEAN)),
+            (sealed_notice(link), watch.Found(watch.CONFLICT, conflict_key=KEY, told=True)),
+            (sealed_notice(link, conflict="C" * 42 + "g"), current),
+            (sealed_notice(link, session_id="01930005-0000-7000-8000-0000000000cc"), current),
+            (sealed_notice(link, task_id=WG), current),
+            ({**sealed_notice(link), "sealed": "A" * 40}, current),
+            ({**sealed_notice(link, conflict="C" * 42 + "g"), "conflict_key": KEY}, current),
+        ):
+            assert await watch.relayed(deliverer, link, notice, found) is False
+        assert sum("relayed_unreadable" in line for line in r.ok.lines) == 2
+        assert files.prompts == []
+        assert await watch.relayed(deliverer, link, sealed_notice(link), current) is True
+        assert (current.told, [p[2] for p in files.prompts]) == (True, ["Fix it."])
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_person_acted_for_is_checked_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2 of review 1 (and conformity 3/5): a person who no longer writes in the workgroup is never read for
+    and never acted for - the notice's turn acts for nobody -; a session without an acting person is read for with the
+    task owner's identity while the owner writes in the workgroup."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    real = acting.still_acting
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        [link] = (await watch.assignment(deliverer) or ([], []))[0]
+        acted: list[str | None] = []
+        continuation = acting.continuation
+
+        async def recorded(conn: Any, **kwargs: Any) -> None:
+            acted.append(kwargs["actor_id"])
+            await continuation(conn, **kwargs)
+
+        monkeypatch.setattr(acting, "continuation", recorded)
+
+        async def nobody(*_args: Any) -> None:
+            return None
+
+        monkeypatch.setattr(acting, "still_acting", nobody)
+        with pytest.raises(keeper.Skip, match="actor_gone"):
+            await watch._link_round(deliverer, link)
+        assert await watch._hand(
+            deliverer, sid, watch.relayed_id(sid, TAG, KEY), "x", "01930005-0000-7000-8000-00000000000a"
+        )
+        assert acted == [None]  # the notice arrives, its turn acts for nobody
+        async with r.ok.env.pool.connection() as conn:
+            session = await records.get(conn, sid)
+        assert session is not None
+        owner = session.owner_id or "01930005-0000-7000-8000-0000000000ee"
+        session = dataclasses.replace(session, owner_id=owner)
+
+        async def only_owner(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
+            return person if person == owner else None
+
+        monkeypatch.setattr(acting, "still_acting", only_owner)
+        assert await watch._reader(r.ok.kit.session_env, session) == owner  # nobody's turn: the owner reads
+        monkeypatch.setattr(acting, "still_acting", real)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_watch_reads_with_a_token_for_the_repository_only(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1: the client is opened for exactly the link's repository with `contents: read`, so a
+    company App identity gets a token that may read the pull request and its trees (ADR-681)."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    opened: list[Any] = []
+    real = ops.identity_client
+
+    def recording(context: Any, operation: Any, data: Any) -> Any:
+        opened.append(operation)
+        return real(context, operation, data)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        monkeypatch.setattr(ops, "identity_client", recording)
+        await watch.run_once(deliverer)
+        assert [(type(op).__name__, op.params, op.type) for op in opened] == [
+            ("OnRepo", {"repo": REPO}, ops.READ_CONTENTS)
+        ]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_untold_keeper_notice_is_never_overwritten(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 6 of review 1: a keeper row of this tip with another outcome and an untold notice (a merge note,
+    findings) stays as it is - it goes first; once told, a new conflicting head renews it and keeps `findings`."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        base = github_ref(github, "main")
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha,"
+                " conflicts, findings) VALUES (%s, %s, 1, %s, %s, 'merged', %s, '[]', 'the note')",
+                (sid, REPO.lower(), base, "d" * 40, "e" * 40),
+            )
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "checking"
+        assert [row[0] for row in await rows(r)] == ["merged"]
+        assert files.prompts == []
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.branch_keeper SET notified_at = now()")
+        await watch.run_once(deliverer)
+        assert [row[:2] for row in await rows(r)] == [("conflict", ["src/app.py"])]
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT findings, merge_sha FROM runner.branch_keeper")
+            assert await cur.fetchall() == [("the note", None)]
         assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_pull_request_the_task_only_continues_is_told_to_its_live_session(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 7 of review 1: a task that continues a pull request whose link belongs to another task (or to none) has
+    no link; the pull request it brought its base into with `github.merge_base` is watched for its live session and
+    told to it, never reported to the hub and never sealed for it."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        merged = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert merged.state == "succeeded", merged.answer
+        advance(github, "main", {APP: "x = 3\n"})
+        await state(r, sid, "working")
+        assert await watch.run_once(deliverer) == 0  # nothing to report: no link
+        assert hub.reports == []
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "Conflicting files (1): src/app.py" in text
+        assert [link.local for link in watch.memory(r.ok.kit.session_env.context).links] == [True]
+        # a failed session of such a task: nothing is sealed (the hub keeps no notice without a link)
+        advance(github, "feature", {"docs/other.md": "x\n"})
+        advance(github, "main", {"docs/other.md": "y\n"})
+        await state(r, sid, "failed")
+        assert await watch.run_once(deliverer) == 0
+        assert hub.reports == []
+        assert watch.memory(r.ok.kit.session_env.context).links == []  # an ended session is no longer watched
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -108,8 +274,8 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
 def test_a_round_reads_nothing_it_may_not_or_cannot_read(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No person to act for, a repository outside the workgroup's list, a low quota, a closed pull request, no GitHub
-    connection: nothing is read and nothing reported for the link; every failure of a round names only its link."""
+    """An unknown session, a repository outside the workgroup's list, a low quota, no GitHub connection: nothing is
+    read and nothing reported for the link; every failure of a round names only its link."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -119,17 +285,12 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
         sid, deliverer = await checked_out(r)
         await assign(r, hub, sid)
         [link] = (await watch.assignment(deliverer) or ([], []))[0]
-        async with r.ok.env.pool.connection() as conn:
-            cur = await conn.execute("SELECT turn_actor FROM runner.session WHERE id = %s", (sid,))
-            actor = (await cur.fetchone() or (None,))[0]
-            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
-        assert await watch._link_round(deliverer, link) is None  # nobody to act for
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET turn_actor = %s WHERE id = %s", (actor, sid))
+        gone = watch.Link(**{**link.__dict__, "session_id": "01930005-0000-7000-8000-0000000000dd"})
+        assert await watch._link_round(deliverer, gone) is None  # a session this device does not hold
         other = watch.Link(**{**link.__dict__, "repo": "other-org/other"})
         assert await watch._link_round(deliverer, other) is None  # not in the workgroup's repository list
         monkeypatch.setattr(pulls, "read_pull", lambda *_a: _async({"state": "closed", "merged": False}))
-        assert await watch._link_round(deliverer, link) is None
+        assert (await watch._link_round(deliverer, link) or watch.Found("")).state == watch.CLOSED
         monkeypatch.undo()
         with_hub(monkeypatch, hub)
 
@@ -196,6 +357,56 @@ def test_what_the_merge_does_not_confirm_is_not_told(
             assert hub.reports[-1]["state"] == "checking", outcome
         assert files.prompts == []
         assert [row[0] for row in await rows(r)] == [keeper.BEHIND]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+async def merged_into(r: R10, sid: str, repo_name: str, number: int) -> None:
+    """A succeeded `github.merge_base` of the session's task (what `watch.LOCAL` looks for)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'github.merge_base', 'succeeded', %s, '{}')",
+            (uuid7(), sid, TASK, WG, json.dumps({"repo": repo_name, "number": number})),
+        )
+
+
+def test_local_links_skip_what_they_cannot_name(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull request the hub assigns already is not added twice; a name that makes no tag and a workgroup without a
+    key are left out; a local link whose session ended meanwhile seals nothing; a relayed notice without its link's
+    names is ignored."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await merged_into(r, sid, REPO, 1)
+        await merged_into(r, sid, "not a repository", 2)
+        await assign(r, hub, sid, state_name="working")
+        hub.notices = [{"tag": TAG}]
+        await watch.run_once(deliverer)
+        found = watch.memory(r.ok.kit.session_env.context).links
+        assert [(link.number, link.local) for link in found] == [(1, False)]  # assigned once, the bad name left out
+        hub.items = []
+        workgroup_key = watch._workgroup_key
+
+        async def keyless(*_args: Any) -> None:
+            return None
+
+        monkeypatch.setattr(watch, "_workgroup_key", keyless)
+        assert await watch.local_links(r.ok.kit.session_env, []) == []
+        monkeypatch.setattr(watch, "_workgroup_key", workgroup_key)
+        [local] = await watch.local_links(r.ok.kit.session_env, [])
+        advance(github, "main", {APP: "x = 3\n"})
+        await state(r, sid, "failed")  # the session ended after the assignment was read
+        found_now = await watch._link_round(deliverer, local)
+        assert found_now is not None
+        assert (found_now.state, found_now.notice) == (watch.CONFLICT, None)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

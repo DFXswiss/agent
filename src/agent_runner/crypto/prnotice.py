@@ -2,10 +2,11 @@
 
 The hub keeps the merge state of every linked pull request (`agent_hub.contexts.watch`) without learning the pull
 request, its base or its head, and a conflict notice for a task whose session is not live goes through the hub to the
-device that runs the task's next session. Both use a key of the workgroup epoch of the link:
+device that runs the task's next session. Each uses its own key of the workgroup epoch of the link (one key per
+purpose, as the tag and the body of a link in section 4.11a):
 
-- `k_notice = HKDF(ikm=WK_e, info=P || "pr-notice")`;
-- `conflict_key = b64u(HMAC-SHA256(k_notice, canonical({"base": base_sha, "head": head_sha, "tag": tag})))`: equal
+- `k_conflict = HKDF(ikm=WK_e, info=P || "pr-notice-key")` and `k_notice = HKDF(ikm=WK_e, info=P || "pr-notice-body")`;
+- `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))`: equal
   keys are the same conflict state of the same link (a new base tip or a new head is a new key), and the hub cannot
   tell which commits a key names;
 - `sealed = b64u(nonce(12) || AES-256-GCM(k_notice, pad(canonical({"actor": actor, "key": conflict_key, "text":
@@ -29,7 +30,8 @@ from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, canonical,
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.kdf import KEY_BYTES, hkdf
 
-NOTICE = b"pr-notice"
+CONFLICT_INFO = b"pr-notice-key"
+NOTICE_INFO = b"pr-notice-body"
 LABEL = b"pr-notice\x00"
 NOTICE_BYTES = 16384
 """The padded plaintext of a sealed notice."""
@@ -39,9 +41,14 @@ TEXT_MAX = 12000
 _SHA_LENGTHS = (40, 64)
 
 
+def conflict_mac_key(workgroup_key: bytes) -> bytes:
+    """`k_conflict = HKDF(WK_e, info=P || "pr-notice-key")`: the HMAC key of `conflict_key`."""
+    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + CONFLICT_INFO)
+
+
 def notice_key(workgroup_key: bytes) -> bytes:
-    """`k_notice = HKDF(WK_e, info=P || "pr-notice")`."""
-    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + NOTICE)
+    """`k_notice = HKDF(WK_e, info=P || "pr-notice-body")`: the AEAD key of the sealed notice."""
+    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + NOTICE_INFO)
 
 
 def _sha(value: str) -> str:
@@ -51,7 +58,7 @@ def _sha(value: str) -> str:
 
 
 def conflict_key(key: bytes, *, base_sha: str, head_sha: str, tag: str) -> str:
-    """The opaque key of one conflict state of a link (module docstring)."""
+    """The opaque key of one conflict state of a link under `k_conflict` (module docstring)."""
     mac = hmac.HMAC(require_bytes(key, KEY_BYTES), hashes.SHA256())
     mac.update(canonical({"base": _sha(base_sha), "head": _sha(head_sha), "tag": tag}))
     return b64u_encode(mac.finalize())

@@ -99,7 +99,7 @@ class WatchItem(BaseModel):
     wg_id: Uuid7
     epoch: int = Field(ge=1, le=MAX_EPOCH)
     tag: Tag
-    state: Literal["clean", "conflict", "checking"]
+    state: Literal["clean", "conflict", "checking", "merged", "closed"]
     conflict_key: Tag | None = None
     told_session_id: Uuid7 | None = None
     notice: Notice | None = None

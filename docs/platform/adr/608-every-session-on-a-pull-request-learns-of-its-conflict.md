@@ -45,14 +45,24 @@ causes, each verified in the code of `develop` at 82a11ea and in production:
 of an open task in a workgroup it serves, whose task's **newest main session** is on that device - in any state. That
 device holds the session's records, the person of its last turn and the workgroup key: it can open the link and read the
 pull request with the identity the task's operations use (ADR-078). When the task gets a new main session on another
-device, the next read assigns the link there. The hub stays blind: links are opened on the device.
+device, the next read assigns the link there. The hub stays blind: links are opened on the device. A merged pull
+request is no longer assigned; the least recently checked links come first (at most 500 per read).
+
+A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
+has no link of its own: its device also watches every pull request the task's live newest main session brought its
+base into with `github.merge_base` (the platform instruction "fix merge conflicts" does that first) and tells that
+live session (`local_links`). The hub keeps no state and no notice for such a pull request, so a failed session of
+that task is not started again for it; the task that holds the link is told as above.
 
 ### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
 
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
-unchanged, under the keeper's quota rules of HOT-52) and its base tip. GitHub's `mergeable` false or `dirty` is a
-conflict; its opaque key is an HMAC under a key of the workgroup over base tip, head and tag (04-crypto.md section
-4.11b). A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ - gets a
+unchanged, under the keeper's quota rules of HOT-52) and its base tip, with the identity of the person of the
+session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the task's owner
+while the owner does - also a session without an acting person is watched; neither: nothing is read. A company App
+identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
+`dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
+nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
 head are the same conflict and are not told again). It is told:
 
@@ -61,9 +71,14 @@ head are the same conflict and are not told again). It is told:
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
   never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first;
-- **failed, stopped**: sealed for the hub with the person of the session's last turn (cause 2, section 3).
+- **failed, stopped**: sealed for the hub with the person of the session's last turn while that person still writes
+  in the workgroup, else with none (cause 2, section 3).
 
-Every state goes to the hub (`POST /v1/device/pr-watch`) with the session told, if any.
+Every hand-over re-checks the person it acts for (`acting.still_acting`, as the keeper's notice); a person who no
+longer writes in the workgroup is acted for by nobody, and the notice still arrives. A row of another outcome whose
+keeper notice was not handed over yet (a merge note, findings) is never overwritten: it goes first. Every state goes
+to the hub (`POST /v1/device/pr-watch`) with the session told, if any; `checking` changes nothing at the hub but the
+time of the check.
 
 ### 3. A conflict without a live session (`hub.pr_link_notice`)
 
@@ -71,9 +86,11 @@ The hub keeps the sealed notice for the task (one per link; a newer conflict rep
 conflict ends) and, when the task is open and its newest main session ended `failed` or `stopped` without a person's
 stop, starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
-line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it - the hub never chooses who a session acts for. A
-notice that cannot be delivered now (a person stopped the session, no device free) waits for the next main session of
-the task and is never dropped.
+line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it (re-checked) - the hub never chooses who a session
+acts for. The device hands it over in the round of its link and only while that round reads the same conflict, instead
+of a notice of its own: a conflict is told once, and a resolved or replaced one is never told late. The hub hands out a
+kept notice only while the link's stored state is the conflict it names. A notice that cannot be delivered now (a
+person stopped the session, no device free) waits for the next main session of the task.
 
 ### 4. Closed tasks
 
@@ -86,7 +103,8 @@ is told by the watch.
 
 `GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link.
 `agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
-recent stored state or with `--fresh`, in batches whose failure names only their own links (cause 5).
+recent stored state or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
+kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
 
 ### 6. What stays
 
@@ -107,6 +125,12 @@ and one more tick when GitHub has not computed `mergeable` yet. Then:
 
 So at most about four minutes from the conflict to the notice for a live session, plus the session start for one that
 must be started. The stored state reaches `pr list` with the same report.
+
+This bound holds while the device of the task's newest main session is online. While that device is away (offline,
+removed, or a session that was never placed), nobody reads the task's pull requests: the delay is unbounded until the
+device returns or the task gets a new main session elsewhere (a person's follow-up, the device failover of ADR-087),
+whose device takes the watch over at its next read. It is visible: the link's `watch.checked_at` stops moving, and
+`pr list`/`pr show` read a state older than 15 minutes fresh through another device.
 
 ## Alternatives
 

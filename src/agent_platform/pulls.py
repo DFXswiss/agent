@@ -147,7 +147,7 @@ def _watch(value: object) -> dict[str, Any] | None:
     if (
         not isinstance(value, dict)
         or set(value) != WATCH_KEYS
-        or value["state"] not in ("clean", "conflict", "checking")
+        or value["state"] not in ("clean", "conflict", "checking", "merged", "closed")
     ):
         return None
     times = (value["checked_at"], value["conflict_since"], value["told_at"])
@@ -440,7 +440,9 @@ def pr_show(
         place, first = (find_org(account, wg), wg, None), None
     else:
         return {**result, "pull": None, "merge_state": None, "fixable": False, "status_error": "no_workgroup"}
-    _with_states(account, place, [shown], seconds, first, fresh=fresh)
+    # a kept conflict is read fresh: whether "Fix conflicts" applies needs the pull request (a fork's is not fixable)
+    conflict = kept is not None and kept["state"] == "conflict"
+    _with_states(account, place, [shown], seconds, first, fresh=fresh or conflict)
     pull = shown["pull"]
     return {
         **result,

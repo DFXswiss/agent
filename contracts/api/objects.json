@@ -3333,7 +3333,9 @@
               "enum": [
                 "clean",
                 "conflict",
-                "checking"
+                "checking",
+                "merged",
+                "closed"
               ]
             },
             "checked_at": {

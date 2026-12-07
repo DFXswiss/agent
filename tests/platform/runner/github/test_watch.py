@@ -27,7 +27,7 @@ from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_keeper import SIGNED, Deliverer, guest, opened, state
-from .test_merge_base import APP, advance, world
+from .test_merge_base import APP, advance, repo, world
 
 
 @dataclass
@@ -220,9 +220,11 @@ def test_a_conflict_no_live_session_can_take_goes_sealed_to_the_hub(
         assert conflict == report["conflict_key"]
         assert "Conflicting files (1): src/app.py" in text
         assert files.prompts == []
-        # a session started for it takes the notice on this device (prompt_delivering: its first prompt)
+        # a session started for it takes the notice on this device (prompt_delivering: its first prompt), in the round
+        # of the link that still reads the same conflict - instead of a notice of its own
         started = await r.session(2)
         await state(r, started, "prompt_delivering")
+        await assign(r, hub, started, state_name="prompt_delivering")
         hub.notices = [
             {
                 "wg_id": WG,
@@ -234,7 +236,6 @@ def test_a_conflict_no_live_session_can_take_goes_sealed_to_the_hub(
                 "session_id": started,
             }
         ]
-        hub.items = []
         assert await watch.run_once(deliverer) == 1
         [(to, prompt, told, line)] = files.prompts
         assert (to, prompt, told, line) == (started, watch.relayed_id(started, tag, conflict), text, keeper.LINE)
@@ -352,6 +353,39 @@ def test_what_the_device_cannot_watch_is_left_out(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+async def relay_for(r: R10, hub: Hub, github: Any, sid: str, tag: str, *, text: str = "Fix it.") -> str:
+    """The hub relays a notice of the link's current conflict (base tip and head as GitHub has them now); its key."""
+    workgroup_key = await wg_key(r)
+    conflict = prnotice.conflict_key(
+        prnotice.conflict_mac_key(workgroup_key),
+        base_sha=str(repo(github).refs["refs/heads/main"]),
+        head_sha=str(repo(github).refs["refs/heads/feature"]),
+        tag=tag,
+    )
+    sealed = prnotice.seal_notice(
+        prnotice.notice_key(workgroup_key),
+        wg_id=WG,
+        epoch=1,
+        tag=tag,
+        task_id=TASK,
+        actor=None,
+        conflict=conflict,
+        text=text,
+    )
+    hub.notices = [
+        {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag,
+            "task_id": TASK,
+            "conflict_key": conflict,
+            "sealed": sealed,
+            "session_id": sid,
+        }
+    ]
+    return conflict
+
+
 def test_a_suspended_session_is_resumed_for_a_relayed_notice(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -359,45 +393,98 @@ def test_a_suspended_session_is_resumed_for_a_relayed_notice(
     hub = Hub()
     with_hub(monkeypatch, hub)
     files = guest(tmp_path)
+    conflicting(github)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         await state(r, sid, "suspended")
-        key = prnotice.notice_key(await wg_key(r))
-        conflict = "B" * 42 + "Q"
-        sealed = prnotice.seal_notice(
-            key, wg_id=WG, epoch=1, tag="T" * 42 + "E", task_id=TASK, actor=None, conflict=conflict, text="Fix it."
-        )
-        notice = {
-            "wg_id": WG,
-            "epoch": 1,
-            "tag": "T" * 42 + "E",
-            "task_id": TASK,
-            "conflict_key": conflict,
-            "sealed": sealed,
-            "session_id": sid,
-        }
-        hub.notices = [notice]
+        tag = await assign(r, hub, sid, state_name="suspended")
+        conflict = await relay_for(r, hub, github, sid, tag)
         deliverer.answer = "not_resumed"
-        assert await watch.run_once(deliverer) == 0
+        await watch.run_once(deliverer)
         deliverer.answer = RESUMED
-        assert await watch.run_once(deliverer) == 1
+        await watch.run_once(deliverer)
         assert deliverer.resumed == [sid, sid]
         assert [prompt[2] for prompt in files.prompts] == ["Fix it."]
-        # a notice whose key is not the hub's row is never handed over
-        hub.notices = [dict(notice, conflict_key="C" * 42 + "g")]
-        assert await watch.run_once(deliverer) == 0
+        assert [(report["conflict_key"], report["told_session_id"]) for report in hub.reports] == [
+            (conflict, None),
+            (conflict, sid),
+        ]
+        # the keeper's round tells nothing more: the relayed notice was this conflict's one
+        await keeper.run_once(deliverer)
         assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_relayed_notice_is_handed_over_once_and_never_stale(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 4 of review 1: a relayed notice goes only with the round of its link that reads the same conflict -
+    instead of the round's own (one notice per conflict), never for a resolved or a newer conflict, and the round's
+    state is the one reported."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        tag = await assign(r, hub, sid, state_name="working")
+        stale = await relay_for(r, hub, github, sid, tag, text="Old conflict.")
+        await watch.run_once(deliverer)  # no conflict any more: the old notice is not handed over
+        assert files.prompts == []
+        assert [report["state"] for report in hub.reports] == ["clean"]
+        conflicting(github)
+        hub.notices[0]["conflict_key"] = stale  # a notice of another (older) conflict state
+        await watch.run_once(deliverer)  # the new conflict is told by the round itself
+        assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old conflict."] == []
+        assert len(files.prompts) == 1
+        advance(github, "main", {"docs/later.md": "later\n"})  # a new tip, the same conflict files
+        current = await relay_for(r, hub, github, sid, tag, text="Relayed.")
+        await watch.run_once(deliverer)
+        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]  # once: the relayed one, no own notice
+        assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("conflict", current)
+        assert hub.reports[-1]["told_session_id"] == sid
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_ended_pull_request_is_reported(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 5 of review 1: a merged or closed pull request is reported, also for a link nobody's `pr-outcomes`
+    covers (a person's link), so the hub stops relaying its notice and assigns no merged one again."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = repo(github).pulls[1]
+        pull.state, pull.closed = "closed", 1
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "closed"
+        pull.merged_sha, pull.merged_at = "a" * 40, 1
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "merged"
+        assert files.prompts == []
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_the_notice_crypto_binds_the_link_and_refuses_other_forms() -> None:
     key = prnotice.notice_key(bytes(range(32)))
+    mac = prnotice.conflict_mac_key(bytes(range(32)))
+    assert mac != key  # one key per purpose (04-crypto.md section 4.11b)
     tag = "T" * 42 + "E"
-    first = prnotice.conflict_key(key, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
-    assert first == prnotice.conflict_key(key, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
-    assert first != prnotice.conflict_key(key, base_sha="a" * 40, head_sha="c" * 40, tag=tag)
+    first = prnotice.conflict_key(mac, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
+    assert first == prnotice.conflict_key(mac, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
+    assert first != prnotice.conflict_key(mac, base_sha="a" * 40, head_sha="c" * 40, tag=tag)
+    assert first != prnotice.conflict_key(key, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
     assert len(first) == 43
     sealed = prnotice.seal_notice(key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, actor=None, conflict=first, text="x")
     assert prnotice.open_notice(key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, sealed=sealed) == (None, first, "x")

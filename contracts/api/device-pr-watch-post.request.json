@@ -26,7 +26,9 @@
             "enum": [
               "clean",
               "conflict",
-              "checking"
+              "checking",
+              "merged",
+              "closed"
             ]
           },
           "conflict_key": {

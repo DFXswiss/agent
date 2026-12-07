@@ -44,7 +44,9 @@
                 "enum": [
                   "clean",
                   "conflict",
-                  "checking"
+                  "checking",
+                  "merged",
+                  "closed"
                 ]
               },
               {

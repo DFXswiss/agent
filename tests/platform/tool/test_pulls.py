@@ -433,18 +433,22 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
     fresh = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
     assert {i["state_source"] for i in fresh} == {"device"}
     assert len(body_of(hub, requests_of(hub)[-1])["pulls"]) == 3
-    # show: the kept state without a device; "Fix conflicts" needs the fresh read (a fork is not known otherwise)
-    before = len(requests_of(hub))
+    # show: a kept conflict is read fresh, as "Fix conflicts" needs the pull request (a fork is not known otherwise)
+    script(hub, answers())
     shown = tool.run("pr", "show", "Octo/Repo#5")[1]
     assert (shown["merge_state"], shown["state_source"], shown["fixable"], shown["watch"]) == (
         "conflict",
-        "platform",
-        False,
+        "device",
+        True,
         kept["watch"],
     )
-    assert len(requests_of(hub)) == before
-    script(hub, answers())
-    assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fixable"] is True
+    # any other kept state (also an ended pull request) needs no device
+    for value in ("clean", "merged", "closed"):
+        kept["watch"] = {**kept["watch"], "state": value, "conflict_since": None, "told_at": None}
+        before = len(requests_of(hub))
+        shown = tool.run("pr", "show", "Octo/Repo#5")[1]
+        assert (shown["merge_state"], shown["state_source"], shown["fixable"]) == (value, "platform", False)
+        assert len(requests_of(hub)) == before
     # a watch that does not have the contract's shape is not used
     for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"checked_at": "never"}):
         kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, **wrong}

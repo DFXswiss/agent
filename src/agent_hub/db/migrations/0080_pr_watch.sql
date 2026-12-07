@@ -4,7 +4,7 @@
 --
 -- The hub still cannot read the index: a row names its link only by `(wg_id, epoch, tag)` of `hub.pr_link`.
 -- `pr_link_watch` is what the device of the task's newest main session last read at GitHub: `state` (`clean`,
--- `conflict` or `checking` while GitHub has not computed it), `conflict_key` (an opaque HMAC under a key of the
+-- `conflict`, `checking` while GitHub has not computed it, or `merged`/`closed` once it ended), `conflict_key` (an opaque HMAC under a key of the
 -- workgroup over the base tip and the head of a conflict, never the SHAs themselves; equal keys are the same
 -- conflict), `checked_at` (the hub's time of the newest report), `conflict_since` (the hub's time the current conflict
 -- was first reported) and `told_key`/`told_at`/`told_session_id`: the conflict a session of the task was told of, when
@@ -18,7 +18,7 @@ CREATE TABLE hub.pr_link_watch (
   wg_id           uuid        NOT NULL,
   epoch           integer     NOT NULL,
   tag             text        NOT NULL,
-  state           text        NOT NULL CHECK (state IN ('clean', 'conflict', 'checking')),
+  state           text        NOT NULL CHECK (state IN ('clean', 'conflict', 'checking', 'merged', 'closed')),
   conflict_key    text        NULL CHECK (length(conflict_key) = 43 AND conflict_key ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'),
   checked_at      timestamptz NOT NULL,
   conflict_since  timestamptz NULL,

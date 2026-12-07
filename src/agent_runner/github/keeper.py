@@ -83,9 +83,11 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
-   over the notice, which names `github.rebase` with the fork. It is told once per base tip, again for a new tip that
-   conflicts again, and retried in the next round while it could not be handed over; a suspended session is resumed
-   for it, and a session a credit or model pause holds is told in the first round after the pause.
+   over the notice, which names `github.rebase` with the fork. The keeper's own round tells it once per base tip, again
+   for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
+   session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
+   Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
+   session that failed or stopped, and writes the same `conflict` row, so it is told once by whichever comes first.
 
 **Migration numbers** (HOT-54, ADR-386 sections 1 and 3, `keeper_migrations`): every round that acts also checks the
 branch's own migrations against the new base tip of a base that declares `.agent/migrations.json`. When the keeper

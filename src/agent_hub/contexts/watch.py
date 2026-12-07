@@ -37,8 +37,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   which read the pull request's state themselves; a person who writes into the task reopens it as always, and its next
   session is told.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
-  report of the told key ends the waiting notice; a report of a state other than `conflict` drops it (the conflict was
-  resolved meanwhile). The device dedupes its own notices the same way (`agent_runner.github.watch`).
+  report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
+  pull request `merged` or `closed`) drops it, while `checking` (pending data) changes nothing but `checked_at`. A
+  kept notice is handed out only while the link's stored state is the conflict it names, of an open task whose link
+  has no final outcome. The device dedupes its own notices the same way (`agent_runner.github.watch`).
+- **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
+  `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned; a closed one stays (it may be
+  reopened) and moves to the end of the assignment with every report like every other.
 """
 
 from __future__ import annotations
@@ -73,7 +78,9 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (oldest first)."""
 ITEMS_MAX = 100
 """The items of one report."""
-STATES = ("clean", "conflict", "checking")
+STATES = ("clean", "conflict", "checking", "merged", "closed")
+ENDED_STATES = ("merged", "closed")
+"""A pull request that ended (a closed one may be reopened and stays assigned; a merged one is never assigned again)."""
 NEWEST_MAIN = (
     "SELECT s.id, s.state, s.device_id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
@@ -84,15 +91,22 @@ _ASSIGNED = (
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE l.wg_id = ANY(%s) AND t.state <> 'closed' AND l.outcome IS NULL AND l.sealed IS NOT NULL"
+    " AND w.state IS DISTINCT FROM 'merged'"
     " AND n.device_id = %s ORDER BY w.checked_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
     ' l.tag COLLATE "C" DESC LIMIT %s'
 )
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
+    " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
+    " JOIN hub.task t ON t.id = p.task_id"
+    " JOIN hub.pr_link_watch w ON w.wg_id = p.wg_id AND w.epoch = p.epoch AND w.tag = p.tag"
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='p.task_id')}) n ON true"
-    " WHERE p.wg_id = ANY(%s) AND n.device_id = %s AND n.state <> ALL(%s)"
+    " WHERE p.wg_id = ANY(%s) AND n.device_id = %s AND n.state <> ALL(%s) AND t.state <> 'closed'"
+    " AND l.outcome IS NULL AND w.state = 'conflict' AND w.conflict_key = p.conflict_key"
     ' ORDER BY p.created_at, p.epoch, p.tag COLLATE "C" LIMIT %s'
 )
+"""The kept notices of open tasks whose link is still in the conflict the notice names (never one of an ended pull
+request or of a conflict that was resolved or replaced)."""
 _LINK = (
     "SELECT l.task_id, t.state, n.id, n.state, n.device_id, t.org_id FROM hub.pr_link l"
     " JOIN hub.task t ON t.id = l.task_id"
@@ -150,12 +164,21 @@ def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str
 
 
 def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
-    """Store the state of the item; the conflict key the link's session was told of (None: none)."""
+    """Store the state of the item; the conflict key the link's session was told of (None: none). `checking` is
+    pending data (GitHub has not computed the state, or the device's merge has not confirmed it): it only renews
+    `checked_at` of a stored state and changes nothing else - a kept conflict, its start and its notice stay. Only a
+    state that settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
     previous = connection.execute(
         "SELECT state, conflict_key, conflict_since, told_key FROM hub.pr_link_watch"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         (item.wg_id, item.epoch, item.tag),
     ).fetchone()
+    if item.state == "checking" and previous is not None:
+        connection.execute(
+            "UPDATE hub.pr_link_watch SET checked_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (now, item.wg_id, item.epoch, item.tag),
+        )
+        return cast(str | None, previous[3])
     conflict = item.state == "conflict"
     since = None
     if conflict:
@@ -167,7 +190,7 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
         " conflict_since = EXCLUDED.conflict_since",
         (item.wg_id, item.epoch, item.tag, item.state, item.conflict_key if conflict else None, now, since),
     )
-    if not conflict:
+    if item.state in ("clean", *ENDED_STATES):
         _drop_notice(connection, item)
     return None if previous is None else cast(str | None, previous[3])
 
@@ -180,16 +203,14 @@ def _drop_notice(connection: Connection, item: Item) -> None:
 
 
 def _told(connection: Connection, item: Item, session: str, now: datetime) -> None:
-    """The session was told of the conflict `item.conflict_key`: the waiting notice of that key is done."""
+    """The session was told of the link's current conflict `item.conflict_key`: a waiting notice of the link is done,
+    also one of an older conflict (the told session knows the current one)."""
     connection.execute(
         "UPDATE hub.pr_link_watch SET told_key = %s, told_at = %s, told_session_id = %s"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s",
         (item.conflict_key, now, session, item.wg_id, item.epoch, item.tag),
     )
-    connection.execute(
-        "DELETE FROM hub.pr_link_notice WHERE wg_id = %s AND epoch = %s AND tag = %s AND conflict_key = %s",
-        (item.wg_id, item.epoch, item.tag, item.conflict_key),
-    )
+    _drop_notice(connection, item)
 
 
 def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetime) -> None:
