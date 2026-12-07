@@ -26,13 +26,14 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    (`generated_footer`), or when a `Co-authored-by:` trailer names AI or an address of a vendor of AI
    (`ai_co_author`). Distinctive names count at the start of a word, names that are also English words count as
    whole words (a version number may follow), case does not matter, and the text is normalised first: compatibility
-   forms, accents (precomposed or combining), invisible format characters and Latin look-alikes of other scripts do not hide a name. The list of names is
-   in the module (`TERMS`); a new vendor is one more entry. Trailers of the people who instructed a task
-   (`github.commit` `co_authors`) stay allowed.
+   forms, accents (precomposed or combining), invisible format characters and Latin look-alikes of other scripts do
+   not hide a name. The list of names is in the module (`TERMS`); a new vendor is one more entry. Trailers of the
+   people who instructed a task (`github.commit` `co_authors`) stay allowed.
 2. **Pre-checks.** Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
    `github.update_pull_request`, `github.create_issue`, `github.update_issue`, `github.commit` - refuses such a text
-   after the identity resolution, before the repository check and before anything is written (`text_gate.vendor_free`, the parameters of `text_gate.TEXT_FIELDS`: titles, texts, labels,
-   messages). The refusal is `params_invalid` with the pointer of the parameter and a message
+   after the identity resolution, before the repository check and before anything is written
+   (`text_gate.vendor_free`, the parameters of `text_gate.TEXT_FIELDS`: titles, texts, labels, messages). The
+   refusal is `params_invalid` with the pointer of the parameter and a message
    `vendor_names=<codes>: <field> line <n> column <m>: "<word>" ...` and the fix, so the session can correct the text
    and send it again. It is a local rejection like the comment gate's (ADR-382): no dedupe slot is taken.
 3. **The backstop.** The GitHub client refuses every write request whose body carries such a text before it is sent
@@ -40,7 +41,8 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    message): pull requests and their reviews and review comments, issues, labels and comments, commit messages (also
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
    runs and commit comments, replies, file commits and deletions through the contents endpoint, branch merges,
-   labels, milestones and the variables of a GraphQL mutation (`vendor_names.OUTGOING`). A test compares that list
+   labels, milestones and the variables of a GraphQL mutation except its node IDs, which are GitHub's opaque values
+   (`vendor_names.OUTGOING`, `vendor_names.texts_of`). A test compares that list
    with every write request to GitHub whose path is written in the call (below `/repos/` from all of
    `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`), and a second test lists every write
    request of the GitHub writers (`agent_runner/github`, `agent_runner/ci`) whose path is held in a name: a new write
@@ -51,7 +53,7 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    migration name that holds such a word) before it uploads anything; its log line names `reason=vendor_names` for
    the operator. The CI controller's statuses and release pull requests go through the same client; a refused one
    is logged as `ci.github_failed call=<call> error=vendor_names` (`agent_runner/ci/github.py`), never as GitHub's own
-   refusal.
+   refusal, and a refused last status of a superseded head is dropped at once (`controller.PERMANENT`).
 4. **Not judged**: the content of files in a commit (blobs and trees), names of branches and refs, and everything read
    from GitHub. There is no exception list and nothing is rewritten: a text that cannot leave out such a word (a path,
    a branch name) is refused, and the owner decides about the case.
@@ -60,8 +62,11 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    second run), and every pass lane records `Provider: agent`, `Model: Review session <ID>`, `Model number: <ID>`,
    `<ID>` the session that ran the review (the coordinator of `agent_cli`: a stable ID per task and run,
    `coordinator_a38.review_session`). The guard keeps reading the slot without judging it, so older comments that name
-   a model stay valid on running pull requests; a new one cannot carry a name because the rule refuses it. `docs/a38.md`,
-   `docs/a38-guard.md`, the worked comments, the fixture, the harness rules and the review skill say so.
+   a model stay valid on running pull requests; a new one cannot carry a name because the rule refuses it.
+   `docs/a38.md`, `docs/a38-guard.md`, the worked comments, the fixture, the harness rules and the review skill say
+   so. The legacy files this changes outside the platform areas (the coordinator and its tests, the guides, the
+   worked comments and the review skill) are named as ordered by the owner in
+   `tests/platform/test_legacy_untouched.py` (`ORDERED_NAME_FILES`, next to `ORDERED_CI_FILES`).
 6. **No attribution.** The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
    and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
    image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
