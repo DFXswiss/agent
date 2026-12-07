@@ -1,13 +1,14 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113, ADR-628): "Automatic" (the workgroup's or organization's
 // default when it is enabled for the workgroup, else the task owner's primary account, else the operator's) or one of
-// the identities the task may choose – the task owner's own accounts and the company accounts of the organization
-// enabled for the workgroup. `ownerId` is the task's owner (absent: a new task, whose creator is its owner); the viewer's
-// own accounts are offered only when the viewer is that owner, so a writer of another person's task never sees an
-// own account the hub would refuse. Shown only when there is a choice, or with `always` (a task with a stored choice,
-// which stays listed as the current value when it is not offered, so a writer can keep or clear it). In a private organization only the owner's own
-// accounts are offered and a line says that GitHub actions always use the task owner's own account. With a company
-// account chosen a line says what that means: the company account commits and opens the pull request, the person who
-// gave the instruction is named as co-author (when that person has an own GitHub account).
+// the identities the task may choose, as the hub lists them for the workgroup (`choices`, E-58) – the viewer's own
+// accounts and the company accounts of the organization enabled for the workgroup. `ownerId` is the task's owner
+// (absent: a new task, whose creator is its owner); the viewer's own accounts are offered only when the viewer is that
+// owner, so a writer of another person's task never sees an own account the hub would refuse. Shown only when there is
+// a choice, or with `always` (a task with a stored choice, which stays listed as the current value when it is not
+// offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
+// a line says that GitHub actions always use the task owner's own account. With a company account chosen a line says
+// what that means: the company account commits and opens the pull request, the person who gave the instruction is
+// named as co-author (when that person has an own GitHub account).
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { useStore } from '../hooks/useStore';
@@ -23,13 +24,14 @@ export const AUTOMATIC = '';
 function useUsableIdentities(org: string, wg: string, ownerId?: string) {
   const { app } = useAppEnv();
   const viewer = useStore((state) => state.me.userId, app.store);
-  // the owner's own accounts only: the viewer's when the viewer owns the task (or creates it), none otherwise
-  const userId = ownerId === undefined || ownerId === viewer ? viewer : null;
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
-  // an organization whose log is not verified yet offers nothing but the own accounts
+  // the hub names what the workgroup may use; an organization whose log is not verified yet offers nothing but the
+  // own accounts
   const isPrivate = log === null || log.private;
-  return usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
+  const usable = usableIdentities(state.identities, state.choices, { wg, private: isPrivate });
+  // the owner's own accounts only: the viewer's when the viewer owns the task (or creates it), none otherwise
+  return ownerId === undefined || ownerId === viewer ? usable : usable.filter((item) => item.status === 'company');
 }
 
 export function IdentityChoice({
