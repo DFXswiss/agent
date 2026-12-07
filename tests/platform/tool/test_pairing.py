@@ -61,7 +61,7 @@ def test_pair_hands_the_browser_a_private_redirect_file_never_the_link(
 ) -> None:
     """The link names the pairing and the listener's port: the browser's argument is only the redirect file's URI
     (`0600`), which forwards to the link and is removed when the wait ends. Stderr names the file (never the link) and
-    `--no-browser` for a browser that shows no page."""
+    `--no-browser` for a browser that shows an error page (a sandboxed one cannot read the state directory) or none."""
     user = hub.add_user()
     run, link = start_pair(tool, hub)
     redirect, url = opened_redirect(tool)
@@ -73,7 +73,8 @@ def test_pair_hands_the_browser_a_private_redirect_file_never_the_link(
     assert f"c={link['c']}" not in argument
     assert "/connect#" not in argument
     err = stderr_naming(capsys, redirect)
-    assert "--no-browser" in err
+    assert "shows an error page or no page, run pair --no-browser" in err
+    assert "sandboxed browser" in err
     assert link["p"] not in err
     assert "/connect#" not in err
     assert post_form(int(link["c"]), browser_confirms(hub, user, link))[0] == 303

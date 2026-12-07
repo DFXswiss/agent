@@ -3,8 +3,9 @@ browser and the loopback handover.
 
 The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
 browser opens a redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only
-content forwards to the link (`redirect_path`, `write_redirect`); stderr names that file (never the link) for a
-browser that shows no page. `--no-browser` prints the link on stderr instead.
+content forwards to the link (`redirect_path`, `write_redirect`). A sandboxed browser (a snap or Flatpak package)
+cannot read the state directory and shows an error page: for that case and for a browser that shows no page, stderr
+names `pair --no-browser` and the file (never the link). `--no-browser` prints the link on stderr instead.
 
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
@@ -524,7 +525,8 @@ def pair(
             write_redirect(home, redirect, url)
             open_browser(environ, redirect.as_uri())
             print(
-                f"agent-platform: if the browser shows no page, open {redirect} or run pair --no-browser",
+                "agent-platform: if the browser shows an error page or no page, run pair --no-browser"
+                f" (a sandboxed browser cannot read {redirect})",
                 file=sys.stderr,
             )
         else:

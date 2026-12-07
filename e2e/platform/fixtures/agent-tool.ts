@@ -1,10 +1,10 @@
 // The user's agent tool `agent-platform` on the orchestrator's machine (orchestrator/routes/agent_tool.py): each
 // `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the redirect file the tool handed to its
-// browser stand-in in the user's page (it forwards to the `/connect` link) and confirms with the passkey; the page then hands the secret over to the tool's
-// loopback listener (T1: browser and tool on one machine). `agentTool` runs any other command and returns the JSON
-// object it printed; `agentToolRun` returns the whole run (exit code and output) for commands that are meant to fail.
-// `copyAgentHome` copies one computer's agent state to a new computer; `agentState` reads a computer's stored state and
-// private keys (what an attacker holding that copy has).
+// browser stand-in in the user's page (it forwards to the `/connect` link) and confirms with the passkey; the page then
+// hands the secret over to the tool's loopback listener (T1: browser and tool on one machine). `agentTool` runs any
+// other command and returns the JSON object it printed; `agentToolRun` returns the whole run (exit code and output)
+// for commands that are meant to fail. `copyAgentHome` copies one computer's agent state to a new computer;
+// `agentState` reads a computer's stored state and private keys (what an attacker holding that copy has).
 import { expect, type Page } from '@playwright/test';
 import { anonymousBudget, COST } from './identity.ts';
 import type { Orchestrator } from './orchestrator.ts';
