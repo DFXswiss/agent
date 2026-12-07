@@ -37,6 +37,13 @@ export const OVERVIEWS = [
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**
+ * The two overviews of the open tasks that are no situation (`waiting` and `no_agent` span several; `working` is both):
+ * a saved view's `overview` may name them (the contract's closed list is the three overviews and the situations,
+ * ADR-455 section 6), and the hub reads them as its query `overview`.
+ */
+export const COARSE = ['waiting', 'no_agent'] as const;
+
+/**
  * Whether the list of `key` is filtered by the overview: a row does not carry its attention record, so a changed row
  * is not moved into or out of such a list here - the list loads again instead (`TaskTable`).
  */
@@ -112,8 +119,11 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
   const filter = parseFilter(key);
   for (const name of NAMES) {
     const value = filter[name];
-    // the situation of the open tasks is the hub's query parameter `situation` (HOT-53)
-    if (value != null && (withOrder || name !== 'order')) params.set(name === 'overview' ? 'situation' : name, value);
+    // the situation of the open tasks is the hub's query parameter `situation` (HOT-53); one of the three overviews a
+    // view may keep (the agent tool's `--overview waiting|no-agent`, `view_filters.overview`) its parameter `overview`
+    const hub =
+      name !== 'overview' ? name : (COARSE as readonly string[]).includes(value ?? '') ? 'overview' : 'situation';
+    if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
   }
 }
 

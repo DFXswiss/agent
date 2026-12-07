@@ -51,7 +51,8 @@ All settings are environment variables `AGENT_RUNNER_*` ([05 §1.3](../spec/05-r
 an unknown name or an invalid value stops the process with `config_invalid <NAME>` (the value is never echoed).
 Required for the daemon: `AGENT_RUNNER_HUB_URL` (`https://`), `AGENT_RUNNER_PLATFORM_ROOT_KEY`; connecting GitHub with the device flow
 needs `AGENT_RUNNER_GITHUB_CLIENT_ID` (the GitHub App of ADR-015 with the repository permissions Contents, Pull
-requests and Issues "Read and write" and Metadata "Read-only") and, so that one sign-in reaches every repository of
+requests and Issues "Read and write" and Metadata "Read-only"; Actions "Read and write" for `github.get_job_logs` and
+`github.rerun`, ADR-552) and, so that one sign-in reaches every repository of
 the account (rule E-29, ADR-077), `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`: the public client ID of an OAuth App the
 operator registers once at GitHub (Settings → Developer settings → OAuth Apps → New OAuth App; any homepage and
 callback URL, the callback is not used; tick "Enable Device Flow"; no client secret is created or stored). With it
@@ -170,7 +171,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `os` | macOS | `unsupported` – other OS |
 | `lima` | `limactl` ≥ 2.3.0 | `lima_missing` / `lima_version` – install or update Lima |
 | `vz` | `vz` VM type available | `vz_unavailable` |
-| `postgresql` | store answers | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log |
+| `postgresql` | store answers and asks for the password at a login of the role `agent` without it (value `auth=scram-sha-256`) | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log; `store_auth` – asked right after `doctor`'s own start of the store, which already set the store's rule again: `auth=none` – the running server still lets the role in without a password, so its rule changed after that start: run `doctor` again, and if it stays, compare `pg/data/pg_hba.conf` under the runner home with the rule of 05-runner.md §1.4 and read `pg/pg.log`; `auth=unknown` – the server gave neither answer within 5 s (not reachable, still starting, no free connection): read `pg/pg.log` and run `doctor` again |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
 | `login_cli` | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable` |
@@ -199,7 +200,8 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 ### After a power cut (check list)
 
 1. `agent-runner doctor`: every check `ok` (or the known `warn`). `postgresql` fails: the store did not start – read
-   `pg/pg.log` under the runner home; `store_not_durable` in the daemon log means the cluster did not take
+   `pg/pg.log` under the runner home – or, with `store_auth`, its answer to a login without the password was not the
+   password question (§4); `store_not_durable` in the daemon log means the cluster did not take
    `wal_sync_method = fsync_writethrough` (each start sets it; check `pg/data/postgresql.auto.conf`).
 2. `sync`: `clear`. A `runner.alert outbox_conflict_recovered` in the log is the self-repair and needs nothing; a
    `sync_fatal` is a real conflict (table above).

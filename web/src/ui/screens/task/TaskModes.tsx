@@ -167,7 +167,7 @@ export function TaskModes({
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={() => on([...missing].reverse().concat(choice))}
+              onClick={() => on([...missing, choice])}
               data-testid="task.modes.on-both"
             >
               {t('modes.on.both', { modes: titles(missing) })}

@@ -1,0 +1,16 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "table",
+  "filters": {},
+  "columns": [
+    "title"
+  ],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  },
+  "titles": {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}

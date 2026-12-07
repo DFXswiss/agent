@@ -7,8 +7,10 @@ decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the 
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`) and records the hint
 `session.start {session_id}` for
 that device; without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
-reason. Both end with the `session` frame and the task derivation. Callers hold the task row (`lock_task`) or have
-just created it.
+reason. Both end with the `session` frame and the task derivation. The frame of a newly created main session also
+carries the task's `task_usage` (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main
+session's, unknown until its first usage item, so the chat's usage strip drops the former main session's share at
+once. Callers hold the task row (`lock_task`) or have just created it.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.consumption.totals import usage_totals
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -39,9 +42,11 @@ def place(
     actor: Actor,
     effects: Effects,
     reopen: bool = False,
+    created: bool = False,
 ) -> TaskRow:
     """Apply the scheduler's decision to a waiting session (module docstring); the task after the derivation
-    (`reopen`: a follow-up prompt reopens a closed task)."""
+    (`reopen`: a follow-up prompt reopens a closed task; `created`: the session was just created, so the frame also
+    carries the task's `task_usage`)."""
     reason = None
     if isinstance(decision, Placement):
         connection.execute(
@@ -51,7 +56,11 @@ def place(
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
     else:
         reason = decision.reason
-    effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
+    frame = rows.session_frame(connection, session_id)
+    if created:
+        # a new main session: its context share is not known yet, so the strip must not keep the former one's
+        frame["task_usage"] = usage_totals(connection, task.id)
+    effects.org_frame(task.org_id, "session", frame)
     return refresh_task(connection, task, now, actor, effects, scheduling_reason=reason, reopen=reopen)
 
 
@@ -91,4 +100,4 @@ def create_main_session(
         session_id=session_id,
         target=("session", session_id),
     )
-    return place(connection, task, session_id, decision, now, actor=actor, effects=effects, reopen=reopen)
+    return place(connection, task, session_id, decision, now, actor=actor, effects=effects, reopen=reopen, created=True)
