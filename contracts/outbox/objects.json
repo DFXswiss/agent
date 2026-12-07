@@ -4273,7 +4273,7 @@
       ]
     },
     "body_child_prompt": {
-      "description": "an instruction of a child whose parent runs on another device (ADR-631 section 7), only to a hub that lists remote_children or child_prompts: step routed - pushed by the device the parent session (the operation's session) runs on, for its subagent.instruct or subagent.stop to session_id, the operation's child; the hub lists an instruction to the child's device (child_prompts) and stops the child for a stop. step accepted - pushed by the device the child runs on once it handed the instruction over; the hub lists it to the parent's device (remote_children[].accepted). at is the device time. step refused (the child's device can never hand the instruction over) names the code",
+      "description": "an instruction of a child whose parent runs on another device (ADR-631 section 7), only to a hub that sends capacity_move: step routed - pushed by the device the parent session (the operation's session) runs on, for its subagent.instruct or subagent.stop to session_id, the operation's child; the hub lists an instruction to the child's device (child_prompts) and stops the child for a stop. step accepted - pushed by the device the child runs on once it handed the instruction over; the hub lists it to the parent's device (remote_children[].accepted). at is the device time. step refused (the child's device can never hand the instruction over) names the code",
       "oneOf": [
         {
           "type": "object",
@@ -4285,12 +4285,12 @@
               "$ref": "../common.json#/$defs/uuid"
             },
             "step": {
-              "type": "string",
+              "$ref": "../common.json#/$defs/child_prompt_step",
               "enum": [
                 "routed",
                 "accepted"
               ],
-              "description": "routed or accepted (common.json#/$defs/child_prompt_step)"
+              "description": "routed or accepted"
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
@@ -4314,7 +4314,7 @@
               "$ref": "../common.json#/$defs/uuid"
             },
             "step": {
-              "type": "string",
+              "$ref": "../common.json#/$defs/child_prompt_step",
               "const": "refused"
             },
             "at": {
