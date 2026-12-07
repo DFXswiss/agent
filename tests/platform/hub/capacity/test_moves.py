@@ -1498,6 +1498,33 @@ def test_a_turn_no_queue_prompt_started_is_not_cut(moves: Moves, reason: str) ->
     assert moves.mark(session).requested_at is None
 
 
+@pytest.mark.parametrize("since", [None, timedelta(days=1), -timedelta(days=1)], ids=["no_row", "by_number", "by_time"])
+def test_a_counted_step_that_delivered_no_prompt_is_not_cut(moves: Moves, since: timedelta | None) -> None:
+    """The newest `working` step took no prompt (none waited): the newest delivered prompt is the one of the earlier,
+    finished turn, so the hub asks no cut naming it; the task moves after its turn. `since`: when the hub began to
+    match steps by time, from now (`hub.prompt_steps_by_time`; None: no row, every step counted by number)."""
+    if since is None:
+        moves.desk.execute("DELETE FROM hub.prompt_steps_by_time")
+    else:
+        moves.desk.execute("UPDATE hub.prompt_steps_by_time SET since = %s", moves.now() + since)
+    task, session = moves.task(state="working")
+    first = moves.routed(task)[session].delivered[-1].event_id
+    moves.desk.hub.clock.advance(1)
+    moves.desk.transition(session, "idle")
+    moves.desk.hub.clock.advance(1)
+    moves.desk.transition(session, "working")  # a counted step with no prompt waiting
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "workvm.request")
+    moves.make_short(task=task)
+    assert [prompt.event_id for prompt in moves.routed(task)[session].delivered] == [first]
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE session_id = %s", session)
+    moves.idle(session)
+    found = moves.mark(session)
+    assert (found.open, found.cut, found.prompt_event_id, found.target) == (True, False, None, moves.room.id)
+
+
 def test_a_turn_is_not_cut_while_another_session_of_the_task_works(moves: Moves) -> None:
     task, session, _prompt = _cut_scene(moves)
     moves.desk.execute(

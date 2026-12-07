@@ -40,7 +40,9 @@ and the task then moves after its turn (`settle`, `move_after_turn`). The check 
 compared): the turn
 began when the hub recorded the delivery of the prompt that started it - the hub time (`received_at`) of the main
 session's newest `working` transition, which must have been started by a queue prompt (not `platform_prompt` or
-`typed_prompt`) that the routing counts as delivered; no other session of the task has a turn running and no child on
+`typed_prompt`) that the routing counts as delivered by that very step (`_turn_prompt`: since the hub matches steps
+by time, `prompts.delivered_count`, a counted step may deliver nothing, and the newest delivered prompt is then the one
+of an earlier, finished turn: no cut); no other session of the task has a turn running and no child on
 another device is busy (`remote_child_busy`); and no operation of any session of the task was registered since then
 (the hub time of its decision, `decided_at`) whose class (`contracts/ops/classes.json`,
 `agent_hub.profiles.model.CLASSES`) is not `read`, in any state but `rejected` and `denied` - except the newest
@@ -49,7 +51,7 @@ another device is busy (`remote_child_busy`); and no operation of any session of
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -359,7 +361,7 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
     ).fetchone()
     if turn is None or turn[1] in prompts.UNCOUNTED_TURNS:
         return None
-    delivered = prompts.routing(connection, [task_id])[str(session_id)].delivered
+    started = _turn_prompt(connection, task_id, session_id, turn[0])
     others = cast(
         tuple[bool],
         connection.execute(
@@ -367,7 +369,7 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
             (task_id, session_id, list(TURN_STATES)),
         ).fetchone(),
     )[0]
-    if not delivered or others or remote_child_busy(connection, task_id):
+    if started is None or others or remote_child_busy(connection, task_id):
         return None
     found = connection.execute(
         "SELECT id, type, session_id, state FROM hub.operation WHERE task_id = %s AND decided_at >= %s"
@@ -384,4 +386,29 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
     )
     if any(CLASSES.get(row[1]) != "read" for row in found if row[0] != waiting):
         return None
+    return started
+
+
+def _turn_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | str, began: datetime) -> str | None:
+    """The queue prompt the main session's counted step at `began` (the hub time of its newest `working` transition)
+    delivered, None when that step delivered none: the newest prompt the routing counts as delivered, but only when the
+    session's steps without that step deliver one prompt fewer (module docstring, "The hub's pre-filter of a cut")."""
+    task, session = str(task_id), str(session_id)
+    given = prompts.task_prompts(connection, [task])[task]
+    mains = prompts.main_sessions(connection, [task])[task]
+    delivered = {item.session_id: item for item in prompts.route(given, mains, task)}[session].delivered
+    without = [_without_step(main, began) if main.session_id == session else main for main in mains]
+    before = {item.session_id: item for item in prompts.route(given, without, task)}[session].delivered
+    if not delivered or len(before) != len(delivered) - 1:
+        return None
     return delivered[-1].event_id
+
+
+def _without_step(main: prompts.Main, at: datetime) -> prompts.Main:
+    """`main` without its counted step at `at`: one step fewer counted by number before `since`, or that step left out
+    of the steps matched by time from `since` on (`prompts.main_sessions`)."""
+    if main.since is not None and at >= main.since:
+        steps = list(main.done_at or ())
+        steps.remove(at)
+        return replace(main, done_at=tuple(steps))
+    return replace(main, done=main.done - 1)
