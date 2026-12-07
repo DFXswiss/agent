@@ -53,7 +53,10 @@ The user decided (2026-12-03):
    `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
    listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
    keeps small (ADR-086 §1).
-2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
+2. **What is shown: numbers, never the owner** (amended by
+   [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
+   the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the
+   operator's pool stays without owner). `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
    main line of a screen), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest

@@ -21,7 +21,7 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool, wait_for
 from .fakes.relay import opened, relay
 from .fakes.subscriptions import KIND, add, state_of
-from .hubfake import HubFake, Json, User, now_ms_text
+from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
 from .test_admit import paired, team
 
@@ -344,6 +344,44 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """ADR-754: the callers that use the entries only (`named` false: history, `OwnNames`, the KAS mailboxes) read no
+    names; an organization whose names cannot be read leaves its group and owners unnamed, never the rest of the list
+    (as the page shows an unknown person)."""
+    hub.anchor_user(account)
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    assert tool.run("org", "admit", "--org", acme, "--user", bob.id, "--name", "Bob")[0] == 0
+    one, two = uuid7(), uuid7()
+    state_of(hub).shared = [
+        _shared_row(one, None, pool=False, org=acme, owner=bob.id),
+        _shared_row(two, None, pool=False, org=beta, owner=bob.id),
+    ]
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        quiet = subscriptions.overview(opened, named=False)
+    finally:
+        opened.close()
+    assert [(group["org_id"], group["org"]) for group in quiet["shared"]] == [(acme, None), (beta, None)]
+    assert [(entry["owner_id"], entry["owner"]) for entry in subscriptions.shared_entries(quiet)] == [
+        (bob.id, None),
+        (bob.id, None),
+    ]
+    original = hub.r_events
+
+    def refused(request: Request, body: Any, scope: str) -> tuple[int, Any]:
+        return (503, {"error": "unavailable"}) if scope == beta else original(request, body, scope)
+
+    hub.override("r_events", refused)
+    code, partly = tool.run("subscriptions", "list")
+    hub.restore("r_events")
+    assert code == 0, partly
+    assert [group["org"] for group in partly["shared"]] == ["Acme", None]
+    assert [entry["owner"] for entry in subscriptions.shared_entries(partly)] == ["Bob", None]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

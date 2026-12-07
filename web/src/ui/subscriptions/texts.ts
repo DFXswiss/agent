@@ -9,10 +9,12 @@ import {
   unverifiable,
   untilParts,
 } from '../../core/subscriptions/subscriptions';
+import { createContext, useContext } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
+import '../../core/i18n/lazy/subusage';
 
 /** Older than this, a measurement is marked old. */
 export const OLD_MS = 60 * 60 * 1000;
@@ -21,9 +23,14 @@ export const TICK_MS = 30_000;
 
 export const percent = (share: number): string => `${Math.round(share * 10) / 10}%`;
 
+/** The owners of the shared subscriptions of the page by record ID, as their organization's member list names them
+ *  (ADR-754; `useOwnerNames` of `ProviderList.tsx` provides them); empty outside the list. */
+export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
+
 /** Texts of the area with the time to a reset, the age of a read and the name of a window. */
 export function useTexts() {
   const { t, locale } = useI18n();
+  const owners = useContext(OwnerNames);
   // the release time as the section "Model access and quotas" writes it (ADR-081 section 6)
   const clock = useClock();
   const until = (at: number, now: number): string => {
@@ -42,16 +49,23 @@ export function useTexts() {
       : window.startsWith('weekly:')
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
-  // one that does not verify is never named by what it claims (ADR-082 section 9.14); another owner's subscription is
-  // never named by its owner (ADR-703): a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total
-  // and the labels of its bars tell several of them apart; its line shows the sentence with the ID as a second line
-  // (`NoName`); `sharedName` names every further subscription of another owner so, also one the list does not hold
+  // one that does not verify is never named by what it claims (ADR-082 section 9.14); a row of another owner's
+  // subscription is a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total and the labels of
+  // its bars tell several of them apart: "Subscription of <owner>" for one shared with an organization whose owner the
+  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line shows the sentence with the ID as a second
+  // line (`NoName`); `sharedName` names every further subscription of another owner outside this list so (the usage
+  // overview, the served subscriptions: by its `primary` flag alone, ADR-703 section 6)
   const sharedName = (id: string): string => `${t('subscriptions.shared.name')} (${t('names.id.value', { id })})`;
+  /** The sentence of a row of another owner's subscription, without its ID (module comment above). */
+  const sharedText = (row: SubscriptionRow): string => {
+    const owner = owners.get(row.key);
+    return owner === undefined ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
+  };
   const rowName = (row: SubscriptionRow): string =>
     unverifiable(row)
       ? t('subscriptions.unverifiable.name')
       : row.source === 'shared'
-        ? sharedName(row.key)
+        ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
         : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
@@ -62,7 +76,21 @@ export function useTexts() {
     const parts = ageParts(at, now);
     return t(`subscriptions.since.${parts.unit}`, { n: parts.value });
   };
-  return { t, locale, clock, until, release, age, windowName, rowName, sharedName, freeText, netText, since };
+  return {
+    t,
+    locale,
+    clock,
+    until,
+    release,
+    age,
+    windowName,
+    rowName,
+    sharedName,
+    sharedText,
+    freeText,
+    netText,
+    since,
+  };
 }
 
 /** "usable" or "not usable" and when: the text of the one figure of a subscription. One only to look at (`only`,

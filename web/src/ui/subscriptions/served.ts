@@ -96,7 +96,7 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
   return useCallback<ServedName>(
     (served) => {
       if (served.ownerId !== me) {
-        // a further subscription of another owner is never named by its owner (ADR-703): the sentence with its ID, as
+        // a further subscription of another owner is never named by its owner here (ADR-703 §6, ADR-754 §9): the sentence with its ID, as
         // "My subscriptions" names a shared one; another person's own one by its owner (ADR-103 section 3)
         return served.primary
           ? t('subusage.foreign', { name: personName(t, directory, served.ownerId) })

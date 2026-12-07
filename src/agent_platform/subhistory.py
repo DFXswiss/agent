@@ -378,7 +378,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     answer = read_pages(account, {"since": _text(since), "until": _text(until), "step": str(step)})
     records, files = parsed(account, answer, step, since)
     empty: dict[str, Any] = {"subscriptions": [], "shared": [], "shared_truncated": False}
-    listed = overview(account) if records or files else empty
+    listed = overview(account, named=False) if records or files else empty
     # the subscriptions of other owners the user's sessions may use count in `workspace`, as on the page (ADR-703)
     entries = [*listed["subscriptions"], *shared_entries(listed)]
     rows = rows_of(entries, records, files)

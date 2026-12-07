@@ -651,8 +651,10 @@ test('a member sees the subscription another member released for the organizatio
   await page.getByTestId('login.submit').click();
   await page.getByTestId('submanage.add-several').click();
   await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
+  await page.getByTestId('subbatch.entry.1.remove').click(); // one subscription: the form starts with two rows
   await page.getByTestId(`subbatch.orgs.${owner.org}`).check();
   await page.getByTestId('subbatch.start').click();
+  await expect(page.getByTestId('subbatch.progress')).toBeVisible();
   // the record and the mirror of its use are written before the login (ADR-100 section 1)
   const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;

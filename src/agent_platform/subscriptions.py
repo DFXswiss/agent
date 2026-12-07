@@ -27,7 +27,8 @@ measure only). The token is created on the device and never printed here.
   groups `{org_id, org, subscriptions}` ordered by organization ID with the organization's verified name, then the
   operator's pool with `org_id` and `org` null), each subscription once and most room first - `label` (`shared-` and
   the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
-  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere;
+  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
+  or its names cannot be read, which leaves the rest of the list as it is;
   the pool: both null; never an address or the subscription's own name), `use` (`pool`, the user's organizations it
   is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
@@ -124,7 +125,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_platform import devicereq, vnc
-from agent_platform.account import Account, unverified
+from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
 from agent_platform.devicereq import (
@@ -488,23 +489,39 @@ def shared_org(via: dict[str, Any]) -> str | None:
     return orgs[0] if orgs else None
 
 
-def _shared_groups(account: Account, shared: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _org_names(account: Account, org: str) -> Names | None:
+    """The verified names of one organization of a shared subscription, None when they cannot be read now (its log or
+    its profile events do not verify, the hub refuses): that organization's group and owners stay unnamed and the
+    list goes on, as the page shows an unknown person (`Account.display_name` reads names the same way)."""
+    try:
+        return account.names(org)
+    except (PlatformError, KeyError, TypeError):
+        return None
+
+
+def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) -> list[dict[str, Any]]:
     """`shared` of `list` (module docstring): one group per organization (`shared_org`), ordered by organization ID,
     with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
     subscription once, most room first, an organization share with its owner's member name of that organization
-    (`Account.names`; null while the organization names the owner nowhere)."""
-    names: dict[str, Any] = {}
+    (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
+    Without `named` no names are read (`org` and `owner` null): for the callers that use the entries only."""
+    names: dict[str, Names | None] = {}
     grouped: dict[str | None, list[dict[str, Any]]] = {}
     for item in shared:
         org = shared_org(item["via"])
         if org is not None and org not in names:
-            names[org] = account.names(org)
+            names[org] = _org_names(account, org) if named else None
+        found = None if org is None else names[org]
         owner = item.get("owner_id")
         # `_shared_meta` refuses an owner without an organization
-        name = None if owner is None or org is None else names[org].members.get(owner)
+        name = None if owner is None or found is None else found.members.get(owner)
         grouped.setdefault(org, []).append(_shared_entry(item, name))
     groups = [
-        {"org_id": org, "org": names[org].org, "subscriptions": sorted(grouped[org], key=_most_room)}
+        {
+            "org_id": org,
+            "org": None if (found := names[org]) is None else found.org,
+            "subscriptions": sorted(grouped[org], key=_most_room),
+        }
         for org in sorted(org for org in grouped if org is not None)
     ]
     if None in grouped:
@@ -517,17 +534,18 @@ def shared_entries(listed: dict[str, Any]) -> list[dict[str, Any]]:
     return [entry for group in listed["shared"] for entry in group["subscriptions"]]
 
 
-def overview(account: Account) -> dict[str, Any]:
+def overview(account: Account, named: bool = True) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, under `shared` grouped by organization (`_shared_groups`, ADR-754), and
-    `shared_truncated` when the hub's bound left some out."""
+    `shared_truncated` when the hub's bound left some out. Without `named` the organizations and owners of `shared` are
+    not read (the callers that need the entries only: `subscriptions history`, `OwnNames`, `kas_mailbox`)."""
     found, shared, truncated = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
     return {
         "subscriptions": sorted(entries, key=_most_room),
-        "shared": _shared_groups(account, shared),
+        "shared": _shared_groups(account, shared, named),
         "shared_truncated": truncated,
     }
 
@@ -1128,7 +1146,7 @@ class OwnNames:
 
     def get(self, record_id: str) -> dict[str, Any]:
         if self.found is None:
-            self.found = {item["id"]: item for item in overview(self.account)["subscriptions"]}
+            self.found = {item["id"]: item for item in overview(self.account, named=False)["subscriptions"]}
         return self.found.get(record_id, {})
 
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:

@@ -1051,6 +1051,17 @@ describe('the page', () => {
       expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Subscription of AdaID: ${id(71)}`),
     );
     expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Subscription of Ada (ID: ${id(71)})`);
+    // its (i) and the (i) of the total name it alike (ADR-754: one name per row on the page)
+    fireEvent.click(owned.getByTestId('subscriptions.account.why'));
+    expect(screen.getByTestId('subscriptions.account.why.sheet')).toHaveTextContent(
+      `Subscription of Ada (ID: ${id(71)})`,
+    );
+    fireEvent.click(screen.getByTestId('subscriptions.account.why.close'));
+    fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
+    expect(screen.getByTestId('subscriptions.section.why.sheet')).toHaveTextContent(
+      `Subscription of Ada (ID: ${id(71)})`,
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
     // the operator's pool: a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
     expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
