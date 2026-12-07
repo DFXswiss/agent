@@ -33,7 +33,10 @@ last instruction, not on whose task it is.
    `runner.alert github_identity_foreign operation_id= task_id= session_id= source=`; the Grafana rule
    `agent-runner-github-identity-foreign` (critical, no `for`) fires on any increase within 15 minutes. The rounds of
    the branch keeper and the outcome reads act for a task and count as well; only a person's own read on their own
-   device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm.
+   device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm. These
+   rounds are never registered at the hub, so H2 does not back them: besides the person of the turn
+   (`actor_gone`, ADR-089), the task owner must still write in the session's workgroup
+   (`credentials.acting.still_acting`); otherwise the round uses nobody's connection (`owner_gone`).
 5. **Hub** (backstop): H2a of the operation registration checks `github_identity` against the task owner, not
    `triggered_by`; `PUT /v1/tasks/{task}/github-identity` requires that the task owner may use the chosen identity, in
    addition to the caller.

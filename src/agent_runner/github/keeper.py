@@ -22,8 +22,9 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) for the task owner
    (`Stand.owner_id`, ADR-628), whose acting user is the person of the session's last turn
    (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while that person still writes in the
-   session's workgroup (`credentials.acting.still_acting`; else `actor_gone`); none, or no usable identity, is a round
-   without action; the workgroup's repository list and protected branches
+   session's workgroup (`credentials.acting.still_acting`; else `actor_gone`) and the task owner does too (else
+   `owner_gone`); none, or no usable identity, is a round without action; the workgroup's repository list and
+   protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
@@ -1077,12 +1078,16 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
         acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
+        owner = None if session is None else session.owner_id
+        owner_acts = await acting.still_acting(env.context, conn, item.session_id, owner)
     if session is None or session.state not in ACTIVE:
         return None
     if actor is None:
         raise Skip("no_actor")
     if acts is None:
         raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
+    if owner_acts is None and owner is not None:
+        raise Skip("owner_gone")  # the task owner, whose identities the round uses, no longer writes there (ADR-628)
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

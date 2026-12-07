@@ -90,7 +90,7 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   still be known, the acting user of HOT-28's continuations), within the workgroup's repository list and never on a
   protected branch. That person counts only while the device's verified log still gives them `wg:write` on the
   session's workgroup (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no
-  personal connection is used.
+  personal connection is used. The same holds for the task owner, whose identities the round uses (`owner_gone`).
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).
