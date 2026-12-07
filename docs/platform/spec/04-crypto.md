@@ -53,12 +53,18 @@ their vectors: [key model](../key-model.md)** (§11).
 | Agent key **(new, ADR-056)** | X25519 `kem` + Ed25519 `sig` | agent tool on the user's computer | `$AGENT_PLATFORM_HOME/agent.key` (0600) | public keys; the user's identity sealed to it (needs the handover secret, `11-agent-access.md` §3) |
 | Org key `OK_e` | 32 B, epoch e | admin browser (genesis/rotate) | org members (users), devices assigned to any wg of the org or to the org (ADR-075) **(changed: devices receive OK, ADR-007)** | wraps only |
 | Workgroup key `WK_e` | 32 B, epoch e | admin/writer browser | wg members, **every org admin** (inherited read, ADR-058), devices assigned to the wg (directly or through the org, ADR-075) | wraps only |
-| Credential key `CK_e` (per user) | 32 B, epoch e | user browser | the user, devices assigned to any wg in which the user is an explicit member (not through the inherited read of an admin, ADR-058), and every certified platform device through the platform key (ADR-470) | wraps only |
-| Platform key `PK_e` **(new, ADR-470)** | 32 B, epoch e; its X25519 key `HKDF(PK_e, P‖"platform-kem")` | operator CLI, derived from the platform root seed | every platform device the platform log certifies (never a device of an organization) | root-signed certificate of the X25519 public key; wraps only |
+| Credential key `CK_e` (per user) | 32 B, epoch e | user browser | the user, devices assigned to any wg in which the user is an explicit member (not through the inherited read of an admin, ADR-058), and every certified platform device through the platform key (ADR-470; target of ADR-538: the central executor only, runner devices none) | wraps only |
+| Platform key `PK_e` **(new, ADR-470)** | 32 B, epoch e; its X25519 key `HKDF(PK_e, P‖"platform-kem")` | operator CLI, derived from the platform root seed | every platform device the platform log certifies (never a device of an organization); target of ADR-538 (rule E-62): from step P5 new secrets go to a second key family, the central platform key, held only by central executors; runner devices keep this key for reading until the strip (P6) and none afterwards | root-signed certificate of the X25519 public key; wraps only |
 | Invitation code | 16 B | inviting browser / operator CLI | invitee (out of band) | only `invite_id`, `pk_inv`, sealed package; since ADR-060 also the identity proof `id_sig` of a platform registration |
 | Per-event key `k_event` | 32 B | HKDF per event | transient | never |
 | Dedupe key `dk_e` | 32 B | HKDF from `WK_e` | runner | never; tags only |
 | Runner storage key | 32 B | HKDF from device seed | runner memory | never |
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4a (rule [E-62](../KONZEPT.md#e-62)): two keys
+> are added - the guest's **boot key** (X25519, created in the guest's memory per boot, its public half reported to the
+> runner; step P3) and a **session key** per session (created by the central executor, sealed to the boot key; step
+> P7). Where `dk_e` is derived after P7, and who seals and signs the session's events for the readers, is open
+> decision D-538-3 (recommendation: the central executor). The table describes the state built today.
 
 ## 3. Derivations and labels
 
@@ -96,7 +102,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | platform X25519 key **(new, ADR-470)** | private key `HKDF(ikm=PK_e, info=P‖"platform-kem")`; its public key is the certificate's `kem` (§4.15) |
 | Code text | 16 B → base32 (RFC 4648, no padding, uppercase) 26 chars, shown as `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX`; parser strips `-` and spaces, uppercases; wrong length → `invite_code_length`, bad alphabet → `invite_code_invalid`. Same text form for recovery codes. |
 
-Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
+Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `invite-lookup\0`
+(lookup proof `lookup_sig = Ed25519_{sk_inv}(P‖"invite-lookup\0"‖invite_id)`, `03-api.md` §4.1), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
 **(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
@@ -173,12 +180,14 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `device.profile` (`ref` = device) | org | user | org admin |
 | `member.name` (`ref` = a user of the org or a user invitation of its log at `lh`; an admin-given name, ADR-073) | org | user | org admin |
 | `topic.profile` (`ref` = the topic ID, a UUIDv7; `wg`, `task` empty; a topic of captured tasks, ADR-107 §3) | org | user | org member |
+| `topic.fields` / `label.profile` / `view.profile` (`ref` = the topic, label or view ID, a UUIDv7; `wg`, `task` empty; custom fields of a topic, labels and saved views of the organization, ADR-455 §§2, 3, 6) | org | user | org member |
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
+| `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; removed by ADR-484: readers still check stored ones, the hub takes no new one) | wg | user | wg write |
@@ -186,6 +195,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `session.output`, `session.tool`, `session.status` of a local session (its text log, written by its starter's agent on the starter's own computer, which is no device; ADR-308 second revision) | wg | user (an agent: as its user) | `local_session_starter`: wg write; readers still check stored ones; since ADR-484 the hub names no starter, so E7 refuses a new one |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |
+| `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691) | wg | device | assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`) |
 
 ### 4.4 Credential record **(new)**
 
@@ -196,7 +206,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
-Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
+only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
@@ -219,6 +230,14 @@ request; the admin forgets the key and cannot read the record back, and readers 
 is not an active admin. Devices holding an epoch wrap it to devices entitled later (§5.11). After a `CK` rotation a
 current client re-seals the user's non-primary `github` records the rotation left out. The `github` body may carry
 the identity's own SSH signing key (`signing_key`), readable by everyone who can open the record.
+
+**GitHub App company record (ADR-681 section 1).** A company record may hold a GitHub App owned by the organization's
+GitHub organization instead of a token (second form of `contracts/credentials/github.json`): `{source:"app", login
+"<slug>[bot]", user_id (the bot user's account ID), scopes [], created_at, app {app_id, client_id?, slug, private_key,
+installations[{id, account}]}}` - **no `token` and no `signing_key`** (GitHub signs the App's commits). It is sealed,
+written and read exactly like every company record above (KM-35); only an organization owns this form, and a record of
+a user that holds it does not open for an operation. Neither the private key nor a JWT or an installation token minted
+from it is stored, logged or sealed anywhere else; installation tokens live in the runner's memory only.
 
 ### 4.5 Device request and response **(new)**
 
@@ -270,9 +289,9 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 | `device_assign_org` **(new, ADR-075)** | `device`, `platform_seq` (as `device_assign`) | admin; `device` not yet assigned to the organization; with `platform_seq` only if the org has platform access; the hub also requires that every active device member announced `log.org_assign`. **Or the platform device itself (ADR-471):** `by == device`, the device never was a principal of the org or joined it by itself and is no longer assigned to it (an active principal with `self_joined`; then only under the `platform_seq` it joined with, `log_rights` otherwise; an admin's `remove` or own assignment ends this for good), `platform_seq` names a `device_certify` of `device` in the verifier's platform state and `sig` is valid under its signing key (`log_signature` otherwise); at the hub also platform access and a still valid certification (`log_rights`), and every active device announced `log.platform_join` (`409 peer_outdated`). Such a device (`self_joined`) is excluded like a decertified one (`PlatformState.excluded`: no recipient, reader or author) while the verifier's platform state gives the org no platform access |
 | `device_unassign_org` **(new, ADR-075)** | `device` | admin; `device` assigned to the organization |
 | `remove` | `subject` (user, device or agent) | admin, or `subject == by` (leave), or for an agent: its user or the user's agent (`acting(by)` is the parent); at least one admin must remain; removing a user removes its agent at the same `seq` (ADR-082) |
-| `agent_add` **(new, ADR-082)** | `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert` | the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`; `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent` |
+| `agent_add` **(new, ADR-082)** | `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert` | the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`; `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`. ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log |
 | `rotate` | `scope` org\|wg, `scope_id`, `epoch` (= current + 1) | org: admin; wg: admin or wg writer |
-| `trust` **(new, ADR-082 §9.1 as amended)** | `subject` | `acting(by) == subject` (the user itself or its active agent); `subject` an active user member; sets `anchor` of `subject` to `by`, the person's explicit confirmation of the org (below), except that an anchor equal to `subject` (the user's own confirmation) stays; the hub also requires that every active device member announced `log.trust` |
+| `trust` **(new, ADR-082 §9.1 as amended)** | `subject` | `acting(by) == subject` (the user itself or any of its active agents); `subject` an active user member; adds `by` to the `anchors` of `subject` (each signer once, in the order of its first `trust`), the person's explicit confirmation of the org (below), except that nothing changes once `subject` itself is among them (the user's own confirmation); the hub also requires that every active device member announced `log.trust` |
 | `support_grant` **(new, ADR-096)** | `wg`, `access` read\|write | an admin or a user with effective `write` on `wg` (`acting(by)`); `wg` exists and is not archived; `access` differs from the active release (a new grant changes read ↔ write) |
 | `support_revoke` **(new, ADR-096)** | `wg` | an admin or a user with effective `write` on `wg`; an active release of `wg` (archived workgroups included); R = {(`wg`, `wg`)} always |
 | `admit` **(new, ADR-060)** | `subject`, `pub{kem,sig}`, `platform_seq`, `id_sig` (`""` or 64-byte b64u), `by_platform_seq`, `by_id_sig` (`""` or 64-byte b64u), `role` admin\|member, `wgs{wg: read\|write}` | admin; every `wgs` workgroup writable and not the default one (`log_rights`); then (`log_admit`) `subject` not an active principal (a former **user** with the same keys may be admitted again) and two identity anchors in the platform log (§4.8): the subject's `pub` at `platform_seq` with `id_sig`, and the admitting admin's keys (state before the entry) at `by_platform_seq` with `by_id_sig`; no platform state: `log_admit`. Effect as `accept` of a user invitation with `role` and `wgs`, but the principal has **not consented** (below). At the hub additionally: `pub` is the subject's registered identity of an active user, certifications still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the subject (`log_admit`), every active device of the org announced `log.admit` (`409 peer_outdated`) |
@@ -288,8 +307,9 @@ agent's key and adds the agent with the `agent_add` rule. An agent principal has
 user's `cred` scope, and never has a role, access or assignment of its own. `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
 entry was signed by such an agent gives no consent – until the user confirms that org explicitly: `trust {subject}`
-sets `anchor` to its signer (the user, or the user's current agent), and the consent is then judged by the anchor, the
-user or an agent that is not revoked (`anchored`; ADR-082 §9.1 as amended). No `agent_add` sets an anchor - neither the
+adds its signer (the user, or one of the user's active agents) to the user's `anchors`, each signer once, and the
+consent is then judged by the anchors: any one of them that is the user or an agent that is not revoked (`anchored`;
+ADR-082 §9.1 as amended, ADR-432). No `agent_add` sets an anchor - neither the
 agent's own nor the user's re-pair batch - and nor does the removal of a revoked agent; `unconfirmed(states, owner)`
 names the orgs that wait for the confirmation.
 
@@ -411,6 +431,11 @@ A link carries a body that names the pull request for a reader with `WK_e` (ADR-
 
 - plaintext = `canonical({"number":n,"repo":"<owner>/<name>"})` with the repository as GitHub spells it (the tag stays
   over the lower-case name), padded with zero bytes to 256 bytes, so the ciphertext does not show the name's length;
+  a device link of a pull request the session **adopted** (its `github.create_pull_request` found the pull request
+  open already, `result.existing`) seals `canonical({"adopted":true,"number":n,"repo":"<owner>/<name>"})` instead
+  (CI-02): the task learns the link, but no reader takes the session for the pull request's creator (the CI
+  controller's attribution, 16-ci-runners.md §18.6). `adopted` is only ever `true`; `false` or any other key is
+  refused (`header_invalid`);
 - `sealed = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` (284 bytes, 379 characters), with
   `AAD = P‖"pr-link-body\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin` (epoch in decimal) and
   `origin` = `device:<session_id>` for a link the device registered, `user:<linked_by>` for one a person linked.
@@ -420,9 +445,12 @@ tag** from the opened repository and number. Refused (the link shows as unreadab
 b64u (`header_invalid`), a body that does not open (`decrypt_failed`), padding that is not zero bytes, a plaintext
 that is not exactly the canonical form with these two keys, or a recomputed tag other than the row's
 (`header_invalid`). A hub can therefore neither move a link to another task, workgroup, epoch or pull request nor turn
-a device link into a person's link. Implementations: `seal_pr_link`/`open_pr_link` of `agent_hub.crypto.context` (and
-its runner copy), `sealPrLink`/`openPrLink` of `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` and the
-`pr_body_*` negatives of `contracts/vectors/context.json`.
+a device link into a person's link. The rows of `hub.pr_involvement` (ADR-650) carry the same body under the same
+tag, bound to the row's own task and origin (`device:<session_id>` of the acting session, `user:<user_id>` of a person
+who asked); a reader opens them the same way. Implementations: `seal_pr_link`/`open_pr_link` of `agent_hub.crypto.context` (and
+its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`openPrLink` of
+`web/src/core/crypto/context.ts`; vectors `pr_link_bodies` (the third body is adopted) and the `pr_body_*` negatives
+(`pr_body_adopted_false`, `pr_body_adopted_other_task` among them) of `contracts/vectors/context.json`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -433,7 +461,8 @@ of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes
   (29 B to 256 KiB + 28 B);
 - manifest (canonical JSON, in clear): exactly `{"v":1,"kind":"log","ref","object","org","wg","task","session",
   "author","epoch","salt","chunks","size","digest","bytes","stored","ts"}`; `ref` = the `run_id` (`tr-<12 hex>`) or
-  `job_id` (`j-<12 hex>`) the log belongs to, `bytes` = the full output length, `stored` = the kept bytes (between
+  `job_id` (`j-<12 hex>`) the log belongs to (the log of a CI check: the job ID of its command, which the event
+  `ci.check` names, ADR-691), `bytes` = the full output length, `stored` = the kept bytes (between
   `(chunks−1)·256 KiB + 1` and `chunks·256 KiB`, at most `bytes`), `size`/`digest` as in §4.11;
 - `sig = Ed25519_author(P‖"run-log\0"‖canonical(manifest))` by the authoring device.
 
@@ -485,6 +514,11 @@ stored at the hub as an object of its own:
   b64u SHA-256 over the concatenation of the SHA-256 of every sealed chunk in index order (as in §4.11). The number of
   chunks is `ceil(bytes / 1 MiB)`, their sealed length `bytes + 28 · chunks`. At most 10 attachments per prompt, each
   object once.
+- a file dragged or pasted into the window of a task (ADR-544 section "Files into the window") is sealed and stored
+  the same way by the agent tool; the same references name it in a `terminal.attach` follow-up `{session, files}`,
+  sealed to the session's device and signed by the person (§4.5), instead of in a prompt body. The device checks and
+  opens it as below with `WK` of the session's workgroup and puts it into the session's workspace; no prompt is
+  written.
 
 The hub checks at the commit that the stored chunks are `0..chunks-1` with the named size and digest; it holds no key
 and never sees name, type or content. A reader (the runner before it types the prompt, a browser that shows it) checks
@@ -519,6 +553,13 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds from its
   own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens
   every sealed `CK` (05-runner.md §2.5b).
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-62](../KONZEPT.md#e-62)): from step P5 a
+> second key family, the central platform key (labels `central-platform-key`, `central-platform-kem`,
+> `central-key-cert`, `central-wrap`, `central-cred`; epoch and usable rule as above), is wrapped only for platform
+> devices named in a root-signed central certificate, and every `CK` is sealed for it; nobody seals a `CK` for an
+> epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
+> strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -609,8 +650,9 @@ Each flow lists who does what; every step that sends something to the hub names 
 
 ### 5.1 Registration through an invitation
 
-1. Browser opens `/invite#<code>`; derives `invite_id`; `POST /v1/invites/lookup` → kind, scope, org, expiry,
-   sealed package (org invites).
+1. Browser opens `/invite#<code>`; derives `invite_id` and `sk_inv`; `POST /v1/invites/lookup` with the proof
+   `lookup_sig` (§3; the hub answers an org invitation only with it) → kind, scope, org, expiry, sealed package and
+   membership log (org invites).
 2. Org invites: browser opens the package with `package_key` (failure → `invite_code_invalid`), takes the
    log from the lookup response and verifies it against `founder` and `head` (§6.1); the `invite` entry with
    this `invite_id` MUST be present and signed by an admin (`invite_not_in_log`).
@@ -703,7 +745,8 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
    again (`DELETE /v1/passkeys/{id}` with its own session) and the recovery begins anew with the same code, which
    nothing has replaced (KOR-22). (ADR-563 §9, AUTH-06: the new passkey is kept without PRF and gets a passphrase;
    instead of a passkey the recovery may add a password or an access key, §5.14.6.) A **new recovery code MUST be
-   generated** and the recovery slot replaced. Unlocking with the
+   generated** and the recovery slot replaced, by the session signed in with the new passkey (without an assertion
+   only that session, once). Unlocking with the
    recovery code during normal login (§5.4) does not rotate it; a signed-in user can replace it at any time after a
    fresh passkey assertion (`03-api.md` §4.1, `06-web.md` §3.2, KOR-01).
 4. Loss of all passkeys and the recovery code: the identity is lost; an admin removes the member and
@@ -902,8 +945,8 @@ self-wrap; the hub stores what §5.1 step 4 stores; the unfinished registration 
   fresh proof of §5.14.5; at registration by the session of gesture 2, whose login is that proof.
 - **Unlock** (a login without PRF and without a device key): `POST /v1/passphrase/unlock/begin {credential_id, ke1}`
   → `{ceremony_id, ke2}`; `POST /v1/passphrase/unlock/finish {ceremony_id, ke3}` → `{bundle_ct}`; both signed by the
-  session that this passkey created (another credential → `403 forbidden`). Limits: 5 per hour per source address and
-  20 per day per credential (every `begin` counts, a successful `finish` returns its count).
+  session that this passkey created (another credential → `403 forbidden`). Limits: 5 per hour per source (an IPv4
+  address or an IPv6 /64 network, `03-api.md` §1) and 20 per day per credential (every `begin` counts, a successful `finish` returns its count).
 - The notice of ADR-563 §6.3 stands next to the passphrase field; it never blocks.
 
 #### 5.14.5 Adding, replacing and removing a method; fresh proof
@@ -978,18 +1021,30 @@ readers of the org log: support never wraps). W3 the hub stores a
 wrap only if W1/W2 hold for `wrapped_by` according to its own log state; recipients re-check W1/W2 and ignore
 wraps that violate them (`wrap_unauthorized`).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-62](../KONZEPT.md#e-62), step P6): among
+> platform devices only a device named in a valid central certificate is a W2 recipient of a `cred` scope and of any
+> platform-key wrap; wrappers apply it, recipients re-check it and the hub refuses other platform devices under W3.
+> From step P5 nobody seals a `CK` for an epoch of the platform key of ADR-470; sealed `CK` go to the central platform
+> key only. With P6 every person's `CK` and the `cred` scope of every organization with platform access (company
+> records, KM-35) are rotated once, so no epoch a runner device held protects anything new. With step P7 the same
+> recipient rule covers the scopes `org` and `wg` (among platform devices only the central executors), and every
+> organization and workgroup key of an organization with platform access is rotated once (ADR-538 §4a). Devices of an
+> organization are not affected. This section describes the state built today.
+
 ### 6.4 Event checks (hub, runner, browser)
 
 E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3);
-E4 author signature; E5 author right at `lh` and (hub only) at receipt; E6 epoch equals the current epoch of
+E4 author signature; E5 author right at `lh` and at receipt (the hub for every event, the runner for a `prompt`
+against its verified head); E6 epoch equals the current epoch of
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
-the session belongs to the author device (hub); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
+the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
+(hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
-needs a `write` release at `lh` (hub: also at receipt); a member that is also support writes when either right holds.
+needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at receipt); a member that is also support writes when either right holds.
 
 ## 7. What the hub sees in plaintext (exhaustive)
 
@@ -1007,12 +1062,12 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Notification records (recipient, kind, target IDs) | notifications |
 | Attention record of a task (category, reason code, ref ID, times, subagent counters), derived from the task, session and operation metadata above; the operation types `human.question` / `human.approval` (the question itself is sealed in `operation.params`) | situation view, notifications (ADR-076, KOR-39) |
 | Audit and read-log rows (actor, action, target IDs, result) | KONZEPT §6, §8 |
-| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078) | lifecycle, identity choice |
-| The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use |
+| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078); for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login) | lifecycle, identity choice, naming the kind and slug of a company account |
+| The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, never its owner) |
 | Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
-| Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
+| Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
 | Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object | storage, quotas, removal of abandoned uploads |
 | Agents of a user (`11-agent-access.md` §2): agent ID, public keys, state, times, claim hash, the source address of an open pairing (≤ 70 min), which login confirmed which pairing, which actions were taken by an agent (`agent_id` of audit rows), whether a pairing is a remote one and its nonce; the sealed identity, the sealed label and the sealed handover of a remote pairing are ciphertexts the hub cannot open | delegated agent access (ADR-056, ADR-067) |
 | Shared sessions (ADR-083): which person triggered an operation, a session and a consumption item (`triggered_by`, IDs only), the daily consumption sum per person, which prompt came through the author's agent, withdrawal requests of prompts (event ID, author, times, outcome) | audit ("triggered by"), consumption per person, the visible queue |
@@ -1022,6 +1077,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
+| Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
@@ -1050,8 +1106,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Stolen phone or laptop | UV required on every ceremony; session and device keys non-extractable; 12 h certificates; passkey removal ends every session of the passkey at once | Unlocked open session until expiry or sign-out; a browser that stays signed in (rule E-40, ADR-102) opens without a gesture until the passkey is removed or the session is not used for 30 days – the user's own decision ("Stay signed in", default on; off on shared devices) |
 | XSS | CSP, no inline script, keys non-extractable after import | XSS can use keys while the page is open |
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
-| Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use |
-| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it |
+| Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use. Target of ADR-538 (E-62): from P3 no provider credential reaches the VM (session grant only), from P7 the guest holds only the session keys of its own sessions (ADR-538 §8) |
+| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it. Target of ADR-538 (E-62): from P6 a runner device of the platform holds no credential and no platform key, from P7 no organization or workgroup key; what remains is the session content of its own running VMs and, from the VM of a hosted orchestrator running on it, the agent's key pair in that guest's memory, which opens what the agent's user can read, also that user's `CK` (KOR-57, KM-40; accepted until D-538-2, ADR-538 §8); and, since it still registers the operations of its own sessions, it can have the central executor run `github.*`, `mail.find` and `dfx.debug` with the acting users' credentials and read the results, bounded by their rights and the workgroups of its sessions, until its decertification |
 | Active hub against the platform key (ADR-470) | certificates signed by the root; device keys only from the verified platform log; key confirmation of every opened `PK` against the certificate; `CK` wrappers only certified platform devices (keys from the verified platform log), and a `CK` taken from a wrapper is dropped once the reader's log decertifies it; the epoch follows the device decertifications of the operator's verified log (never the hub's list) and is usable only when it does in the reader's log as well and no decertification follows its `seq` | withholding certificates or wraps (denial); a hub that also withholds a decertification from the readers keeps the old epoch in use (as for decertified devices); a decertification rotates no user's `CK`: a decertified platform device keeps every `CK` epoch it held, only the hub's refusal keeps it from the records until the users rotate |
 | Support person, the hub or a former support person (ADR-096) | release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch; a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held | what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys |
 | Community (`14-community.md`, ADR-069) | messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight | Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet |
@@ -1062,7 +1118,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Replay of signed requests | time window 120 s + nonce store (reused `agent-request-v1` rules) | – |
 | Malicious org member with write access | rights enforced at hub and verified by every reader; full audit | Abuse within granted rights |
 | Model provider / OpenRouter upstreams | user-chosen access; OpenRouter key guardrail (ZDR/allow-list) recorded per request (`provider` audit) | Upstream sees prompts in plaintext (inherent) |
-| GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere | Token valid until revoked at GitHub |
+| GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere. Target of ADR-538 (E-62): used only by the central executor from P4; on no runner device of the platform from P6 | Token valid until revoked at GitHub |
 
 ## 10. Test vectors (`contracts/vectors/`)
 

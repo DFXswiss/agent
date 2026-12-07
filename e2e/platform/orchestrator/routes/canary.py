@@ -211,7 +211,9 @@ def _store_dump(ctx: Context, name: str, env: dict[str, str], pg_bin: str) -> tu
     port_file = f"{env['AGENT_RUNNER_HOME']}/pg/port"
     port = ctx.runner_node.read_text(port_file).strip()
     argv = [f"{pg_bin}/pg_dump", "-h", "127.0.0.1", "-p", port, "-U", "agent", "-d", "agent_runner", "-f", path]
-    done = ctx.runner_node.run(argv, env={"PATH": "/usr/bin:/bin"}, timeout=DUMP_TIMEOUT_S)
+    # the store's password file (05-runner.md section 1.4)
+    dump_env = {"PATH": "/usr/bin:/bin", "PGPASSFILE": f"{env['AGENT_RUNNER_HOME']}/pg/pgpass"}
+    done = ctx.runner_node.run(argv, env=dump_env, timeout=DUMP_TIMEOUT_S)
     if done["rc"] != 0:
         raise RouteError(500, "failed", f"{name} store dump exited with {done['rc']}: {done['stderr'][-300:]}")
     return f"store/{name}={path}", path

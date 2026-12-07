@@ -1,6 +1,7 @@
 # ADR-065: Connect GitHub with an existing token (second way beside ADR-015)
 
 Status: Accepted (2026-11-23)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token is checked and stored by the central executor, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9)
 - Deviates from DESIGN.md: yes (as ADR-015)

@@ -167,8 +167,9 @@ export class CommunityHub {
   actions(user: string, row: Row): string[] {
     if (row.deleted !== null) return [];
     if (this.#owner(row.author) === this.#owner(user)) return ['delete'];
-    if (!this.moderators.has(user)) return [];
-    return this.moderators.has(row.author) ? ['remove'] : ['remove', 'mute'];
+    // moderation is the user's: an agent has its user's role, as a reader and as an author (ADR-082)
+    if (!this.moderators.has(this.#owner(user))) return [];
+    return this.moderators.has(this.#owner(row.author)) ? ['remove'] : ['remove', 'mute'];
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies of the engine, untyped JSON
@@ -192,7 +193,7 @@ export class CommunityHub {
           posted: figures.posted,
           last_read_seq: figures.last_read_seq,
         },
-        moderator: this.moderators.has(user),
+        moderator: this.moderators.has(this.#owner(user)),
         unread: figures.unread,
         head_seq: figures.head_seq,
         limits: { text_chars: 2000, name_chars: 64, burst: 5, refill_seconds: 6 },
@@ -275,7 +276,8 @@ export class CommunityHub {
         const served = this.servedKeys.has(row.author) ? this.servedKeys.get(row.author)! : this.keys.get(row.author)!;
         const agent = this.agents.has(row.author) ? { agent: this.agents.get(row.author) } : {};
         if (served !== null) {
-          authors[row.author] = { sig_pub: served, moderator: this.moderators.has(row.author), ...agent };
+          const moderator = this.moderators.has(this.#owner(row.author));
+          authors[row.author] = { sig_pub: served, moderator, ...agent };
         }
       }
       return {

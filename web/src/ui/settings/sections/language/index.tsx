@@ -57,6 +57,7 @@ export function LanguageSection() {
 
 export const section: SettingsSection = {
   id: 'language',
+  page: 'preferences',
   order: 90,
   titleKey: 'settings.language.title',
   Component: LanguageSection,

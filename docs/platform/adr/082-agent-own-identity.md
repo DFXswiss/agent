@@ -1,6 +1,7 @@
 # ADR-082: The main orchestrator's own identity, real revocation and the orchestrator on platform hardware
 
-Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
+Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). §3 and the replacement
+of a previous agent in §1, §2 and §4 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
 the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and ADR-071 where named. Implements concept
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")
@@ -8,7 +9,8 @@ for the agent, and closes the "later hardening" of interpretation A3. Respects E
 Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37). §7 and §9.10 superseded by ADR-563
 §10.2 and §15.3 (rule E-55, 2026-12-04; built by AUTH-07): the registering agent of an account alone becomes the holder
 of an access key, a sign-in method of the account, not an agent; the old confirmation form is refused for every
-account, whatever its methods.
+account, whatever its methods. §9.14 (company GitHub accounts) amended by
+[ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App record is reconnected with its App ID and key.
 
 - [KONZEPT](../KONZEPT.md): [Idee 30](../KONZEPT.md#k-idee-30), [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -69,7 +71,9 @@ account, whatever its methods.
   verified log (credential records: from the agent row's certificate, checked under the user's registered key).
 - **Community** (E-20): an agent with its own identity is a community author of its own ("Agent of <user>"): it asks
   for the community key with its own key like any member and signs its messages with its own key; the hub serves its
-  public keys from the agent row (with the certificate) where it serves a user's identity today.
+  public keys from the agent row (with the certificate) where it serves a user's identity today. A mute of its user
+  binds it, a mute named through it binds its user and the user's other agents, and it shares its user's community
+  rate limits: an agent is never more than its user.
 - **What needs the user's identity itself** stays with the user's clients: a new recovery code (it seals the
   identity) – the agent tool opens the settings page in the user's browser, as it does for adding a passkey
   (ADR-056 §4); the parity table says so.
@@ -83,8 +87,9 @@ account, whatever its methods.
   orchestrator is in that log: `remove{subject: previous}` + one `rotate` per element of R + the wraps of the new
   epochs for every remaining reader, then (b) `agent_add{by: user}` + wraps of every epoch the browser holds of every
   scope the user reads, to the new agent – and `cred_wraps`: every epoch of the user's `CK` the browser holds, wrapped
-  to the agent. The hub checks every batch with the ordinary batch rules (`check_batch`, W3 with `wrapped_by` = the
-  user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
+  to the agent. The hub refuses an entry that `POST /v1/orgs/{org}/log` refuses (`invite`, `invite_revoke`, a device
+  `accept`; `400 request_invalid` at `/batches/{i}/entries/{j}`, HUB-05), checks every batch with the ordinary batch
+  rules (`check_batch`, W3 with `wrapped_by` = the user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
   in every log with its keys and the previous one is out of every log with its scopes rotated, or nothing changed.
 - **The agent's anchor: its user's public keys, bound to `r`.** Instead of the identity the browser seals the user's
   **public** identity keys and the certificate the same way the identity was sealed (`k` from `r`, HPKE to the
@@ -99,6 +104,10 @@ account, whatever its methods.
 - `credential.json`-style formats, events and wraps are unchanged: only the author and recipient IDs are new values.
 
 ### 3. Exactly one, also in the logs
+> **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** a user has any number of agents, at
+> the hub and in every log; a new one is added `alongside` and replaces none. The text below describes entries
+> written without `alongside`, which keep their meaning.
+
 - At the hub: unchanged (`agent_one_per_user`, confirmations of one user serialised); a pairing of a platform session
   (§6) is a pairing like any other, so "exactly one" holds over local and platform form.
 - In every log: at most one active agent per user (L5 of `agent_add`). A replacement is `remove` of the old one
@@ -225,8 +234,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
    other organization of the user (E-50). The user gets such an organization back **only through an explicit,
    user-signed confirmation of that organization**: the log entry `trust {subject}` (§4.7 of `04-crypto.md`), signed by
    the user or by the user's current agent under the certificate the user signed (`acting(by) == subject`, `subject`
-   an active user member), sets `anchor` to its signer; the consent of a membership whose join agent is revoked is then
-   judged by that anchor - the user, or an agent that is not revoked (`wraps.anchored`). A client writes it only after
+   an active user member), adds its signer to the user's `anchors` (each signer once; after the user's own
+   confirmation nothing changes any more); the consent of a membership whose join agent is revoked is then judged by
+   those anchors - any of them that is the user, or an agent that is not revoked (`wraps.anchored`; with several
+   agents of ADR-432 the confirmation of each signer counts on its own). A client writes it only after
    the person confirmed that organization by name: in the web app under Settings → Connected agents → "Organizations
    to confirm" (`core/org/trust.ts`; the list and the dialog name the organization by its verified name, and "Confirm"
    stays disabled while that name is not known), in the agent tool with
@@ -247,7 +258,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
    consent this way - it joins again with its own invitation. The hub accepts `trust` only while every active device of
    the organization announced `log.trust` (`409 peer_outdated`, as for `log.support`). A certified platform device can
    also receive the key through the platform key (ADR-470), but only once a certified platform device that is a
-   credential reader of the user has sealed it for the platform key. When a device can receive the key in neither way, `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
+   credential reader of the user has sealed it for the platform key (target of ADR-538, rule E-62, steps P5 and P6:
+   among platform devices only the central executors receive it, through the central platform key). When a device can receive the key in neither way, `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
    once and name this confirmation (command and web path) as the repair (`identity.NOT_READER`).
 
    *Rejected: automatic re-anchoring.* A first fix let any later `agent_add` of the user in that log anchor the
@@ -383,6 +395,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
       web never offers it in a choice (a task's account, a workgroup's or the organization's default), and where it
       still acts (a default, or chosen before) the company screen, the workgroup's default and the task's GitHub
       account say "Not verifiable (author_not_writer)" with the admin's reconnect; a default can still be cleared.
+
+      > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the `next` of a GitHub App record
+      > a revoked agent wrote is `github connect --org <org> --app-id <app_id> --private-key <file> --identity
+      > <record>` (`agent_platform/identities._company_author`); `github connect --org <org> --identity <record>`
+      > applies only to the operator's account (ADR-078 section 7), because without `--app-id` the command stores
+      > nothing but that account (`github_app_refused`, reason `token_company`). The web reconnects no company account
+      > (06-web.md section 8.1): for an App record the company screen shows that agent-tool command instead of a
+      > reconnect.
     - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
       (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - is no verdict: it keeps its reading
       and the hub's need, but what the hub says about its use counts nowhere until it opens): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
@@ -421,5 +441,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.
+
+      > **Under [ADR-432](432-any-number-of-orchestrators.md):** a confirmed pairing revokes no agent at the hub, so a
+      > replacement above is one of this computer's state only: the agent stored here loses its state and keys here
+      > and stays connected until it is revoked (settings, `agents revoke`). `agents confirm` adds a further agent,
+      > keeps its own state and journals nothing. `key_revoked` follows a Disconnect, `agents revoke` or a recovery.
     - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further
       GitHub accounts it can open with the reader's rule; the agent tool's step above follows it.

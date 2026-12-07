@@ -684,7 +684,7 @@ def create_app(
         cursors = _cursors(request)
         return {
             "events": _own_events(hub, device["id"], cursors),
-            "inbox": _inbox_snapshots(hub, device["id"]),
+            "inbox": _inbox_snapshots(hub, device),
             "pings": _ping_snapshots(hub, device["github_login"]),
             "subscriptions": _subscription_snapshots(hub, device),
         }
@@ -697,7 +697,7 @@ def create_app(
             "device_id": device["id"],
             "login": device["github_login"],
             "own_events": own,
-            "inbox": _inbox_snapshots(hub, device["id"]),
+            "inbox": _inbox_snapshots(hub, device),
             "pings": _ping_snapshots(hub, device["github_login"]),
         }
 
@@ -1772,13 +1772,17 @@ def _message_to_session(payload: dict[str, Any]) -> str | None:
     return target
 
 
-def _inbox_snapshots(hub: Hub, device_id: str) -> list[dict[str, Any]]:
-    owned = _owned_session_ids(hub, device_id)
+def _inbox_snapshots(hub: Hub, device: dict[str, Any]) -> list[dict[str, Any]]:
+    owned = _owned_session_ids(hub, device["id"])
     if not owned:
         return []
+    # A parent session shares its message's origin device and login, so this check covers both.
+    allowed = hub.visible(device["github_login"])
     out: list[dict[str, Any]] = []
     parent_ids: set[str] = set()
     for row in hub.store.query("SELECT * FROM row_replica WHERE table_name = 'activity'"):
+        if row["github_login"] not in allowed:
+            continue
         payload = loads(row["payload"])
         if not isinstance(payload, dict):
             continue
@@ -2841,6 +2845,9 @@ def _accept_event(
     if table == "activity" and payload.get("type") in HUB_AUTHORED_ACTIVITY_TYPES:
         raise HTTPException(status_code=400, detail="assignment activity is hub-authored only")
     notify = _session_mail_notify(hub, device, table, op, payload)
+    # A session-mail id reaches the recipient's knock, which types only a lowercase UUID.
+    if notify and REQUEST_ID_RE.fullmatch(row_id) is None:
+        raise HTTPException(status_code=400, detail="session mail row_id must be a UUID")
     _reject_open_session_collision(hub, origin, table, op, row_id)
     last = hub.store.query_one(
         "SELECT COALESCE(MAX(origin_seq), 0) AS m FROM ledger_event WHERE origin_device_id = ?",

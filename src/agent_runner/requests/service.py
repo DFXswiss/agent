@@ -47,12 +47,12 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
    active when the daemon stopped is answered `device_shutdown` when it is seen again.
 
-Agents (ADR-082 sections 1 and 9.12): `header.user` may be the active agent of a user. The requester's key is then
-the agent's own key from the verified log, the response is sealed to the agent's X25519 key, and the **owner** - whose
-`CK` and connections a handler uses (`Flow.user`) - is the agent's user (`OrgState.acting`). An agent that is no agent
-of its user any more (`revoked_agents`: superseded or removed in any verified log) is refused like an unknown user
-(`key_unknown`). "At most one flow per user, kind and slot" and the follow-up match compare owners, so a user and the
-user's agent continue each other's flows.
+Agents (ADR-082 sections 1 and 9.12, ADR-432): `header.user` may be any active agent of a user. The requester's key
+is then the agent's own key from the verified log, the response is sealed to the agent's X25519 key, and the
+**owner** - whose `CK` and connections a handler uses (`Flow.user`) - is the agent's user (`OrgState.acting`). An agent
+that is no agent of its user any more (`revoked_agents`: superseded or removed in any verified log) is refused like an
+unknown user (`key_unknown`). "At most one flow per user, kind and slot" and the follow-up match compare owners, so a
+user and the user's agents continue each other's flows.
 
 Local states (`runner.device_request.state`): `active`, `answered` (final response sent), `failed` (closed by the
 hub or unanswerable), `abandoned` (no longer listed, replaced or cancelled), `rejected` (failed verification).
@@ -102,8 +102,10 @@ REFRESH_TRIES = 3
 """Failed log refreshes after which such a request is judged against the device's copy alone."""
 MAX_WAITING = 10_000
 """Bound of the memory of requests waiting for a log refresh (the oldest entry is dropped when reached)."""
-MAX_SLOTS = 40
-"""Flows of one owner and kind at the same time (the number of subscriptions a user may hold, ADR-100 section 2)."""
+MAX_SLOTS = 200
+"""Flows of one owner and kind at the same time: the number of subscriptions a user may hold
+(`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`, ADR-100 section 2), so every subscription of a user can log in at
+once."""
 SLOTS: dict[str, str | tuple[str, ...]] = {
     "claude.login": "subscription_id",
     "vnc.open": "id",
@@ -486,7 +488,7 @@ class RequestService:
     # --- verification ------------------------------------------------------------------------------------------
 
     def user_principal(self, book: OrgBook, user: str) -> tuple[Principal, str]:
-        """The requester - an active user, or the active agent of one that is not revoked - of an acting org that
+        """The requester - an active user, or any active agent of one that is not revoked - of an acting org that
         makes this device eligible for the owner's `CK`, and the owner (the user, or the agent's user)."""
         orgs = book.acting_orgs()
         states = [log.state for org in orgs if (log := book.log(org)) is not None]

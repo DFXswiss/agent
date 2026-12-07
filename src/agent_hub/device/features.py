@@ -22,6 +22,10 @@ announced it (`agent_hub.github.identities.require_feature`, `409 peer_outdated`
 (`github_enablement` of the device state) and never in a private organization. The hub refuses to store a non-empty
 enablement while an active device assigned to a workgroup of the org has not announced it (`409 peer_outdated`).
 
+`github.app` (ADR-681): the runner uses a company record that holds a GitHub App (installation tokens, commits GitHub
+signs). The hub refuses to store a company record with `app` while an active device assigned to a workgroup of the org
+has not announced it (`409 peer_outdated`), so an old runner never holds a record it cannot use.
+
 `log.platform_join` (ADR-471, E-50): the runner verifies the `device_assign_org` a platform device signs for itself
 and, on a platform device, joins every organization of `platform_join` in `GET /v1/device/state`. The hub refuses a
 batch with such an entry, and a batch that adds a device to an org whose log holds one, while an active device of the
@@ -39,6 +43,11 @@ profile to a task while an active device assigned to a workgroup of the org has 
 `log.support` (ADR-096): the runner verifies the membership-log entries `support_grant`/`support_revoke` and the
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
+
+`log.agents_alongside` (ADR-432): the runner verifies agents added `alongside` (several agents per user). The hub
+refuses a batch with such an entry while an active device of the org has not announced it, and a batch that adds a
+device (other than by its own `accept`) to an org whose log already holds one (`agent_hub.orgs.append`,
+`409 peer_outdated`): an older runner would stop at the unknown member.
 
 `log.trust` (ADR-082 section 9.1 as amended): the runner verifies the membership-log entry `trust` (a user's explicit
 confirmation of its membership); the hub refuses to append it while an active device of the org has not announced it,
@@ -74,6 +83,8 @@ LOG_POLICY = "log.policy"
 (ADR-079)."""
 LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
+LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
+"""The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
 LOG_TRUST = "log.trust"
 """The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"
@@ -81,6 +92,8 @@ VM_CHOICE = "vm.choice"
 GITHUB_IDENTITIES = "github.identities"
 GITHUB_ENABLEMENT = "github.enablement"
 """The runner applies the enablement of company GitHub accounts per workgroup and the private organization (ADR-113)."""
+GITHUB_APP = "github.app"
+"""The runner uses a company record that holds a GitHub App (ADR-681)."""
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"

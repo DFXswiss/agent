@@ -18,7 +18,9 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
    and are stored. "E6" for a reader is "holds the scope key of the epoch" (04 §6.4): the text is opened with the
    stored key of the header's epoch; failing that is `prompt_unreadable`.
 4. A prompt must address its task (`session` and `ref` empty); the consumer refuses others (`prompt_misrouted`). The
-   inbox already refuses most of them (kind rule); the consumer check stays as a second line.
+   inbox already refuses most of them (kind rule); the consumer check stays as a second line. The consumer keeps a
+   prompt only while its author still has the right in the verified head (`check_right_at_head`, E5 at receipt like
+   the hub; `author_not_writer` otherwise); the read projection keeps the prompt as history.
 5. Routing check: local main session (depth 0), same task as the event and as the routing, same workgroup (= scope)
    and org, the routing's `scope_seq` equals the event's. A routing to a session that is not local yet is no
    refusal (the start asks for its first prompt); a routing of an event that is not stored triggers one inbox pull;
@@ -51,7 +53,9 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
 12. A row of an open state whose session ended (or is unknown locally) moves to the session the hub routes it to next;
     final rows never move.
 13. `delivered_prompt_event_ids` rows become `accepted` (inserted when unknown) before the routings of the same desired
-    state are applied, so after a wipe nothing listed there is delivered again.
+    state are applied, so after a wipe nothing listed there is delivered again. An adopted row takes the task and
+    place of its event for the stale check of decision 6, also when the consumer does not keep that event for
+    delivery (decision 4: the author lost the right after the delivery).
 14. The runner does not report delivered prompt IDs to the hub (no contract field; ADR-033). HUB-09 has to derive them.
 
 ## Follow-ups, resume, restart

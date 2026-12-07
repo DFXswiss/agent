@@ -58,6 +58,22 @@
         "tokens": {
           "$ref": "../common.json#/$defs/count"
         },
+        "cache_tokens": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "cache_read_tokens + cache_write_tokens"
+        },
+        "context_share": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the share of its context window the last request of the current main session (the newest session of depth 0) filled, null without its usage counter or a known window"
+        },
         "value_micro_usd": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -98,6 +114,8 @@
         "cache_write_tokens",
         "thinking_tokens",
         "tokens",
+        "cache_tokens",
+        "context_share",
         "value_micro_usd",
         "value_bases",
         "charged_micro_usd",
@@ -271,6 +289,10 @@
           },
           "equivalent": {
             "$ref": "#/$defs/equivalent"
+          },
+          "subscriptions": {
+            "description": "the Claude subscriptions that served the session (ADR-103 section 5); absent from an older hub",
+            "$ref": "objects.json#/$defs/session_subscriptions"
           }
         },
         "required": [
@@ -342,6 +364,20 @@
       },
       "maxItems": 1000
     },
+    "sizes": {
+      "type": "object",
+      "description": "the capacity each work VM size reserves (13-work-vm.md section 2): cores, MiB of memory and GiB of disk",
+      "propertyNames": {
+        "enum": [
+          "standard",
+          "large",
+          "xlarge"
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/size_capacity"
+      }
+    },
     "truncated": {
       "type": "boolean",
       "const": true
@@ -355,7 +391,8 @@
     "total",
     "models",
     "sessions",
-    "workvms"
+    "workvms",
+    "sizes"
   ],
   "additionalProperties": false,
   "$defs": {
@@ -518,6 +555,26 @@
           "description": "never measured"
         }
       ]
+    },
+    "size_capacity": {
+      "type": "object",
+      "properties": {
+        "cpus": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "memory_mib": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "disk_gib": {
+          "$ref": "../common.json#/$defs/positive"
+        }
+      },
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_gib"
+      ],
+      "additionalProperties": false
     }
   }
 }

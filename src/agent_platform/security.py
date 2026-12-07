@@ -12,12 +12,15 @@
   web client gets from a passkey assertion). The code is printed once (`secret_fields`). It needs the user's identity:
   an agent with its own identity opens the settings page in the user's browser instead, as for a passkey (ADR-082).
 - `agents list`: `GET /v1/me/agents`, each label opened with the identity (an unknown agent when it does not open;
-  always for an agent with its own identity, which holds no key the label is sealed to); `agents revoke`:
-  `revoke.py`. `agents list --org` lists one person's main agents instead (`mainagents`, KOR-52).
+  always for an agent with its own identity, which holds no key the label is sealed to): every orchestrator of the
+  user (any number, ADR-432) with name, kind (`local` or `platform`), place (computer or session), last use and state;
+  `agents revoke --id` ends exactly one (`revoke.py`). `agents list --org` lists one person's main agents instead
+  (`mainagents`, KOR-52).
 - `platform invite|list|revoke`: platform user invitations of users with the platform role `inviter`, or of every
   user while the switch `open_platform_invites` is on (both read from the verified platform log, never from the hub's
-  word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the expiry go to the hub; the link is printed
-  once. Without the role the hub lists and revokes only the user's own invitations.
+  word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the validity in hours go to the hub, which
+  sets the expiry and answers it; the link is printed once. Without the role the hub lists and revokes only the user's
+  own invitations.
 - `platform settings` (ADR-079): the switches, the organizations granted the operator's subscriptions and the caller's
   platform roles of the verified platform log.
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
@@ -31,7 +34,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -47,7 +49,7 @@ from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, seal_bundle
-from agent_runner.crypto.encoding import P, b64u_decode, format_time, is_b64u
+from agent_runner.crypto.encoding import P, b64u_decode, is_b64u
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf, kek_from_recovery_code
 from agent_runner.crypto.keys import Identity, ed25519_seed
@@ -60,7 +62,6 @@ INVITER = "inviter"
 OPEN_INVITES = "open_platform_invites"
 INVITE_HOURS = 72
 INVITE_HOURS_MAX = 720
-INVITE_SKEW = timedelta(seconds=120)
 MANIFEST_PATH = "/build-manifest.json"
 MANIFEST_MAX = 64 * 1024
 PASSKEY_FIELDS = ("credential_id", "created_at", "last_used_at", "prf_seen")
@@ -72,12 +73,13 @@ AGENT_FIELDS = (
     "claimed_at",
     "last_used_at",
     "revoked_at",
-    "replaces",
     "own_identity",
     "held_identity",
     "gen",
     "revoked_reason",
+    "session_id",
 )
+LOCAL, PLATFORM = "local", "platform"
 INVITE_FIELDS = ("invite_id", "kind", "state", "created_by", "created_at", "expires_at", "registered", "used_at")
 
 
@@ -155,6 +157,9 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
 
 
 def agents_list(account: Account) -> dict[str, Any]:
+    """Every agent (orchestrator) of the user, local and on the platform (ADR-432: any number at once), newest first:
+    its name, `kind` (`platform` for the orchestrator of a platform session, else `local`), `place` (the session ID,
+    or the computer of its label), `last_used_at` and `state`; `agents revoke --id` ends exactly one."""
     agents = []
     for row in rows_of(account.call("GET", "/v1/me/agents"), "agents"):
         agent, sealed = row.get("agent_id"), row.get("label_ct")
@@ -166,8 +171,17 @@ def agents_list(account: Account) -> dict[str, Any]:
                 label = agent_crypto.open_label(account.identity.kem, agent, account.user_id, sealed)
             except (CryptoError, ValueError):
                 label = None
+        session = row.get("session_id")
+        hosted = isinstance(session, str)
         agents.append(
-            {**{key: row.get(key) for key in AGENT_FIELDS}, "label": label, "this": agent == account.agent_id}
+            {
+                **{key: row.get(key) for key in AGENT_FIELDS},
+                "label": label,
+                "name": None if label is None else label.get("name"),
+                "kind": PLATFORM if hosted else LOCAL,
+                "place": session if hosted else (None if label is None else label.get("host")),
+                "this": agent == account.agent_id,
+            }
         )
     return {"agents": agents}
 
@@ -202,10 +216,11 @@ def platform_invite(account: Account, hours: int) -> dict[str, Any]:
     _inviter(account)
     code = invite_format.generate_code()
     secrets = invite_format.invite_secrets(code)
-    span = min(timedelta(hours=hours), timedelta(hours=INVITE_HOURS_MAX) - INVITE_SKEW)
-    expires = format_time(datetime.now(UTC) + span)
-    body = {"invite_id": secrets.invite_id, "pk_inv": secrets.pk_inv, "kind": "user", "expires_at": expires}
-    account.call("POST", "/v1/platform/invites", body)
+    # the hub sets the expiry by its own clock (03-api.md section 4.2)
+    body = {"invite_id": secrets.invite_id, "pk_inv": secrets.pk_inv, "kind": "user", "hours": hours}
+    expires = account.call("POST", "/v1/platform/invites", body).get("expires_at")
+    if not isinstance(expires, str):
+        raise unverified("response_invalid")
     link = f"{account.origin}/invite#{invite_format.format_code(code)}"
     return {
         "invite_id": secrets.invite_id,
@@ -235,9 +250,15 @@ FLEET_LISTS = ("devices", "vms", "orgs")
 def platform_fleet(account: Account) -> dict[str, Any]:
     """Every device and VM of the platform for a platform admin (`GET /v1/platform/fleet`, 06-web.md section 7.6): the
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
-    IDs and operational values only, no name: the lists as the hub sends them, with its cut flags."""
+    IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
+    `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
+    shares), the hub's `summary` of the whole platform, and its cut flags."""
     answer = account.call("GET", "/v1/platform/fleet")
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
+    summary = answer.get("summary")
+    if not isinstance(summary, dict):
+        raise unverified("response_invalid")
+    found["summary"] = summary
     for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True
@@ -378,8 +399,8 @@ def register(tree: Tree) -> None:
         group,
         "list",
         _agents_list,
-        "without --org: your connected AI agents with their names; with --org: the main agents of tasks of one person"
-        " (KOR-52)",
+        "without --org: all your orchestrators (local and on the platform) with name, kind, place, last use and"
+        " state; with --org: the main agents of tasks of one person (KOR-52)",
         example="agent-platform agents list --org <org_id> [--owner <user_id>]",
         words=(
             "agenten verbundene ki assistenten hauptagenten einer person connected ai assistants main agents of a"
@@ -394,7 +415,7 @@ def register(tree: Tree) -> None:
         group,
         "revoke",
         _agents_revoke,
-        "disconnect an agent, or all",
+        "disconnect exactly one agent (--id from `agents list`), or all; the others stay connected",
         example="agent-platform agents revoke --id <agent_id>",
         words="abkoppeln agenten trennen abmelden ki disconnect logout ai",
     )

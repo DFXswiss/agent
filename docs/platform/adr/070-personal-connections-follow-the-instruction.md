@@ -1,6 +1,7 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -20,7 +21,7 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
   2. ADR-053 let the operator approve several users for the operator's GitHub token, which stored that token as each
      user's own credential.
 - The runner knows who instructs: every prompt is a signed event whose author the inbox verified (signature,
-  `wg:write` at `lh`); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
+  `wg:write` at `lh` and in its verified head at receipt); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
   `session.state prompt_accepted {prompt_id}` when a prompt starts a turn, then the turn's `operation.request`
   records, then `session.state idle`. Pings never start a turn (they are noticed by hooks during one).
 
@@ -80,6 +81,13 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
   any prompt - once, only for the session it was written for, and a running turn of another person still becomes
   unknown. A turn without acting user stays without one. The sender line stays the platform's (ADR-083 §1); the audit
   `session.continued` names the person taken over (`triggered_by`).
+- **Since #613.** The recorded person is remembered from an earlier turn, so it is checked again in the transaction
+  that stores the continuation (`credentials.acting.still_acting`): kept only while the verified log still gives that
+  person `wg:write` on the session's workgroup (or a support release with `write`, ADR-096), else the continuation
+  is stored for nobody. A repeated hand-over of a row the guest has not accepted yet stores the person of its own
+  check: it clears the person who lost the right and stores them again once they write again. `triggered_by`
+  names the person the continued turn acts for after that check (null: none), so rights, credentials and audit name
+  the same person.
 - **Not affected.** A session the hub moves after a device failure gets the interrupted instruction again with its
   author (ADR-087), a resumed session gets the prompt of a person; both keep the person already.
 

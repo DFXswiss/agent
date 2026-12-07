@@ -6,8 +6,9 @@
 // the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
 // every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
-// interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), and the newest switch
-// of the model access (ModelSwitchLine, ADR-081 section 5).
+// interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), its move off a device
+// that was short of room (TaskMoveNote, ADR-631 section 9), and the newest switch of the model access (ModelSwitchLine,
+// ADR-081 section 5).
 // The send sequence of the home screen navigates here at once (WEB-04); the countdown is part of the chat. The header
 // names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6).
 // The task's GitHub identity is shown below it; writers change it (`TaskIdentity.tsx`, ADR-078). Below the title the
@@ -39,6 +40,7 @@ import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
+import { TaskMoveNote } from './TaskMoveNote';
 import { TaskAgent } from './TaskAgent';
 import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
@@ -51,6 +53,7 @@ import { sessionVm } from '../../../core/tasks/placement';
 import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/tasks';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {
@@ -214,7 +217,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
+              <AgentStateLine attention={record} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>
@@ -232,6 +235,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       {active.id !== 'details' && <TaskFields row={row} writer={writer} directory={directory} />}
       <ContextNotice sessionId={row.main_session_id} />
       <DeviceFailureNotice row={row} />
+      <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
       <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" />
       {active.id === 'details' ? (
@@ -272,7 +276,8 @@ export function TaskScreen() {
   useEffect(() => {
     void loadChat(app.tasks, task);
   }, [app, task]);
-  if (row !== null) return <TaskView row={row} />;
+  // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
+  if (row !== null) return <TaskView key={row.task_id} row={row} />;
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

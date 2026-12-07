@@ -63,6 +63,7 @@ An `activity` insert with `payload.type=message` must set `payload.payload.to_se
 
 - Missing target session → 404.
 - Sender is not allowed to see the owning login of that session → 403.
+- `row_id` is not a lowercase UUID (`8-4-4-4-12` hex digits) → 400. The recipient's knock types this id into a session pane.
 - Open session ids are unique; the hub uses that uniqueness to route the snapshot.
 
 Website-created person pings use synthetic origin `web:<login>`. `POST /api/pings/{id}/ack` records a `web:<recipient-login>` event, does not transfer replica ownership of the ping row, and does not consume the sender device's `origin_seq`.
@@ -83,7 +84,7 @@ Devices do **not** default-pull every visible origin. The website still reads th
 ```
 
 - `events` — this device's own events after the cursor for **this** origin, gapless. Other origins are omitted.
-- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`.
+- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`. Only rows whose `github_login` is in `hub.visible(device login)` under the current `teams.yaml` (§6) are returned, so a message and its parent session drop out once a team change separates sender and recipient.
 - `pings` — person-ping row snapshots this login **sent or received** (not every team-visible ping).
 - `subscriptions` — replica snapshots that pass this device's stored matchers and are visible under §6 (`hub.visible`). Always present (empty list when none). Deduplicated by `(table, row_id)`.
 

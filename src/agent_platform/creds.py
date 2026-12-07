@@ -34,9 +34,15 @@
   of an organization the user is an admin of: the request goes to a device of that organization and names it in
   plaintext as well; the device's final answer carries the credential body, which the tool seals for the
   organization's devices and stores (`identities.store_company`; with `--identity` into that company record), then
-  prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. A continued company flow
-  (`--request`) needs `--org` (and `--identity`) again; the body is never printed. These options combine with each way
-  of connecting: `--from-gh --org` stores the GitHub CLI login as a company account like `--token - --org`.
+  prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. Only the operator's account
+  (`source` `operator`) is stored this way: a person's token - also the GitHub CLI login of `--from-gh --org` or a
+  token of `--token - --org` - is no company account (ADR-681) and is refused (`github_app_refused`, `token_company`)
+  without storing anything; a device refuses such a request for an organization that is not the operator's before
+  any call to GitHub (`flow_unavailable`, reported as the same refusal). A continued company flow (`--request`) needs
+  `--org` (and `--identity`) again; the body is never printed.
+- `github connect --org --app-id --private-key [--client-id] [--installation ...] [--identity]` (ADR-681): a GitHub App
+  of a GitHub organization as the company account, read from GitHub with the App's JWT and stored by this tool without
+  a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself.
@@ -50,7 +56,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any, cast
 
-from agent_platform import devicereq, identities
+from agent_platform import devicereq, githubapp, identities
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -66,7 +72,17 @@ from agent_platform.credentials import (
     valid_kas,
     valid_mailbox,
 )
-from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
+from agent_platform.devicereq import (
+    GITHUB_OAUTH_APP,
+    GITHUB_SIGN_IN,
+    REQUEST,
+    choose_device,
+    finish,
+    resume,
+    show_in_browser,
+    submit,
+    wait,
+)
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.resign import Resigner
@@ -115,10 +131,14 @@ class Unverifiable(Exception):
 
 
 def _author_key(account: Account, author: object) -> bytes:
-    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor (the active agent)
-    or an entitled device; a record of a replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor, any other active
+    agent of the user that no verified log revokes (ADR-432) or an entitled device; a record of a replaced agent is
+    re-signed by the rotation of `CK` (`credkey`)."""
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:  # any other active agent of the user (ADR-432)
+        return sibling
     found = devicereq.device_keys(account, author) if isinstance(author, str) else None
     if found is None:
         raise Unverifiable("author_not_writer")
@@ -336,6 +356,8 @@ def gh_token(environ: Mapping[str, str]) -> str:
 
 def _connected(account: Account, args: Any, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
     """The result of a step; a company account's final answer is stored (never printed), any other `body` refused."""
+    if args.org is not None:
+        identities.company_failure(found)
     result = finish(prepared, found)
     if found["step"] != "done":
         return result
@@ -351,6 +373,10 @@ def _connected(account: Account, args: Any, prepared: dict[str, Any], found: dic
 
 
 def github_connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    if args.app_id is not None:  # a GitHub App as company account (ADR-681), no device flow
+        return githubapp.connect_app(account, args, context.environ)
+    if args.private_key is not None or args.client_id is not None or args.installation:
+        raise PlatformError("invalid_argument", reason="app_options")
     ways = [args.token is not None, args.from_gh, args.app is not None]
     if (args.token is not None and args.token != "-") or sum(ways) > 1 or (any(ways) and args.request is not None):
         raise PlatformError("invalid_argument")
@@ -358,10 +384,14 @@ def github_connect(account: Account, args: Any, context: Context) -> dict[str, A
     if args.request is not None:
         prepared = resume(account, args.request, ("github.connect",))
         return _connected(account, args, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    # the hub prefers a device that runs the way asked for (`can`), as the web's choice does (KOR-65)
+    purpose = REQUEST if args.token is not None or args.from_gh else GITHUB_SIGN_IN
+    if args.app == "oauth_app":
+        purpose = GITHUB_OAUTH_APP
     if args.org is not None:
-        target = identities.org_device(account, args.org, args.device)
+        target = identities.org_device(account, args.org, args.device, purpose)
     else:
-        target = choose_device(account, args.device)
+        target = choose_device(account, args.device, purpose)
     if args.token is not None or args.from_gh:
         token = gh_token(context.environ) if args.from_gh else token_input(context.read_stdin())
         prepared = submit(account, target, "github.connect", {"token": token, **options}, org=args.org)
@@ -570,6 +600,14 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", help="a company account of this organization (admins; stored for its devices only)")
     sub.add_argument("--identity", help="reconnect into this identity record (from `github accounts`)")
     sub.add_argument("--signing-key", action="store_true", help="also create and register an own SSH signing key")
+    sub.add_argument(
+        "--app-id", type=int, help="a GitHub App of a GitHub organization as the company account of --org (admins)"
+    )
+    sub.add_argument("--private-key", help="with --app-id: the App's private key file (.pem; never printed)")
+    sub.add_argument("--client-id", help="with --app-id: the App's client ID (the JWT's issuer; default the App ID)")
+    sub.add_argument(
+        "--installation", type=int, action="append", help="with --app-id: an installation ID (repeatable; default all)"
+    )
     _flow_options(sub)
     tree.command(
         group,

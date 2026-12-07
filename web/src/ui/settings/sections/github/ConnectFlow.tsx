@@ -4,8 +4,9 @@
 // expires, then the GitHub login or the error. Responses are pulled on `device_response` frames and on a timer
 // (`core/requests/watch.ts`); nothing confidential is shown (the token never reaches the browser UI).
 //
-// For the sign-in only devices that run one are offered (`DeviceChoice.deviceFlow`, KOR-65); when none does, the flow
-// says so instead of a choice that would fail (the token way still works).
+// For the sign-in only devices that run one are offered (`DeviceChoice.can`, which the hub computes, KOR-65, E-58), the
+// hub's preferred device for that way preselected; when none does, the flow says so instead of a choice that would
+// fail (the token way still works).
 //
 // With `method="token"` (KOR-25, ADR-065) the same flow stores an existing token instead – with a link to create one
 // at GitHub, pre-filled with the scopes that reach every repository of the account (`TOKEN_URL`); next to the device choice
@@ -14,10 +15,9 @@
 // sealed with HPKE to the device – never into the store, the URL, a log or the component state. The device checks it at
 // GitHub and answers `done` (login, scopes, source) or a failure with its own text (`github.token.failure.<code>`).
 //
-// GitHub identities (KOR-47, ADR-078): `options` name the account to reconnect, the organization of a company account
-// (then only that organization's devices are offered) and ask for a signing key, whose outcome the done step shows.
-// `complete` runs once on `done` before `onConnected` (the admin's client seals and stores a company account's body);
-// its failure is shown with "Try again".
+// GitHub identities (KOR-47, ADR-078): `options` name the own account to reconnect and ask for a signing key, whose
+// outcome the done step shows. A company account is no connection of a person (ADR-681): it is a GitHub App the agent
+// tool stores, so this flow connects own accounts only.
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import {
   connectDevices,
@@ -25,6 +25,8 @@ import {
   connectProgress,
   type ConnectProgress,
   type DeviceChoice,
+  OAUTH_APP,
+  SIGN_IN,
   startConnect,
   TOKEN_URL,
   tokenInput,
@@ -129,13 +131,11 @@ function Request({
   method,
   onConnected,
   onRetry,
-  complete,
 }: {
   readonly prepared: PreparedRequest;
   readonly method: ConnectMethod;
   readonly onConnected: () => void;
   readonly onRetry: () => void;
-  readonly complete?: ((view: RequestView) => Promise<void>) | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -156,17 +156,12 @@ function Request({
   );
   const progress: ConnectProgress = view === null ? { step: 'waiting' } : connectProgress(view);
   const done = progress.step === 'done';
-  const [saveError, setSaveError] = useState<string | null>(null);
   const finished = useRef(false);
   useEffect(() => {
     if (!done || finished.current) return;
     finished.current = true;
-    if (complete === undefined) {
-      onConnected();
-      return;
-    }
-    complete(view!).then(onConnected, (error: unknown) => setSaveError(requestErrorCode(error)));
-  }, [done, onConnected, complete, view]);
+    onConnected();
+  }, [done, onConnected]);
   if (progress.step === 'waiting')
     return (
       <div className="flex flex-col gap-1">
@@ -191,17 +186,6 @@ function Request({
           <p className="text-sm" data-testid="github.signing" data-signing={progress.signing}>
             {t(`identities.signing.${progress.signing}`)}
           </p>
-        )}
-        {complete !== undefined && saveError === null && <p data-testid="github.saving">{t('identities.saving')}</p>}
-        {saveError !== null && (
-          <>
-            <p role="alert" data-testid="github.save-failed" data-code={saveError}>
-              {t('identities.save-failed', { reason: reason(saveError) })}
-            </p>
-            <button type="button" className={BUTTON} onClick={onRetry} data-testid="github.retry">
-              {t('github.retry')}
-            </button>
-          </>
         )}
       </div>
     );
@@ -248,7 +232,6 @@ export function ConnectFlow({
   onConnected,
   onClose,
   options = {},
-  complete,
 }: {
   readonly method?: ConnectMethod;
   /** The OAuth App's sign-in only (the step "connect" of a held operation, KOR-65). */
@@ -256,7 +239,6 @@ export function ConnectFlow({
   readonly onConnected: () => void;
   readonly onClose: () => void;
   readonly options?: ConnectOptions;
-  readonly complete?: (view: RequestView) => Promise<void>;
 }) {
   const { app: env } = useAppEnv();
   const { t } = useI18n();
@@ -269,19 +251,18 @@ export function ConnectFlow({
   useEffect(() => {
     if (phase.kind !== 'devices') return;
     // while the devices load the flow offers only "Close", which unmounts it: a late answer changes nothing
-    connectDevices(env.tasks, options.orgId).then(
+    // the hub orders the devices for the way asked for and names the one to preselect (`connectDevices`)
+    const way = method === 'token' ? null : app === undefined ? SIGN_IN : OAUTH_APP;
+    connectDevices(env.tasks, way ?? 'request').then(
       (found) => {
-        const devices =
-          method === 'token'
-            ? found.devices
-            : found.devices.filter((item) => (app === undefined ? item.deviceFlow : item.oauthApp));
-        const selected = devices.find((item) => item.online)?.device;
+        const devices = way === null ? found.devices : found.devices.filter((item) => item.can.includes(way));
+        const selected = found.preselected;
         if (devices.length === 0 && found.devices.length > 0) setPhase({ kind: 'no_sign_in' });
-        else setPhase(selected === undefined ? { kind: 'none' } : { kind: 'choose', devices, selected });
+        else setPhase(selected === null ? { kind: 'none' } : { kind: 'choose', devices, selected });
       },
       (error: unknown) => setPhase({ kind: 'error', code: requestErrorCode(error) }),
     );
-  }, [env, phase, method, app, options.orgId]);
+  }, [env, phase, method, app]);
   const start = async (device: string) => {
     let token: string | undefined;
     if (method === 'token') {
@@ -384,13 +365,7 @@ export function ConnectFlow({
         </>
       )}
       {phase.kind === 'request' && (
-        <Request
-          prepared={phase.prepared}
-          method={method}
-          onConnected={onConnected}
-          onRetry={retry}
-          complete={complete}
-        />
+        <Request prepared={phase.prepared} method={method} onConnected={onConnected} onRetry={retry} />
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid="github.flow.close">
         {t('github.close')}

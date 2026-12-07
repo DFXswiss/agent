@@ -245,7 +245,7 @@
             "none",
             "key"
           ],
-          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
+          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, or for a GitHub App as company account by GitHub (the App's commit names no author, committer or signature, ADR-681), else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
         },
         "merge": {
           "type": "boolean",
@@ -1344,6 +1344,9 @@
         },
         "workvm_id": {
           "$ref": "#/$defs/workvm_id"
+        },
+        "in_use": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1970,6 +1973,12 @@
         },
         {
           "$ref": "#/$defs/result_github_list_commits"
+        },
+        {
+          "$ref": "#/$defs/result_github_get_job_logs"
+        },
+        {
+          "$ref": "#/$defs/result_github_rerun"
         }
       ],
       "description": "result of any operation type"
@@ -2943,8 +2952,8 @@
                 "$ref": "../common.json#/$defs/uuid"
               },
               "login": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9-]{1,39}$"
+                "$ref": "#/$defs/github_login",
+                "description": "the account's login; a company record that holds a GitHub App is its bot user, <slug>[bot] (ADR-681)"
               },
               "owner_kind": {
                 "type": "string",
@@ -2961,7 +2970,7 @@
               },
               "signing": {
                 "type": "boolean",
-                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03); false: a commit with it is refused"
+                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03), or it is a company account's GitHub App, whose commits GitHub signs (ADR-681; whether it may write a given repository is decided per repository by its installation of that repository); false: a commit with it is refused"
               },
               "source": {
                 "type": "string",
@@ -3442,6 +3451,276 @@
         "check_runs",
         "statuses",
         "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_get_job_logs": {
+      "type": "object",
+      "description": "github.get_job_logs (ADR-552): the logs of the failed jobs of GitHub Actions runs, cut to the places of failure; exactly one of run_id (one run), ref or number (the newest runs of that commit or of the pull request's head) - the runner checks it",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "run_id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "job": {
+          "type": "string",
+          "description": "only the failed jobs whose name contains this text (any case)",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_get_job_logs": {
+      "type": "object",
+      "description": "ADR-552: the runs read (newest first) and their failed jobs, each with the steps that did not succeed and excerpts of its log around the failure lines; cut when a job's excerpts are not complete, truncated when runs, jobs or logs were left out",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "runs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/actions_run"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/actions_job"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head_sha",
+        "runs",
+        "jobs",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "actions_run": {
+      "type": "object",
+      "description": "a GitHub Actions workflow run (ADR-552)",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "event": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,64}$"
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "conclusion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_attempt": {
+          "$ref": "#/$defs/github_id"
+        },
+        "html_url": {
+          "$ref": "#/$defs/url"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "event",
+        "status",
+        "conclusion",
+        "run_attempt",
+        "html_url"
+      ],
+      "additionalProperties": false
+    },
+    "actions_job": {
+      "type": "object",
+      "description": "a failed job of a GitHub Actions run (ADR-552): log read (excerpts), missing (GitHub no longer has it) or skipped (the result's budget was used up)",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "run_id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "conclusion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "html_url": {
+          "$ref": "#/$defs/url"
+        },
+        "steps": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "conclusion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "conclusion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "log": {
+          "type": "string",
+          "enum": [
+            "read",
+            "missing",
+            "skipped"
+          ]
+        },
+        "excerpts": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "type": "object",
+            "properties": {
+              "line": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 12288
+              }
+            },
+            "required": [
+              "line",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "run_id",
+        "name",
+        "conclusion",
+        "html_url",
+        "steps",
+        "log",
+        "excerpts",
+        "cut"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_rerun": {
+      "type": "object",
+      "description": "github.rerun (ADR-552): re-run a finished GitHub Actions run of a pull request of the session's own task - its failed jobs (failed_only, the default) or every job",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "run_id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "failed_only": {
+          "type": "boolean"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_rerun": {
+      "type": "object",
+      "description": "ADR-552: the run and the attempt the re-run starts",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "run_attempt": {
+          "$ref": "#/$defs/github_id"
+        },
+        "failed_only": {
+          "type": "boolean"
+        },
+        "html_url": {
+          "$ref": "#/$defs/url"
+        }
+      },
+      "required": [
+        "run_id",
+        "run_attempt",
+        "failed_only",
+        "html_url"
       ],
       "additionalProperties": false
     },

@@ -1,0 +1,68 @@
+{
+  "name": "Security-Liste",
+  "shared": true,
+  "mode": "table",
+  "filters": {
+    "orgs": [
+      "0193f1a0-0000-7000-8000-000000000031"
+    ],
+    "workgroups": [],
+    "state": "idle",
+    "overview": "no_agent",
+    "status": "todo",
+    "urgency": "high",
+    "assignee": "none",
+    "topic": "0193f1a0-0000-7000-8000-000000000032",
+    "github_org": "DFXswiss",
+    "github_repo": "DFXswiss/agent",
+    "labels": [
+      "0193f1a0-0000-7000-8000-000000000021"
+    ],
+    "fields": {
+      "0193f1a0-0000-7000-8000-000000000001": {
+        "min": 1,
+        "max": 10
+      },
+      "0193f1a0-0000-7000-8000-000000000005": {
+        "from": "2026-01-01",
+        "to": "2026-12-31"
+      },
+      "0193f1a0-0000-7000-8000-000000000004": {
+        "options": [
+          "0193f1a0-0000-7000-8000-000000000011"
+        ]
+      },
+      "0193f1a0-0000-7000-8000-000000000003": {
+        "bool": "empty"
+      },
+      "0193f1a0-0000-7000-8000-000000000002": {
+        "text": "SEC-"
+      }
+    },
+    "mine": false,
+    "search": "Login"
+  },
+  "columns": [
+    "number",
+    "field:0193f1a0-0000-7000-8000-000000000002",
+    "github_repo",
+    "title",
+    "assignee",
+    "status",
+    "labels",
+    "workgroup",
+    "created",
+    "activity",
+    "urgency",
+    "topic",
+    "github_org"
+  ],
+  "sort": {
+    "column": "field:0193f1a0-0000-7000-8000-000000000002",
+    "direction": "asc"
+  },
+  "widths": {
+    "title": 320,
+    "field:0193f1a0-0000-7000-8000-000000000002": 90
+  }
+}

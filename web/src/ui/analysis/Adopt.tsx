@@ -16,6 +16,7 @@ import { Sheet } from '../responsive/Sheet';
 import { useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/analysis';
+import '../../core/i18n/lazy/tasks';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 

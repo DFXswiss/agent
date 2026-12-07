@@ -1,0 +1,4 @@
+{
+  "summary": "The guest waits for a control process that is starting again, protects and bounds its services and reports a session killed for a shortage of the whole VM as agent_exited.",
+  "parts": []
+}

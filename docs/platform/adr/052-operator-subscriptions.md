@@ -5,6 +5,7 @@ Status: Accepted (2026-11-23); amended by ADR-079 (2026-11-24): the organization
 platform-log refresh without a restart; an entry of the log wins over the environment); `OPERATOR_SUBSCRIPTION_ORGS`
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration. Points 2 and 7 below read
 accordingly.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token files are replaced by further subscriptions of the operator with `use: pool`.
 
 - [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no
@@ -42,7 +43,9 @@ accordingly.
    explicit `subscription`: own subscription → **operator pool**. The pool applies only when the session's organization
    is listed and a file is usable; otherwise the next step follows as before, and an organization that is not listed
    sees no difference at all. No usable file: the start ends with `model_access_unavailable` as before (or falls
-   through to `platform` with `auto`).
+   through to `platform` with `auto`). Exception (ADR-320, change of 2026-12-04): the main session of a user's hosted
+   orchestrator in the user's private organization takes the pool of the first organization of that user the pool
+   serves, and only the pool (`agent_runner.model.hosted`).
 5. **Bound to the file, not to the value.** A session is bound to one file (table `runner.operator_binding`, file name
    only, kept across daemon restarts because the guest and its gateway keep running). The gateway lives in the guest
    VM and cannot read a host file, so "the gateway reads the current content for every upstream request" is realized

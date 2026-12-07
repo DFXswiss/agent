@@ -12,14 +12,16 @@ from typing import Any, ClassVar
 
 import pytest
 
-from agent_runner.cli import run_cli
+from agent_runner.cli import EXIT_USAGE, run_cli
 from agent_runner.mac import cli as mac_cli
-from agent_runner.mac.box import Probe
+from agent_runner.mac.box import Probe, fingerprint
 from agent_runner.mac.erase import Status
 from agent_runner.mac.mdm import Device, MdmEraser
 from agent_runner.mac.restore import Handover
 
 KEY = "ssh-ed25519 " + "A" * 68
+FINGERPRINT = fingerprint(KEY)
+OTHER = fingerprint("ssh-ed25519 " + "B" * 68)
 NOW = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)
 ADD = [
     "add",
@@ -52,7 +54,7 @@ class FakeControl:
         return KEY
 
     async def probe(self, box: Any, host_key: str) -> Probe:
-        return Probe("0000aaaa-0000-0000-0000-000000000001", tuple(FakeControl.extra), False, True)
+        return Probe("0000aaaa-0000-0000-0000-000000000001", tuple(FakeControl.extra), False, True, True)
 
     def shell(self, box: Any) -> Any:
         return None
@@ -118,7 +120,12 @@ def test_add_ready_list_erase_retire(cli: Callable[..., tuple[int, str, str]]) -
     assert "runner.mac.box name=mini-01 state=setup" in out
     assert "last_erase=- erase_seconds=-" in out
     assert out.splitlines()[-1] == "runner.mac.stock total=1 free=0 assigned=0 erasing=1 failed=0"
-    code, out, _ = cli("ready", "mini-01")
+    code, out, _ = cli("ready", "mini-01", "--host-key", OTHER)
+    assert (code, out.splitlines()[-1]) == (
+        1,
+        'runner.mac.box name=mini-01 state=failed problem="host key does not match the confirmed fingerprint"',
+    )
+    code, out, _ = cli("ready", "mini-01", "--host-key", FINGERPRINT)
     assert (code, out.splitlines()) == (
         0,
         [
@@ -139,7 +146,7 @@ def test_add_ready_list_erase_retire(cli: Callable[..., tuple[int, str, str]]) -
 def test_ready_that_does_not_hold_and_a_finished_erase_in_the_list(cli: Callable[..., tuple[int, str, str]]) -> None:
     cli(*ADD)
     FakeControl.extra = ["agentctl", "leftover"]
-    code, out, _ = cli("ready", "mini-01")
+    code, out, _ = cli("ready", "mini-01", "--host-key", FINGERPRINT)
     assert code == 1
     assert out.splitlines()[-1] == 'runner.mac.box name=mini-01 state=failed problem="accounts left: leftover"'
     FakeEraser.fail = True
@@ -149,7 +156,7 @@ def test_ready_that_does_not_hold_and_a_finished_erase_in_the_list(cli: Callable
     assert "erase_seconds=0" in out
     assert out.splitlines()[-1].endswith("failed=1")
     FakeControl.extra = ["agentctl"]
-    assert cli("ready", "mini-01")[0] == 0
+    assert cli("ready", "mini-01", "--host-key", FINGERPRINT)[0] == 0
     assert cli("retire", "mini-01")[0] == 0
     assert cli("list")[1].splitlines()[-1] == "runner.mac.stock total=0 free=0 assigned=0 erasing=0 failed=0"
 
@@ -179,6 +186,22 @@ def test_devices_lists_the_mdm_with_the_boxes(cli: Callable[..., tuple[int, str,
     )
     assert lines[1].startswith("runner.mac.device serial=C02ZZZZZZ box=- enrolled=no ade=no last_seen=-")
     assert lines[-1] == "runner.mac.devices count=2"
+
+
+def test_ready_needs_a_fingerprint_of_the_host_key(cli: Callable[..., tuple[int, str, str]]) -> None:
+    cli(*ADD)
+    for argv in (("ready", "mini-01"), ("ready", "mini-01", "--host-key", KEY)):
+        code, out, err = cli(*argv)
+        assert (code, out) == (EXIT_USAGE, "")
+        assert "--host-key" in err
+    assert "state=setup" in cli("list")[1]
+
+
+def test_the_fingerprint_argument() -> None:
+    assert mac_cli._fingerprint(FINGERPRINT) == FINGERPRINT
+    for bad in ("", FINGERPRINT[7:], "MD5:" + FINGERPRINT[7:], FINGERPRINT + "A", FINGERPRINT[:-1] + "-"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            mac_cli._fingerprint(bad)
 
 
 def test_the_ecid_argument() -> None:

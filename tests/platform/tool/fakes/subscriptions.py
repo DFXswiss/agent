@@ -3,14 +3,15 @@ section 4.8):
 
 - the primary record of a user is the `claude_subscription` row of `HubFake.credentials`; further records live in
   `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
-- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings;
+- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-703);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/history`: the answer in `history` as it is (SUB-HISTORY), the queries in
-  `history_queries`;
+  `history_queries`; with `cursor` (2026-12-04) cut into pages of `history_page` records (own and `shared`) like the hub
+  (`next_cursor`, the token files on the first page), `400 request_invalid` for a hub from before (`history_legacy`);
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
@@ -57,6 +58,16 @@ class Subscriptions:
     history: Json | None = None
     """The answer of `GET /v1/me/subscriptions/history` (SUB-HISTORY), sent as it is; None answers no sample."""
     history_queries: list[dict[str, str]] = field(default_factory=list)
+    shared: list[Json] | None = None
+    """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
+    history_page: int | None = None
+    """Own records per page of a read with `cursor` (None: all on one page)."""
+    history_legacy: bool = False
+    """A hub from before: a read with `cursor` is `400 request_invalid`."""
+    history_next: Any = None
+    """A `next_cursor` every page names regardless (a hub that breaks the contract)."""
+    history_refused: str | None = None
+    """Every read of the history is refused with this code (`403`)."""
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -110,7 +121,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if found.raw_list is not None:
             return 200, found.raw_list
         found_rows = rows(cast(str, request.user))
-        return 200, {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
+        answer: Json = {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
+        if found.shared is not None:
+            answer["shared"] = found.shared
+        return 200, answer
 
     def get(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
         row = own(cast(str, request.user), record_id)
@@ -180,8 +194,33 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
 
     def history(request: Request, body: Any) -> tuple[int, Any]:
         found.history_queries.append(dict(request.query))
-        empty = {**request.query, "step": int(request.query["step"]), "subscriptions": [], "operator": []}
-        return 200, found.history if found.history is not None else empty
+        query = dict(request.query)
+        cursor = query.pop("cursor", None)
+        if found.history_refused is not None:
+            return 403, {"error": found.history_refused}
+        if cursor is not None and found.history_legacy:
+            return 400, {"error": "request_invalid"}  # a hub from before: an unknown query parameter
+        empty = {**query, "step": int(query["step"]), "subscriptions": [], "operator": []}
+        answer = found.history if found.history is not None else empty
+        listed = answer.get("subscriptions")
+        if cursor is None or not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
+            return 200, answer  # the whole answer, or a malformed one as it is
+        # pages as the hub cuts them (`agent_hub.subscriptions.history`): the own records and those of `shared`
+        # (ADR-703) together by ID after the cursor, the token files on the first page only, `next_cursor` the last
+        # ID while records follow
+        others = answer.get("shared")
+        shared = others if isinstance(others, list) else []  # a malformed `shared` goes out as it is
+        tagged = [(item, False) for item in listed] + [(item, True) for item in shared if isinstance(item, dict)]
+        rows = sorted(tagged, key=lambda pair: str(pair[0].get("id")))
+        rest = [pair for pair in rows if cursor == "start" or str(pair[0].get("id")) > cursor]
+        size = found.history_page or max(len(rest), 1)
+        page = rest[:size]
+        following = page[-1][0]["id"] if len(rest) > size else None
+        operator = answer.get("operator") if cursor == "start" else []
+        paged = {**answer, "subscriptions": [item for item, is_shared in page if not is_shared], "operator": operator}
+        if isinstance(others, list):
+            paged["shared"] = [item for item, is_shared in page if is_shared]
+        return 200, {**paged, "next_cursor": found.history_next or following}
 
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"

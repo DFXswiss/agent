@@ -7,10 +7,10 @@ of the `additionalContext` of the accepted UserPromptSubmit; no text a person ty
 produce it.
 
 - **Person** (`for_prompt`): the verified author of the prompt event (`runner.prompt_event.author_id`, the inbox
-  checked signature and `wg:write` at `lh`) - never the text. The name is that person's own `member.profile`
-  (`display_name`, `profiles.name`: the latest verified event with `ref` = the author), normalised (`clean_name`). The
-  form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the hub reports the prompt came
-  through the person's agent (`prompt_delivery.via_agent`). Optional parts, in this order:
+  checked signature and `wg:write` at `lh` and in its verified head at receipt) - never the text. The name is that
+  person's own `member.profile` (`display_name`, `profiles.name`: the latest verified event with `ref` = the author),
+  normalised (`clean_name`). The form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the
+  hub reports the prompt came through the person's agent (`prompt_delivery.via_agent`). Optional parts, in this order:
 
   * `SAME_NAME` after the name when another member of the organisation has a stored profile whose name is equal after
     NFKC and case folding (`name_key`);
@@ -33,7 +33,11 @@ produce it.
   keeper (`github.keeper`, HOT-43) that a pull request of the task conflicts with its base or must renumber its
   migrations (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
   turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting
-  user.
+  user. A platform line (`PLATFORM`) gets `IMITATION` as a person's line does when the text it is registered with
+  contains a look-alike (`register`, `platform_line`): such a text may name repository data - a path, a branch name,
+  a commit message. The branch keeper writes repository data into its notice only through `inline`: on one line, every
+  control character, line or paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`,
+  `\\u2028`, `\\\\`), so no such value starts a line of its own and two values never read the same.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -77,30 +81,32 @@ CHILD_PERSON = "an instruction of {name} (member {user_id})"
 CHILD_NOBODY = "instructions of several people or none"
 IMITATIONS = ("agent dfx swiss instruction from", "hook additional context", "system reminder")
 """The markers in the form of `fold`."""
+PLATFORM = PREFIX + "the platform (not a person): "
+"""The start of every line of a prompt the platform writes itself."""
 PLATFORM_CONTINUATION = (
-    PREFIX + "the platform (not a person): the organization's credit is available again and the interrupted"
-    " instruction continues."
+    PLATFORM + "the organization's credit is available again and the interrupted instruction continues."
 )
 PLATFORM_MODEL_CONTINUATION = (
-    PREFIX + "the platform (not a person): the session's model access changed or is available again and the"
-    " interrupted instruction continues."
+    PLATFORM + "the session's model access changed or is available again and the interrupted instruction continues."
 )
 PLATFORM_RETRY = (
-    PREFIX + "the platform (not a person): the model provider refused the last request for a while (rate limit or"
-    " overload) and the interrupted instruction continues."
+    PLATFORM + "the model provider refused the last request for a while (rate limit or overload) and the interrupted"
+    " instruction continues."
 )
 PLATFORM_BRANCH = (
-    PREFIX + "the platform (not a person): a pull request of this task conflicts with its base branch or must renumber"
-    " its migrations; this is a notice about the branch, not a new instruction."
+    PLATFORM + "a pull request of this task conflicts with its base branch or must renumber its migrations; this is a"
+    " notice about the branch, not a new instruction."
 )
 PLATFORM_RULE = (
-    PREFIX + "the platform (not a person): your last turn ended for a reason the session rules exclude, and the"
-    " interrupted work continues."
+    PLATFORM + "your last turn ended for a reason the session rules exclude, and the interrupted work continues."
 )
 UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")
 _LINE_RE = re.compile(r"agent\.dfx\.swiss instruction from: [^\n\r]+")
 _BLANKED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+_ESCAPED = frozenset({"Cc", "Zl", "Zp"})
+"""The characters `inline` escapes: control characters (line feed, carriage return, escape, next line, ...) and the
+line and paragraph separators."""
 
 
 def clean_name(raw: str | None) -> str | None:
@@ -129,6 +135,23 @@ def fold(text: str) -> str:
 def imitates(text: str) -> bool:
     folded = fold(text)
     return any(marker in folded for marker in IMITATIONS)
+
+
+def inline(value: str) -> str:
+    """Repository data for the text of a platform prompt (module docstring): one line, every character of `_ESCAPED`
+    and the backslash written as Python escapes them, so two different values never read the same. Apply it once to a
+    value: a second application escapes the backslashes of the first."""
+    return "".join(
+        char.encode("unicode_escape").decode("ascii")
+        if char == "\\" or unicodedata.category(char) in _ESCAPED
+        else char
+        for char in value
+    )
+
+
+def platform_line(line: str, text: str) -> str:
+    """A platform line with `IMITATION` when `text` contains a look-alike (module docstring)."""
+    return check(line + IMITATION) if imitates(text) else line
 
 
 def check(line: str) -> str:
@@ -300,7 +323,10 @@ async def unsupported(env: Any, vm_id: str, text: str) -> None:
 async def register(
     env: Any, guest: Any, *, vm_id: str, session_id: str, prompt_id: str, text: str, line: str | None
 ) -> None:
-    """`POST /v1/sessions/{id}/prompts` with the sender line; once more without it for an older guest."""
+    """`POST /v1/sessions/{id}/prompts` with the sender line (a platform line with `IMITATION` when the text holds a
+    look-alike, `platform_line`); once more without it for an older guest."""
+    if line is not None and line.startswith(PLATFORM):
+        line = platform_line(line, text)
     try:
         await guest.register_prompt(session_id, prompt_id, text, line)
     except GuestRefused as refused:

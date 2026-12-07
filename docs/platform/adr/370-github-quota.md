@@ -1,6 +1,9 @@
 # ADR-370: GitHub's request quota - measured, asked once, waited for
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); the App part of section 6 decided by
+[ADR-681](681-github-app-company-identity.md) (2026-12-05): each team organization's own GitHub App, for every
+`github.*` type, not one platform App for reads.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -79,7 +82,9 @@ platform used the same GitHub account.
 
 The rate gate belongs to the GitHub account (`ops.quota_owner`: the account ID the identity check of ADR-078 §4
 confirmed), per resource: every record of one account - a person's own and a company record of the same login - shares
-it, and a used-up `graphql` no longer stops `core`.
+it, and a used-up `graphql` no longer stops `core`. A company record that holds a GitHub App (ADR-681) has no login of
+its own to share: its installation tokens use the gate of their installation (`installation:<id>`) and its JWT
+requests the gate `app:<app_id>`.
 
 ### 4. At the end of the quota: wait, do not fail
 
@@ -103,7 +108,7 @@ pool, the archive is written through a `bulkio.FileSink`, single contents are st
 `write <- github/client.py download`, `shutil.py rmtree <- github/snapshot.py`, `pathlib.py write_bytes <-
 github/merge_base.py`).
 
-### 6. Other accounts (proposal, needs the owner)
+### 6. Other accounts (proposal; the App part decided by ADR-681)
 
 Not built; for a decision of the owner, together with the task "Welches GitHub-Konto Commits und PRs macht" (company
 account with the person as co-author):
@@ -120,6 +125,15 @@ account with the person as co-author):
   connect their own GitHub accounts. On 2026-12-01 the person's record and both organisation records named the same
   login, so nothing would have been spread. A company account for writes (the other task) concentrates writes on one
   account again: with this change its gate is shared and measured, and the reads should not go through it.
+
+> **Decided by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the App part of this proposal is decided
+> differently: not one platform App for reads, but each team organization's own GitHub App as its company account, for
+> **every** `github.*` type (reads, branch, commit, push, pull request, comments, reviews) in the workgroups where an
+> admin enabled it and made it the default. Its private key is a company record of the organization (sealed for the
+> organization's devices, not an operator secret); the runner mints installation tokens narrowed to the repository and
+> the permissions of each operation, and every client of the record keeps the rate gate of its installation
+> (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
+> part "each person's own account" stays as written.
 
 ## Consequences
 

@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +59,8 @@ def _github(**permissions: str) -> CiGitHub:
     double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
     double.installations[11] = Installation({REPO}, permissions or dict(PERMISSIONS))
     double.pulls[REPO] = [
-        pull_item(7),
-        pull_item(8, sha="b" * 40, base="main", draft=True),
+        pull_item(7, created_at="2026-12-05T12:00:00Z"),
+        pull_item(8, sha="b" * 40, base="main", draft=True, created_at="not a time"),
         {"number": "x"},  # items of the wrong shape are skipped
         {"number": 9, "head": {"sha": "short"}, "base": {"ref": "develop"}},
         {"number": 10, "head": {"sha": SHA}, "base": {"ref": "bad ref!"}},
@@ -89,18 +90,76 @@ def _app(double: CiGitHub, clock: list[float] | None = None, **changes: Any) -> 
     )
 
 
+def test_the_slug_of_the_app_is_read_with_the_app_jwt() -> None:
+    """`GET /app` names the slug whose `<slug>[bot]` the merge gate counts; an answer without a slug, a refusal and an
+    unreadable key are `GitHubUnavailable`."""
+    double = _github()
+    app = _app(double)
+    assert asyncio.run(app.app_slug()) == "agent-ci"
+    assert ("GET", "/app") in double.journal
+    double.faults["/app"] = [(200, {"slug": "Not A Slug"}), (200, "[1]"), (404, {"message": "Not Found"})]
+    for kind in ("invalid_response", "invalid_response", "not_found"):
+        with pytest.raises(GitHubUnavailable, match=kind):
+            asyncio.run(app.app_slug())
+
+    def unreadable() -> bytes:
+        raise OSError("gone")
+
+    with pytest.raises(GitHubUnavailable, match="key_invalid"):
+        asyncio.run(AppGitHub(config(), unreadable).app_slug())
+
+
 def test_the_open_pull_requests_are_listed() -> None:
     double = _github()
     app = _app(double)
     found = asyncio.run(app.open_pulls(config().repositories[0]))
-    assert found == [Pull(7, SHA, "develop"), Pull(8, "b" * 40, "main", draft=True)]
+    double.pulls[REPO].append(pull_item(12, base="main"))  # no `created_at` at all
+    found += asyncio.run(app.open_pulls(config().repositories[0]))[2:]
+    assert found[2] == Pull(12, SHA, "main", head_ref="feature")
+    found = found[:2]
+    opened = datetime(2026, 12, 5, 12, tzinfo=UTC).timestamp()
+    assert found == [
+        Pull(7, SHA, "develop", created_at=opened, head_ref="feature"),
+        Pull(8, "b" * 40, "main", draft=True, head_ref="feature"),
+    ]
     assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
 
 
-def test_the_definition_is_read_at_the_head() -> None:
+def test_a_pull_request_from_the_repository_itself_is_told_from_a_fork_by_repository_id() -> None:
+    """A release rule serves no fork (spec 16 section 18.2): head and base are the same repository only when GitHub's
+    numeric repository IDs are equal - a fork may have the same owner/name text in its head label, never the ID."""
     double = _github()
+
+    def item(number: int, head_repo: object, base_repo: object, ref: object = "develop") -> dict[str, Any]:
+        found = pull_item(number, head={"sha": SHA, "ref": ref, "repo": head_repo})
+        found["base"] = {"ref": "main", "repo": base_repo}
+        return found
+
+    double.pulls[REPO] = [
+        item(20, {"id": 501, "full_name": REPO}, {"id": 501, "full_name": REPO}),  # the repository's own branch
+        item(21, {"id": 777, "full_name": REPO}, {"id": 501, "full_name": REPO}),  # a fork, even with the same name
+        item(22, None, {"id": 501}),  # a deleted fork: GitHub's head has no repository
+        item(23, {"id": True}, {"id": True}),  # a boolean is no ID
+        item(24, {"id": 501}, {"id": 501}, ref="bad ref!"),  # an unreadable head branch
+        item(25, {"id": 501}, "x"),
+    ]
+    found = asyncio.run(_app(double).open_pulls(config().repositories[0]))
+    assert [(pull.number, pull.head_ref, pull.same_repository) for pull in found] == [
+        (20, "develop", True),
+        (21, "develop", False),
+        (22, "develop", False),
+        (23, "develop", False),
+        (24, None, True),
+        (25, "develop", False),
+    ]
+
+
+def test_the_definition_is_read_at_the_ref_asked_for() -> None:
+    double = _github()
+    double.files[(REPO, "develop", ".agent/ci.json")] = b'{"checks": []}'
     app = _app(double)
     repository = config().repositories[0]
+    assert asyncio.run(app.definition(repository, "develop")) == b'{"checks": []}'
     assert asyncio.run(app.definition(repository, SHA)) == DEFINITION
     assert asyncio.run(app.definition(repository, "c" * 40)) is None
 
@@ -121,6 +180,149 @@ def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     with pytest.raises(GitHubUnavailable, match="not_found"):
         asyncio.run(app.archive(config().repositories[0], "c" * 40, target))
     assert not target.exists()
+
+
+AT = "2026-12-05T12:00:00Z"
+
+
+def _said(body: str, user: Any) -> dict[str, Any]:
+    return {"body": body, "user": user, "created_at": AT}
+
+
+def test_only_a_strict_review_1_comment_reaches_the_guard_s_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 16 section 18.6, decision of 2026-12-05: a comment reaches the guard's check only when its machine block is
+    well-formed, names exactly the head and reports 0 defects, and its author's numeric user ID is the pull request
+    author's (a login is never compared); it then counts only as the first run on that head without a reason. The
+    guard's reads go through the app's token (`GuardApi`) from its worker thread."""
+    from agent_cli.a38_errors import GuardError  # noqa: PLC0415
+    from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, CommentCheck  # noqa: PLC0415
+    from agent_runner.ci import github as module  # noqa: PLC0415
+    from agent_runner.github.a38 import Transient  # noqa: PLC0415
+    from agent_runner.github.client import GitHubError  # noqa: PLC0415
+
+    double = _github()
+    double.pull_details[(REPO, 7)] = {"user": {"id": 77, "login": "octo-author"}}
+    app = _app(double)
+    repository = config().repositories[0]
+    checked: list[tuple[str, int, str, int, str]] = []
+    verdicts: list[CommentCheck | Exception] = []
+
+    def check_comment(api: Any, *, repo: str, number: int, body: str, poster_id: int, posted_at: str) -> CommentCheck:
+        status, _data, _headers = api.request("GET", f"/repos/{repo}/pulls/{number}")
+        assert status == 200  # the read went through the app's token
+        checked.append((repo, number, body, poster_id, posted_at))
+        verdict = verdicts.pop(0)
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
+
+    monkeypatch.setattr(module, "check_comment", check_comment)
+    author = {"id": 77, "login": "octo-author"}
+    malformed = f'x\n{REVIEW_BEGIN}\n```json\n{{"head": "{SHA}", "defects": 0,\n```\n{REVIEW_END}\n'
+    double.comments[(REPO, 7)] = [
+        "not an object",
+        _said(_review(SHA), "x"),  # no user object
+        _said(_review(SHA), {"id": True}),  # a boolean is no user ID
+        _said(_review(SHA), {"id": 78, "login": "octo-author"}),  # the author's login, another numeric ID
+        _said(_review("b" * 40), author),  # names another head
+        _said(_review(SHA[:39]), author),  # names a prefix of the head
+        _said("no machine block", author),
+        _said(malformed, author),  # a machine block that does not parse
+        _said(_review(SHA, defects=1), author),  # reports a defect
+        _said(_review(SHA, defects=True), author),  # a boolean is no defect count
+        _said(_review(SHA, defects=None), author),  # no defect count
+        _said(_review(SHA), author),
+    ]
+    verdicts += [CommentCheck(["not the author"], "first", SHA)]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    assert checked == [(REPO, 7, _review(SHA), 77, AT)]  # only the last comment reached the guard
+    for verdict in (CommentCheck([], "second", SHA, "clear"), CommentCheck([], "first", "b" * 40), GuardError("x")):
+        verdicts.append(verdict)
+        assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    verdicts.append(CommentCheck([], "first", SHA))
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is True
+    verdicts.append(Transient(GitHubError("rate_limited", status=429, retryable=True)))
+    with pytest.raises(GitHubUnavailable, match="rate_limited"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    double.pull_details[(REPO, 7)] = {"user": {"id": True}}  # an author without a numeric ID releases nothing
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    double.pull_details[(REPO, 7)] = ["no object"]
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    reads = len(double.journal)
+    assert asyncio.run(app.first_review(repository, 8, SHA)) is False  # no comments: the author is not even read
+    assert ("GET", f"/repos/{REPO}/pulls/8") not in double.journal[reads:]
+    assert ("GET", f"/repos/{REPO}/issues/7/comments") in double.journal
+
+
+def _review(head: str, *, second: bool = False, defects: Any = 0) -> str:
+    """A review comment in the shape the A38 guard counts (no `REVIEW.md` at the base): the first or second run."""
+    from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record  # noqa: PLC0415
+
+    ids = ("conformity-b", "logic-b") if second else ("conformity-a", "logic-a")
+    lanes = [{"id": lane, "result": "pass", "status": "complete"} for lane in ids]
+    payload: dict[str, Any] = {"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": lanes}
+    shown = {
+        **payload,
+        "lanes": [
+            {
+                **lane,
+                "provider": "Acme",
+                "model": "Acme model",
+                "model_number": "acme-1",
+                "prompt": "Review this in full.",
+            }
+            for lane in lanes
+        ],
+    }
+    visible = (
+        "EN:\nSecond review with Acme model\nNo defects.\n\nDE:\nZweiter Review mit Acme model\nKeine Mängel.\n\n"
+        if second
+        else "EN:\nFirst review with Acme model\nReady after 2 review passes.\nThe change is covered.\n\n"
+        "DE:\nErster Review mit Acme model\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
+    )
+    payload = {**payload, "defects": defects}  # the machine block; the record shown above stays well-formed
+    return (
+        visible
+        + "<details>\n<summary>Details</summary>\n\n"
+        + render_review_record(shown, rules_bound=False)
+        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n"
+    )
+
+
+def test_the_guard_s_own_check_reads_the_pull_request_through_the_app() -> None:
+    """The real `check_comment` against the double: the defect-free first run on the head, posted by the pull request's
+    author after the head commit, counts; another author, an earlier time or a second run does not."""
+    double = _github()
+    base = "e" * 40
+    double.pull_details[(REPO, 7)] = {"head": {"sha": SHA}, "base": {"sha": base}, "user": {"id": 10}}
+    double.commits[(REPO, SHA)] = "2026-09-01T00:00:00Z"
+    double.commits[(REPO, base)] = "2026-07-01T00:00:00Z"
+    double.pull_files[(REPO, 7)] = [{"status": "modified", "filename": "src/app.py"}]
+    app = _app(double)
+    repository = config().repositories[0]
+
+    def comment(body: str, author: int = 10, at: str = "2026-09-02T00:00:00Z") -> dict[str, Any]:
+        return {"body": body, "user": {"id": author}, "created_at": at}
+
+    for refused in (
+        comment(_review(SHA), author=11),  # not the pull request's author
+        comment(_review(SHA), at="2026-08-01T00:00:00Z"),  # before the head commit
+        comment(_review(SHA, second=True)),  # the second run
+        comment(_review(SHA, defects=1)),  # a defect
+        comment(_review("b" * 40)),  # another head
+    ):
+        double.comments[(REPO, 7)] = [refused]
+        assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    double.comments[(REPO, 7)] = [comment(_review(SHA))]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is True
+    assert ("GET", f"/repos/{REPO}/pulls/7") in double.journal
+    assert ("GET", f"/repos/{REPO}/commits/{SHA}") in double.journal
+    assert ("GET", f"/repos/{REPO}/contents/REVIEW.md") in double.journal
+    for route, status in ((f"/repos/{REPO}/pulls/8", 404), (f"/repos/{REPO}/commits/{'f' * 40}", 404)):
+        token = next(iter(double.tokens))
+        assert double.handle("GET", route, {"Authorization": f"Bearer {token}"})[0] == status
 
 
 def test_a_status_is_written_on_the_head() -> None:

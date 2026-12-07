@@ -410,6 +410,10 @@
       "group": "session"
     },
     {
+      "action": "session.pr_resealed",
+      "group": "session"
+    },
+    {
       "action": "pr.linked",
       "group": "pr"
     },
@@ -423,6 +427,10 @@
     },
     {
       "action": "pr.unlinked",
+      "group": "pr"
+    },
+    {
+      "action": "pr.involved",
       "group": "pr"
     },
     {
@@ -447,6 +455,18 @@
     },
     {
       "action": "ci.job",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
       "group": "runner"
     },
     {
@@ -822,6 +842,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.pr_link",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -847,6 +871,10 @@
     },
     {
       "action": "read.workgroup.pr_link",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.pr_involvement",
       "group": "read"
     },
     {
@@ -1006,6 +1034,18 @@
       "group": "task"
     },
     {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1048,6 +1088,10 @@
     {
       "action": "session.recovery_exhausted",
       "group": "session"
+    },
+    {
+      "action": "task.moved",
+      "group": "task"
     },
     {
       "action": "task.model_consent",

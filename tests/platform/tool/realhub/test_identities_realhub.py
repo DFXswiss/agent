@@ -1,4 +1,5 @@
-"""GitHub identities of the agent tool against the real hub (ADR-078): a company account connected through a device,
+"""GitHub identities of the agent tool against the real hub (ADR-078): the operator's account (the one company account
+connected through a device; a person's token is none, ADR-681, `test_identities.py`) as a company account,
 sealed on the tool for the organization's devices and stored by the hub's own checks (admin, fresh epoch, W3 for every
 wrap, every reader device covered), then the defaults behind the feature gate, the task's choice and the removal.
 The device's part (fetching the request, answering it) is played through the hub's device routes."""
@@ -15,7 +16,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.orgs.support import Actor
 
-from .support import Person, RealHub, pair, person, run_ok
+from .support import Person, RealHub, online, pair, person, run_ok
 
 COMPANY = {
     "token": "ghp_company",
@@ -23,8 +24,9 @@ COMPANY = {
     "user_id": 8,
     "scopes": ["repo"],
     "created_at": "2026-11-24T08:00:00.000Z",
-    "source": "token",
+    "source": "operator",
 }
+"""The operator's account (ADR-078 section 7): the one body a device connect still stores for an org (ADR-681)."""
 
 
 def answer(real: RealHub, device: Actor, who: Person, request: str, body: dict[str, Any]) -> None:
@@ -53,7 +55,7 @@ def answer(real: RealHub, device: Actor, who: Person, request: str, body: dict[s
 def connect(real: RealHub, ada: Person, device: Actor, org: str, *extra: str) -> dict[str, Any]:
     started = run_ok(ada.tool, "github", "connect", "--org", org, *extra, "--wait", "0")
     assert (started["step"], started["device_id"]) == ("waiting", device.id)
-    done = {"step": "done", "login": "acme-bot", "source": "token", "body": COMPANY}
+    done = {"step": "done", "login": "acme-bot", "source": "operator", "body": COMPANY}
     answer(real, device, ada, started["request_id"], done)
     return run_ok(ada.tool, "github", "connect", "--org", org, *extra, "--request", started["request_id"])
 
@@ -85,6 +87,7 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada.tool, "device", "assign", "--wg", wg)
+    online(real, device)  # a connection goes to the device the hub prefers, an online one (#656)
     # connected through the device, sealed here for the org's device, stored by the hub's checks
     connected = connect(real, ada, device, org)
     identity = connected["identity_id"]
@@ -108,7 +111,9 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     code, refused = ada.tool.run("github", "default", "set", "--org", org, "--identity", identity)
     assert (code, refused["hub_error"], refused["devices"]) == (1, "peer_outdated", [device.id])
     real.fleet.execute(
-        "UPDATE hub.device SET features = %s WHERE id = %s", ["github.identities", "github.enablement"], device.id
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        ["log.agents_alongside", "github.identities", "github.enablement"],
+        device.id,
     )
     run_ok(ada.tool, "github", "default", "set", "--org", org, "--identity", identity)
     # a workgroup's default and a task's choice need the account enabled for the workgroup (ADR-113)
@@ -136,4 +141,9 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     # removed with its defaults
     removed = run_ok(ada.tool, "github", "remove", "--identity", identity)
     assert (removed["status"], removed["owner_kind"]) == ("removed", "org")
-    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    left = run_ok(ada.tool, "github", "accounts")
+    # the hub's choice of every workgroup (#656): no account is usable or automatic any more
+    choices = left.pop("choices")
+    assert left == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    assert wg in {choice["wg_id"] for choice in choices}
+    assert all(choice == {"wg_id": choice["wg_id"], "usable": [], "automatic": None} for choice in choices)

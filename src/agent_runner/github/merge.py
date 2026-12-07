@@ -4,11 +4,12 @@
   newest `REVIEWS_SHOWN`; bodies cut to the contract's length), and the platform verdicts this device knows for the
   pull request (the newest `VERDICTS_SHOWN`; `truncated` when either list had more) within the session's reach (its
   task for reach `task`, its workgroup otherwise; `reviews.store`).
-- `github.get_checks`: `GET …/commits/{ref}/check-runs` and `GET …/commits/{ref}/status` of the commit `ref` names:
-  every check run `{name, status, conclusion}` and the newest status per context `{context, state}` (at most
-  `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a status failed (a conclusion
-  other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else `pending` while one is not
-  finished, else `success`, and `none` without any.
+- `github.get_checks`: `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
+  an `invalid_response`, so no run beyond the first page is ever missed, ADR-692) and `GET …/commits/{ref}/status` of
+  the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
+  `{context, state}` (at most `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a
+  status failed (a conclusion other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else
+  `pending` while one is not finished, else `success`, and `none` without any.
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
@@ -16,22 +17,32 @@
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
-  the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's
-  refusals are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks,
-  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
+  the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
+  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every check that
+  `.agent/ci.json` on the base branch defines (`required_checks`; none defined is a refusal), the newest status on
+  `agent/<name>` that the app "agent CI" created `success` under the digest of that file (`green_of`; statuses of any
+  other account or of an earlier definition do not count, and a device that names no app refuses; the aggregate
+  `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
+  otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not
+  mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
+  message, `409` (the head moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
+  reach below `.github/workflows/` with a token that holds `workflows: write` (`_app_widens`, `ops.widened_client`,
+  ADR-681 section 2).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, ops, push
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github import access, app, ops, push
+from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -123,14 +134,18 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
 
 
 async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
-    """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (two requests; also
-    the gate of `github.merge` and the `checks` of a brief `github.get_pull_request`)."""
-    runs_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100})
+    """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (a request per hundred
+    check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
+    `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
+    `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
+    page is read: a failed run on a later page must not leave the state `success`."""
+    found_runs = await github.items(
+        f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
+    )
     status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status")
-    found_runs = ops.obj(runs_answer.data).get("check_runs")
     combined = ops.obj(status_answer.data)
     found_statuses = combined.get("statuses")
-    if not isinstance(found_runs, list) or not isinstance(found_statuses, list):
+    if not isinstance(found_statuses, list):
         raise ops.invalid()
     runs = [
         {
@@ -189,7 +204,7 @@ async def _decide(
     settings: WorkgroupSettings,
     params: Any,
     failure: Callable[..., Exception],
-    gate: bool = False,
+    gate: Gate | None = None,
 ) -> str:
     """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
@@ -211,7 +226,16 @@ async def _decide(
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
-    state = (await checks_of(github, repo, head))["state"] if wanted.checks_green or gate else None
+    checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
+    state = None if checks is None else checks["state"]
+    required: frozenset[str] = frozenset()
+    version = ""
+    found: tuple[Status, ...] = ()
+    if checks is not None and gate is not None and gate.login is not None:
+        required, version = await required_checks(github, repo, pull["base_ref"])
+        found = await statuses_of(github, repo, head)
+        earlier = earlier_of(found, gate.login, version)
+        state = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -226,24 +250,135 @@ async def _decide(
     refused = criteria.refusal(wanted, separate, facts)
     if refused is not None:
         raise failure("rights_denied", message=refused)
-    if gate and state != "success":
-        raise failure("rights_denied", message=GATE.format(state=state))
+    if checks is not None and gate is not None:
+        if gate.login is None:
+            raise failure("rights_denied", message=GATE_NO_APP)
+        if not required:
+            raise failure("rights_denied", message=GATE_UNDEFINED)
+        if state != "success":
+            raise failure("rights_denied", message=GATE.format(state=state))
+        green = green_of(found, gate.login, version)
+        missing = [] if AGGREGATE in green else sorted(required - green)
+        if missing:
+            raise failure("rights_denied", message=GATE.format(state=f"missing {', '.join(missing)}"))
     return str(pull["base_ref"])
 
 
+async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tuple[frozenset[str], str]:
+    """The status contexts the merge gate requires - `agent/<name>` of every check that `.agent/ci.json` on the base
+    branch defines (`ci.definition`), empty when the base has no such file or one that does not fit - and the digest
+    of that file (`definition.version_of`)."""
+    from agent_runner.ci.definition import DefinitionError, parse, version_of  # noqa: PLC0415 - see gate_of
+    from agent_runner.ci.github import read_definition  # noqa: PLC0415
+
+    raw = await read_definition(github, repo, base_ref)
+    version = version_of(raw)
+    if raw is None:
+        return frozenset(), version
+    try:
+        return frozenset(check.context for check in parse(raw)), version
+    except DefinitionError:
+        return frozenset(), version
+
+
+@dataclass(frozen=True)
+class Status:
+    """One commit status with its creator (None: GitHub named none)."""
+
+    context: str
+    state: str
+    description: str
+    creator: str | None
+
+
+async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status, ...]:
+    """Every status of `sha`, newest first, with its creator: `GET …/commits/{sha}/statuses` (the combined status of
+    `checks_of` names no creator)."""
+    found: list[Status] = []
+    for item in await github.items(f"/repos/{repo}/commits/{sha}/statuses"):
+        data = ops.obj(item)
+        creator = data.get("creator")
+        login = creator.get("login") if isinstance(creator, dict) else None
+        found.append(
+            Status(
+                str(data.get("context")),
+                str(data.get("state")),
+                str(data.get("description") or ""),
+                login if isinstance(login, str) else None,
+            )
+        )
+    return tuple(found)
+
+
+def green_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts whose newest status that `login` created is `success` under the definition `version`
+    (`definition.stamped` in front of its description). A status of another account never counts, also when it is
+    newer; a `success` of an earlier definition does not count either."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    newest: dict[str, Status] = {}
+    for status in statuses:
+        if status.creator == login:
+            newest.setdefault(status.context, status)
+    return frozenset(
+        context
+        for context, status in newest.items()
+        if status.state == "success" and version_in(status.description) == version
+    )
+
+
+def earlier_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts whose newest status `login` created under another definition than `version`: what a check or
+    `agent/ci` of an earlier definition of the base left on the head (spec 16 section 18.1 step 3). The gate leaves
+    them out of the state of the head's checks; a status without a digest (`agent/migrations`) or of another account
+    stays in."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    newest: dict[str, Status] = {}
+    for status in statuses:
+        newest.setdefault(status.context, status)
+    return frozenset(
+        context
+        for context, status in newest.items()
+        if status.creator == login and version_in(status.description) not in (None, version)
+    )
+
+
+AGGREGATE = "agent/ci"
+"""The aggregate status of all checks of a head (`ci.aggregate.CONTEXT`): `success` only when every check of the
+definition it is stamped with passed, so under the base's current digest it stands for every required check (a
+repository whose setting `statuses` is `aggregate` posts no `agent/<name>`)."""
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
 )
+GATE_UNDEFINED = (
+    "This repository's merges need green checks of agent CI, and its base branch defines none in a valid"
+    " .agent/ci.json; define them there first."
+)
+GATE_NO_APP = (
+    "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
+    " app that posts them yet; try again shortly or ask the operator."
+)
 
 
-def gate_of(context: Any, repo: str) -> bool:
-    """The merge gate of agent CI for `repo` on this device (`ci.tasks.gated`, spec 16 section 18.5); off without a
-    home (tests) and by default."""
-    from agent_runner.ci.tasks import gated  # noqa: PLC0415 - the CI area imports the work VMs
+@dataclass(frozen=True)
+class Gate:
+    """The merge gate of agent CI for one repository: `login` is the account whose statuses count (`<slug>[bot]` of
+    the app "agent CI" the controller named, `ci.tasks.checks_login`), None while it has named none."""
+
+    login: str | None
+
+
+def gate_of(context: Any, repo: str) -> Gate | None:
+    """The merge gate of agent CI for `repo` on this device (`ci.tasks.gated`, spec 16 section 18.1 step 7); off (None)
+    without a home (tests) and by default."""
+    from agent_runner.ci.tasks import checks_login, gated  # noqa: PLC0415 - the CI area imports the work VMs
 
     home = getattr(getattr(context, "config", None), "home", None)
-    return isinstance(home, Path) and gated(home, repo)
+    if not isinstance(home, Path) or not gated(home, repo):
+        return None
+    return Gate(checks_login(context))
 
 
 DIRECT_PUSH = (
@@ -266,41 +401,80 @@ async def guarded_push(request: PrecheckRequest) -> PrecheckResult:
     return found
 
 
+def gate_reads(settings: WorkgroupSettings, gate: Gate | None) -> frozenset[str]:
+    """What `_decide` reads beyond the pull request for a company account's App (ADR-681 section 2): the commits and
+    reviews of the pull request (`pull_requests`) for separate duties, verdicts and GitHub approvals; the check runs
+    and the status (`checks`, `statuses`) for green checks and agent CI's gate."""
+    wanted = settings.merge_criteria
+    found: set[str] = set()
+    if settings.separate_duties or wanted.passed_verdicts > 0 or wanted.github_approvals > 0:
+        found.add("pull_requests")
+    if wanted.checks_green or gate is not None:
+        found.update(("checks", "statuses"))
+    return frozenset(found)
+
+
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
-    async with access.client(request) as github:
-        try:
-            await _decide(
-                github,
-                pool=request.context.pool,
-                session=request.session,
-                settings=request.settings,
-                params=request.params,
-                failure=CheckFailed,
-                gate=gate_of(request.context, str(request.params["repo"])),
-            )
-        except GitHubError as error:
-            if error.kind == "not_found":
-                raise CheckFailed("not_found", message="The pull request does not exist.") from None
-            raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
+    gate = gate_of(request.context, str(request.params["repo"]))
+    with app.reading(*gate_reads(request.settings, gate)):
+        async with access.client(request) as github:
+            try:
+                await _decide(
+                    github,
+                    pool=request.context.pool,
+                    session=request.session,
+                    settings=request.settings,
+                    params=request.params,
+                    failure=CheckFailed,
+                    gate=gate,
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    raise CheckFailed("not_found", message="The pull request does not exist.") from None
+                raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     return PrecheckResult()
 
 
+async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: str) -> bool:
+    """Whether a company account's App merges a pull request whose changes reach below `.github/workflows/` (GitHub
+    refuses that merge without `workflows: write`, ADR-681 section 2): its base ref (`GET /repos/{r}/pulls/{n}`) to
+    the head (`push.workflows_between`). No request for any other client."""
+    if github.company_app is None:
+        return False
+    base = ops.obj(ops.obj((await github.request("GET", f"/repos/{repo}/pulls/{number}")).data).get("base")).get("ref")
+    return await push.workflows_between(github, repo, base if isinstance(base, str) and base else None, head_sha)
+
+
 async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+    """The executor: the gates (`_decide`) read with a client that also reads what they need (`gate_reads`; the
+    operation's own client otherwise), the merge itself goes with the operation's client (`contents: write`)."""
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
-    await _decide(
-        github,
-        pool=ctx.context.pool,
-        session=ctx.session,
-        settings=current,
-        params=ctx.params,
-        failure=OperationFailed,
-        gate=gate_of(ctx.context, str(ctx.params["repo"])),
-    )
+    gate = gate_of(ctx.context, str(ctx.params["repo"]))
+    reads = gate_reads(current, gate)
+    async with contextlib.AsyncExitStack() as stack:
+        reader = github
+        if reads:
+            stack.enter_context(app.reading(*reads))
+            reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
+        await _decide(
+            reader,
+            pool=ctx.context.pool,
+            session=ctx.session,
+            settings=current,
+            params=ctx.params,
+            failure=OperationFailed,
+            gate=gate,
+        )
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}
+    path = f"/repos/{repo}/pulls/{number}/merge"
     try:
-        answer = await github.request("PUT", f"/repos/{repo}/pulls/{number}/merge", body=body)
+        if await _app_widens(github, repo, number, body["sha"]):  # a company account's App: `workflows` (ADR-681)
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                answer = await wide.request("PUT", path, body=body)
+        else:
+            answer = await github.request("PUT", path, body=body)
     except GitHubError as error:
         if error.status == 405:
             raise OperationFailed("rights_denied", message=REFUSED) from None

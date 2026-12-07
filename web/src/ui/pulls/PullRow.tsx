@@ -13,7 +13,8 @@
 // - "Check again" reads the state once more;
 // - a request the device refused with `github_not_connected` offers "Connect GitHub" right in the row (E-05), then
 //   reads again;
-// - "Unlink" for a link a person made (users with write access to the workgroup).
+// - "Unlink" for a link a person made (users with write access to the workgroup);
+// - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The row stacks on a phone.
 import { useState } from 'react';
@@ -32,6 +33,7 @@ import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { usePull, useTaskTitle } from './hooks';
+import { Involved } from './Involved';
 
 const BUTTON = 'min-h-11 rounded px-4 disabled:opacity-50';
 const PRIMARY = `${BUTTON} bg-blue-700 text-white`;
@@ -52,7 +54,9 @@ const CONFLICT_BADGE: Readonly<Record<string, string>> = {
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
-function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
+/** A task by its verified title, linked to its page ("Task: <title>"); also the tasks of a shared subscription on "My
+ *  subscriptions" (ADR-703). */
+export function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
   const text =
@@ -288,7 +292,9 @@ export function PullRow({
             type="button"
             className={PRIMARY}
             disabled={busy}
-            onClick={() => void run(() => fixConflicts(app.tasks, task, pull!), sendErrorCode, { kind: 'sent' })}
+            onClick={() =>
+              void run(() => fixConflicts(app.tasks, task, pull!, { org, wg }), sendErrorCode, { kind: 'sent' })
+            }
             data-testid="pulls.fix"
           >
             {t('pulls.fix')}
@@ -311,6 +317,7 @@ export function PullRow({
           </button>
         )}
       </div>
+      <Involved org={org} link={link} />
       {action.kind === 'sent' && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fix.sent">
           {t('pulls.fix.sent')}

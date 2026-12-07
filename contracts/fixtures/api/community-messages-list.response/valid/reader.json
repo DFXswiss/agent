@@ -113,7 +113,7 @@
     },
     "0190f0f0-0000-7000-8000-000000000004": {
       "sig_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "moderator": false,
+      "moderator": true,
       "agent": {
         "user": "0190f0f0-0000-7000-8000-000000000001",
         "user_sig_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

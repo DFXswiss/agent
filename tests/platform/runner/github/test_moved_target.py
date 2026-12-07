@@ -20,7 +20,8 @@ import pytest
 from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, moved_target, pulls, tasks
+from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks
+from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -33,7 +34,9 @@ from agent_runner.subagents import results
 
 from ..operations.kit import TASK, WG
 from .run10_kit import R10, run10
-from .test_keeper import Deliverer, PromptGuest, opened, state
+from .test_fork import READER, reader_world
+from .test_fork import advance as fork_advance
+from .test_keeper import Deliverer, PromptGuest, fork_pull, opened, state
 from .test_merge_base import APP, advance, world
 
 EXCUSE = "The change is merged with develop. develop has moved again, merged, not tested."
@@ -510,6 +513,30 @@ def test_the_check_also_covers_pull_requests_from_a_fork() -> None:
     assert "'fork'" not in moved_target.CANDIDATES
 
 
+def test_a_real_pull_request_from_a_fork_is_answered_and_left_alone_once_it_conflicts(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review of the merged #510: the check reads a pull request a task opened from its fork through the real
+    operations (`moved_target.CANDIDATES`): a clean draft's excuse is answered, the excuse after GitHub reports a
+    conflict is left alone."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer, watched = await fork_pull(r, draft=True)
+        await turn_ends(r, sid, EXCUSE)
+        await moved_target.run_once(deliverer)
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, moved_target.LINE)
+        assert f"pull request #{watched.number} ({watched.repo})" in text
+        fork_advance(github, watched.repo, "main", {APP: "x = 3\n"})  # GitHub reports a conflict now
+        await turn_ends(r, sid, EXCUSE)
+        assert await moved_target.check(deliverer, sid, [watched]) == "conflict"
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
 def test_counts_live_on_the_context() -> None:
     context = SimpleNamespace()
     assert moved_target.counts(context) is moved_target.counts(context)
@@ -789,6 +816,29 @@ def test_a_real_conflict_being_resolved_is_left_alone(store_dsn: str, start_gith
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+async def read_only_check(
+    monkeypatch: pytest.MonkeyPatch, deliverer: Any, sid: str, items: list[keeper.Candidate]
+) -> str | None:
+    """`moved_target.check`, asserting that it opens each repository's client for a reading type, never for the keeper
+    stand-in's `github.push`: a company account's App then gets no `contents: write` (ADR-681 section 2)."""
+    opened_for: list[Any] = []
+    identity_client = ops.identity_client
+
+    def recording(context: Any, operation: Any, data: Any) -> Any:
+        opened_for.append(operation)
+        return identity_client(context, operation, data)
+
+    monkeypatch.setattr(ops, "identity_client", recording)
+    try:
+        answer = await moved_target.check(deliverer, sid, items)
+    finally:
+        monkeypatch.setattr(ops, "identity_client", identity_client)
+    scope = app.scope_of(opened_for[-1])
+    assert (scope.type, scope.repo) == (ops.READ_PULLS, items[0].repo)
+    assert app.wanted(scope.type, scope.extra) == dict(app.PULLS)  # `GET /pulls/{n}` alone
+    return answer
+
+
 def test_without_an_answer_from_github_the_check_is_repeated(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -817,8 +867,14 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         monkeypatch.setattr(keeper, "_client_data", client_data)
         monkeypatch.setattr(pulls, "read_pull", refused)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
+
+        async def not_installed(*_args: Any) -> Any:  # a company account's App not installed there (ADR-681)
+            raise NotInstalled("octo-org/hello", "octo-agent")
+
+        monkeypatch.setattr(pulls, "read_pull", not_installed)
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
         monkeypatch.setattr(pulls, "read_pull", read_pull)
-        assert await moved_target.check(deliverer, sid, items) == "found"
+        assert await read_only_check(monkeypatch, deliverer, sid, items) == "found"
         # a refusal that lasts (the pull request or the access is gone): nothing to work on, final
 
         async def gone(*_args: Any) -> Any:

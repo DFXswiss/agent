@@ -210,6 +210,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_proof: async (a) => recovery.verifyProof(b(a.identity_sig_pk), a.user_id, b(a.challenge), a.proof),
   verify_enrollment: async (a) => enroll.verifyEnrollment(a.body, b(a.pk_inv)),
   verify_register: async (a) => invite.verifyRegister(b(a.pk_inv), a.user_id, b(a.challenge), a.inv_sig),
+  verify_lookup: async (a) => invite.verifyLookup(b(a.pk_inv), a.invite_id, a.lookup_sig),
   dedupe_fields: async (a) => dedupe.dedupeFields(a.type, a.params),
   verify_pop: async (a) => agent.verifyPop(a.pairing_id, b(a.kem), b(a.sig), a.pop),
   open_identity: async (a) =>
@@ -222,7 +223,12 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_account: async (a) => agent.verifyText(b(a.signer), a.signature, agent.accountText(accountFields(a))),
   verify_recover: async (a) => agent.verifyText(b(a.signer), a.signature, agent.recoverText(recoverFields(a))),
   verify_cert: async (a) =>
-    agent.verifyCert(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
+    agent.verifyCert(
+      b(a.signer),
+      a.cert,
+      { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen },
+      a.versions ?? agent.CERT_VERSIONS,
+    ),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -378,6 +384,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(agent.certText(certified), cert.text, 'cert text');
     same(await agent.signCert(alice.sig.privateKey, certified), cert.cert, 'cert');
     await agent.verifyCert(b(user.sig), cert.cert, certified);
+    same(cert.v, agent.CERT_VERSION, 'cert version');
+    same(await agent.certVersion(b(user.sig), cert.cert, certified), agent.CERT_VERSION, 'current form');
+    // ADR-432: the form of ADR-082 is still verified
+    const old = data.own_identity.cert_replacing;
+    same(agent.certText(certified, old.v), old.text, 'replacing cert text');
+    same(await agent.signCert(alice.sig.privateKey, certified, old.v), old.cert, 'replacing cert');
+    same(await agent.certVersion(b(user.sig), old.cert, certified), agent.CERT_VERSION_REPLACING, 'replacing form');
     const anchorVector = data.own_identity.user_anchor;
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
@@ -589,6 +602,10 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(invite.registerText(proof.user_id, b(proof.challenge)), proof.text, 'register text');
     same(await invite.signRegister(secrets, proof.user_id, b(proof.challenge)), proof.inv_sig, 'inv_sig');
     await invite.verifyRegister(b(proof.pk_inv), proof.user_id, b(proof.challenge), proof.inv_sig);
+    const lookup = data.lookup;
+    same(invite.lookupText(lookup.invite_id), lookup.text, 'lookup text');
+    same(await invite.signLookup(secrets), lookup.lookup_sig, 'lookup_sig');
+    await invite.verifyLookup(b(lookup.pk_inv), lookup.invite_id, lookup.lookup_sig);
   },
   identity: async (data) => {
     const secrets = await invite.inviteSecrets(b(data.invite.code));
@@ -697,8 +714,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     for (const body of bodies.bodies) {
       const binding = prLinkBinding(body);
       same(fromUtf8(context.prLinkBodyAad(binding)), body.aad, `pr-link body AAD ${body.repo}`);
-      same(fromUtf8(context.prLinkBodyText(body.repo, body.number)), body.plaintext, `pr-link body ${body.repo}`);
-      const link = { ...binding, repo: body.repo, number: body.number };
+      const adopted = body.adopted === true;
+      same(
+        fromUtf8(context.prLinkBodyText(body.repo, body.number, adopted)),
+        body.plaintext,
+        `pr-link body ${body.repo}`,
+      );
+      const link = { ...binding, repo: body.repo, number: body.number, adopted };
       same(await context.sealPrLink(bodyKey, link, b(body.nonce)), body.sealed, `sealed pr-link ${body.repo}`);
       same(
         await context.openPrLink(bodyKey, linkKey, binding, body.sealed),
