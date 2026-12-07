@@ -217,10 +217,11 @@ sentence names devices of an organization itself, that sentence holds.
       once the work, test and browser VMs have a boot key (a step of P7, as for the workspace mirror), and the runner
       keeps what it needs to act on the VM (kind, size, scope, IDs, times, exit state).
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
-      guest, which reads the parameters and the workspace anyway and whose rules the hub and the runner already rely on
-      (ADR-094): the size of the VM from the `agent-resources` declaration of the script in the workspace
-      ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the refusal of `agent a38 run` for a public
-      repository ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`) and the
+      guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
+      ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: every `test.run`
+      whose command or working directory names one, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run`,
+      `params_invalid`) and the
       hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
       ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`). The guest hands the runner the outcome as
       metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
