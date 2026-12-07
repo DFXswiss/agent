@@ -1,0 +1,165 @@
+{
+  "task_id": "01930028-0000-7000-8000-000000000030",
+  "at": "2026-12-02T11:00:00.000Z",
+  "measured_at": null,
+  "sample_seconds": 15,
+  "total": {
+    "sessions": 2,
+    "workvms": 0,
+    "requests": 3,
+    "input_tokens": 13000,
+    "output_tokens": 1000,
+    "cache_read_tokens": 300,
+    "cache_write_tokens": 100,
+    "thinking_tokens": 0,
+    "tokens": 14400,
+    "cache_tokens": 400,
+    "context_share": 0.25,
+    "value_micro_usd": 2001300,
+    "value_bases": [
+      "provider",
+      "subscription_equivalent"
+    ],
+    "charged_micro_usd": 0,
+    "runtime_ms": 4800000,
+    "workvm_measured_ms": 0,
+    "cpu": null,
+    "memory": null,
+    "equivalent": {
+      "total_micro_usd": 2001300,
+      "tokens_micro_usd": 2001300,
+      "resources": [
+        {
+          "resource": "vcpu",
+          "unit": "vcpu_hour",
+          "quantity": 2.0,
+          "amount_micro_usd": 0,
+          "unpriced_quantity": 2.0
+        },
+        {
+          "resource": "memory",
+          "unit": "gib_hour",
+          "quantity": 4.0,
+          "amount_micro_usd": 0,
+          "unpriced_quantity": 4.0
+        }
+      ],
+      "held_ms": 1800000,
+      "unpriced": [
+        "memory",
+        "vcpu"
+      ]
+    }
+  },
+  "models": [
+    {
+      "model_id": null,
+      "requests": 3,
+      "input_tokens": 13000,
+      "output_tokens": 1000,
+      "cache_read_tokens": 300,
+      "cache_write_tokens": 100,
+      "thinking_tokens": 0,
+      "tokens": 14400,
+      "value_micro_usd": 2001300
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "01930028-0000-7000-8000-000000000031",
+      "parent_session_id": "01930028-0000-7000-8000-000000000032",
+      "depth": 1,
+      "role": "subagent",
+      "state": "stopped",
+      "model_id": "claude-opus-5-5",
+      "created_at": "2026-12-02T10:30:00.000Z",
+      "ended_at": "2026-12-02T10:50:00.000Z",
+      "runtime_ms": 1200000,
+      "requests": 1,
+      "input_tokens": 1000,
+      "output_tokens": 200,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "thinking_tokens": 0,
+      "tokens": 1200,
+      "value_micro_usd": 2000000,
+      "cost_basis": "subscription_equivalent",
+      "charged_micro_usd": 0,
+      "cpu": null,
+      "memory": null,
+      "equivalent": {
+        "total_micro_usd": 2000000,
+        "tokens_micro_usd": 2000000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": []
+      }
+    },
+    {
+      "session_id": "01930028-0000-7000-8000-000000000032",
+      "parent_session_id": null,
+      "depth": 0,
+      "role": "main",
+      "state": "working",
+      "model_id": "claude-opus-5-5",
+      "created_at": "2026-12-02T10:00:00.000Z",
+      "ended_at": null,
+      "runtime_ms": 3600000,
+      "requests": 2,
+      "input_tokens": 12000,
+      "output_tokens": 800,
+      "cache_read_tokens": 300,
+      "cache_write_tokens": 100,
+      "thinking_tokens": 0,
+      "tokens": 13200,
+      "value_micro_usd": 1300,
+      "cost_basis": "provider",
+      "charged_micro_usd": 0,
+      "cpu": null,
+      "memory": null,
+      "equivalent": {
+        "total_micro_usd": 1300,
+        "tokens_micro_usd": 1300,
+        "resources": [
+          {
+            "resource": "vcpu",
+            "unit": "vcpu_hour",
+            "quantity": 2.0,
+            "amount_micro_usd": 0,
+            "unpriced_quantity": 2.0
+          },
+          {
+            "resource": "memory",
+            "unit": "gib_hour",
+            "quantity": 4.0,
+            "amount_micro_usd": 0,
+            "unpriced_quantity": 4.0
+          }
+        ],
+        "held_ms": 1800000,
+        "unpriced": [
+          "memory",
+          "vcpu"
+        ]
+      }
+    }
+  ],
+  "workvms": [],
+  "sizes": {
+    "standard": {
+      "cpus": 4,
+      "memory_mib": 8192,
+      "disk_gib": 50
+    },
+    "large": {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": 100
+    },
+    "xlarge": {
+      "cpus": 16,
+      "memory_mib": 32768,
+      "disk_gib": 200
+    }
+  }
+}

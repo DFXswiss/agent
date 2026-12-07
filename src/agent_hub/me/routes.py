@@ -10,8 +10,8 @@
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
   the old one) and either a fresh passkey `assertion` of a `POST /v1/me/recovery/begin` ceremony or, without one,
-  once after each finished recovery (else `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is
-  refused.
+  once after each finished recovery, by a session signed in with the passkey that recovery added (else
+  `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is refused.
 - `POST /v1/me/recovery/begin`: the ceremony for that assertion.
 - `PUT /v1/me/settings`: `model_access`, `model_id` (null or a model of `/v1/config.models` allowed for the chosen
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
@@ -47,6 +47,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.push.store import unread as unread_count
 from agent_hub.stream.publish import hint
 
 router = HubRouter()
@@ -121,11 +122,8 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         roles = connection.execute(
             "SELECT role FROM hub.platform_role WHERE user_id = %s AND revoked_seq IS NULL ORDER BY role", (user_id,)
         ).fetchall()
-        unread = connection.execute(
-            # account notifications (KOR-24) are not counted: a web client of before KOR-24 cannot list them
-            "SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL",
-            (user_id,),
-        ).fetchone()
+        # account notifications (KOR-24) are not counted: a web client of before KOR-24 cannot list them
+        unread = unread_count(connection, user_id)
         passkeys = connection.execute(
             "SELECT credential_id, created_at, last_used_at, prf_seen FROM hub.passkey"
             " WHERE user_id = %s AND removed_at IS NULL ORDER BY created_at DESC, credential_id DESC",
@@ -147,7 +145,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             for org_id, role, private, default_wg, head_seq, head_hash in orgs
         ],
         "platform_roles": [role for (role,) in roles],
-        "unread_notifications": int(cast(tuple[int], unread)[0]),
+        "unread_notifications": unread,
         "passkeys": [
             {
                 "credential_id": b64url_encode(bytes(credential_id)),
@@ -186,9 +184,16 @@ def load_recovery_bundle(context: HubContext, user_id: uuid.UUID) -> dict[str, A
 
 
 def put_bundle(
-    context: HubContext, user_id: uuid.UUID, slot: str, body: BundlePut, agent_id: uuid.UUID | None = None
+    context: HubContext,
+    user_id: uuid.UUID,
+    slot: str,
+    body: BundlePut,
+    *,
+    agent_id: uuid.UUID | None = None,
+    session_key: str | None = None,
 ) -> dict[str, Any]:
-    """Store one identity-bundle slot of the caller (`agent_id`: the request of an agent of the user, ADR-056)."""
+    """Store one identity-bundle slot of the caller (`agent_id`: the request of an agent of the user, ADR-056;
+    `session_key`: the key ID of the caller's browser session)."""
     now = context.clock()
     ct = decode(body.bundle_ct)
     passkey = _PASSKEY_SLOT_RE.fullmatch(slot)
@@ -215,7 +220,13 @@ def put_bundle(
                 )
             )
             recovery_code.rotate(
-                connection, user_id, cast(str, body.new_recovery_id), proven_by, now, agent_id=agent_id
+                connection,
+                user_id,
+                cast(str, body.new_recovery_id),
+                proven_by,
+                now,
+                agent_id=agent_id,
+                session_key=session_key,
             )
             notices = account_change(connection, user_id, "recovery_replaced", now)
         else:
@@ -249,7 +260,7 @@ def put_bundle(
             # an agent overwrote the bundle slot of a passkey (KOR-24)
             target = credential_reference(credential_id)
             notices = account_change(connection, user_id, "bundle_replaced", now, target=target)
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     return {}
 
 
@@ -333,7 +344,10 @@ async def get_recovery_bundle(context: Context, principal: CurrentPrincipal) -> 
 async def put_bundle_slot(slot: str, body: BundlePut, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
     agent_id = agent if isinstance(agent, uuid.UUID) else None
-    return await asyncio.to_thread(put_bundle, context, _user(principal), slot, body, agent_id)
+    session_key = principal.key_id if principal.kind == "session" else None
+    return await asyncio.to_thread(
+        put_bundle, context, _user(principal), slot, body, agent_id=agent_id, session_key=session_key
+    )
 
 
 @router.post("/v1/me/recovery/begin", auth="browser", right="user")

@@ -58,12 +58,49 @@ def test_guard_docs_describe_attribution_patterns_generically() -> None:
     assert "A38_ATTRIBUTION_PATTERNS" in example
 
 
-def test_example_guard_skips_own_comments_before_job_concurrency() -> None:
+IDLE = (
+    "(github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot'"
+    " && contains(github.event.comment.body, '<!-- PR-GUARD:'))"
+    " || (github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'cancelled'"
+    " || github.event.workflow_run.conclusion == 'skipped'"
+    " || (github.event.workflow_run.event == 'push'"
+    " && github.event.workflow_run.head_branch == github.event.repository.default_branch"
+    " && !github.event.workflow_run.pull_requests[0])))"
+)
+
+
+def test_example_guard_sets_its_own_comments_aside_before_they_enter_a_pull_request_group() -> None:
     path = Path(__file__).resolve().parents[1] / "examples" / "a38-guard.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert "concurrency" not in workflow
     guard = workflow["jobs"]["guard"]
-    assert guard["concurrency"]["cancel-in-progress"] is False
+    assert "concurrency" not in guard
+    assert workflow["concurrency"]["cancel-in-progress"] is False
     condition = guard["if"]
     assert "github.event.comment.user.type == 'Bot'" in condition
     assert "<!-- PR-GUARD:" in condition
+
+
+@pytest.mark.parametrize("relative", ["examples/a38-guard.yml", ".github/workflows/a38-guard.yml"])
+def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
+    path = Path(__file__).resolve().parents[1] / relative
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    group = workflow["concurrency"]["group"]
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    # every event of one pull request lands in one group, so at most one run waits per pull request: its comments, the
+    # completions of its event signal and CI workflows, and a manual run for it (no pull_request_target event exists)
+    assert "a38-pr-guard-pr-" in group
+    keys = group.split("format('a38-pr-guard-pr-{0}-{1}', github.repository, ", 1)[1]
+    assert keys.startswith(
+        "github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr"
+    )
+    assert "head.sha" not in group
+    # a fork's completed run names no number: its head repository and branch, stable across its heads, key the group
+    assert "head_sha" not in group
+    assert (
+        "format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)"
+        in group
+    )
+    # a run with nothing to do (own marker comment, cancelled or skipped CI run, CI run of a default-branch push)
+    # gets a group of its own, so it never replaces a waiting run, and its job is skipped
+    assert group.startswith("${{ (" + IDLE + ") && format('a38-pr-guard-idle-{0}', github.run_id) || ")
+    assert workflow["jobs"]["guard"]["if"] == "${{ !(" + IDLE + ") }}"

@@ -1,5 +1,10 @@
 // Answers of `GET /v1/tasks/{task}/consumption` (ADR-477) for the web tests: a task with a main session, a subagent
-// that was never measured and a work VM, two models and the rest without a model.
+// that was never measured and a work VM, two models and the rest without a model; and the shared fixture of the hub,
+// web and tool tests (`contracts/fixtures/api/task-consumption.response/valid/shown.json`, and the task answer of the same
+// data, `task-get.response/valid/usage.json`).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 const AI = {
   requests: 4,
   input_tokens: 1000,
@@ -47,6 +52,8 @@ export function consumptionBody(task: string, overrides: Record<string, unknown>
       sessions: 2,
       workvms: 1,
       ...AI,
+      cache_tokens: 5300,
+      context_share: 0.25,
       value_micro_usd: 2_500_000,
       value_bases: ['list_price', 'subscription_equivalent'],
       charged_micro_usd: 445_200,
@@ -109,6 +116,31 @@ export function consumptionBody(task: string, overrides: Record<string, unknown>
         memory: MEMORY,
       },
     ],
+    sizes: SIZES,
     ...overrides,
   };
 }
+
+/** The hub's `sizes`. */
+export const SIZES = {
+  standard: { cpus: 4, memory_mib: 8192, disk_gib: 50 },
+  large: { cpus: 8, memory_mib: 16384, disk_gib: 100 },
+  xlarge: { cpus: 16, memory_mib: 32768, disk_gib: 200 },
+};
+
+/** The shared fixture: the hub's answer for the data its test writes (the usage strip and the reserved capacity). */
+export const SHOWN = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, '../../../../contracts/fixtures/api/task-consumption.response/valid/shown.json'),
+    'utf8',
+  ),
+) as Record<string, unknown> & { readonly task_id: string };
+
+/** The task answer of the same data (`contracts/fixtures/api/task-get.response/valid/usage.json`): its `usage`, the
+ * task totals of the usage strip, is what the hub test produces and the strip renders. */
+export const TASK_USAGE = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, '../../../../contracts/fixtures/api/task-get.response/valid/usage.json'),
+    'utf8',
+  ),
+) as Record<string, unknown> & { readonly usage: Record<string, unknown> };

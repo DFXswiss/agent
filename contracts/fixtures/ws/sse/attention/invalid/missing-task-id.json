@@ -7,5 +7,11 @@
   "seq": 7,
   "subagents_total": 0,
   "subagents_active": 0,
-  "updated_at": "2026-11-21T12:00:00.000Z"
+  "updated_at": "2026-11-21T12:00:00.000Z",
+  "agent_state": "question",
+  "since_kind": "needs_decision",
+  "overview": "waiting",
+  "situation": "answer",
+  "next_action": "answer",
+  "waits_for": "0190f000-0000-7000-8000-0000000000c1"
 }

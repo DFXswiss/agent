@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-involvement-post.request.json",
+  "title": "POST /v1/device/pr-involvement request",
+  "description": "Body of POST /v1/device/pr-involvement (03-api.md section 6.1, ADR-650): a succeeded operation of the session touched the pull request of the opaque tag under the workgroup epoch, in the role; the sealed body names the pull request (04-crypto.md section 4.11a, origin device:<session>).",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "tag": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "created",
+        "adopted",
+        "pushed",
+        "rebased",
+        "resolved_conflicts",
+        "commented",
+        "reviewed",
+        "updated",
+        "merged",
+        "read"
+      ]
+    },
+    "sealed": {
+      "$ref": "objects.json#/$defs/pr_link_sealed"
+    }
+  },
+  "required": [
+    "session_id",
+    "operation_id",
+    "epoch",
+    "tag",
+    "role",
+    "sealed"
+  ],
+  "additionalProperties": false
+}

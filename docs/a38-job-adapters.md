@@ -26,7 +26,7 @@ add policy schema keys of their own and do not read repository-specific runtime 
 
 ## Runtime contract
 
-The runner must export full lowercase 40-character commit identities in
+The runner must export full lowercase 40- or 64-character commit identities in
 `A38_HEAD_SHA` and `A38_BASE_SHA`. The current working directory may be anywhere in
 the target Git worktree; the adapter derives the worktree root with Git and verifies
 that `A38_HEAD_SHA` is exactly its current `HEAD` and that `A38_BASE_SHA` resolves to

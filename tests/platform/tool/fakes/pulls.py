@@ -8,7 +8,14 @@
   under that epoch already `200 {created: false, link}`;
 - `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:write`): a person's link `{deleted: true}`, a device's
   `409 state_conflict`, none `404`;
-- `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`): the row without `epoch` and `tag`, none `404`.
+- `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`): the row without `epoch` and `tag`, none `404`;
+- `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (`wg:read`, ADR-650): `{link, involved, truncated, tasks,
+  tasks_truncated}` - the link or null, the rows oldest first, the named tasks with the sessions of `Index.sessions`;
+  neither link nor row: the empty form;
+- `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}` (`wg:write`; the task in that
+  workgroup, `400` at `/task_id`; the current epoch, `400 epoch_stale`): `201 {created: true, involvement}`.
+
+With `Index.older` both involvement routes answer `404` like a hub before ADR-650.
 
 `device_link` seeds what a runner registers after `github.create_pull_request` (sealed under the workgroup's key with
 `origin = device:<session>`, or without `sealed` like an older runner).
@@ -16,6 +23,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -26,12 +34,19 @@ from agent_runner.crypto.log.state import WG
 from ..hubfake import HubFake, Json, Request, User, now_ms_text
 
 ROW_KEYS = ("epoch", "tag", "sealed", "task_id", "session_id", "linked_by", "created_at")
+INVOLVED_KEYS = ("id", "task_id", "session_id", "user_id", "role", "sealed", "at")
 
 
 @dataclass
 class Index:
     rows: list[Json] = field(default_factory=list)
     """Every link with its `wg`, oldest first."""
+    involved: list[Json] = field(default_factory=list)
+    """Every involvement row (ADR-650) with its `wg`, `epoch` and `tag`."""
+    sessions: dict[str, list[Json]] = field(default_factory=dict)
+    """The sessions the hub names for a task in an involvement answer."""
+    older: bool = False
+    """A hub before ADR-650: the involvement routes answer `404 not_found`."""
 
 
 def index(hub: HubFake) -> Index:
@@ -43,9 +58,18 @@ def index(hub: HubFake) -> Index:
 
 
 def device_link(
-    hub: HubFake, user: User, task: str, repo: str, number: int, *, sealed: bool = True, session: str | None = None
+    hub: HubFake,
+    user: User,
+    task: str,
+    repo: str,
+    number: int,
+    *,
+    sealed: bool = True,
+    session: str | None = None,
+    adopted: bool = False,
 ) -> Json:
-    """A link the device of the task registered under the workgroup's current epoch (`user` holds the key)."""
+    """A link the device of the task registered under the workgroup's current epoch (`user` holds the key); `adopted`:
+    its session found the pull request open already (CI-02)."""
     row = hub.tasks[task]["task"]
     wg, org = row["wg_id"], row["org_id"]
     epoch = hub.orgs[org].log.state.epoch(WG, wg)
@@ -61,6 +85,7 @@ def device_link(
         origin=f"device:{session}",
         repo=repo,
         number=number,
+        adopted=adopted,
     )
     link = {
         "wg": wg,
@@ -74,6 +99,42 @@ def device_link(
     }
     index(hub).rows.append(link)
     return link
+
+
+def device_involvement(
+    hub: HubFake, user: User, task: str, pull: tuple[str, int], role: str, *, session: str, at: str
+) -> Json:
+    """A row a runner registered for a succeeded operation of `session` (ADR-650), sealed like its link."""
+    row = hub.tasks[task]["task"]
+    wg, org = row["wg_id"], row["org_id"]
+    epoch = hub.orgs[org].log.state.epoch(WG, wg)
+    key = hub.org_key(org, user, WG, wg)
+    repo, number = pull
+    tag = crypto.pr_link_tag(crypto.pr_link_key(key), repo, number)
+    body = crypto.seal_pr_link(
+        crypto.pr_link_body_key(key),
+        wg_id=wg,
+        epoch=epoch,
+        tag=tag,
+        task_id=task,
+        origin=f"device:{session}",
+        repo=repo,
+        number=number,
+    )
+    found = {
+        "wg": wg,
+        "epoch": epoch,
+        "tag": tag,
+        "id": uuid7(),
+        "task_id": task,
+        "session_id": session,
+        "user_id": None,
+        "role": role,
+        "sealed": body,
+        "at": at,
+    }
+    index(hub).involved.append(found)
+    return found
 
 
 def public(row: Json) -> Json:
@@ -154,3 +215,62 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
+    install_involvement(hub, place, find)
+
+
+def install_involvement(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The involvement routes of ADR-650 (module docstring), with the right check and link lookup of `install`."""
+    found = index(hub)
+
+    def involvement(request: Request, body: Any, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        if found.older:
+            return 404, {"error": "not_found"}
+        refused = place(request, wg, False)
+        if refused is not None:
+            return refused
+        link = find(wg, epoch, tag)
+        rows = [r for r in found.involved if (r["wg"], str(r["epoch"]), r["tag"]) == (wg, epoch, tag)]
+        rows.sort(key=lambda r: (r["at"], r["id"]))
+        named = list(dict.fromkeys(([] if link is None else [link["task_id"]]) + [r["task_id"] for r in rows]))
+        tasks = [
+            {
+                "task_id": task,
+                "state": "working",
+                "created_at": now_ms_text(),
+                "sessions": found.sessions.get(task, []),
+                "sessions_truncated": False,
+            }
+            for task in named
+            if task in hub.tasks
+        ]
+        return 200, {
+            "link": None if link is None else {key: link[key] for key in ROW_KEYS if key not in ("epoch", "tag")},
+            "involved": [{key: r[key] for key in INVOLVED_KEYS} for r in rows],
+            "truncated": False,
+            "tasks": tasks,
+            "tasks_truncated": False,
+        }
+
+    def ask(request: Request, body: Json, wg: str) -> tuple[int, Any]:
+        if found.older:
+            return 404, {"error": "not_found"}
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        task = hub.tasks.get(body["task_id"])
+        if task is None or task["task"]["wg_id"] != wg:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/task_id"]}}
+        org = cast(str, hub.org_of_wg(wg))
+        if body["epoch"] != hub.orgs[org].log.state.epoch(WG, wg):
+            return 400, {"error": "epoch_stale"}
+        row = {"wg": wg, **body, "session_id": None, "user_id": request.user, "at": now_ms_text()}
+        found.involved.append(row)
+        return 201, {"created": True, "involvement": {key: row[key] for key in INVOLVED_KEYS}}
+
+    involved = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-involvement"
+    hub.add_route("GET", involved + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", involvement)
+    hub.add_route("POST", involved, ask)

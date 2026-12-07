@@ -40,6 +40,7 @@ from .a38_errors import (
 from .local_ci import LocalCiError, parse_comment
 from .pr_guard_config import (
     _LOGIN_RE,
+    BOT_SUFFIX,
     CONFIG_PATH as PR_GUARD_CONFIG_PATH,
     PrGuardConfigError,
     company_accounts,
@@ -57,6 +58,7 @@ from .readme_only import (
     pull_is_markdown_only,
     pull_markdown_and_guard_docs,
 )
+from . import object_ids
 
 API_ORIGIN = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -70,7 +72,7 @@ CENTRAL_REPO = "DFXswiss/agent"
 LOCAL_CI_BEGIN = "<!-- DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_END = "<!-- /DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_HINT_RE = re.compile(r"DFX-LOCAL-CI", re.IGNORECASE)
-HEAD_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+HEAD_SHA_RE = object_ids.FULL_RE
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 WORKFLOW_FILE_RE = re.compile(r"^\.github/workflows/[^/]+\.(yml|yaml)$")
 _COAUTHOR_LINE_RE = re.compile(r"(?im)^[ \t]*Co-Authored-By:\s*(.+?)\s*$")
@@ -329,14 +331,14 @@ def _validate_repo(repo: str) -> str:
 
 def _validate_sha(value: str, label: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.match(value.lower()) is None:
-        raise GuardError(f"{label} must be a 40-character lowercase hex SHA")
+        raise GuardError(f"{label} must be a 40- or 64-character lowercase hex SHA")
     return value.lower()
 
 
 def _validate_runtime_revision(value: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.fullmatch(value) is None:
         raise GuardError(
-            "A38_RUNTIME_REVISION must be a 40-character lowercase hexadecimal "
+            "A38_RUNTIME_REVISION must be a 40- or 64-character lowercase hexadecimal "
             "commit SHA; moving tags and branch refs are unsupported"
         )
     return value
@@ -365,14 +367,14 @@ def resolve_runtime_revision(
     except IndexError as exc:
         raise GuardError(
             "A38 runtime revision is unavailable; set A38_RUNTIME_REVISION to "
-            "the trusted 40-character runtime commit SHA"
+            "the trusted 40- or 64-character runtime commit SHA"
         ) from exc
     expected_file = (root / "src" / "agent_cli" / "a38_guard.py").resolve()
     git_dir = root / ".git"
     if loaded_file != expected_file or not git_dir.is_dir():
         raise GuardError(
             "A38 runtime revision is unavailable for this installed runtime; "
-            "set A38_RUNTIME_REVISION to the trusted 40-character runtime commit SHA"
+            "set A38_RUNTIME_REVISION to the trusted 40- or 64-character runtime commit SHA"
         )
 
     git_env = {
@@ -1193,12 +1195,12 @@ class GitHubApi:
         query = urllib.parse.parse_qs(parsed.query)
         existing_immutable = method_u == "GET" and (
             ("/contents/" in parsed.path and HEAD_SHA_RE.fullmatch(query.get("ref", [""])[0]) is not None)
-            or re.search(r"/git/trees/[0-9a-f]{40}$", parsed.path) is not None
-            or re.search(r"/git/blobs/[0-9a-f]{40}$", parsed.path) is not None
+            or re.search(rf"/git/trees/{object_ids.FULL}$", parsed.path) is not None
+            or re.search(rf"/git/blobs/{object_ids.FULL}$", parsed.path) is not None
         )
         commit_match = (
             re.search(
-                r"^/repos/[^/]+/[^/]+/commits/([0-9a-f]{40})$", parsed.path
+                rf"^/repos/[^/]+/[^/]+/commits/({object_ids.FULL})$", parsed.path
             )
             if method_u == "GET"
             else None
@@ -1614,7 +1616,10 @@ def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset
     A human trailer names no configured tool or noreply address and is no
     company account: neither its display name nor the local part of its
     GitHub noreply address (``<id>+<login>@users.noreply.github.com``) is a
-    listed login.
+    listed login. A bot is never that human (ADR-681): a display name or
+    address login ending in ``[bot]`` (the bot user of a GitHub App,
+    ``<id>+<slug>[bot]@users.noreply.github.com``) does not count, listed
+    or not.
     """
     for match in _COAUTHOR_LINE_RE.finditer(text):
         line = match.group(0)
@@ -1625,6 +1630,8 @@ def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset
         name = (rest[: email_m.start()] if email_m else rest).strip().casefold()
         local = email_m.group(1).split("@", 1)[0].casefold() if email_m else ""
         login = local.split("+", 1)[1] if "+" in local else local
+        if name.endswith(BOT_SUFFIX) or login.endswith(BOT_SUFFIX):
+            continue
         if name and name not in company and login not in company:
             return True
     return False
@@ -1886,7 +1893,7 @@ def _file_blob_sha(entry: Mapping[str, Any], path: str) -> str | None:
 def _required_tree_sha(entry: Mapping[str, Any], path: str) -> str:
     sha = entry.get("sha")
     if not isinstance(sha, str) or HEAD_SHA_RE.fullmatch(sha) is None:
-        raise GuardError(f"git tree entry {path!r} missing a valid 40-character sha")
+        raise GuardError(f"git tree entry {path!r} missing a valid 40- or 64-character sha")
     return sha
 
 
@@ -1974,9 +1981,7 @@ def _prefetch_git_blobs(api: GitHubApi, repo: str, shas: set[str]) -> None:
                 continue
             if len(raw) > MAX_FILE_BYTES:
                 continue
-            digest = hashlib.sha1(
-                b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
-            ).hexdigest()
+            digest = object_ids.blob_id(raw, sha.lower())
             if digest != sha.lower():
                 continue
             if len(_blob_cache) < _BLOB_CACHE_LIMIT:
@@ -2767,6 +2772,50 @@ def _report_body_outcome(
     return True, status, reasons
 
 
+REVIEW1_MISSING = (
+    "local CI report needs the defect-free Review 1 comment of this head before its run;"
+    " run the full suite again after that comment"
+)
+REVIEW1_LATER = (
+    "local CI run started before the defect-free Review 1 comment of this head;"
+    " run the full suite again after that comment"
+)
+
+
+def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
+    """Why a local CI report is no Ready evidence because of its order to Review 1; None when the order holds.
+
+    The full suite runs only after the defect-free Review 1 comment of the
+    same head (``first_on_head_at``, from ``first_review_on_head_at``). The
+    report does not record when its run started, only ``recorded_at`` when
+    it ended (truncated to the second) and each job's duration. Every job
+    ran between the start and the end, so the start was at the latest
+    ``recorded_at`` plus one second minus the longest duration. The report
+    is refused only when that latest possible start is before the comment:
+    a run that started after the comment is never refused. A body that does
+    not parse is left to the report gate, which already refuses it.
+    """
+    from .a38_review import _utc
+
+    review_at = _utc(first_on_head_at) if first_on_head_at else None
+    if review_at is None:
+        return REVIEW1_MISSING
+    try:
+        report = parse_comment(body)
+    except LocalCiError:
+        return None
+    recorded = _utc(report.recorded_at)
+    if recorded is None:
+        return REVIEW1_LATER
+    longest = max((run.duration_s for run in report.runs), default=0.0)
+    if not math.isfinite(longest) or longest < 0:
+        return REVIEW1_LATER
+    latest_start = recorded.timestamp() + 1.0 - longest
+    if latest_start < review_at.timestamp():
+        return REVIEW1_LATER
+    return None
+
+
 def assess_from_parts(
     *,
     pull: PullSnapshot,
@@ -2784,7 +2833,14 @@ def assess_from_parts(
     write_ready_reason: str = "",
     changed_paths: Sequence[str] | None = None,
     missing_report_reason: str | None = None,
+    report_order_reason: str | None = None,
 ) -> Assessment:
+    """The report gate of one pull request. ``report_order_reason`` (from
+    ``report_review_order_reason``) refuses a report that otherwise meets
+    the gate because its run did not start after the defect-free Review 1
+    comment of this head; a report waiver still applies. Observe mode does
+    not check it: it depends on the review gate, which does not fail an
+    observe assessment either."""
     active_policy_repo = policy_repo or pull.repo
     active_policy_sha = policy_sha or pull.base_sha
     trusted_runtime_revision = (
@@ -2892,6 +2948,9 @@ def assess_from_parts(
         api=api,
         changed_paths=changed_paths,
     )
+    if ok and report_order_reason is not None and mode == "enforce":
+        # Observe does not check the order: the review gate it depends on does not fail observe either.
+        ok, status, reasons = False, "fail", [report_order_reason]
     assessment.report_status = status
     if ok:
         assessment.ok = True
@@ -3510,6 +3569,29 @@ def assess_pull(
     ):
         write_ready = True
         write_ready_reason = PUBLIC_WAIVER
+    from .a38_review import evaluate_review_gate
+
+    # Read before the report gate: a report counts only when its run started
+    # after the defect-free Review 1 comment of this head.
+    review_record: dict[str, Any] = {}
+    review_ok, review_reasons = evaluate_review_gate(
+        api,
+        repo=snap.repo,
+        number=snap.number,
+        head=snap.head_sha,
+        base_sha=snap.base_sha,
+        author_id=snap.author_id,
+        comments=comments,
+        markdown_only=markdown_only,
+        one_review_author=one_review_for(trusted.config, snap.author_login),
+        record=review_record,
+    )
+    report_body = author_comment.get("body") if author_comment is not None else None
+    order_reason = (
+        report_review_order_reason(report_body, str(review_record.get("first_on_head_at") or ""))
+        if isinstance(report_body, str)
+        else None
+    )
     assessment = assess_from_parts(
         pull=snap,
         policy=policy,
@@ -3526,6 +3608,7 @@ def assess_pull(
         write_ready_reason=write_ready_reason,
         changed_paths=paths,
         missing_report_reason=absence,
+        report_order_reason=order_reason,
     )
     assessment.approval_fingerprint = approval
     assessment.event_actor = event_actor
@@ -3555,23 +3638,8 @@ def assess_pull(
         assessment.hard_fail = True
         _status_bits(assessment)
         assessment.comment_body = build_comment_body(assessment)
-    from .a38_review import evaluate_review_gate
-
     assessment.report_gate_ok = (
         assessment.ok and assessment.status == "pass" and not assessment.hard_fail
-    )
-    review_record: dict[str, Any] = {}
-    review_ok, review_reasons = evaluate_review_gate(
-        api,
-        repo=snap.repo,
-        number=snap.number,
-        head=snap.head_sha,
-        base_sha=snap.base_sha,
-        author_id=snap.author_id,
-        comments=comments,
-        markdown_only=markdown_only,
-        one_review_author=one_review_for(trusted.config, snap.author_login),
-        record=review_record,
     )
     _apply_review_result(assessment, review_ok, review_reasons)
     _apply_review_record(assessment, review_record)
@@ -4337,7 +4405,7 @@ def _reconcile_workflow_run(
         }
     head_sha = run.get("head_sha")
     if not isinstance(head_sha, str) or HEAD_SHA_RE.fullmatch(head_sha) is None:
-        raise GuardError("workflow_run head_sha is not a lowercase 40-hex SHA")
+        raise GuardError("workflow_run head_sha is not a lowercase 40- or 64-hex SHA")
     repository = payload.get("repository")
     if not isinstance(repository, dict):
         raise GuardError("repo must be owner/name")

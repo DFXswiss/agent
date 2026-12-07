@@ -50,6 +50,12 @@ push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues
 `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`:
 nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
 and the tools count the same tasks.
+
+What the clients show of a record is computed here as well, once (move of 2026-12-04, contracts/changes/
+ATTENTION-STATE.md): the one state word of the task (`agent_state`, `AGENT_STATES`) with the kind of its "since" line
+(`SINCE_KINDS`), the next step a person may take (`next_action`, `NEXT_ACTIONS`; `waiting_action` for a task that waits
+for a place to run) and the person the record waits for (`waits_for`, the list filter `mine`). The clients map these
+values to their words and derive none of them.
 """
 
 from __future__ import annotations
@@ -58,6 +64,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
+from typing import Any
 from uuid import UUID
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
@@ -233,6 +240,122 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
     }
 )
 """The overview each situation lies in (a test proves it agrees with `OVERVIEW`)."""
+
+
+AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
+        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", "": "failed"}),
+        DONE: MappingProxyType({CLOSED: "closed", UNSTARTED: "none", "": "result"}),
+        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well
+        WORKING: MappingProxyType(
+            {"queued": "starting", "starting": "starting", QUOTA_WAIT[1]: "paused", "": "working"}
+        ),
+    }
+)
+"""The one state word of a task (06-web.md section 4.0, "One state per card"): category → reason → state, `""` every
+other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
+the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
+or decide), `merge` (its pull request waits for the merge), `assigned` (it waits for its person), `starting` (it waits
+for a computer or starts), `failed` (stuck), `paused` (it waits for model quota), `closed` and `none` (nobody started an
+agent on it). Every record of the hub derives the task's state at its write, so the word needs no other input."""
+SINCE_KINDS: Mapping[str, str] = MappingProxyType(
+    {
+        "working": "working",
+        "result": "done",
+        "question": "needs_decision",
+        "merge": "needs_decision",
+        "assigned": "needs_decision",
+        "starting": "starting",
+        "failed": "blocked",
+        "paused": "paused",
+        "closed": "done",
+        "none": "none",
+    }
+)
+"""The words of the "since" line of each state (the clients' `attention.since.<kind>`): `done` and `none` name a time,
+the others a duration; they follow the state word, never the list the task stands in."""
+NEXT_ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        NEEDS_DECISION: MappingProxyType(
+            {
+                "question": "answer",
+                "approval": "approve",
+                "connection_missing": "connect",
+                "device_missing": "assign",
+                "credit_empty": "continue",
+                "quota_choice": "consent",
+            }
+        ),
+        BLOCKED: MappingProxyType(
+            {
+                "model_access_missing": "model",
+                # a new attempt (the newest prompt again, a new main session) can help; the runner makes the
+                # replacement of a VM set aside again (HOT-34)
+                **dict.fromkeys(
+                    ("session_failed", "guest_error", "device_unreachable", "no_capacity", "vm_set_aside"), "retry"
+                ),
+            }
+        ),
+    }
+)
+"""The next step a person may take on a record (ADR-076 section 8): an answer, approve or decline, connect GitHub,
+assign a computer, continue after an empty balance, continue with DFX access (ADR-081 section 5), the model settings,
+"Try again" only where a new attempt can help; nothing for every other record ("Open task" is always offered).
+`blocked/device_failed` offers "Choose automatically" (`automatic`) only while the task is pinned to the failed device
+(ADR-087 section 3): an unpinned one continues on another device by itself (`next_action`)."""
+AUTOMATIC = "automatic"
+WAITING_ACTIONS: Mapping[str, str] = MappingProxyType(
+    {"no_device": "assign", "placement_full": AUTOMATIC, "placement_offline": AUTOMATIC}
+)
+"""The next step of a task that waits for a place to run (task state `scheduling`, 06-web.md section 4.4): assign a
+device while none is, let the platform choose while the chosen device is full or offline; `device_failed` only while
+the task is pinned to the failed device (`waiting_action`)."""
+
+
+def agent_state(category: str, reason: str) -> str:
+    """The one state word of a record (`AGENT_STATES`); `none` for a category this release does not know."""
+    reasons = AGENT_STATES.get(category)
+    if reasons is None:
+        return "none"
+    return reasons.get(reason, reasons[""])
+
+
+def next_action(category: str, reason: str, pinned: bool) -> str | None:
+    """The next step of a record (`NEXT_ACTIONS`); `pinned`: the task has a chosen device."""
+    if category == BLOCKED and reason == "device_failed":
+        return AUTOMATIC if pinned else None
+    return NEXT_ACTIONS.get(category, {}).get(reason)
+
+
+def waiting_action(state: str, reason: str | None, pinned: bool) -> str | None:
+    """The next step of a task that waits for a place to run (`WAITING_ACTIONS`), None for every other task."""
+    if state != "scheduling":
+        return None
+    if reason == "device_failed":
+        return AUTOMATIC if pinned else None
+    return WAITING_ACTIONS.get(reason or "")
+
+
+def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID | str | None:
+    """The person a record waits for (the list filter `mine`): the person a task captured for another person is
+    assigned to (`needs_decision/assigned`, ADR-351), else the task's owner."""
+    return ref_id if reason == ASSIGNED[1] else owner
+
+
+def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None, pinned: bool) -> dict[str, Any]:
+    """What the clients show of a record (module docstring), in the form of the `attention_row`: the state word and
+    its "since" kind, the overview and the situation of an open task, the next step and the person it waits for."""
+    state = agent_state(category, reason)
+    person = waits_for(owner, reason, ref_id)
+    return {
+        "agent_state": state,
+        "since_kind": SINCE_KINDS[state],
+        "overview": overview_of(category, reason),
+        "situation": situation_of(category, reason),
+        "next_action": next_action(category, reason, pinned),
+        "waits_for": None if person is None else str(person),
+    }
 
 
 def overview_of(category: str, reason: str) -> str | None:

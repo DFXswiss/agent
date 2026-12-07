@@ -6,6 +6,8 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -121,6 +123,23 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     assert orgs[watch.other.id]["owner_id"] == watch.other.founder.id
     assert "devices_truncated" not in found
     assert "vms_truncated" not in found
+
+
+M6 = json.loads(
+    (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
+)["capacity"]
+"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+
+
+def test_the_fleet_names_what_is_short(watch: Watch) -> None:
+    """CAPACITY-STATE: the fleet carries the hub's reasons next to `capacity_low`, as every device list does."""
+    reader = admin(watch)
+    watch.desk.set_capacity(watch.own, M6)
+    watch.desk.set_capacity(watch.shared, {**M6, "memory_queued_mib": 0, "vms_queued": 0})
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    own, shared = devices[watch.own.id], devices[watch.shared.id]
+    assert (own["capacity_low"], own["capacity_reasons"], own["capacity"]) == (True, ["queued"], M6)
+    assert (shared["capacity_low"], shared["capacity_reasons"]) == (False, [])
 
 
 def test_every_vm_of_every_device(watch: Watch) -> None:
