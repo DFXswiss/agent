@@ -1515,7 +1515,8 @@ the runner's CI area and the hub's outbox refuse any other `ci.job` target, and 
 of the controller: where one controller serves several repositories, the number alone does not name the pull request).
 A restart of the controller draws a new key and forgets the heads it accepted and refused: a head it follows again
 gets a second `accepted` row, a check that had already ended a second `ended` row, and an open pull request it had
-refused a second `refused` row (once its wait for a link, `LINK_WAIT_S`, is over again), each under a new target that
+refused a second `refused` row (at its first poll: the wait for a link, `LINK_WAIT_S`, counts from the pull request's
+creation and does not start anew), each under a new target that
 nothing at the hub ties to the earlier one (the rows share the task; only the `ci.audit` lines of the device's log
 tie both targets to the pull request number). Roll-out of this form: first `agent-ci` on every device
 that runs it, updated with `install --source <release commit> --start` (a restart keeps its program environment and
