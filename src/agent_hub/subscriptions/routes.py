@@ -4,6 +4,7 @@
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
+| `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour of the usage overview (`hours.answer`, SUB-HOURS) |
 | `GET /v1/me/subscriptions/history` | `user`: the course of the readings ("net free", `history.answer`, ADR-091 §3c) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
@@ -57,7 +58,7 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import history, store, usage
+from agent_hub.subscriptions import history, hours, store, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
 from agent_hub.wraps.rules import cred_epoch
@@ -144,6 +145,22 @@ async def get_subscriptions_usage(
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task)
     return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
+
+
+@router.get(
+    "/v1/me/subscriptions/usage/hours", auth="browser", right="user", read_resource="me.subscriptions.usage.hours"
+)
+async def get_subscriptions_usage_hours(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    minute: str | None = None,
+) -> dict[str, Any]:
+    user = user_id(principal)
+    query = hours.checked(since, until, minute, context.clock())
+    return await _in_transaction(context, lambda c: hours.answer(c, user, query))
 
 
 @router.get("/v1/me/subscriptions/history", auth="browser", right="user", read_resource="me.subscriptions.history")

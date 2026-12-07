@@ -12,6 +12,8 @@ section 4.8):
 - `GET /v1/me/subscriptions/history`: the answer in `history` as it is (SUB-HISTORY), the queries in
   `history_queries`; with `cursor` (2026-12-04) cut into pages of `history_page` own records like the hub
   (`next_cursor`, the token files on the first page), `400 request_invalid` for a hub from before (`history_legacy`);
+- `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
+  `since`; the queries in `hours_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
@@ -66,6 +68,10 @@ class Subscriptions:
     """A `next_cursor` every page names regardless (a hub that breaks the contract)."""
     history_refused: str | None = None
     """Every read of the history is refused with this code (`403`)."""
+    hours: Any = None
+    """The answer of `GET /v1/me/subscriptions/usage/hours` (SUB-HOURS), sent as it is; None answers one hour without
+    use from `since`."""
+    hours_queries: list[dict[str, str]] = field(default_factory=list)
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -211,10 +217,19 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         paged = {**answer, "subscriptions": page, "operator": operator}
         return 200, {**paged, "next_cursor": found.history_next or following}
 
+    def hours(request: Request, body: Any) -> tuple[int, Any]:
+        query = dict(request.query)
+        found.hours_queries.append(query)
+        if found.hours is not None:
+            return 200, found.hours
+        empty = {"start": query["since"], "tokens": 0}
+        return 200, {"since": query["since"], "until": query["until"], "minute": int(query["minute"]), "hours": [empty]}
+
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)
+    hub.add_route("GET", r"/v1/me/subscriptions/usage/hours", hours)
     hub.add_route("GET", r"/v1/me/subscriptions/history", history)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)
