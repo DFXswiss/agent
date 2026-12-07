@@ -62,7 +62,8 @@ One run at a time on a device (`LOCK_PATH`): another run while one goes on is re
 Exit codes: 0 green, 1 red before the switch (the old release runs on, at most stopped and started again), 2 red
 after the switch (previous release runs again), 3 the way back failed, is not possible or the state is not known
 (look at the device; also any unexpected fault during a switch), 4 an image build failed (new runner runs on the
-previous golden), or in `all` a step after a green switch failed (the new runner runs), 64 usage.
+previous golden), or a step after a green switch failed - in `all`, or `images`/`cleanup` run on their own while
+`current` is the release (the new runner runs) -, 64 usage.
 Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
 connection of the release command drops, the step runs to its end and the log says how it ended.
 """
@@ -101,6 +102,8 @@ TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 release's own `images/`, so a build is the one `BUILT` records."""
 WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
 """Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install`."""
+WORKVM_TEMPLATE = "images/workvm.yaml"
+"""The runner's only tree file (`components.py` `RUNNER_TREE_FILES`), read by its work VM service alone (`plan`)."""
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
@@ -618,8 +621,12 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         reasons = []  # why: the first changed path of each component, against its base
         try:
             found: dict[str, Any] = json.loads(done.stdout)
+            runner_paths = [str(path) for path in found["runner"]["paths"]]
+            # the work VM template is read only by the work VM service: on a device without work VMs a change of it
+            # alone is no runner change (an unknown base, with no paths, stays one)
+            only_template = bool(runner_paths) and set(runner_paths) <= {WORKVM_TEMPLATE}
             cached = Plan(
-                runner=bool(found["runner"]["change"]),
+                runner=bool(found["runner"]["change"]) and (device.workvms or not only_template),
                 images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
                 workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
@@ -1164,6 +1171,17 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     return args
 
 
+def after_switch(phase: str, loaded: Sequence[Device], sha: str) -> bool:
+    """`images` or `cleanup` run on their own on a device whose `current` already is the release: its runner runs, so
+    a red there does not mean that nothing changed (exit 4, not 1). Unknown (no device, `current` unreadable): False."""
+    if phase not in ("images", "cleanup") or not loaded:
+        return False
+    try:
+        return active(loaded[0]) == sha
+    except Red:
+        return False
+
+
 def main(argv: Sequence[str], system: System | None = None) -> int:
     system = system or System()
     try:
@@ -1172,11 +1190,13 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         return EXIT_USAGE
     started = system.clock()
     switching = switched = False
+    loaded_device: list[Device] = []
     try:
         conf = load_conf(args.set)
         system.lock()
         adopting = args.phase in ("adopt", "all")
         device = load_device(system, conf, Path(args.plist), adopting=adopting)
+        loaded_device.append(device)
         sha = args.commit
         if adopting:
             adopt(device)
@@ -1206,12 +1226,15 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             keep = (sha, active(device), recorded_previous(device), previous, args.previous)
             cleanup(device, [name for name in keep if name])
     except Red as red:
-        # after a green switch (`all`) the new release runs: never exit 1, which says nothing changed
-        code = EXIT_IMAGES if switched and red.code == EXIT_RED else red.code
+        # after a green switch the new release runs - in `all`, or before `images`/`cleanup` run on their own: never
+        # exit 1, which says nothing changed
+        after = switched or after_switch(args.phase, loaded_device, args.commit)
+        code = EXIT_IMAGES if after and red.code == EXIT_RED else red.code
         system.out(f"release.red phase={args.phase} reason={red.reason} exit={code}")
         return code
     except Exception as exc:  # a fault of the script or the device: during a switch the state is not known
-        code = EXIT_BROKEN if switching else EXIT_IMAGES if switched else EXIT_RED
+        after = switched or after_switch(args.phase, loaded_device, args.commit)
+        code = EXIT_BROKEN if switching else EXIT_IMAGES if after else EXIT_RED
         system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
         return code
     system.out(f"release.green phase={args.phase} seconds={int(system.clock() - started)}")

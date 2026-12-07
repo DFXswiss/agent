@@ -1295,6 +1295,49 @@ def test_a_step_after_a_green_switch_never_says_nothing_changed(
     assert current(device) == OTHER
 
 
+def test_the_work_vm_template_alone_switches_only_a_device_with_work_vms(device: FakeDevice) -> None:
+    template = json.dumps({"change": True, "base": OLD, "paths": [ru.WORKVM_TEMPLATE]})
+    keep = json.dumps({"change": False, "base": OLD, "paths": []})
+    device.plan_rc = 0
+    device.plan_text = (
+        f'{{"runner": {template}, "runner_migrations": {keep}, "golden": {keep}, "workvm": {template},'
+        f' "workvm_host": {keep}}}\n'
+    )
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=keep workvm=build host=keep" in stripped(device)
+    with_workvms(device, "")  # no work VMs: no work image, and the template changes nothing the daemon reads
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
+
+
+def test_images_or_cleanup_on_their_own_after_a_switch_never_say_nothing_changed(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.known.discard(NEW)
+    device.fail["fetch"] = 1  # the plan of `images` cannot fetch: exit 1 alone would say nothing changed
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=images reason=fetch exit=4"
+    device.known.add(NEW)
+
+    def crash(_device: Any, _keep: Any) -> None:
+        raise KeyError("x")
+
+    monkeypatch.setattr(ru, "cleanup", crash)
+    assert main(device, "cleanup", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=cleanup reason=unexpected_KeyError exit=4"
+    monkeypatch.undo()
+    (device.base / "current").unlink()  # `current` unreadable: not known to be switched, exit 1 as before
+    device.fail["fetch"] = 1
+    device.known.discard(NEW)
+    assert main(device, "images", "--commit", NEW) == 1
+    # not switched (current is another release): a red stays exit 1
+    os.symlink(device.base / "releases" / OLD, device.base / "current")
+    assert main(device, "images", "--commit", NEW) == 1
+
+
 def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
@@ -1605,8 +1648,9 @@ def test_an_unreadable_previous_link_is_never_taken_for_absent(
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(ru.os, "readlink", readlink)
-    assert main(device, "cleanup", "--commit", OLD) == 1
-    assert device.lines[-1] == "release.red phase=cleanup reason=previous_unreadable exit=1"
+    # (`current` names the commit: its runner runs, so the red is exit 4, never "nothing changed")
+    assert main(device, "cleanup", "--commit", OLD) == 4
+    assert device.lines[-1] == "release.red phase=cleanup reason=previous_unreadable exit=4"
     assert (device.base / "releases" / NEW).is_dir()  # the way back stays
 
 
