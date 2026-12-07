@@ -1,5 +1,5 @@
 """U-RUN-reviews (KOR-51, ADR-094 section 5): the optional `merge_criteria` and `separate_duties` of a
-`settings.workgroup` body, and its optional `fixed_tasks` (CI-02); any other shape refuses the event."""
+`settings.workgroup` body, and its optional `fixed_tasks` (CI-04); any other shape refuses the event."""
 
 from __future__ import annotations
 

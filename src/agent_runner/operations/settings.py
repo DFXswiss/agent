@@ -5,7 +5,7 @@ The inbox hands every verified `settings.workgroup` event (E1-E5, author `wg:wri
 scope key) to `keep`: the body must be exactly `{repositories, protected_branches, pr_draft_default}` with the contract
 shapes, optionally with `merge_criteria` and `separate_duties` (KOR-51, ADR-094 sections 5 and 6) and
 `unsigned_commits` (FIX-03: whether `github.commit` may leave a commit unsigned on request; default false) and
-`fixed_tasks` (CI-02: the fixed task of a repository, spec 16 sections 17.3 and 17.9; default none), else the event is
+`fixed_tasks` (CI-04: the fixed task of a repository, spec 16 sections 17.3 and 17.9; default none), else the event is
 refused (`settings_invalid`). The latest event per workgroup wins by the hub's scope order
 (`scope_seq`); it is kept as received with the author's verified signing key (`runner.workgroup_settings`) and opened
 again only into memory (`load`).
@@ -70,7 +70,7 @@ class WorkgroupSettings:
     unsigned_commits: bool = False
     """A commit may be left unsigned when the request asks `signing:"none"` (FIX-03); default: every commit signed."""
     fixed_tasks: frozenset[tuple[str, str]] = frozenset()
-    """`(repository, task ID)` of each repository's fixed task (CI-02); empty: none."""
+    """`(repository, task ID)` of each repository's fixed task (CI-04); empty: none."""
     unreadable: bool = False
     """The stored event no longer opens or parses: no repository is allowed (fail closed)."""
 
@@ -83,7 +83,7 @@ class WorkgroupSettings:
         return not self.restricted or repo.lower() in self.repositories
 
     def is_fixed_task(self, task_id: str) -> bool:
-        """True when the workgroup names `task_id` as the fixed task of one of its repositories (CI-02)."""
+        """True when the workgroup names `task_id` as the fixed task of one of its repositories (CI-04)."""
         return any(task == task_id for _repo, task in self.fixed_tasks)
 
 

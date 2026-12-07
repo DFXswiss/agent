@@ -232,7 +232,7 @@ def test_unsigned_commits_on_request(tool: Tool, hub: HubFake, account: User) ->
 
 
 def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) -> None:
-    """CI-02: none by default; set, replaced and removed per repository with `--fixed-task`, the other settings kept."""
+    """CI-04: none by default; set, replaced and removed per repository with `--fixed-task`, the other settings kept."""
     wg = default_wg(hub, account)
     task, other = uuid7(), uuid7()
     assert "fixed_tasks" not in tool.run("wg", "settings", "--wg", wg)[1]["settings"]

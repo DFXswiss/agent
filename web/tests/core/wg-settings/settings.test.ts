@@ -310,7 +310,7 @@ describe('unsigned commits (FIX-03)', () => {
   });
 });
 
-describe('fixed tasks (CI-02)', () => {
+describe('fixed tasks (CI-04)', () => {
   const BASE = { repositories: '', protectedBranches: '', prDraftDefault: true };
   const TASK = '0193000c-0000-7000-8000-0000000000c3';
 

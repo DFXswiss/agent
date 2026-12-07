@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, bearer, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.crypto.encoding import b64u_encode, body_json
 from agent_runner.crypto.event import new_header, seal_event
@@ -33,8 +33,9 @@ from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
+from tests.platform.contracts.harness import Contracts
 
-from ..workvm.kit import START, World
+from ..workvm.kit import START, World, review_body
 from .kit import (
     FIXED_SESSION,
     FIXED_TASK,
@@ -125,7 +126,9 @@ async def _ended(area: Area, check_id: str) -> dict[str, Any]:
     return dict(await area.handle("result", {"check_id": check_id}))
 
 
-async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1) -> None:
+async def _pull_operation(
+    area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1, existing: bool = False
+) -> None:
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
@@ -138,7 +141,10 @@ async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "s
                 ORG,
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
-                Jsonb({"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}),
+                Jsonb(
+                    {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
+                    | ({"existing": True} if existing else {})
+                ),
             ),
         )
 
@@ -164,6 +170,79 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
             await area.handle("format_disk", {})
 
     _run(world, body)
+
+
+def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:
+    """Spec 16 section 18.6: the device's own record first, else the hub's link (`ci.links.HubPulls`)."""
+    other = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": "0193000c-0000-7000-8000-0000000000e4"}
+    asked: list[tuple[str, int, str | None]] = []
+
+    class Pulls:
+        async def find(self, repo: str, number: int, org_id: str | None = None) -> Any:
+            asked.append((repo, number, org_id))
+            if number == 9:
+                raise LinkRefused("hub_unavailable")
+            return owner_of(other) if number == 8 else None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        await _pull_operation(area, REPO, 7)
+        await _pull_operation(area, REPO, 12, n=2, existing=True)  # adopted: open already, no creation (D-12)
+        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 8, "org_id": ORG}))["owner"] == other
+        assert (await area.handle("pull", {"repo": REPO, "number": 10}))["owner"] is None
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] is None
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await area.handle("pull", {"repo": REPO, "number": 9})
+        for bad in ("not-a-uuid", 5):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("pull", {"repo": REPO, "number": 8, "org_id": bad})
+
+    _run(world, body, pulls=Pulls())
+    # the device's own record needs no hub; an adopted pull request is asked at the hub like any other
+    assert asked == [(REPO, 8, ORG), (REPO, 10, None), (REPO, 12, None), (REPO, 9, None)]
+
+
+async def _review_comment(
+    area: Area, repo: str, *, run: str = "first", head: str = SHA, state: str = "succeeded", n: int = 1
+) -> None:
+    """A `github.comment` with `a38_review` of the platform whose result names `run` on `head` (ADR-655)."""
+    async with area.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, %s, 'github.comment', %s, %s, %s)",
+            (
+                f"0193000d-0000-7000-8000-{n:012d}",
+                PR_SESSION,
+                PR_TASK,
+                WG,
+                ORG,
+                state,
+                Jsonb({"repo": repo, "number": 7, "body": review_body(head), "a38_review": True}),
+                Jsonb({"comment_id": n, "url": "https://github.test/c", "a38": {"run": run, "head": head}}),
+            ),
+        )
+
+
+def test_review_answers_whether_the_defect_free_review_1_comment_of_the_head_was_posted(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[bool]:
+        found = [(await area.handle("review", {"repo": REPO, "sha": SHA}))["first"]]
+        await _review_comment(area, REPO, run="second", n=1)
+        await _review_comment(area, REPO, state="failed", n=2)
+        await _review_comment(area, REPO, head="c" * 40, n=3)
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        await _review_comment(area, "Example-Org/Example-Repo", n=4)  # the repository in any case
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        for bad in (
+            {"repo": REPO, "sha": "abc"},
+            {"repo": REPO, "sha": SHA.upper()},
+            {"repo": REPO},
+            {"repo": "no-slash", "sha": SHA},
+        ):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("review", bad)
+        return found
+
+    assert _run(world, body) == [False, False, True]
 
 
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
@@ -199,7 +278,8 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     started = world.started[-1]
     assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
     assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
-    assert logs[0][3].startswith("ck-")
+    assert logs[0][3] == logs[0][1]  # the log's ref is its job ID (04-crypto.md section 4.12), like a work VM job's
+    assert logs[0][3].startswith("j-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
 
@@ -587,7 +667,7 @@ def test_the_platform_browser_for_the_app_setup(world: World) -> None:
 
 
 def test_the_browser_acts_only_for_the_main_session_of_a_fixed_task(world: World) -> None:
-    """CI-02: `owner` is taken only when this device runs it as the open main session of a task that the workgroup's
+    """CI-04: `owner` is taken only when this device runs it as the open main session of a task that the workgroup's
     latest verified settings name in `fixed_tasks`; every other owner is refused before the browser is called."""
     browsers = Browsers()
     subagent = "0193000c-0000-7000-8000-0000000000c5"
@@ -662,5 +742,215 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         ):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("audit", bad)
+
+    _run(world, body)
+
+
+# -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
+
+RUN = "0193000c-0000-7000-8000-0000000000aa"
+LOG = {
+    "object_id": "0193001e-0000-7000-8000-00000000004c",
+    "bytes": len(TAIL),
+    "stored_bytes": len(TAIL),
+    "truncated": False,
+}
+QUEUED = "2026-12-06T12:00:00.000Z"
+
+
+def report(state: str = "held", **changes: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "owner": OWNER,
+        "run": RUN,
+        "head": {"repo": REPO, "number": 7, "sha": SHA},
+        "check": "unit",
+        "state": state,
+        "reason": None,
+        "check_id": None,
+        "queued_at": QUEUED,
+    }
+    body.update(changes)
+    return body
+
+
+Emitted = list[tuple[Any, str, dict[str, Any]]]
+
+
+def _emitter() -> tuple[Emitted, Callable[[Any, str, Mapping[str, Any]], Awaitable[None]]]:
+    events: Emitted = []
+
+    async def emit(owner: Any, run: str, body: Mapping[str, Any]) -> None:
+        events.append((owner, run, dict(body)))
+
+    return events, emit
+
+
+def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: World, spool: Path) -> None:
+    """The controller names the head, the check and its state; start, end, duration, exit code, counts and the log
+    come from the area's own record of the check - never the command or a line of its output."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    events, emit = _emitter()
+
+    async def capture(*_args: Any) -> dict[str, Any]:
+        return dict(LOG)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> str:
+        assert await area.handle("report", report()) == {}
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while area.checks[check_id].started is None:
+            await asyncio.sleep(0)
+        await area.handle("report", report("running", check_id=check_id))
+        await _ended(area, check_id)
+        await area.handle("report", report("passed", check_id=check_id))
+        return check_id
+
+    check_id = _run(world, body, spool=spool, capture=capture, emit=emit)
+    assert [(owner, run) for owner, run, _event in events] == [(owner_of(OWNER), RUN)] * 3
+    held, running, passed = (event for _who, _ref, event in events)
+    assert held == {
+        "repo": REPO,
+        "number": 7,
+        "sha": SHA,
+        "check": "unit",
+        "state": "held",
+        "reason": None,
+        "check_id": None,
+        "job_id": None,
+        "queued_at": QUEUED,
+        "started_at": None,
+        "ended_at": None,
+        "duration_ms": None,
+        "exit_code": None,
+        "summary": None,
+        "log": None,
+    }
+    assert (running["check_id"], running["ended_at"], running["log"], running["exit_code"]) == (
+        check_id,
+        None,
+        None,
+        None,
+    )
+    assert TIME.fullmatch(running["started_at"])
+    assert passed["check_id"] == check_id
+    assert passed["job_id"] is not None
+    assert passed["job_id"].startswith("j-")  # the log's ref
+    assert running["job_id"] is None  # no log yet
+    assert running["duration_ms"] is None  # no duration while it runs (not repeated, so it would stay at its start)
+    assert (passed["exit_code"], passed["log"]) == (0, LOG)
+    assert passed["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
+    assert passed["started_at"] == running["started_at"]
+    assert TIME.fullmatch(passed["ended_at"])
+    assert passed["ended_at"] >= passed["started_at"]
+    assert isinstance(passed["duration_ms"], int)
+    contracts = Contracts.load()
+    for _who, _ref, event in events:
+        contracts.validate("events/ci.check.json", event)
+    text = repr(events)
+    assert PASSING not in text
+    assert "collected" not in text
+    assert any(line.startswith(f"runner.ci reported run={RUN} state=passed") for line in world.logs)
+
+
+def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spool: Path) -> None:
+    """`result` answers the final state while the area still stores the log: a final report then is `not_ready`, and
+    the one after the area ended the check carries the log."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    events, emit = _emitter()
+    release = asyncio.Event()
+
+    async def capture(*_args: Any) -> dict[str, Any]:
+        await release.wait()
+        return dict(LOG)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while (await area.handle("result", {"check_id": check_id}))["state"] != "passed":
+            await asyncio.sleep(0)
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("report", report("passed", check_id=check_id))
+        release.set()
+        await _ended(area, check_id)
+        await area.handle("report", report("passed", check_id=check_id))
+
+    _run(world, body, spool=spool, capture=capture, emit=emit)
+    [(_who, _ref, passed)] = events
+    assert (passed["state"], passed["log"]) == ("passed", LOG)
+    assert passed["job_id"] is not None
+
+
+def test_a_report_without_the_area_s_record_has_no_facts_and_a_closed_reason(world: World, spool: Path) -> None:
+    events, emit = _emitter()
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        # a check the runner no longer knows (restart): reported without its facts
+        await area.handle("report", report("error", reason="runner_restarted", check_id="ck-000000000000"))
+        # a reason off the closed list is `other`; a superseded check that never ran ends now
+        await area.handle("report", report("error", reason="request_invalid"))
+        await area.handle("report", report("superseded", reason="superseded"))
+
+    _run(world, body, spool=spool, emit=emit)
+    lost, other, superseded = (event for _who, _ref, event in events)
+    assert (lost["check_id"], lost["job_id"], lost["started_at"], lost["duration_ms"], lost["log"]) == (None,) * 5
+    assert lost["reason"] == "runner_restarted"
+    assert TIME.fullmatch(lost["ended_at"])
+    assert other["reason"] == "other"
+    assert (superseded["state"], superseded["reason"]) == ("superseded", "superseded")
+    assert TIME.fullmatch(superseded["ended_at"])
+
+
+def test_a_report_never_names_a_check_of_another_task_or_name(world: World, spool: Path) -> None:
+    events, emit = _emitter()
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        other = {**OWNER, "task_id": "0193000c-0000-7000-8000-0000000000e3"}
+        for bad in (
+            report("running", check_id=check_id, check="lint"),
+            report("running", check_id=check_id, owner=other),
+        ):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("report", bad)
+
+    _run(world, body, spool=spool, emit=emit)
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"run": "not-a-uuid"},
+        {"run": 5},
+        {"head": "x"},
+        {"head": {"repo": "no-slash", "number": 7, "sha": SHA}},
+        {"head": {"repo": REPO, "number": 0, "sha": SHA}},
+        {"head": {"repo": REPO, "number": True, "sha": SHA}},
+        {"head": {"repo": REPO, "number": 7, "sha": "abc"}},
+        {"check": "Bad Name"},
+        {"check": 5},
+        {"state": "green"},
+        {"reason": "Not A Code"},
+        {"reason": 5},
+        {"check_id": "x"},
+        {"check_id": 5},
+        {"queued_at": "yesterday"},
+        {"queued_at": None},
+        {"owner": {"task_id": "x"}},
+    ],
+)
+def test_a_report_that_does_not_fit_is_refused(world: World, spool: Path, bad: dict[str, Any]) -> None:
+    events, emit = _emitter()
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            await area.handle("report", report(**bad))
+
+    _run(world, body, spool=spool, emit=emit)
+    assert events == []
+
+
+def test_without_an_event_writer_reports_are_unavailable(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="checks_unavailable"):
+            await area.handle("report", report())
 
     _run(world, body)

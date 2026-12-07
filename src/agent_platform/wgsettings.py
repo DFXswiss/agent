@@ -12,7 +12,7 @@ allows every repository the user's GitHub connection reaches. Protected branch p
   criteria and the separation of duties (KOR-51, ADR-094 sections 5 and 6, all optional and off by default) with
   `--merge-verdicts N`, `--merge-verdict-profile NAME`, `--merge-checks-green true|false`, `--merge-approvals N` and
   `--separate-duties true|false`; whether a task may leave a commit unsigned on request (FIX-03, off by default) with
-  `--unsigned-commits true|false`; the fixed task of a repository (CI-02, spec 16 sections 17.3 and 17.9, none by
+  `--unsigned-commits true|false`; the fixed task of a repository (CI-04, spec 16 sections 17.3 and 17.9, none by
   default) with `--fixed-task owner/name=<task_id>` (repeatable; an empty task ID removes the repository's entry);
 - `wg rename --wg --name`: the workgroup's name, a `wg.profile` event of the org scope sealed with the org key (admins).
 """
@@ -337,7 +337,7 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--fixed-task",
         action="append",
-        help="owner/name=<task_id>: the repository's fixed task (CI-02), repeatable; owner/name= removes it",
+        help="owner/name=<task_id>: the repository's fixed task (CI-04), repeatable; owner/name= removes it",
     )
     sub = tree.command(
         group,

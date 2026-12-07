@@ -9,7 +9,7 @@
 //   nothing writes the same body as before.
 // - `unsigned_commits` (FIX-03): optional, off by default; whether a task may leave a commit unsigned on request. The
 //   form has no field for it (the agent tool sets it, `wg settings --unsigned-commits`); a stored value is kept.
-// - `fixed_tasks` (CI-02): optional; the fixed task of a repository (`owner/name` lower case → task ID). The form has no
+// - `fixed_tasks` (CI-04): optional; the fixed task of a repository (`owner/name` lower case → task ID). The form has no
 //   field for it (the agent tool sets it, `wg settings --fixed-task`); a stored value is kept.
 // - `parseSettings`: the form input (one repository and one pattern per line) → the event body, or the errors per
 //   line. Repositories must match the section 9 regex (`repo_invalid`), patterns the contract's character set
@@ -83,7 +83,7 @@ export interface SettingsInput {
   readonly separateDuties?: boolean;
   /** Unsigned commits on request (FIX-03); no form field, kept as stored so a save never drops it. */
   readonly unsignedCommits?: boolean;
-  /** Fixed tasks of repositories (CI-02); no form field, kept as stored so a save never drops them. */
+  /** Fixed tasks of repositories (CI-04); no form field, kept as stored so a save never drops them. */
   readonly fixedTasks?: Readonly<Record<string, string>>;
 }
 

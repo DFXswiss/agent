@@ -1,6 +1,6 @@
 # ADR-670: The fixed task of a repository is a workgroup setting
 
-Status: Accepted (2026-12-04, CI-02)
+Status: Accepted (2026-12-04, CI-04)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -25,7 +25,7 @@ Status: Accepted (2026-12-04, CI-02)
 1. **The setting.** `settings.workgroup` gains the optional `fixed_tasks`: an object from the repository (`owner/name`
    in lower case, the pattern of `repositories`) to the task ID (UUIDv7), at most 500 entries. Absent or empty: no
    repository of the workgroup has a fixed task. Contract `contracts/events/objects.json#/$defs/body_settings_workgroup`,
-   change record `contracts/changes/CI-02.md`.
+   change record `contracts/changes/CI-04.md`.
 2. **Where it is set.** The agent tool: `agent-platform wg settings --wg <wg_id> --fixed-task owner/name=<task_id>`
    (repeatable; `owner/name=` removes the entry; `src/agent_platform/wgsettings.py`). The web settings form has no
    field for it and keeps a stored value on every save (`web/src/core/wg-settings/settings.ts`), as for

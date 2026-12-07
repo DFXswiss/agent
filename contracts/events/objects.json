@@ -115,7 +115,8 @@
             "test.run",
             "browser.action",
             "browser.state",
-            "mac.state"
+            "mac.state",
+            "ci.check"
           ]
         },
         "ref": {
@@ -701,7 +702,7 @@
         },
         "fixed_tasks": {
           "type": "object",
-          "description": "the fixed task of a repository in this workgroup (spec 16 sections 17.3 and 17.9, D-12, CI-02): owner/name lower case -> task ID; the CI area of a runner drives the platform browser of agent-ci setup only for the main session of a task named here; absent or empty: none",
+          "description": "the fixed task of a repository in this workgroup (spec 16 sections 17.3 and 17.9, D-12, CI-04): owner/name lower case -> task ID; the CI area of a runner drives the platform browser of agent-ci setup only for the main session of a task named here; absent or empty: none",
           "propertyNames": {
             "type": "string",
             "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
@@ -3107,6 +3108,167 @@
         "members"
       ],
       "additionalProperties": false
+    },
+    "body_ci_check": {
+      "type": "object",
+      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; the output is the encrypted log named by log (04-crypto.md section 4.12, its ref the job_id)",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "the repository as owner/name",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sha": {
+          "type": "string",
+          "description": "the head commit",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "check": {
+          "type": "string",
+          "description": "the name of the check in .agent/ci.json (status context agent/<name>)",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "state": {
+          "type": "string",
+          "description": "held: waits for the defect-free Review 1 comment of the head (ADR-655); queued: waits for capacity; running; passed, failed, timed_out, cancelled, error: ended; superseded: cancelled because a newer head came",
+          "enum": [
+            "held",
+            "queued",
+            "running",
+            "passed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "error",
+            "superseded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "why a check ended other than by its own exit code (other: a code not on this list)",
+              "enum": [
+                "superseded",
+                "closed",
+                "stopped",
+                "cancelled",
+                "credit_exhausted",
+                "vm_lost",
+                "transfer_failed",
+                "start_failed",
+                "workvm_unavailable",
+                "timeout",
+                "limit_exceeded",
+                "runner_restarted",
+                "archive_missing",
+                "checks_unavailable",
+                "other"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^ck-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "the job whose log log names (the log's ref, 04-crypto.md section 4.12)",
+              "pattern": "^j-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "../ops/objects.json#/$defs/test_run_summary"
+        },
+        "log": {
+          "$ref": "../ops/objects.json#/$defs/log_ref"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "number",
+        "sha",
+        "check",
+        "state",
+        "reason",
+        "check_id",
+        "job_id",
+        "queued_at",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "log"
+      ]
     }
   }
 }

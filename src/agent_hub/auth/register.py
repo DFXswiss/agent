@@ -388,4 +388,4 @@ def _store_further(
             ),
         )
         notices = recovery_notice(connection, user_id, now, reference) if recovery else []
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
