@@ -99,6 +99,10 @@ posting waited for a new prompt (the person wrote twice, 17:04:39 and 17:06:04).
   session ended, or a credit or model pause holds the session (that pause continues it). Migration `0041`, table
   `runner.turn_retry`; run by the daemon task `model_fallback`.
 
+Later change (#613, ADR-070 addendum): the person of the interrupted turn that sections 4 and 5 take over is checked
+again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
+gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
+
 ## 6. Measurement
 
 The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation

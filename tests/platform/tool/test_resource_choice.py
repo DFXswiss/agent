@@ -388,8 +388,9 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
 
 
 def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:
-    """The web's tab "Details" (06-web.md section 5.2b): the state of the agent from the task's attention record, the
-    later of the last activity and the last state change; an older hub sends no record."""
+    """The web's tab "Details" (06-web.md section 5.2b): the state word and the next step the hub derives on the task's
+    attention record (contracts/changes/ATTENTION-STATE.md; the tool computes neither), the step of a task waiting for
+    a place to run, the later of the last activity and the last state change."""
     wg = hub.orgs[private_org(hub, account)].log.state.default_wg
     task = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]["task_id"]
     answer = hub.tasks[task]
@@ -402,24 +403,26 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
         return tool.run("task", "show", "--task", task)[1]
 
     def record(category: str, reason: str, of: str = task) -> dict[str, object]:
-        return {"task_id": of, "category": category, "reason": reason}
+        return hub.served(row, {"task_id": of, "category": category, "reason": reason, "ref_id": None})
 
     assert show(record("working", "working"))["agent_state"] == "working"
-    assert show(record("needs_decision", "question"))["agent_state"] == "waiting"
-    assert show(record("blocked", "session_failed"))["agent_state"] == "no_agent"
-    assert show(record("done", "idle"))["agent_state"] == "no_agent"
-    # no usable record: a `done/closed` one the reopened row has overtaken, an unknown category, another task's
-    # record, none at all
-    assert show(record("done", "closed"))["agent_state"] == "unknown"
-    assert show(record("sleeping", "idle"))["agent_state"] == "unknown"
-    assert show(record("working", "working", uuid7()))["agent_state"] == "unknown"
-    assert show("junk")["agent_state"] == "unknown"
-    assert show(record("done", "closed"), main_session_id=None)["agent_state"] == "no_agent"
-    assert show(None)["agent_state"] == "no_agent"
-    # only the row says closed; the task's name stays under `task.agent`
-    shown = show(record("working", "working"), state="closed")
+    asked = show(record("needs_decision", "question"))
+    assert (asked["agent_state"], asked["next_action"]) == ("question", "answer")
+    assert show(record("blocked", "session_failed"))["agent_state"] == "failed"
+    assert show(record("done", "idle"))["agent_state"] == "result"
+    assert show(record("done", "unstarted"))["next_action"] is None
+    # no usable record: another task's, one of an older hub without the field, none at all
+    assert show(record("working", "working", uuid7()))["agent_state"] is None
+    assert show({"task_id": task, "category": "working", "reason": "working"})["agent_state"] is None
+    assert show("junk")["agent_state"] is None
+    assert show(None)["agent_state"] is None
+    # the task's name stays under `task.agent`
+    shown = show(record("done", "closed"), state="closed")
     assert shown["agent_state"] == "closed"
     assert "agent" not in shown
+    waiting = show(None, state="scheduling", state_reason="no_device", waiting_action="assign")
+    assert waiting["waiting_action"] == "assign"
+    assert show(None, state="working", state_reason=None, waiting_action=None)["waiting_action"] is None
     early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
     assert show(last_activity_at=early, state_at=late)["last_change"] == late
     assert show(last_activity_at=late, state_at=early)["last_change"] == late

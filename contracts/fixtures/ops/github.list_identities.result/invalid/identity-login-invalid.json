@@ -1,0 +1,16 @@
+{
+  "acting_user": "0193000a-0000-7000-8000-00000000000a",
+  "current": "01930051-0000-7000-8000-000000000051",
+  "identities": [
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "login": "acme agent[bot]",
+      "owner_kind": "org",
+      "owner_id": "01930001-0000-7000-8000-000000000001",
+      "primary": false,
+      "signing": true,
+      "source": "task_org"
+    }
+  ],
+  "co_authors": []
+}

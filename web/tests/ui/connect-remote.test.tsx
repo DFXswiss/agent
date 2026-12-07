@@ -14,6 +14,7 @@ import { Identity } from '../../src/core/crypto/keys';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { formatTime } from '../../src/core/encoding/time';
 import { receive } from '../../src/core/store/slices/notifications';
+import { POLL_MS } from '../../src/ui/screens/connect/ConnectScreen';
 import { forgetFragment } from '../../src/ui/screens/invite/fragment';
 import { FakeAuthenticator } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
@@ -170,6 +171,31 @@ describe('ConnectScreen for an agent on another computer', () => {
     fireEvent.click(screen.getByTestId('connect.confirm'));
     expect(await screen.findByTestId('connect.outcome.failed')).toHaveTextContent('did not complete');
   });
+
+  it('sets nothing when the agents answer after the page is gone', async () => {
+    const w = await world();
+    window.history.replaceState(null, '', `/connect#${remoteFragment(w)}`);
+    const made = await account(w, '/connect', true);
+    fireEvent.change(await screen.findByTestId('connect.code.input'), { target: { value: w.code } });
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    expect(await screen.findByTestId('connect.outcome.waiting')).toHaveTextContent('Waiting for your agent');
+    // the next poll's read of the agents is held until the page is gone
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asked = false;
+    w.hub.override.set('GET /v1/me/agents', async () => {
+      asked = true;
+      await held;
+      return { agents: [row(PAIRING, 'active', true)] };
+    });
+    await waitFor(() => expect(asked).toBe(true), { timeout: POLL_MS + 2_000 });
+    made.view.unmount();
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByTestId('connect.outcome.connected')).toBeNull();
+  }, 15_000);
 
   it('refuses a mode that link and hub do not agree on, both ways', async () => {
     const loopbackHub = await world(false);

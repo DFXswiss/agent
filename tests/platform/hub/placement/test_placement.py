@@ -220,6 +220,8 @@ def test_a_chosen_device_that_is_offline_or_full_waits_and_can_be_released(desk:
     body = create(desk, {"device_id": other.id}).json()
     task = body["task"]["task_id"]
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "placement_offline")
+    # the step the countdown offers comes from the hub (contracts/changes/ATTENTION-STATE.md)
+    assert body["task"]["waiting_action"] == "automatic"
     desk.online(other, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
     response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
     assert response.json()["task"]["state_reason"] == "placement_full"
@@ -229,6 +231,7 @@ def test_a_chosen_device_that_is_offline_or_full_waits_and_can_be_released(desk:
     detail = released.json()["task"]
     assert detail["state"] == "starting"
     assert "placement" not in detail
+    assert "waiting_action" not in detail
     session = desk.rows("SELECT device_id FROM hub.session WHERE task_id = %s", task)[0][0]
     assert str(session) == desk.scene.device.id
 

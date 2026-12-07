@@ -137,10 +137,13 @@ async def get_subscriptions_usage(
     period: str | None = None,
     since: str | None = None,
     until: str | None = None,
+    session: str | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
-    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now))
+    narrow = usage.narrowed(session, task)
+    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
 
 
 @router.get("/v1/me/subscriptions/history", auth="browser", right="user", read_resource="me.subscriptions.history")
@@ -151,9 +154,10 @@ async def get_subscriptions_history(
     since: str | None = None,
     until: str | None = None,
     step: str | None = None,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
-    query = history.checked(since, until, step, now)
+    query = history.checked(since, until, step, now, cursor)
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)

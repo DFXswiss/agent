@@ -115,14 +115,19 @@ export function ConnectScreen() {
   // a remote agent claims within 10 minutes; the page reads the user's agents until the row says what happened
   useEffect(() => {
     if (!waiting) return;
+    let live = true; // an answer that comes after the page is gone sets nothing
     const poll = async () => {
       await loadAgents(app.tasks);
+      if (!live) return;
       const outcome = pairingOutcome(app.store.getState().agents.entries, link!.pairingId);
       if (outcome !== 'waiting') setStatus((current) => ({ ...(current as Returned), outcome }));
     };
     void poll();
     const timer = setInterval(() => void poll(), POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [app, link, waiting]);
 
   useEffect(() => {
