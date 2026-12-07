@@ -6,7 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
-- Summary: Sessions query the DFX production database through the debug endpoint: the owner's debug sign-in as the credential `dfx_debug` (the signature only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `dfx.debug` (and the tool `dfx_debug`, the DTO of the dfx-debug CLI) only for the owner's own instructions; the JWT only in memory, no write (`poll` does not exist); the endpoint's refusals (allowlist, daily limit of persons read, kill switch `SupportDebug`) in plain words; audit `dfx.read` with table, filter shape and row count, never a value
+- Summary: Sessions query the DFX production database through the debug endpoint: the owner's debug sign-in as the credential `dfx_debug` (the signature only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `dfx.debug` (and the tool `dfx_debug`, the DTO of the dfx-debug CLI) for every turn of the owner's tasks in a released workgroup (until ADR-636 only for the owner's own instructions); the JWT only in memory, no write (`poll` does not exist); the endpoint's refusals (allowlist, daily limit of persons read, kill switch `SupportDebug`) in plain words; audit `dfx.read` with table, filter shape and row count, never a value
 
 ## Context
 - The client (2026-11-27, DBG-01): "ich will eine agent session die zugriff auf debug hat". A person investigates DFX
@@ -129,8 +129,8 @@ out forbids the tool and the type (`rights_denied`, ADR-094 §3).
 - The CLI in the work VM with the credentials injected: the signature and the token would sit in a VM (§10 point 3,
   ADR-099 §1).
 - Releasing the sign-in to every session of a workgroup like a mailbox: the sign-in is a person's access to production
-  data with a per-person daily limit; using it only for the owner's own instructions keeps the attribution of every
-  query to the person whose account the endpoint counts.
+  data with a per-person daily limit; using it only for the owner's own tasks keeps the attribution of every query to
+  the person whose account the endpoint counts (until ADR-636 also only for the owner's own instructions).
 - Copying the endpoint's allowlist into the runner's checks: it changes with the backend; the endpoint refuses
   precisely and the refusal reaches the session.
 - Reusing `agent-platform mailbox release` for the debug sign-in: it addresses a `mailbox` record by `--id` and keeps

@@ -3053,7 +3053,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Whose token** (`cfpages.access` on `credentials.released.open_released`, the check `dfx.debug` uses too; pre-check
   and again at the execution): the task owner's `cloudflare_pages` record
   (device route `/v1/device/credentials/{owner}/cloudflare_pages`, cached like every record), only when the person
-  whose instruction started the turn is the task owner (`rights_denied`; HOT-28 continuations as for `dfx.debug`), the
+  whose instruction started the turn is the task owner (`rights_denied`; a continuation of the owner's own turn counts as the owner's, HOT-28; unlike `dfx.debug`, which
+  serves every turn of the owner's task since ADR-636), the
   record verifies and opens (`not_found` naming `agent-platform credentials set-cloudflare-pages`, or a device that
   holds the `CK`), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write`
   access there now, the project is on its sealed `projects` list and the token and account have their form

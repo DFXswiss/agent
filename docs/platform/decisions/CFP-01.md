@@ -3,6 +3,11 @@
 Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through the platform
 ([ADR-524](../adr/524-cloudflare-pages-deployments-by-the-platform.md)).
 
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-65](../KONZEPT.md#e-65)
+point 3A): decision 3 compares itself with the debug sign-in (DBG-01 decision 2). The debug sign-in has dropped the
+third condition, "in a turn the owner instructed", and serves every turn of the owner's task; the Pages token keeps
+all three conditions, unchanged.
+
 1. **The device uploads, the VM compiles.** The devices are macOS hosts without Node, and the token must not reach a
    VM. The Functions are compiled in the work VM (`wrangler pages functions build --outfile`, no token), the device
    uploads with Cloudflare's Direct Upload in Python. The bundle from the VM is byte for byte what `wrangler pages

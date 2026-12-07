@@ -1,6 +1,9 @@
 # ADR-524: Sessions deploy to Cloudflare Pages through the platform's operations `cloudflare.pages_deploy` and `cloudflare.pages_rollback` – the owner's sealed Pages token, released to workgroups and listed projects, used by the device itself
 
-Status: Proposed (2026-12-03)
+Status: Proposed (2026-12-03); note of [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-65](../KONZEPT.md#e-65) point 3A): where this decision compares itself with ADR-110 section 3, that section now
+lets every turn of the owner's task use the debug sign-in (`credentials.released.open_released` with `any_turn`); the
+Pages token keeps the rule of section 3 here, the task owner's own instruction, unchanged.
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

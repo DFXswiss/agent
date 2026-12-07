@@ -154,7 +154,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
   of another writer's turn (`tests/platform/runner/dfxdebug/test_limits.py`).
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
-- **Decision records** HOT-14, KOR-45 (decisions 3-6), KOR-46 (decisions 9 and 10), KOR-47 (decision 11), KOR-53
+- **ADR-524 section 3**: unchanged in its rule - the Cloudflare Pages token is used only for the task owner's own
+  instruction; its comparisons with ADR-110 section 3 carry a note, because the debug sign-in now serves every turn
+  (`credentials.released.open_released(..., any_turn=True)` for `dfx.debug` only).
+- **Decision records** CFP-01 (decision 3, a note only: its rule stays), DBG-01 (decision 2), HOT-14, KOR-45 (decisions 3-6), KOR-46 (decisions 9 and 10), KOR-47 (decision 11), KOR-53
   (decisions 6 and 9), FIX-02 (sections 4, 5 and 7) and FIX-03 (the next step of a refusal) carry a later-change note:
   reads, identities and the signing key follow the task; the person of the turn is kept for the audit only.
 - **ADR-371 section 3**: a continuation keeps the person of the interrupted turn for the audit only; it acts with the
