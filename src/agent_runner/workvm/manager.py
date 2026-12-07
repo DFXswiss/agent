@@ -2442,8 +2442,12 @@ class WorkVms:
         (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42). A start that found no instance
         deletes it only when it is gone (`instance_gone`: a fresh look finds the volume in place and its slot listed
         again lacks it); else - the volume went after `_resume` checked it, or a look failed - the VM is stopped again
-        with its disk and `workvm_unavailable` with `NO_VOLUME` raised. Any other failure deletes it."""
+        with its disk and `workvm_unavailable` with `NO_VOLUME` raised. Any other failure deletes it. The look and the
+        second listing of `instance_gone` come after the VM's lock is left, as in the passes (`_relist`); the row stays
+        `starting` and the resume a start in flight (`_resuming`) meanwhile, and it goes back to `stopped` only from
+        `starting` (one conditional update)."""
         evidence = self.evidence()
+        missing = False
         async with self._lock(vm.id):
             try:
                 await asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name)
@@ -2453,9 +2457,7 @@ class WorkVms:
                 self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
                 if await self._keep_stopped(vm, error):
                     raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
-                if error.code == "lima_instance_missing" and not await self.instance_gone("resume", vm, evidence):
-                    await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
-                    raise OperationFailed("workvm_unavailable", message=NO_VOLUME) from None
+                missing = error.code == "lima_instance_missing"
             else:
                 self.resume_failures.pop(vm.id, None)
                 running = await records.update(
@@ -2465,6 +2467,9 @@ class WorkVms:
                 await self._emit_state(running, "created")
                 self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
                 return running
+        if missing and not await self.instance_gone("resume", vm, evidence):
+            await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
+            raise OperationFailed("workvm_unavailable", message=NO_VOLUME)
         self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
         return None

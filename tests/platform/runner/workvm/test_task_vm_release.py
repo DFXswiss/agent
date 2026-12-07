@@ -1468,7 +1468,9 @@ async def resume_by(vms: WorkVms, by: str) -> tuple[str, str]:
     if by == "request":
         with pytest.raises(OperationFailed) as failed:
             await vms.request(session(), {})
-        return failed.value.code, failed.value.message
+        message = failed.value.message
+        assert message is not None  # `workvm_unavailable` always names why
+        return failed.value.code, message
     with pytest.raises(CallFailed) as caught:
         await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30})
     return caught.value.error, caught.value.message
@@ -1511,7 +1513,12 @@ def test_a_resume_goes_on_once_the_volume_is_back(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[str, dict[str, Any]]:
         vm_id = await stopped_task_vm(vms)
         away(world)
-        world.on_sleep = lambda world: world.mount() if len(world.sleeps) >= 2 else None
+
+        def back(world: World) -> None:  # mounted back during the second wait
+            if len(world.sleeps) >= 2:
+                world.mount()
+
+        world.on_sleep = back
         return vm_id, await vms.request(session(), {})
 
     vm_id, resumed = world.run(body)
@@ -1577,11 +1584,14 @@ def test_a_resume_gives_no_pool_entry_back_while_the_volume_is_away(world: World
         pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
         fits = vms._fits
 
+        def back(world: World) -> None:  # the volume is back for the next look in the queue
+            world.volume = True
+
         async def judged(*args: Any, **kwargs: Any) -> tuple[bool, int]:
             if not seen:  # the first look in the queue: the volume went after `_resume` found it in place
                 seen.append(([], False))
                 world.volume = False
-                world.on_sleep = lambda world: setattr(world, "volume", True)  # back for the next look
+                world.on_sleep = back
                 return False, world.free_mib
             if len(seen) == 1:
                 entries = [entry.lima_name for entry in await records.pool(vms.deps.db)]
