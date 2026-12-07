@@ -4,9 +4,11 @@ Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.
 each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (the merge state of a link
 is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices). Under
-[ADR-538](538-a-runner-is-only-hardware.md) (rule E-62) the watch's GitHub reads are among the branch keeper's reads:
-with its step P4 they move to the central executor for sessions on platform devices, as the keeper's own; until then,
-and on devices of an organization until D-538-1, they run where the keeper's run
+[ADR-538](538-a-runner-is-only-hardware.md) ("a runner device is only hardware"; its amendment of 2026-12-07 names
+this watch) the watch's GitHub reads are among the branch keeper's reads: with its step P4 they move to the central
+executor for sessions on platform devices, as the keeper's own, and the two keys the watch derives from the workgroup
+key (04-crypto.md section 4.11b) follow its decision D-538-3 (P7); until then, and on devices of an organization
+until D-538-1, the watch runs on the runner device under the owner's exception of 2026-12-07.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

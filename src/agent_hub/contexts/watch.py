@@ -98,7 +98,9 @@ ITEMS_MAX = 100
 """The items of one report."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
-"""A pull request that ended (a closed one may be reopened and stays assigned; a merged one is never assigned again)."""
+"""A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
+assigned again, nor is a link with an outcome of `POST /v1/device/pr-outcomes`, `merged` or `closed`, until that
+route reports it open again)."""
 NEWEST_MAIN = (
     "SELECT s.id, s.state, s.device_id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"

@@ -612,3 +612,28 @@ path is removed only after every running session moved over by itself.
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path. Devices of an organization keep their install steps until
   D-538-1.
+
+## Amendment (2026-12-07, ADR-608)
+
+The owner, 2026-12-07: the central conflict watch of
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (`agent_runner.github.watch`,
+`agent_runner.crypto.prnotice`) is accepted on runner devices under the exception for functions that still exist
+there, until the step of this decision that moves them. It is named here so that no step misses it:
+
+- **Section 2, row "the branch keeper's reads and the moved-target check" (P4):** the watch's GitHub reads belong to
+  that row. In the keeper's tick it reads, with the identity of the person of the session's last turn - else of the
+  person sealed into a notice the hub relays for the link - the pull request and, for a conflict, its base tip and the
+  trees of the keeper's merge, for every link the hub assigns to the device (`GET /v1/device/pr-watch`; also a
+  person's link and a link of another task) and for the pull requests a task continues (`local_links`). With **P4**
+  the central executor makes these reads for sessions on platform devices, builds the notice and hands it to the
+  session; the runner keeps only the timing of the round, as for the keeper. Devices of an organization keep the
+  watch until D-538-1 (section 6).
+- **Section 4a, the functions that need the workgroup key on the runner (D-538-3, P7):** the watch adds two to that
+  list - the conflict key `HMAC(k_conflict, …)` and the sealed conflict notice under `k_notice` (04-crypto.md §4.11b),
+  both derived from the workgroup key, with the report `POST /v1/device/pr-watch` that carries them, and the opening
+  of the assigned links' sealed bodies (§4.11a) to name their pull requests. The decision D-538-3 places them with
+  the other functions of that list; with its option (a) the central executor derives both keys, opens the links and
+  reports. Until then the runner does it as today (the open deviation of this decision in KONZEPT part D covers it).
+- No new credential store, setting or login program comes to a runner device with the watch: it uses the identity
+  resolution and the client of the branch keeper (`keeper._client_data`, a token scoped to the repository with
+  `contents: read`).

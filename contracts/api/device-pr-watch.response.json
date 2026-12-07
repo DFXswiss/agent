@@ -64,7 +64,7 @@
             ]
           },
           "checked_at": {
-            "description": "the hub's time of the report that read the stored state (null before the first report): a device that no longer knows when it read the pull request clean takes it for that read",
+            "description": "the hub's time of the report that read the stored state (a first report of checking: its time; null before the first report): a device that no longer knows when it read the pull request clean takes it for that read",
             "anyOf": [
               {
                 "$ref": "../common.json#/$defs/time"

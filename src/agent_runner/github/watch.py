@@ -912,7 +912,10 @@ async def _scope(
 def _clean_since(kept: Memory, link: Link) -> datetime | None:
     """When the pull request was last read `clean` (`Memory.clean_at`); with no read of this daemon (a restart, or a
     link the last assignments did not name), a link whose state the hub keeps is `clean` counts as read so at the hub's
-    time of that report (`Link.checked_at`; now when the hub names none), None otherwise."""
+    time of that report (`Link.checked_at`; now when the hub names none), None otherwise. That time is the hub's clock,
+    which `_conflict_row` and `_knows` compare with the device's row times: a device clock a few seconds behind can
+    take a row made just after the clean read for an older one and tell its conflict once more - never lose it, which
+    would need the device more than a tick ahead of the hub (the device's requests are refused far earlier)."""
     if link.candidate_key not in kept.clean_at and link.state == CLEAN:
         kept.clean_at[link.candidate_key] = link.checked_at or datetime.now(UTC)
     return kept.clean_at.get(link.candidate_key)
