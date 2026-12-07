@@ -434,12 +434,15 @@ def test_the_screen_never_stays_on_off_the_loopback(
 def test_every_boot_switches_the_screen_off(
     mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The anchor does not survive a restart, Screen Sharing does: the bootstrap package's LaunchDaemon stops it.
+    # The anchor does not survive a restart, Screen Sharing does: the bootstrap package's LaunchDaemon stops it, and
+    # launchd starts it again every 10 s until a run succeeds.
     daemon = plistlib.loads(SCREEN_OFF.read_bytes())
     assert daemon == {
         "Label": "swiss.dfx.agent-mac.screen-off",
         "ProgramArguments": ["/usr/local/sbin/agent-mac", "screen-stop"],
         "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ThrottleInterval": 10,
     }
     runs = Runs()
     monkeypatch.setattr(mac.subprocess, "run", runs)

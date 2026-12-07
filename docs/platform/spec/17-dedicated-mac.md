@@ -83,8 +83,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   checks of the work VMs' pf boundary (13-work-vm.md 6.2) -, so the screen stays on the loopback whichever address
   macOS binds its listener to. The anchor and the enabled pf last only until a restart,
   while Screen Sharing stays switched on across one: the bootstrap package's LaunchDaemon
-  `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, so a box never comes up
-  with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.
+  `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, and launchd starts it
+  again every 10 s until a run succeeds (`KeepAlive` with `SuccessfulExit` false, `ThrottleInterval` 10), so a box
+  never stays up with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at a verification (§6) only when it is the key pinned before or the operator confirmed its
