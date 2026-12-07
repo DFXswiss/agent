@@ -6,7 +6,8 @@
   without one `stopped`; closing again answers the closed row;
 - `GET /v1/tasks/{task}/operations?before&limit` (`task:read`, `limit` 1-200, any other parameter `400`), newest first
   with `next_before`; `GET /v1/operations/{id}` with its transitions;
-- `GET /v1/sessions/{id}` (`task:read`): row, transitions, usage, VM, children, `undelivered_control`;
+- `GET /v1/sessions/{id}` (`task:read`): row, transitions, usage, VM, children, `undelivered_control`,
+  `subscriptions` (ADR-103 section 5);
 - `POST /v1/sessions/{id}/control {action: interrupt|stop}` (`task:write`): recorded as the device hint; `stop`
   ends the session at once without a device and makes it `stopping` with one.
 
@@ -37,6 +38,9 @@ class Sessions:
     controls: list[tuple[str, str]] = field(default_factory=list)
     undelivered: dict[str, Json] = field(default_factory=dict)
     """`undelivered_control` of `GET /v1/sessions/{id}` by session (the hub derives it, the fake takes it as set)."""
+    served: dict[str, Json | None] = field(default_factory=dict)
+    """`subscriptions` of `GET /v1/sessions/{id}` by session (the hub derives it from `hub.subscription_usage`, the fake
+    takes it as set; None leaves it out as an older hub does); a session without one was served by none."""
 
 
 def state_of(hub: HubFake) -> Sessions:
@@ -173,7 +177,10 @@ def install(hub: HubFake) -> None:
         children = [s["session_id"] for s in found.rows.values() if s["parent_session_id"] == session]
         transitions = [{"seq": 1, "state": row["state"], "reason": None, "at": now_ms_text(), "received_at": None}]
         answer = {"session": row, "transitions": transitions, "usage": None, "vm": None, "children": children}
-        return 200, {**answer, "undelivered_control": found.undelivered.get(session)}
+        none: Json = {"access": row.get("model_access"), "current": None, "served": [], "unattributed_tokens": 0}
+        served = found.served.get(session, none)
+        extra = {} if served is None else {"subscriptions": served}
+        return 200, {**answer, "undelivered_control": found.undelivered.get(session), **extra}
 
     def control(request: Request, body: Any, session: str) -> tuple[int, Any]:
         row = found.rows.get(session)

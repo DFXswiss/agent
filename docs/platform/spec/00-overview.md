@@ -203,8 +203,9 @@ Rules for both repos:
   `agent_core.record.{connection,checkpoint}` and the helpers `event.record_hash`, `event.next_received_at`;
   `HubSigner` requires a key ID matching `[a-z0-9-]`. In `agent`: `agent_cli.pg` (cluster management),
   `agent_cli.keys.request_text`/`response_text` (the client-side `agent-request-v1` texts) and
-  `agent_cli.account_login.newest_magic_link` (IMAP magic-link search; it takes a `Mailbox` value that the runner
-  builds from the decrypted `mailbox` credential – `load_mailbox` is not used), and
+  `agent_cli.account_login` (its `Mailbox` value, which the runner builds from the decrypted `mailbox` credential –
+  `load_mailbox` is not used – and its message helpers, read by the runner's own sign-in mail reader; the legacy
+  `newest_magic_link` is not called by the runner), and
   `agent_cli.a38_review.check_comment` with `agent_cli.a38_errors` (the A38 guard's own verdict on one review
   comment, behind `github.comment` `a38_review`, FIX-02: a copy would drift from the guard it must agree with;
   `check_comment` is part of the guard and maintained with it), with `looks_like_review` and
@@ -260,7 +261,9 @@ the new platform starts empty; the legacy Team Record remains readable from its 
 
 1. **Invitation and first login** (`04-crypto.md` §5.1–5.3, `06-web.md` §3): code → passkey with PRF →
    identity bundle (PRF required; recovery code on request, ADR-055) → accept → private organization (genesis) with default workgroup, or join
-   the organization named in the invitation.
+   the organization named in the invitation. Superseded by ADR-563 (rule E-55; built by AUTH-04 … AUTH-06): code →
+   a sign-in method of the user's choice (passkey with PRF, passkey with a passphrase, email and password, or key
+   file) → the same identity bundle with one slot for that method → accept or genesis.
 2. **First task** (`03-api.md` §4.6, `05-runner.md` §6, `06-web.md` §4): prompt → browser encrypts, ensures a
    device is assigned to the workgroup (auto-assigns a platform device for private organizations) → hub
    creates task + session, picks the device, sends a hint → runner assigns a pool VM, starts the sandboxed

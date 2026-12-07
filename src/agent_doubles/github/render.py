@@ -15,6 +15,7 @@ from urllib.parse import quote, urlsplit
 
 from agent_doubles.github.objects import TREE_MODE, Commit, Signature, api_mode
 from agent_doubles.github.repos import (
+    App,
     CheckRun,
     CommitStatus,
     FileChange,
@@ -24,6 +25,7 @@ from agent_doubles.github.repos import (
     Repo,
     Review,
     SigningKey,
+    Token,
     User,
     Verification,
     World,
@@ -114,13 +116,13 @@ def simple_user(urls: Urls, login: str, user_id: int, kind: str = "User") -> dic
 def login_user(urls: Urls, world: World, login: str) -> dict[str, Any]:
     """The simple user of a seeded login."""
     user = world.users[login.lower()]
-    return simple_user(urls, user.login, user.id)
+    return simple_user(urls, user.login, user.id, user.type)
 
 
 def authenticated_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
     """``GET /user``."""
     return {
-        **simple_user(urls, user.login, user.id),
+        **simple_user(urls, user.login, user.id, user.type),
         "name": user.name,
         "company": None,
         "blog": "",
@@ -137,6 +139,13 @@ def authenticated_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
         "created_at": iso(created),
         "updated_at": iso(created),
     }
+
+
+def public_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
+    """``GET /users/{login}``: the public profile (the account form without the private ``notification_email``)."""
+    found = authenticated_user(urls, user, created)
+    del found["notification_email"]
+    return found
 
 
 def ssh_signing_key(key: SigningKey) -> dict[str, Any]:
@@ -258,20 +267,22 @@ def repository(
 
 
 def installation(urls: Urls, world: World, inst: Installation) -> dict[str, Any]:
-    """An entry of ``GET /user/installations``."""
+    """An entry of ``GET /user/installations`` (the platform's App of ADR-015), or of a seeded App (ADR-681:
+    ``GET /app/installations``, ``GET /app/installations/{id}``, ``GET /repos/{r}/installation``)."""
     stamp = iso(inst.created)
     kind = inst.account_type
     path = f"organizations/{inst.account}/settings" if kind == "Organization" else "settings"
+    app = world.apps.get(inst.app_id) if inst.app_id is not None else None
     return {
         "id": inst.id,
-        "client_id": "Iv1.0000double0000",
+        "client_id": "Iv1.0000double0000" if app is None else app.client_id,
         "account": simple_user(urls, inst.account, inst.account_id, kind),
         "repository_selection": inst.selection,
         "access_tokens_url": f"{urls.api}/app/installations/{inst.id}/access_tokens",
         "repositories_url": f"{urls.api}/installation/repositories",
         "html_url": f"{urls.web}/{path}/installations/{inst.id}",
-        "app_id": 1,
-        "app_slug": "agent-platform-double",
+        "app_id": 1 if app is None else app.id,
+        "app_slug": "agent-platform-double" if app is None else app.slug,
         "target_id": inst.account_id,
         "target_type": kind,
         "permissions": dict(sorted(inst.permissions.items())),
@@ -284,6 +295,41 @@ def installation(urls: Urls, world: World, inst: Installation) -> dict[str, Any]
         "suspended_by": None,
         "suspended_at": None,
     }
+
+
+def github_app(urls: Urls, app: App) -> dict[str, Any]:
+    """``GET /app`` with the App's JWT (ADR-681): the App, its owner and its permissions."""
+    stamp = iso(app.created)
+    return {
+        "id": app.id,
+        "client_id": app.client_id,
+        "slug": app.slug,
+        "node_id": node_id("Integration", app.id),
+        "owner": simple_user(urls, app.owner, app.owner_id, app.owner_type),
+        "name": app.name,
+        "description": "",
+        "external_url": f"{urls.web}/apps/{app.slug}",
+        "html_url": f"{urls.web}/apps/{app.slug}",
+        "created_at": stamp,
+        "updated_at": stamp,
+        "permissions": dict(sorted(app.permissions.items())),
+        "events": [],
+        "installations_count": 0,
+    }
+
+
+def access_token(urls: Urls, token: Token, repos: list[Repo] | None) -> dict[str, Any]:
+    """``POST /app/installations/{id}/access_tokens``: the installation token, its expiry, its permissions and - when
+    the request named repositories - those repositories."""
+    found: dict[str, Any] = {
+        "token": token.token,
+        "expires_at": iso(int(token.expires or 0)),
+        "permissions": dict(sorted((token.permissions or {}).items())),
+        "repository_selection": "all" if repos is None else "selected",
+    }
+    if repos is not None:
+        found["repositories"] = [repository(urls, repo, form="installation") for repo in repos]
+    return found
 
 
 # --- git data ----------------------------------------------------------------------------------------
@@ -373,7 +419,7 @@ def git_commit(urls: Urls, repo: Repo, sha: str) -> dict[str, Any]:
 
 def _account(urls: Urls, world: World, signature: Signature) -> dict[str, Any] | None:
     user = world.user_for_email(signature.email)
-    return simple_user(urls, user.login, user.id) if user is not None else None
+    return simple_user(urls, user.login, user.id, user.type) if user is not None else None
 
 
 def commit_summary(urls: Urls, world: World, repo: Repo, sha: str) -> dict[str, Any]:

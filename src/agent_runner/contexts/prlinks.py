@@ -5,8 +5,18 @@ request -> task: `POST /v1/device/pr-links {session_id, epoch, tag, sealed}` (th
 workgroup) with `tag = crypto.context.pr_link_tag(WK_e, repo, number)` under the workgroup's current epoch and the
 sealed body `crypto.context.seal_pr_link` under the same `WK_e`, bound to the workgroup, epoch, tag, the session's
 task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Repository and number never leave the device
-in clear. An older hub refuses the unknown field (`request_invalid` whose pointers name `/sealed`); the registration
-is then sent once more without it, so the link exists ("details unavailable") instead of failing.
+in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
+with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02); it is
+registered `store.ADOPTED_WAIT_S` after the operation at the earliest, so the link of a creating session of the same
+task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). An
+operation that found open a pull request its own session created is no adoption: it is settled `done` without a
+registration (`store.settle_own_adoptions`), so the creation's link stays sealed as created. Such a
+registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body
+sealed as adopted, or a link another session of the task (or a person) holds - the task has the link, and that body
+is not this session's to seal; a hub from before CI-02 has no such route and keeps an older body on a replay, so the
+registration stays due with backoff (`adopted_unconfirmed`) until the hub is updated. An older hub refuses the
+unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent once more without it,
+so the link exists ("details unavailable") instead of failing.
 
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
@@ -49,19 +59,52 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
             origin=f"device:{pull.session_id}",
             repo=pull.repo,
             number=pull.number,
+            adopted=pull.adopted,
         )
     except CryptoError:
         return await _state(env, pull, "refused", "pr_link_refused code=params_invalid")
     body = {"session_id": pull.session_id, "epoch": epoch, "tag": tag}
+    why: str | None = None
     try:
         await _post(env, body, sealed)
     except HubTransportError as failed:
-        return await _retry(env, pull, failed.describe())
+        why = failed.describe()
     except HubRefusal as refused:
-        if refused.code in RETRY_CODES:
-            return await _retry(env, pull, f"code={refused.code}")
-        return await _state(env, pull, "refused", f"pr_link_refused code={refused.code}")
+        if refused.code not in RETRY_CODES:
+            return await _state(env, pull, "refused", f"pr_link_refused code={refused.code}")
+        why = f"code={refused.code}"
+    if why is None and pull.adopted and not await _stored_adopted(env, pull, epoch, tag, workgroup_key):
+        why = "adopted_unconfirmed"
+    if why is not None:
+        return await _retry(env, pull, why)
     return await _state(env, pull, "done", "pr_link_registered", link=(epoch, tag))
+
+
+async def _stored_adopted(env: ContextEnv, pull: PullRequest, epoch: int, tag: str, workgroup_key: bytes) -> bool:
+    """Whether the hub's link is settled for an adopted pull request (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`,
+    CI-02): a link another session of the task (or a person) holds is settled - the task has the link and the body is
+    not this session's to seal; a link of this session is settled once its body opens as adopted. A hub from before
+    CI-02 has no such route (404) and keeps an older body on a replay, so the registration stays due."""
+    try:
+        row = await env.hub.request("GET", f"{TARGET}/{pull.wg_id}/{epoch}/{tag}")
+    except (HubRefusal, HubTransportError):
+        return False
+    if row.get("session_id") != pull.session_id:
+        return True
+    try:
+        _repo, _number, adopted = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(workgroup_key),
+            crypto.pr_link_key(workgroup_key),
+            wg_id=pull.wg_id,
+            epoch=epoch,
+            tag=tag,
+            task_id=pull.task_id,
+            origin=f"device:{pull.session_id}",
+            sealed=row.get("sealed"),
+        )
+    except CryptoError:
+        return False
+    return adopted
 
 
 async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:
@@ -94,7 +137,10 @@ async def _retry(env: ContextEnv, pull: PullRequest, why: str) -> str:
 
 async def round(env: ContextEnv) -> int:
     async with env.sessions.transaction() as conn:
+        settled = await store.settle_own_adoptions(conn)
         work = await store.pr_link_work(conn, env.now())
+    if settled:
+        env.line(f"pr_link_own_adoptions_settled count={settled}")
     for pull in work:
         await register(env, pull)
     return len(work)

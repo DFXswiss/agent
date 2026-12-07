@@ -3,8 +3,8 @@
 // mail double with IMAPS; `orchestrator/routes/login.py`). (a) Setup-token relay through the web: the device sends
 // the authorize link, the person authorizes in their own browser (magic link from their INBOX) and pastes the code;
 // the device stores the `claude_subscription` credential. (b) Mailbox automation: with a stored mailbox the device
-// drives the auth pages headless, finds the magic link in the Junk folder and stores the credential with the e-mail
-// address. (c) Failure path: the auth page asks for a human check, the automation gives up and the flow falls back to
+// drives the auth pages headless, finds the magic link in INBOX (never in the Junk folder) and stores the credential
+// with the e-mail address. (c) Failure path: the auth page asks for a human check, the automation gives up and the flow falls back to
 // the relay (`login_automation_failed`), which completes. After every login the device's temporary login directory is
 // gone; no token, code or mailbox password leaks (M2c scan). No VM needed. T1 only.
 import { expect, test } from '../fixtures/test.ts';
@@ -73,8 +73,8 @@ test('@E2E-28 @R-4.2 @R-4.4 @R-P.5 the subscription login stores the credential 
     expect.arrayContaining(['email_page', 'mail_sent', 'signed_in', 'authorized', 'code_page', 'token']),
   );
 
-  // (b) Mailbox automation, magic link in Junk: no human step; the device reports the address it signed in with.
-  await loginDoubles(orchestrator, { seed: seeds.auto, junk: true, account: mailbox });
+  // (b) Mailbox automation, magic link in INBOX: no human step; the device reports the address it signed in with.
+  await loginDoubles(orchestrator, { seed: seeds.auto, account: mailbox });
   await storeMailbox(page, doubles, mailbox);
   await startLogin(page, 'automatic');
   await expect(page.getByTestId('claude.connected')).toContainText(mailbox.email, { timeout: 180_000 });
@@ -84,12 +84,12 @@ test('@E2E-28 @R-4.2 @R-4.4 @R-P.5 the subscription login stores the credential 
   expect(await loginDirs(orchestrator)).toEqual([]);
   const automated = await authState();
   expect(automated.milestones).toEqual(expect.arrayContaining(['mail_sent', 'signed_in', 'authorized', 'token']));
-  const junk = await orchestrator.doubleRequest(
+  const inbox = await orchestrator.doubleRequest(
     'mail',
     'GET',
-    `/_double/messages?user=${encodeURIComponent(mailbox.email)}&folder=Junk`,
+    `/_double/messages?user=${encodeURIComponent(mailbox.email)}&folder=INBOX`,
   );
-  expect(JSON.stringify(junk.body)).toContain('Secure link to log in to Claude');
+  expect(JSON.stringify(inbox.body)).toContain('Secure link to log in to Claude');
 
   // (c) Failure path: a human-verification page stops the automation; the relay link follows and completes.
   await loginDoubles(orchestrator, { seed: seeds.fallback, fault: 'email_page' });

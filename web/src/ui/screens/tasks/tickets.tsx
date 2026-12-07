@@ -151,10 +151,7 @@ export function useGithubSuggestions(org: string, wgs: readonly string[]): Githu
   const select = useMemo(() => selectRepositories(key), [key]);
   const repos = useStore(select, app.store);
   return useMemo(() => {
-    const logins = [
-      ...identities.identities.flatMap((item) => (item.status === 'verified' ? [item.account.login] : [])),
-      ...Object.values(identities.knownLogins),
-    ];
+    const logins = identities.identities.flatMap((item) => (item.status === 'verified' ? [item.account.login] : []));
     return { orgs: unique([...logins, ...repos.map((repo) => repo.split('/')[0]!)]), repos };
   }, [identities, repos]);
 }
