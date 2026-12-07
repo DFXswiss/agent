@@ -1492,6 +1492,25 @@ def test_render_without_a_reviewer_omits_the_reviewer_line() -> None:
     assert "Second review by @reviewer." in with_reviewer
 
 
+@pytest.mark.no_pg
+def test_session_lanes_rename_pass_lanes_only() -> None:
+    """ADR-657: a pass lane names the review session; an `n_a` lane records no provider or model and stays as it is."""
+    from agent_cli.coordinator_a38 import _session_lanes
+
+    task = {"id": "30000000-0000-4000-8000-000000000009"}
+    n_a = {"id": "conformity-a", "result": "n_a", "status": "complete", "evidence": "markdown-only"}
+    passed = {"id": "logic-a", "result": "pass", "provider": "vendor", "model": "m", "model_number": "m", "prompt": "p"}
+    lanes = _session_lanes(task, {"lanes": [n_a, passed]})["lanes"]
+    session = review_session(task, second=False)
+    assert lanes[0] == n_a
+    assert lanes[0] is not n_a
+    assert (lanes[1]["provider"], lanes[1]["model"], lanes[1]["model_number"]) == (
+        "agent",
+        f"Review session {session}",
+        session,
+    )
+
+
 def test_render_refuses_a_record_that_does_not_render_and_a_comment_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
     """The two refusals of `_render_review_comment` that the session naming (ADR-657) runs through as well."""
     import agent_cli.coordinator_a38 as coordinator_a38

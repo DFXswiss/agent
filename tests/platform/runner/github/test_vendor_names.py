@@ -8,7 +8,9 @@ tags, releases, commit statuses and check runs (`client.TextRefused`, `ops.failu
 from __future__ import annotations
 
 import asyncio
+import re
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -56,6 +58,10 @@ def codes(text: str) -> list[str]:
         "Lla" + "ma 4",
         "Deep" + "Seek",
         "Gr" + "ok",
+        "GPT" + " 4",
+        "GPT" + chr(0x2011) + "4",  # a non-breaking hyphen
+        "x" + "AI",
+        "My" + "thos 5",
     ],
 )
 def test_a_vendor_or_model_name_is_found(text: str) -> None:
@@ -151,6 +157,12 @@ def test_the_refusal_is_short() -> None:
     assert f"(and {500 - vendor_names.SHOWN} more)" in message
 
 
+def test_a_refusal_longer_than_its_limit_is_cut() -> None:
+    message = vendor_names.refusal("x" * vendor_names.LIMIT, vendor_names.findings(C))
+    assert len(message) == vendor_names.LIMIT
+    assert message.endswith("...")
+
+
 def test_clean_objects_and_values_that_are_no_text_pass() -> None:
     """Every text inside an object is read to its end; numbers, flags and nothing carry no text."""
     fields = {
@@ -193,6 +205,13 @@ WRITES = [
     ("PATCH", f"/repos/{REPO}/releases/3", {"body": f"Generated with {C} Code"}),
     ("POST", f"/repos/{REPO}/statuses/{'a' * 40}", {"state": "success", "description": f"Checked by {OP}"}),
     ("POST", f"/repos/{REPO}/check-runs", {"name": "ci", "output": {"title": "ok", "summary": f"by {S}"}}),
+    ("POST", f"/repos/{REPO}/pulls/7/comments/9/replies", {"body": f"Agreed, {C}"}),
+    ("PUT", f"/repos/{REPO}/contents/README.md", {"message": f"Edit by {C}", "content": "eA=="}),
+    ("DELETE", f"/repos/{REPO}/contents/old.md", {"message": f"Remove ({OP})", "sha": "a" * 40}),
+    ("POST", f"/repos/{REPO}/merges", {"base": "a", "head": "b", "commit_message": f"Merge by {H}"}),
+    ("POST", f"/repos/{REPO}/labels", {"name": f"{C.lower()}-made"}),
+    ("PATCH", f"/repos/{REPO}/milestones/2", {"description": f"Planned with {A}"}),
+    ("POST", "/graphql", {"query": "mutation", "variables": {"body": f"{C}"}}),
 ]
 
 
@@ -215,6 +234,41 @@ def test_every_write_path_with_a_text_is_judged(method: str, path: str, body: di
 )
 def test_file_content_refs_reads_and_clean_texts_pass(method: str, path: str, body: dict[str, Any] | None) -> None:
     assert vendor_names.outgoing(method, path, body) is None
+
+
+SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"
+_WRITE_CALL = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*f?"(/repos/[^"]*)\"""")
+_PLACEHOLDER = re.compile(r"\{[^}]*\}")
+NO_TEXT = (
+    re.compile(r"/repos/o/r/git/(blobs|trees|refs)(/.*)?"),
+    re.compile(r"/repos/o/r/forks"),
+    re.compile(r"/repos/o/r/merge-upstream"),
+)
+"""The write requests of `agent_runner` that carry no text: file content, refs, forks."""
+
+
+def _sample(path: str) -> str:
+    """A path of a source call with its placeholders filled: the repository (its first placeholder) `o/r`, a number for
+    the rest."""
+    _repo, rest = path.removeprefix("/repos/").split("}", 1)
+    return "/repos/o/r" + _PLACEHOLDER.sub("1", rest)
+
+
+def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> None:
+    """ADR-657: every `POST`/`PATCH`/`PUT`/`DELETE` below `/repos/` that `agent_runner` sends is either in
+    `vendor_names.OUTGOING` or in `NO_TEXT`; a new write request with a text needs its fields in `OUTGOING`."""
+    found: list[tuple[str, str, str]] = []
+    for source in sorted(SOURCES.rglob("*.py")):
+        for verb, path in _WRITE_CALL.findall(source.read_text(encoding="utf-8")):
+            found.append((source.name, verb, _sample(path)))
+    assert len(found) >= 15  # the scan sees the writers (commits, pulls, issues, comments, refs, statuses ...)
+    unjudged = [
+        item
+        for item in found
+        if not any(verb == item[1] and pattern.fullmatch(item[2]) for verb, pattern, _ in vendor_names.OUTGOING)
+        and not any(pattern.fullmatch(item[2]) for pattern in NO_TEXT)
+    ]
+    assert unjudged == []
 
 
 def _client(seen: list[httpx.Request]) -> GitHubClient:

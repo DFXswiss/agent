@@ -62,6 +62,8 @@ WORD_TERMS = (
     "grok",
     "qwen",
     "codex",
+    "mythos",
+    "xai",
 )
 """Names that are also words: they count as whole words, a version number may follow."""
 TERMS = PREFIX_TERMS + WORD_TERMS + ("gpt",)
@@ -105,8 +107,10 @@ _LOOKALIKE = {
     0x03A1: "P",
     0x039A: "K",
     0x0397: "H",
+    # hyphens and dashes (U+2010 to U+2015, the minus sign) read as the ASCII hyphen
+    **dict.fromkeys((*range(0x2010, 0x2016), 0x2212), "-"),
 }
-"""Letters of other scripts that look like Latin ones, read as those."""
+"""Letters of other scripts that look like Latin ones, read as those, and every dash read as a hyphen."""
 
 _START = r"(?<![a-z0-9])"
 _NAME = re.compile(
@@ -118,7 +122,7 @@ _NAME = re.compile(
     + r"|(?P<word>"
     + "|".join(WORD_TERMS)
     + r")(?![a-z])"
-    + r"|(?P<gpt>gpt)-?\d"
+    + r"|(?P<gpt>gpt)[\s-]?\d"  # a version, also after a space or a hyphen (every dash reads as one)
     + r")",
     re.IGNORECASE,
 )
@@ -266,9 +270,19 @@ OUTGOING: tuple[tuple[str, re.Pattern[str], tuple[str, ...]], ...] = (
     ("POST", re.compile(_REPO + r"/check-runs"), ("name", "output")),
     ("PATCH", re.compile(_REPO + r"/check-runs/\d+"), ("name", "output")),
     ("POST", re.compile(_REPO + r"/commits/[0-9a-fA-F]+/comments"), ("body",)),
+    ("POST", re.compile(_REPO + r"/pulls/\d+/comments/\d+/replies"), ("body",)),
+    ("PUT", re.compile(_REPO + r"/contents/.+"), ("message",)),
+    ("DELETE", re.compile(_REPO + r"/contents/.+"), ("message",)),
+    ("POST", re.compile(_REPO + r"/merges"), ("commit_message",)),
+    ("POST", re.compile(_REPO + r"/labels"), ("name", "description")),
+    ("PATCH", re.compile(_REPO + r"/labels/[^/]+"), ("new_name", "description")),
+    ("POST", re.compile(_REPO + r"/milestones"), ("title", "description")),
+    ("PATCH", re.compile(_REPO + r"/milestones/\d+"), ("title", "description")),
+    ("POST", re.compile(r"(?:/api)?/graphql"), ("variables",)),
 )
-"""The GitHub write requests that carry a text, and the fields of their body that hold it. Blobs and trees (the
-content of files) and refs are not among them."""
+"""The GitHub write requests that carry a text, and the fields of their body that hold it; GraphQL by the values of
+its variables. Blobs and trees (the content of files) and refs are not among them. A test compares this list with
+every write request of `agent_runner` (`NO_TEXT` there names those without a text)."""
 
 
 def outgoing(method: str, path: str, body: Mapping[str, object] | None) -> tuple[str, str] | None:

@@ -173,7 +173,7 @@ class TextRefused(GitHubError):
         self.refusal = refusal
 
 
-WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 
 @dataclass(frozen=True)
@@ -511,8 +511,9 @@ class GitHubClient:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
         is answered from the response cache where it can be (module docstring). A write request whose text breaks the
         rule of ADR-657 is refused before it is sent (`TextRefused`)."""
-        if url is None and method.upper() in WRITE_METHODS:
-            refused = vendor_names.outgoing(method, urlsplit(path).path, body)
+        if method.upper() in WRITE_METHODS:
+            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
+            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
             if refused is not None:
                 raise TextRefused(*refused)
         target = url if url is not None else self.api_url + path

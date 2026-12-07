@@ -39,8 +39,11 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    (`client.TextRefused`, a non-retryable `unprocessable`; `ops.failure` makes it `params_invalid` with the same
    message): pull requests and their reviews and review comments, issues, labels and comments, commit messages (also
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
-   runs and commit comments (`vendor_names.OUTGOING`). The platform has no operation for tags and releases today; a
-   future one is covered by the client without a change. The keeper names a pull request by its number in its merge
+   runs and commit comments, replies, file commits and deletions through the contents endpoint, branch merges,
+   labels, milestones and the variables of a GraphQL mutation (`vendor_names.OUTGOING`). A test compares that list
+   with every write request of `agent_runner`: a new write request with a text fails it until its fields are listed.
+   The platform has no operation for tags and releases today; a future one is covered by the client without a
+   change. The keeper names a pull request by its number in its merge
    message, never by its freely chosen branch name, and skips a round whose message the rule refuses (a base or
    migration name that holds such a word) before it uploads anything; its log line names `reason=vendor_names` for
    the operator.
