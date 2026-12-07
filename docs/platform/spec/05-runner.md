@@ -2219,8 +2219,9 @@ that is not there). Every session of a task can be attached, a subagent's as wel
 change of 2026-12-04). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
-controller with its limits and harness line (`subagents.turns.Turns.wake_child`), its `resuming` transition with the
-reason `terminal_wake`, kept as the row's `resume_reason` - and its pane awaited (180 s): once its guest reports the
+controller with its limits and harness line (`subagents.turns.Turns.wake_child`; a wake to be tried again puts the
+child back to `suspended`), its `resuming` transition with the reason `terminal_wake`, kept as the row's
+`resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device

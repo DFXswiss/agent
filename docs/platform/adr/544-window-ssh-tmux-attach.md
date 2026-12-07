@@ -172,8 +172,10 @@ said "ja". Now:
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed
   forms of `agent_guest.attach` (UUID, `read`/`write`, an Ed25519 public line) and refuses everything else.
 
-- **A window nobody types into:** a main session started (or woken) without a prompt waits in `prompt_delivering`;
-  with no open prompt and no terminal attached, the runner suspends it after `SESSION_IDLE_SECONDS` like an idle one
+- **A window nobody types into:** a main session started without a prompt waits in `prompt_delivering`; one woken for
+  a terminal is `idle` once its agent is ready (`resume_reason` `terminal_wake`, `sessions/journal.py`; change of
+  2026-12-04, item 2) and is suspended as an idle one. With no open prompt and no terminal attached, the runner
+  suspends a waiting one after `SESSION_IDLE_SECONDS` like an idle one
   (`agent_runner.prompts.deliver.SUSPENDABLE`; on a guest with the change `ADR-544`, whose `suspend` takes
   `prompt_delivering` too - an older guest's waiting session is not asked; it holds its VM, which the VM switch then
   counts as active, until a prompt reaches it or it is stopped), so it
@@ -201,7 +203,10 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    `attached.SUBAGENTS`), so one never takes an attach away from the other. Opening a window on a suspended subagent
    resumes it without an instruction, under the child's lock and the task's resume lock and with the child's limits
    and harness line (`Turns.wake_child`), exactly as its next instruction would - except while the organization's
-   credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`).
+   credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`). A wake that
+   must be tried again (`retry`: the guest or the store cannot be reached now) puts the child back to `suspended`:
+   only a window drives a wake, and a child left `resuming` after the window closed would wait for the hub's watchdog
+   to end it (a child has no checkpoint); the next window or instruction resumes it as any suspended child.
    **Found while building this, for every woken session:** a resumed session never enters the start chain again, so
    the guest's `prompt_delivering` of its resumed agent was no transition and a session woken for a window stayed
    `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the

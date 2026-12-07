@@ -65,7 +65,8 @@
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
-  started or was woken without a prompt and waits in its terminal, KONZEPT E-56) for `SESSION_IDLE_SECONDS` gets the
+  started without a prompt and waits in its terminal, KONZEPT E-56; one woken for a terminal is `idle` once ready,
+  `sessions.journal`) for `SESSION_IDLE_SECONDS` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
@@ -73,9 +74,10 @@
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
-- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a main session
-  (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of a prompt and imported
-  into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into the pane.
+- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a session, a main
+  session's or a subagent's (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of
+  a prompt and imported into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into
+  the pane.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
   the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
   hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
@@ -757,9 +759,9 @@ class Deliverer:
 
     async def place_files(self, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
         """Files a person dragged or pasted into the window of a session, a main session's or a subagent's
-        (`terminal.attach` follow-up, ADR-544
-        section "Files into the window"): fetched, checked and opened like the files of a prompt, imported into
-        `directory` of the session's workspace; their paths in the session's sandbox, in the order of `refs`.
+        (`terminal.attach` follow-up, ADR-544 section "Files into the window"): fetched, checked and opened like the
+        files of a prompt, imported into `directory` of the session's workspace; their paths in the session's sandbox,
+        in the order of `refs`.
         `PromptRefused` for a file that is not complete at the hub or does not verify, `RunnerError` (also
         `vm_not_running`) or `GuestError` while the hub, the VM or its guest cannot be reached."""
         async with self.env.transaction() as conn:

@@ -539,6 +539,46 @@ def test_a_child_held_by_a_credit_or_model_pause_is_not_woken(rig: Rig, monkeypa
     run(rig, body)
 
 
+def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wake whose guest cannot be reached now (`RETRY`) puts the child back to `suspended`: only a window drives a
+    wake, so a child left `resuming` after the window closed would wait for the hub's watchdog to end it. The next
+    window wakes it as any suspended child; a `RETRY` that left the row in another state changes nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        _parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        turns_of = found.controller.turns
+        found.guest.fail["create_session"] = GuestUnreachable("x")
+        assert await turns_of.wake_child(child) == RETRY
+        stored = await found.stored(child)
+        assert (stored.state, stored.resume_reason) == ("suspended", None)
+        moves = [state for state, _reason in await found.ops.kit.transitions(child)]
+        assert moves[-2:] == ["resuming", "suspended"]
+        del found.guest.fail["create_session"]
+        assert await turns_of.wake_child(child) == RESUMED
+        assert (await found.stored(child)).resume_reason == TERMINAL_WAKE
+        # a retry that did not move the row (it is not `resuming`) leaves it as it is
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (child,))
+
+        async def retry(_session: Any, _amend: Any = None, _reason: Any = None) -> str:
+            return RETRY
+
+        monkeypatch.setattr(turns_of.resumer, "resume", retry)
+        before = await found.ops.kit.transitions(child)
+        assert await turns_of.wake_child(child) == RETRY
+        assert (await found.stored(child)).state == "suspended"
+        assert await found.ops.kit.transitions(child) == before
+
+    run(rig, body)
+
+
 def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_back_its_result(rig: Rig) -> None:
     """A person types into the child's pane at once after its instruction's turn ended, before the end was handled
     (inside `GRACE_S` and the settle time), even before the guest wrote the instruction's last message: the result is
