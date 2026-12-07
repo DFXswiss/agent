@@ -68,9 +68,11 @@ The provider measures the quota per subscription only; nobody measures it per pe
   subscription records served it - their IDs and owners and the session's figures on each -, also a record of another
   person; the owner's task of that day sets this rule ("the task's readers see its sessions' subscription names and
   figures; never a token or credential"). The name of a record stays sealed: a reader's client names only the reader's
-  own records and calls another person's "subscription of <owner>". The overview of this section is unchanged; its
-  per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task title only where
-  the caller reads the workgroup.
+  own records and calls another person's "subscription of <owner>" (amended by
+  [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
+  ID, never by its owner; another person's primary one stays "subscription of <owner>"). The overview of this section
+  is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
+  title only where the caller reads the workgroup.
 - Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): every subscription of another owner the caller's
   sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
   not, with its measured use and the caller's own use and tasks - never its owner, nothing of other people's use.
