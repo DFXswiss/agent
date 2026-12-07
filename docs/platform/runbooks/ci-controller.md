@@ -310,11 +310,13 @@ no live log. Who may read the task reads the page; nobody else.
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - For a pull request a platform session opened (on any pool device), `/var/agent-ci/log/agent-ci.log` shows, in this
-  order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>`, then - while Review 1 is
-  missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this head"; a
-  release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
+  order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` and the line of its audit row
+  (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed` when the call failed), then - while
+  Review 1 is missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this
+  head"; a release rule's pull request, `rule=release_rule`, is not held and goes straight on), then
   `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device),
-  `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`.
+  `ci.check_started number=<n> check=<name> check_id=<id>` and `ci.check_ended number=<n> check=<name> state=passed`
+  with the line of its audit row (`ci.audit number=<n> target=<target> stage=ended`).
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
