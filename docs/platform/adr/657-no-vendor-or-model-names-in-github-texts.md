@@ -55,8 +55,9 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    is logged as `ci.github_failed call=<call> error=vendor_names` (`agent_runner/ci/github.py`), never as GitHub's own
    refusal, and a refused last status of a superseded head is dropped at once (`controller.PERMANENT`).
 4. **Not judged**: the content of files in a commit (blobs and trees), names of branches and refs, and everything read
-   from GitHub. There is no exception list and nothing is rewritten: a text that cannot leave out such a word (a path,
-   a branch name) is refused, and the owner decides about the case.
+   from GitHub. The rule has no exception list and rewrites nothing: a text that cannot leave out such a word (a
+   path, a branch name) is refused, and the owner decides about the case. The one rewrite is that of the legacy
+   `agent_cli`, which knows no such rule: it writes `<driver>` for the operator's driver ids (point 5).
 5. **The review format.** A review comment names the review session, never a model: the titles read `First review
    with Review session <ID>` / `Erster Review mit Review session <ID>` (`Second review` / `Zweiter Review` for the
    second run), and every pass lane records `Provider: agent`, `Model: Review session <ID>`, `Model number: <ID>`,
@@ -72,7 +73,8 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    quote one, so every text `agent_cli` sends to GitHub reads `<driver>` for each of them (`agent_cli/driver_ids.py`;
    the ids of a file the strict parse refuses still count): the title and text of every activity `github_act`
    executes - comments, blockers, reviews, pull request and issue texts - and the comments of the conflicts worker.
-   The stored activity keeps its text and its ID. The legacy files this changes outside the platform areas (the
+   The stored activity keeps its text and its ID. An A38 local CI report is sent unchanged: its text is the policy's,
+   pinned by its digest, and `docs/a38.md` requires it unchanged. The legacy files this changes outside the platform areas (the
    coordinator, the activity executor, the conflicts worker, the runner worker and their tests, the guides, the
    worked comments and the review skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py`
    (`ORDERED_NAME_FILES`, next to `ORDERED_CI_FILES`).

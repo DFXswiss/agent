@@ -1249,10 +1249,12 @@ def _named_by_placeholder(store: Store, row: dict[str, Any]) -> dict[str, Any]:
     """``row`` with every driver id in the text it sends replaced (ADR-657).
 
     Only the copy sent to GitHub changes: the stored row and the activity id,
-    derived from the original text, stay as they are.
+    derived from the original text, stay as they are. An A38 local CI report is
+    sent unchanged: its text is the policy's, pinned by its digest, and the guard
+    compares its job names and commands byte for byte.
     """
     payload = row.get("payload")
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or _is_a38_report_activity(store, row):
         return row
     ids = driver_ids(store.home)
     return dict(

@@ -61,7 +61,7 @@ def test_without_ids_the_text_stays() -> None:
 
 def test_an_activity_sends_its_texts_without_driver_ids(tmp_path: Path) -> None:
     write_drivers(tmp_path)
-    store = SimpleNamespace(home=tmp_path)
+    store = SimpleNamespace(home=tmp_path, rows=lambda _table: [])
     row = {
         "id": "a1",
         "payload": {"title": "driver-a: fix", "body": "driver-b said no", "number": 7},
@@ -75,6 +75,20 @@ def test_an_activity_sends_its_texts_without_driver_ids(tmp_path: Path) -> None:
     assert row["payload"]["body"] == "driver-b said no"
     no_payload = {"id": "a2", "payload": None}
     assert github_act._named_by_placeholder(store, no_payload) is no_payload  # type: ignore[arg-type]
+
+
+def test_an_a38_report_is_sent_byte_for_byte(tmp_path: Path) -> None:
+    write_drivers(tmp_path)
+    store = SimpleNamespace(home=tmp_path, rows=lambda _table: [])
+    report = {
+        "id": "r1",
+        "payload": {
+            "body": "job `lint`: `driver-a check --strict`",
+            "exact_body": True,
+            github_act.A38_REPORT_BINDING_KEY: {"task_id": "t1"},
+        },
+    }
+    assert github_act._named_by_placeholder(store, report) is report  # type: ignore[arg-type]
 
 
 def test_the_conflicts_worker_posts_its_comment_without_driver_ids(
