@@ -14,8 +14,9 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
 3. **Reasons.** No online candidate → `device_offline`; online candidates but all skipped → `capacity_exhausted`. A
    workgroup without any active assigned device refuses `POST /v1/tasks` with `409 no_device`; when that happens later
    (a follow-up prompt or a re-scheduling after an unassignment) the session waits with `device_offline`.
-4. **Online** = `device_presence.last_heartbeat_at` newer than `AGENT_HUB_DEVICE_ONLINE_SECONDS` (HUB-07's rule),
-   read directly from the table so the scheduler does not depend on HUB-07's module.
+4. **Online** = `device_presence.disconnected_at` NULL and `device_presence.last_heartbeat_at` newer than
+   `AGENT_HUB_DEVICE_ONLINE_SECONDS` (HUB-07's rule, amended by migration 0090_device_presence_kept: the row of an
+   ended connection stays), read directly from the table so the scheduler does not depend on HUB-07's module.
 5. **Capacity** counters that are missing, negative, non-integer or boolean count as 0; `capacity_low` uses the exact
    integer form `free × 10 < total`; a device with `vm_slots_total = 0` is low.
 6. **Re-scheduling.** `scheduler/signals.py` subscribes to `device.presence`, `device.capacity` (both HUB-07) and
@@ -92,8 +93,9 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
 20. **Changed test of HUB-08.** `tests/platform/hub/device/test_signals.py` asserted that the device area is the only
     subscriber of `log.appended`; it now asserts that its subscriber is among them (the scheduler subscribes too).
 21. **Lists.** Workgroup devices and org devices newest enrolment first (`enrolled_at DESC, id DESC`), workgroup
-    members newest grant first; `last_seen_at` = last heartbeat while a presence row exists (HUB-07 deletes the row on
-    disconnect), else null.
+    members newest grant first; `last_seen_at` = last heartbeat of the presence row, also after its connection ended
+    (since migration 0090_device_presence_kept HUB-07 keeps the row on disconnect), null for a device that never
+    connected.
 
 ## Review
 

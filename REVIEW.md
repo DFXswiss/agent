@@ -52,6 +52,12 @@ shows at most a link to that place, such as "Go to your AI subscriptions". Each 
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
+## The hub does not delete (E-65)
+
+This is a general rule of the owner ([KONZEPT E-65](docs/platform/KONZEPT.md#e-65)): the hub must not delete. All data
+the hub receives that is informative or useful in any way is under a complete deletion ban. A change that makes the hub
+delete such data is a defect.
+
 ## Text only (E-46)
 
 A change that records or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. The live transmission of terminal text that is stored nowhere is not a defect ([E-46](docs/platform/KONZEPT.md#e-46), note of 2026-12-04). `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.

@@ -209,7 +209,7 @@ def _platform(connection: Connection, org: UUID, now: datetime, window: int) -> 
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
         " AND d.kind = 'platform' AND d.state = 'active' JOIN hub.device_presence p ON p.device_id = d.id"
-        " AND p.last_heartbeat_at > %s WHERE m.org_id = %s AND m.removed_seq IS NULL)"
+        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s WHERE m.org_id = %s AND m.removed_seq IS NULL)"
         " OR EXISTS (SELECT 1 FROM hub.dfx_key WHERE org_id = %s AND envelope IS NOT NULL AND revoked_at IS NULL)",
         (now - timedelta(seconds=window), org, org),
     ).fetchone()

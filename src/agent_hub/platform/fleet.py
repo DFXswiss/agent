@@ -97,7 +97,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
         connection.execute(
             "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
             " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
-            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s)"
+            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s), p.disconnected_at IS NULL"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
@@ -119,7 +119,8 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "owner_org": None if row[3] is None else str(row[3]),
                 "org_ids": [str(org) for org in row[8][:ORG_IDS_MAX]],
                 **({"org_ids_truncated": True} if len(row[8]) > ORG_IDS_MAX else {}),
-                "online": seen is not None and seen > online,
+                # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
+                "online": seen is not None and bool(row[9]) and seen > online,
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
                 **capacity.fields(),
@@ -154,7 +155,8 @@ def group_of(vm: dict[str, Any]) -> str:
 def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, int]:
     """`summary` (module docstring): counted over the whole platform, before any cap."""
     found = connection.execute(
-        "SELECT count(*), count(*) FILTER (WHERE p.last_heartbeat_at > %s) FROM hub.device d"
+        "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s)"
+        " FROM hub.device d"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
         (online_after(now, online_seconds),),
     ).fetchone()

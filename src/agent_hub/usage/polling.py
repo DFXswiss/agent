@@ -36,7 +36,8 @@ _POLL_OWNERS = (
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
     " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = %(kind)s"
-    " JOIN hub.device_presence dp ON dp.device_id = d.device_id AND dp.last_heartbeat_at > %(since)s"
+    " JOIN hub.device_presence dp ON dp.device_id = d.device_id AND dp.disconnected_at IS NULL"
+    " AND dp.last_heartbeat_at > %(since)s"
     " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)) e"
     " GROUP BY e.owner_id HAVING min(e.device_id::text) = %(device)s ORDER BY e.owner_id"
 )

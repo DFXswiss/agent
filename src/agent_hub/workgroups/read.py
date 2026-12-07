@@ -15,7 +15,8 @@
   then the highest free VM slots, the highest free VM memory, the smallest ID - the browser picks the first one, and
   an offline device would leave the first task waiting.
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
-  state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`
+  state, presence (`last_seen_at` = the last heartbeat, kept after the device went offline; NULL only for a device
+  that never connected, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
@@ -98,7 +99,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         )
     devices = []
     for found in connection.execute(
-        "SELECT d.id, d.kind, p.last_heartbeat_at > %s, d.capacity, EXISTS (SELECT 1 FROM hub.org_device o"
+        "SELECT d.id, d.kind, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, d.capacity, EXISTS (SELECT 1 FROM hub.org_device o"
         " WHERE o.org_id = m.org_id AND o.device_id = d.id AND o.unassigned_seq IS NULL), d.name_hint"
         " FROM hub.wg_device a"
         " JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
@@ -158,7 +159,8 @@ def candidates(
     params: dict[str, Any] = {"online": online_after(now, online_seconds), "wg": wg_id, "limit": window.limit + 1}
     found, more = paging.cut(
         connection.execute(
-            "SELECT d.id, d.certified_seq, d.kem_pub, d.sig_pub, COALESCE(p.last_heartbeat_at > %(online)s, false),"
+            "SELECT d.id, d.certified_seq, d.kem_pub, d.sig_pub, COALESCE(p.disconnected_at IS NULL"
+            " AND p.last_heartbeat_at > %(online)s, false),"
             " d.capacity, d.enrolled_at FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             " WHERE d.kind = 'platform' AND d.state = 'active' AND d.certified_seq IS NOT NULL"
             " AND EXISTS (SELECT 1 FROM hub.wg w JOIN hub.org o ON o.id = w.org_id WHERE w.id = %(wg)s"
@@ -218,7 +220,9 @@ def org_devices(
             " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
             f" AND o.unassigned_seq IS NULL) AND {self_joined('m.org_id', 'd.id')},"
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
-            " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted')"
+            " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted'),"
+            # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
+            " p.disconnected_at IS NULL"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -235,7 +239,7 @@ def org_devices(
                 "device_id": str(row[0]),
                 "kind": row[1],
                 "state": row[2],
-                "online": seen is not None and seen > online_after(now, online_seconds),
+                "online": seen is not None and bool(row[14]) and seen > online_after(now, online_seconds),
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[4],
                 **Capacity.of(row[5]).fields(),

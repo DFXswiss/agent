@@ -75,7 +75,7 @@ class Desk:
         self.execute(
             "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
             " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED"
-            ".last_heartbeat_at",
+            ".last_heartbeat_at, disconnected_at = NULL",
             device.id,
             now,
             seen or now,

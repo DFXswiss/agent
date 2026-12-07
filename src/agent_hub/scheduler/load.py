@@ -2,8 +2,9 @@
 
 Candidates are the devices assigned to the workgroup (`wg_device` without `unassigned_seq`: explicit assignments and
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
-device is online while its `device_presence.last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before
-the hub clock (the presence rule of HUB-07). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
+device is online while its `device_presence` row belongs to a connection that has not ended (`disconnected_at` NULL)
+and its `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before the hub clock (the presence rule of
+HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
 runner; every state but `deleted`: `running`, `stopped`, any other counts as `other`), each with its occupying
 sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
@@ -31,7 +32,7 @@ longer a live VM there counts as not chosen. Without any candidate the decision 
 
 Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
 (`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
-next pull) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
+next pull, and void while the connection has ended) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
 pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
 would not do, because the pull leaves out watched kinds and the epochs the device never held.
 
@@ -192,7 +193,7 @@ def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
 
 def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT d.id, d.capacity, p.last_heartbeat_at > %s,"
+        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s,"
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
@@ -208,7 +209,8 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id,"
+        " COALESCE(p.disconnected_at IS NULL AND a.wg_id = ANY(p.inbox_drained), false)"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
