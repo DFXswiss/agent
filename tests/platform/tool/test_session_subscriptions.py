@@ -201,3 +201,27 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
         person = {**_person(account.id), "by_session": broken}
         state_of(hub).usage = {"period": "week", "subscriptions": [_entry(own, account.id, person)]}
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid", broken
+
+
+def test_session_show_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-703: a subscription of `shared` of `subscriptions list` that served a session is named by its label there,
+    never by its owner (no `owner_id`); another person's primary subscription keeps its owner; only `shared` of the list
+    is read for it, so a list whose own records would not parse does not matter."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    pooled, owner = uuid7(), uuid7()
+    state_of(hub).raw_list = {"subscriptions": "broken", "shared": [
+        {"id": pooled, "via": {"pool": True, "orgs": []}, "reading": None, "mine": {}, "tasks": []}]}  # fmt: skip
+    shared = _served(pooled, owner, 0.5)
+    primary = _served(uuid7(), owner, 0.5, primary=True)
+    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    label = f"shared-{pooled[-8:]}"
+    assert found["now"] == {"subscription_id": pooled, "primary": False, "own": False, "name": None, "label": label}
+    first, second = found["served"]
+    assert (first["label"], "owner_id" in first) == (label, False)
+    assert (second["owner_id"], "label" in second) == (owner, False)
+    state_of(hub).raw_list = {"subscriptions": [], "shared": {}}
+    assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid"

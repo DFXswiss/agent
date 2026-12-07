@@ -36,7 +36,7 @@ import {
   type UsagePeriod,
 } from '../../core/subscriptions/usage';
 import { useStore } from '../hooks/useStore';
-import { personName } from '../names/names';
+import { NoName, personName } from '../names/names';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { PeopleUsage } from '../task-tabs/people';
@@ -281,12 +281,15 @@ function UsageTable({
 function SubscriptionBlock({
   usage,
   title,
+  shared,
   name,
   now,
   titles,
 }: {
   readonly usage: SubscriptionUsage;
   readonly title: string;
+  /** Another owner's subscription the user's sessions may use (ADR-703): its ID beside the sentence (ADR-073). */
+  readonly shared: boolean;
   readonly name: (id: string) => string;
   readonly now: number;
   readonly titles: Titles;
@@ -300,7 +303,9 @@ function SubscriptionBlock({
       data-key={usage.subscriptionId}
       data-own={usage.own ? 'yes' : 'no'}
     >
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="font-semibold">
+        {shared ? <NoName t={t} text={t('subscriptions.shared.name')} id={usage.subscriptionId} showId /> : title}
+      </h2>
       <p className="text-sm text-gray-700">
         {t('subusage.span', { since: when(usage.since), until: when(usage.until) })}
       </p>
@@ -474,6 +479,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
             key={usage.subscriptionId}
             usage={usage}
             title={title(usage)}
+            shared={byKey.get(usage.subscriptionId)?.source === 'shared'}
             name={name}
             now={now}
             titles={titles}

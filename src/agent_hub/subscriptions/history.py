@@ -28,7 +28,9 @@ browser computes the figure for every point of the chart with the code of the pa
   into steps from `since`; per subscription first its newest sample before the span (when there is one: the page counts
   every subscription with its newest reading, also an older one), then the newest sample of each step with a
   measurement (`at` in the span), oldest first. `subscriptions`: the caller's own records (rights and scope of `GET
-  /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
+  /v1/me/subscriptions`), by ID. `shared` (ADR-703): the same of every subscription of another owner the caller's
+  sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET /v1/me/subscriptions`),
+  by ID, each reading without its measuring device. `operator`: per organization the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
   of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest read of its devices
   per step (a file never read only without a read one, as the page keeps the newest read), only for the files of the
@@ -40,9 +42,10 @@ browser computes the figure for every point of the chart with the code of the pa
 - Pages (`cursor`, 2026-12-04): a user holds up to `MAX_SUBSCRIPTIONS` (200) records, each with up to `MAX_POINTS` + 1
   samples, so the whole answer can be far larger than the 8 MiB the signed clients accept
   (`agent_runner.sync.http.MAX_RESPONSE_BYTES`). With `cursor` (`start` or the `next_cursor` of the page before) the
-  answer is one page: the own records by ID after the cursor, as many as fit into `PAGE_BYTES` of JSON (but always
-  one, whose samples stay below 2 MiB), `operator` on the first page only (counted against the same bound), and
-  `next_cursor` the ID of the page's last record while records follow it, else null. The records are read
+  answer is one page: the own records and those of `shared` (ADR-703), together by ID after the cursor, as many as
+  fit into `PAGE_BYTES` of JSON (but always one, whose samples stay below 2 MiB) - the page's own ones in
+  `subscriptions`, its shared ones in `shared` -, `operator` on the first page only (counted against the same bound),
+  and `next_cursor` the ID of the page's last record while records follow it, else null. The records are read
   `PAGE_RECORDS` at a time, so a page loads at most that many records beyond the ones it returns. Without `cursor` the
   whole answer as before (clients from before; such a client gets an answer too large for it once a user holds many
   subscriptions, never a silently shortened one).
@@ -69,6 +72,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions.shared import usable_by, without_device
 from agent_hub.subscriptions.store import reading_of
 
 Connection = psycopg.Connection[Any]
@@ -103,15 +107,17 @@ IN_SPAN = (
     " {table}.at >= %(since)s AND {table}.at < %(until)s"
     " AND {table}.bucket >= %(since)s - make_interval(secs => %(sample)s) AND {table}.bucket < %(until)s"
 )
-OWN_SAMPLES = (
+RECORD_SAMPLES = (
     "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
-    f"SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.owner_id = %(user)s"
-    f" AND {_IDS.format(column='p.credential_id')}"
+    "SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE {which}"
     f" AND{IN_SPAN.format(table='p')} GROUP BY p.credential_id, {STEP_OF.format(table='p')}) n"
     " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
-"""Per own record the newest sample of each step: one row per bucket, so the newest bucket of a step holds its newest
-measurement; chosen on the keys alone, the payload joined through the primary key."""
+"""Per record (`which`: the caller's own - only those of `ids` when given -, or the shared ones of `ids`) the newest
+sample of each step: one row per bucket, so the newest bucket of a step holds its newest measurement; chosen on the
+keys alone, the payload joined through the primary key."""
+OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", f"p.owner_id = %(user)s AND {_IDS.format(column='p.credential_id')}")
+SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -144,13 +150,16 @@ PRUNE_OPERATOR = (
     " AND e.value->>'name' = o.label))"
 )
 """The same per device and token file: the newest stays while the device's current snapshot lists the file."""
-OWN_BEFORE = (
+RECORD_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    f" WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' AND {_IDS.format(column='c.id')} ORDER BY c.id"
+    " WHERE {which} AND c.kind = 'claude_subscription' ORDER BY c.id"
 )
-"""Per own record its newest sample before the span (through the primary key, one row each)."""
+"""Per record (`which`, as `RECORD_SAMPLES`) its newest sample before the span (through the primary key, one row
+each)."""
+OWN_BEFORE = RECORD_BEFORE.replace("{which}", f"c.owner_id = %(user)s AND {_IDS.format(column='c.id')}")
+SHARED_BEFORE = RECORD_BEFORE.replace("{which}", "c.id = ANY(%(ids)s::uuid[])")
 OWN_IDS = (
     "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription'"
     " AND (%s::uuid IS NULL OR id > %s::uuid) ORDER BY id"
@@ -270,15 +279,28 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
-def _own(connection: Connection, user: UUID, query: Query, ids: list[UUID] | None = None) -> list[dict[str, Any]]:
-    """The entries of the own records (only those of `ids` when given) with a sample, by ID."""
+def _records(
+    connection: Connection, statements: tuple[str, str], params: dict[str, Any], *, own: bool
+) -> list[dict[str, Any]]:
+    """The samples of the records `statements` choose, by ID; the reading of another owner's record without its
+    measuring device (`agent_hub.subscriptions.shared.without_device`)."""
     found: dict[str, list[dict[str, Any]]] = {}
-    params = _params(query, user=user, ids=ids)
-    for statement in (OWN_BEFORE, OWN_SAMPLES):
+    for statement in statements:
         for record, at, reading, state, fable in connection.execute(statement, params):
-            sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+            shown = reading if own else without_device(reading)
+            sample = {"at": format_time(at), "reading": shown, "state": state, "fable_state": fable}
             found.setdefault(str(record), []).append(sample)
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
+
+
+def _own(connection: Connection, user: UUID, query: Query, ids: list[UUID] | None = None) -> list[dict[str, Any]]:
+    """The entries of the own records (only those of `ids` when given) with a sample, by ID."""
+    return _records(connection, (OWN_BEFORE, OWN_SAMPLES), _params(query, user=user, ids=ids), own=True)
+
+
+def _shared(connection: Connection, query: Query, ids: list[UUID]) -> list[dict[str, Any]]:
+    """The entries of the shared records of `ids` with a sample, by ID, each reading without its device."""
+    return _records(connection, (SHARED_BEFORE, SHARED_SAMPLES), _params(query, ids=ids), own=False)
 
 
 def _size(value: Any) -> int:
@@ -286,21 +308,34 @@ def _size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":")))
 
 
-def _own_page(connection: Connection, user: UUID, query: Query, room: int) -> tuple[list[dict[str, Any]], str | None]:
-    """One page of the own records after the cursor: as many as fit into `room` bytes, at least one, and the cursor of
-    the next page (None on the last one; module docstring)."""
+def _page(
+    connection: Connection, user: UUID, query: Query, shared: list[UUID], room: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+    """One page after the cursor of the own records and the `shared` ones (ADR-703), together by ID: as many as fit
+    into `room` bytes, at least one; the own ones, the shared ones and the cursor of the next page (None on the last
+    one; module docstring)."""
     after = None if query.cursor in (None, FIRST) else query.cursor
-    ids = [UUID(str(row[0])) for row in connection.execute(OWN_IDS, (user, after, after))]
-    page: list[dict[str, Any]] = []
+    own = {UUID(str(row[0])) for row in connection.execute(OWN_IDS, (user, after, after))}
+    ids = sorted(own | {found for found in shared if after is None or found > UUID(after)})
+    page: list[tuple[bool, dict[str, Any]]] = []
     used = 0
     for start in range(0, len(ids), PAGE_RECORDS):
-        for entry in _own(connection, user, query, ids[start : start + PAGE_RECORDS]):
+        chunk = ids[start : start + PAGE_RECORDS]
+        mine = [found for found in chunk if found in own]
+        others = [found for found in chunk if found not in own]
+        entries = [(True, entry) for entry in _own(connection, user, query, mine)] if mine else []
+        entries += [(False, entry) for entry in _shared(connection, query, others)] if others else []
+        for is_own, entry in sorted(entries, key=lambda item: UUID(item[1]["id"])):
             size = _size(entry)
             if page and used + size > room:
-                return page, page[-1]["id"]
-            page.append(entry)
+                return (*_split(page), page[-1][1]["id"])
+            page.append((is_own, entry))
             used += size
-    return page, None
+    return (*_split(page), None)
+
+
+def _split(page: list[tuple[bool, dict[str, Any]]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    return [entry for is_own, entry in page if is_own], [entry for is_own, entry in page if not is_own]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -346,8 +381,10 @@ def answer(connection: Connection, user: UUID, query: Query, platform: PlatformS
     operator = (
         [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted] if first else []
     )
+    shared = [found.id for found in usable_by(connection, user, platform).found]
     found: dict[str, Any] = {"since": format_time(query.since), "until": format_time(query.until), "step": query.step}
     if query.cursor is None:
-        return {**found, "subscriptions": _own(connection, user, query), "operator": operator}
-    page, following = _own_page(connection, user, query, PAGE_BYTES - _size(operator))
-    return {**found, "subscriptions": page, "next_cursor": following, "operator": operator}
+        whole = _shared(connection, query, shared) if shared else []
+        return {**found, "subscriptions": _own(connection, user, query), "shared": whole, "operator": operator}
+    own, others, following = _page(connection, user, query, shared, PAGE_BYTES - _size(operator))
+    return {**found, "subscriptions": own, "shared": others, "next_cursor": following, "operator": operator}

@@ -146,5 +146,16 @@
   "by.device": "platform device",
   "old": "old ({age})",
   "old.mark": "old",
-  "unnamed": "subscription"
+  "unnamed": "subscription",
+  "source.shared": "shared with you",
+  "shared.name": "Shared subscription",
+  "shared.title": "Used by your tasks, owned by others",
+  "shared.truncated": "Only the 100 most recently changed are listed and counted; your sessions may use more.",
+  "shared.hint": "Subscriptions of the operator's pool or shared with your organizations: your sessions may use them, and they count in “net free” and “usable now”. Their owner is not shown.",
+  "mine.title": "Your use",
+  "mine.window": "{window}: {tokens} tokens · sessions: {sessions} · {share} of the tokens",
+  "mine.estimated": "≈ {p} of the quota (estimated)",
+  "mine.tasks": "Your tasks on it (running week):",
+  "mine.none": "Not used by any of your tasks in the running week.",
+  "mine.task.sessions": "sessions: {n}"
 }

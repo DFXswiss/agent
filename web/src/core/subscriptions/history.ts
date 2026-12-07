@@ -161,7 +161,9 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
     throw new HubError('unavailable', 200);
   }
   const records = new Map<string, RecordSample[]>();
-  for (const item of body.subscriptions) {
+  // the subscriptions of other owners the user's sessions may use count like the own records (ADR-703; none from an
+  // older hub)
+  for (const item of [...body.subscriptions, ...(Array.isArray(body.shared) ? body.shared : [])]) {
     if (!isRecord(item) || typeof item.id !== 'string' || records.has(item.id)) continue;
     records.set(
       item.id,
@@ -212,7 +214,8 @@ const nextCursor = (page: unknown): unknown => (isRecord(page) ? (page.next_curs
 
 /**
  * The course of `range` up to `now` (module comment), read page by page (2026-12-04: with up to 200 subscriptions per
- * user one answer would be tens of MiB): the own records of every page, the token files of the first. Cursors that do
+ * user one answer would be tens of MiB): the own records and those of `shared` (ADR-703) of every page, the token
+ * files of the first. Cursors that do
  * not grow, more than `MAX_PAGES` pages or a malformed page make the read `unavailable`.
  */
 export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
@@ -230,7 +233,12 @@ export async function loadHistory(context: RequestsContext, range: Range, now: n
   if (!pages.every((page) => isRecord(page) && Array.isArray(page.subscriptions)))
     throw new HubError('unavailable', 200);
   const subscriptions = pages.flatMap((page) => (page as { readonly subscriptions: unknown[] }).subscriptions);
-  return parseHistory({ ...(first as object), subscriptions }, window, operatorOrgs(context));
+  // the records of `shared` (ADR-703) of every page: the hub cuts them together with the own ones by ID
+  const shared = pages.flatMap((page) => {
+    const found = (page as { readonly shared?: unknown }).shared;
+    return Array.isArray(found) ? (found as unknown[]) : [];
+  });
+  return parseHistory({ ...(first as object), subscriptions, shared }, window, operatorOrgs(context));
 }
 
 /** The newest sample before `end`, whatever its age (the page counts the newest reading of every subscription); null

@@ -100,15 +100,17 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    "/v1/me/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
+    # the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and `shared` (at most 100,
+    # agent_hub.subscriptions.shared.MAX_SHARED; ADR-703)
+    "/v1/me/subscriptions": "capped:200",
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
     "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 200) and per granted token file one sample per step, at most 400"
-        " steps plus the newest sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB"
-        " (history.PAGE_BYTES)"
+        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions may"
+        " use (at most 100, ADR-703) and per granted token file one sample per step, at most 400 steps plus the newest"
+        " sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB (history.PAGE_BYTES)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
