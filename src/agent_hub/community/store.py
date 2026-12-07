@@ -363,9 +363,9 @@ def mark_read(connection: Connection, user: UUID, seq: int) -> int:
 
 
 def mutes(connection: Connection) -> list[dict[str, str]]:
-    """The stored mutes that bind, newest first, each under the ID it is stored on (the user's, or its agent's for
-    a mute named through the agent). A stored mute of a moderator's person binds nobody (`is_muted`) and is left
-    out; it binds, and is listed, again once the role is revoked."""
+    """The stored mutes that bind, newest first, each under the ID it is stored on: the ID the mute was named
+    through, or the person's first member row when that ID did not join (`set_mute`). A stored mute of a moderator's
+    person binds nobody (`is_muted`) and is left out; it binds, and is listed, again once the role is revoked."""
     rows = connection.execute(
         "SELECT m.user_id, m.muted_at FROM hub.community_member m WHERE m.muted_at IS NOT NULL"
         " AND NOT EXISTS (SELECT 1 FROM hub.community_moderator o WHERE o.user_id ="
