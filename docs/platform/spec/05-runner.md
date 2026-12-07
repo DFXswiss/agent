@@ -271,7 +271,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   `max_connections`, `store.cluster.store_owner`): when a command uses the cluster at that moment it waits for it
   (`runner.store waiting reason=in_use`), and afterwards it holds the shared lock like every user. The daemon task
   `store-watch` asks every 5 s whether its own cluster runs and starts it again when not (`runner.store restarted`),
-  then replaces the pool's broken connections.
+  then replaces the pool's broken connections. A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
+  answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
+  answers again.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
@@ -381,8 +383,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
-  a new session on a device that is still catching up on the workgroup only when no other device has room
-  (03-api.md §4.6.2).
+  a new session on a device that is still catching up on the workgroup only when no other device with room has work
+  starts that do not wait (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
@@ -827,8 +829,9 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 
 **What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
-that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort and a device
-whose inbox is catching up still go last, as before), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
+that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
+work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
+order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
 VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
 session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
 session elsewhere, and when every device is over its bound a refusal would only delay the task.
