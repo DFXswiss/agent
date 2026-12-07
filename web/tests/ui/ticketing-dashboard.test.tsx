@@ -604,6 +604,45 @@ describe('the dashboard of ADR-455', () => {
     expect([...shown()].sort()).toEqual([A, B]);
   });
 
+  it('keeps the workgroups of a table view visible while the table shows the workgroup column', async () => {
+    const { t } = await world();
+    const WIDE = '0190f000-0000-7000-8000-0000000000d3';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: WIDE, author: OTHER },
+        {
+          name: 'Workgroup table',
+          shared: true,
+          mode: 'table',
+          filters: { orgs: [t.org], workgroups: [t.wg] },
+          columns: ['number', 'title', 'workgroup'],
+          sort: { column: 'number', direction: 'asc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // without a chosen workgroup the header of the workgroup column is its only filter
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = (column: string) =>
+      screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    fireEvent.click(within(item('workgroup')).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
+    // the view's workgroups narrow the rows: the choice stays shown with them and clears them
+    chooseView(WIDE);
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('table.header').map((node) => node.dataset.column)).toContain('workgroup'),
+    );
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+  });
+
   it('says why a view could not be saved', async () => {
     const { t } = await world();
     // the organization's events cannot be pulled: the views (and topics, labels) stay as the store has them

@@ -534,7 +534,9 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        {!inHeader.has('workgroup') && (
+        {/* the workgroup column's own filter reads only the table's filters: while workgroups are chosen here (also by a
+            view), this choice stays visible, so it never narrows the rows unseen */}
+        {(!inHeader.has('workgroup') || picked.length > 0) && (
           <div className={FIELD}>
             <label htmlFor={wgId} className="text-sm">
               {t('tasks.filter.wg')}
