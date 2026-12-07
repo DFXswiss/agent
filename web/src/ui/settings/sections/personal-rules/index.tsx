@@ -167,6 +167,7 @@ export function PersonalRulesSection() {
 
 export const section: SettingsSection = {
   id: 'personal-rules',
+  page: 'preferences',
   order: 30,
   titleKey: 'settings.rules.title',
   Component: PersonalRulesSection,

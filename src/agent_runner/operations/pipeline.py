@@ -80,13 +80,15 @@
    in the transaction that would set `executing` -, an accepted operation stays `accepted` until the release ends the
    drain (`drain_held` in the log, once per operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
-   status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the acting user
-   - the only person whose connection its checks and executor used or could use, HOT-14), then the
+   status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
+   the acting user - the only person whose connection its checks and executor used or could use, HOT-14; `dedupe_tag`:
+   the tag of the operation's registration when it had a dedupe slot), then the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
    `existing:true` (an open pull request found by the executor) is answered `status:"duplicate"` without `duplicate_of`.
 6. **Duplicates** (`_duplicate`): the original's outcome from its local row or its verified `operation.result` event
-   (`results.original_outcome`, an inbox pull per poll while the original is not local), polled every second
+   (`results.original_outcome`, an inbox pull per poll while the original is not local), counted only when the
+   original carries this operation's dedupe tag (any other original the hub names stays unanswered), polled every second
    within the MCP wait (20 s from the request): `duplicate` with `duplicate_of` and the original's result; an original
    that failed gives `failed` with its error; nothing final in time gives `pending` with `duplicate_of`.
 7. **Answer** (`_deliver`): up to 3 attempts (1 s, 2 s); a refusal of the guest (the pending call is unknown or
@@ -1102,6 +1104,10 @@ class Pipeline:
             await self.sleep(max(RETRY_DELAYS[attempt - 1], retry_after))
 
     def _result_draft(self, op: Operation, event_id: str, body: dict[str, Any], at: str) -> dict[str, Any]:
+        """The `operation.result` event; it carries the operation's dedupe tag when it has one, so a duplicate on any
+        device takes this result only for a request of the same tag (`results.original_outcome`)."""
+        if op.dedupe_tag is not None:
+            body = {**body, "dedupe_tag": op.dedupe_tag}
         return event_draft(
             id=event_id,
             org=op.org_id,
@@ -1170,7 +1176,7 @@ class Pipeline:
     async def _original(self, conn: Any, op: Operation) -> results.Outcome | None:
         assert op.duplicate_of is not None
         return await results.original_outcome(
-            conn, self.env.storage_key, op.duplicate_of, wg_id=op.wg_id, op_type=op.type
+            conn, self.env.storage_key, op.duplicate_of, wg_id=op.wg_id, tag=op.dedupe_tag
         )
 
     async def _original_is_local(self, original: str) -> bool:

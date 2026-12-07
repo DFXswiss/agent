@@ -55,7 +55,9 @@ Merge the pin change, then release it with the platform release command
 ([platform-release.md](platform-release.md)): the pin is part of the golden's bundle, so every platform device builds
 the new golden and installs the same Claude Code version on its host (`release.host … claude=installed_<V>`;
 [runner-installation.md §1](runner-installation.md#1-prerequisites): the subscription login runs it there, doctor
-`login_cli`); the runner switches as well, because the pin change moves `login/setup_token.py` `CHECKED_VERSION`
+`login_cli`; legacy path of rule [E-62](../KONZEPT.md#e-62) until the strip of
+[ADR-538](../adr/538-a-runner-is-only-hardware.md), a stripped device has no Claude Code on the host); the runner
+switches as well, because the pin change moves `login/setup_token.py` `CHECKED_VERSION`
 with it (a test keeps the two equal). Release on one runner
 device first - the release command with a device list that names only that device (its setting `RELEASE_RUNNERS`) -
 and on the others after a day without incidents. Running workgroup VMs move to the new golden at their next start

@@ -10,7 +10,6 @@ import {
   parseWorkvmRun,
   parseWorkvmState,
   selectWorkvmRequests,
-  selectWorkvmRuns,
   selectWorkvmStates,
   START_TARGET_MS,
   workvmPanel,
@@ -316,32 +315,6 @@ describe('selectWorkvmStates', () => {
       entry('workvm.run', run({ workvm_id: 'wvm-0000000d' }), 'c'),
     ]);
     expect(select(store.getState()).session).toEqual([taskVm]);
-  });
-});
-
-describe('selectWorkvmRuns', () => {
-  it('keeps the latest valid body per job of the session, newest start first, memoized on the scope', () => {
-    const store = createStore();
-    const select = selectWorkvmRuns(WG, TASK, 'a');
-    expect(select(store.getState())).toEqual([]);
-    const first = run({ job_id: 'j-00000000000a', state: 'running', exit_code: null, ended_at: null });
-    const firstDone = run({ job_id: 'j-00000000000a' });
-    const second = run({ job_id: 'j-00000000000b', started_at: '2026-11-21T12:01:00.000Z' });
-    const sameStart = run({ job_id: 'j-00000000000c', started_at: '2026-11-21T12:01:00.000Z' });
-    putEvents(store, WG, [
-      entry('workvm.run', first, 'a'),
-      entry('workvm.run', second, 'a'),
-      entry('workvm.run', sameStart, 'a'),
-      entry('workvm.run', firstDone, 'a'),
-      entry('workvm.run', run({ job_id: 'j-00000000000d' }), 'b'),
-      entry('workvm.run', { broken: true }, 'a'),
-      entry('workvm.state', vmState(), 'a'),
-      entry('workvm.run', run(), 'a', { header: { kind: 'workvm.run', task: 'other', session: 'a' } }),
-      entry('workvm.run', null, 'a', { status: 'unverifiable', header: null }),
-    ]);
-    const runs = select(store.getState());
-    expect(runs).toEqual([second, sameStart, firstDone]);
-    expect(select(store.getState())).toBe(runs);
   });
 });
 

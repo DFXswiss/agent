@@ -1,5 +1,5 @@
 """Credit and usage charges (11-agent-access.md section 8.4, 12-billing.md sections 6 and 9, ADR-062; twin of
-`web/src/core/billing/billing.ts`, the settings section "Credit and usage" and the task tab "Costs").
+`web/src/core/billing/billing.ts`, the page "Credit and usage" of the organization and the task tab "Costs").
 
 - `billing --org`: `GET /v1/orgs/{org}/billing`: the balance, whether the credit is used up (`exhausted`) and whether
   billing is active (a price list is in force), the customer prices the hub computed for that list

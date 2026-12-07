@@ -11,6 +11,7 @@ duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 st
 "Amended by ADR-504 §7". Section 8, the export before every release, is partly superseded by
 [ADR-618](618-platform-release-in-minutes.md) §1 (2026-12-04): a release takes a physical restore point, and only
 when it has a pending migration.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §6 - the keeper's merge commit that converts and restamps is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -7,10 +7,9 @@
 // the hub's states at that time (`GET /v1/me/subscriptions/history`, kept 90 days like the monitoring's rollups). Every
 // point of the chart is computed here with the code of the page:
 //
-// - the ranges and steps: 1 and 5 hours in 5-minute steps (the step of the hub's samples), then those of the
-//   monitoring charts read from the rollups (`RANGES` of `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days
-//   in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
-//   the window aligned to the step (`seriesWindow`);
+// - the ranges and steps (`HISTORY_RANGES`): 1 and 5 hours in 5-minute steps (the step of the hub's samples), 24 h in
+//   5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours (the steps of the monitoring's
+//   rollups), the window aligned to the step (`historyWindow`) – the route takes `since`, `until` and `step`;
 // - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and
 //   the provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as
 //   the page counts the newest reading of every subscription; the hub also gives the newest one before the range); a
@@ -30,7 +29,7 @@
 // One line per category and provider the page lists (`lineOf`: `<category>:<provider>`), in the page's order.
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
 import { formatTime } from '../encoding/time';
-import { type ChartData, type Range, RANGES, seriesWindow, type SeriesWindow } from '../monitoring/series';
+import type { ChartData, Range } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -59,24 +58,50 @@ export function lineParts(key: string): { readonly category: Category; readonly 
   return { category: key.slice(0, at) as Category, provider: key.slice(at + 1) };
 }
 
-/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step; the monitoring's 1 h reads
- *  raw samples in 15-second steps), then those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
-export const HISTORY_RANGES: readonly Range[] = [
-  { id: '1h', seconds: 3600, step: 300, rollup: true },
-  { id: '5h', seconds: 18_000, step: 300, rollup: true },
-  ...RANGES.filter((range) => range.rollup),
+/** A range of the chart: its length and its step in seconds. */
+export interface HistoryRange extends Range {
+  readonly seconds: number;
+  /** Bucket size in seconds. */
+  readonly step: number;
+}
+
+/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step), then 24 h, 7, 30 and 90
+ *  days in the steps of the monitoring's rollups (at most 360 steps each). */
+export const HISTORY_RANGES: readonly HistoryRange[] = [
+  { id: '1h', seconds: 3600, step: 300 },
+  { id: '5h', seconds: 18_000, step: 300 },
+  { id: '24h', seconds: 86_400, step: 300 },
+  { id: '7d', seconds: 604_800, step: 1800 },
+  { id: '30d', seconds: 2_592_000, step: 7200 },
+  { id: '90d', seconds: 7_776_000, step: 21_600 },
 ];
 export const DEFAULT_HISTORY_RANGE = '24h';
 
 /** The range with `id` (the default range for an unknown one). */
-export const historyRange = (id: string): Range =>
+export const historyRange = (id: string): HistoryRange =>
   HISTORY_RANGES.find((range) => range.id === id) ??
   HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
+
+export interface HistoryWindow {
+  /** Unix ms, inclusive. */
+  readonly from: number;
+  /** Unix ms, exclusive. */
+  readonly to: number;
+  readonly step: number;
+}
+
+/** The window of `range` that ends with the step holding `now`. */
+export function historyWindow(range: HistoryRange, now: number): HistoryWindow {
+  const stepMs = range.step * 1000;
+  const to = (Math.floor(now / stepMs) + 1) * stepMs;
+  return { from: to - range.seconds * 1000, to, step: range.step };
+}
 
 /** How old the newest measurement of a line may be at the end of a step for the step to have a point: two
  *  measurement rounds (the devices measure every 15 minutes), so a round that ends just after a step boundary or one
  *  missed report leaves no gap, and a time without any measurement is a gap after half an hour. A time window of its
- *  own: `STALE_MS` of `core/monitoring/overview.ts` (60 s) marks a live monitoring value as stale. */
+ *  own: the hub's `stale_at` of a monitoring sample (`agent_hub.monitoring.read.stale_at`, 60 s after it) marks a
+ *  live monitoring value as stale. */
 export const STALE_MS = 30 * 60 * 1000;
 
 /** One measurement of a subscription record: its time, its reading and the hub's states at that time. */
@@ -96,7 +121,7 @@ export interface FileSample {
 }
 
 export interface History {
-  readonly window: SeriesWindow;
+  readonly window: HistoryWindow;
   /** Per record ID its samples, oldest first. */
   readonly records: ReadonlyMap<string, readonly RecordSample[]>;
   /** Per label its samples (the newest of the granted organizations per step), oldest first. */
@@ -150,13 +175,13 @@ const newer = (a: FileSample, b: FileSample | undefined): boolean => {
 const samplesOf = <T>(value: unknown, parse: (item: unknown) => T | null): T[] =>
   Array.isArray(value) ? value.map(parse).filter((item) => item !== null) : [];
 
-const stepOf = (window: SeriesWindow, at: number): number => Math.floor((at - window.from) / (window.step * 1000));
+const stepOf = (window: HistoryWindow, at: number): number => Math.floor((at - window.from) / (window.step * 1000));
 
 /**
  * The answer of `GET /v1/me/subscriptions/history` (module comment): a malformed answer is `unavailable`, a malformed
  * item or sample is left out. Token files only of `granted` organizations; per label and step the newest of them.
  */
-export function parseHistory(body: unknown, window: SeriesWindow, granted: readonly string[]): History {
+export function parseHistory(body: unknown, window: HistoryWindow, granted: readonly string[]): History {
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Array.isArray(body.operator)) {
     throw new HubError('unavailable', 200);
   }
@@ -197,7 +222,7 @@ export const FIRST_PAGE = 'start';
 export const MAX_PAGES = 256;
 
 /** The target of the read of `window`, the page after `cursor` (the first page by default). */
-export function historyTarget(window: SeriesWindow, cursor: string = FIRST_PAGE): string {
+export function historyTarget(window: HistoryWindow, cursor: string = FIRST_PAGE): string {
   const query = new URLSearchParams({
     since: formatTime(window.from),
     until: formatTime(window.to),
@@ -215,8 +240,8 @@ const nextCursor = (page: unknown): unknown => (isRecord(page) ? (page.next_curs
  * user one answer would be tens of MiB): the own records of every page, the token files of the first. Cursors that do
  * not grow, more than `MAX_PAGES` pages or a malformed page make the read `unavailable`.
  */
-export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
-  const window = seriesWindow(range, now);
+export async function loadHistory(context: RequestsContext, range: HistoryRange, now: number): Promise<History> {
+  const window = historyWindow(range, now);
   const first = await context.client.request('GET', historyTarget(window));
   const pages = [first];
   let previous = '';
