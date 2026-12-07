@@ -1672,7 +1672,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
-  update reach every pull request the device ever registered (the one-time catch-up).
+  update reach every pull request the device ever registered (the one-time catch-up). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-58](../KONZEPT.md#e-58), step P4): a runner
+  device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
+  acting identity and reports it; the runner holds no identity for it. This item describes the state built today.
 
 ## 7. Terminal recording (ADR-016)
 

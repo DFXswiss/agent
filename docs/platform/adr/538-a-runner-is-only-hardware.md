@@ -39,7 +39,11 @@ request, `adr/README.md`.)
   - executes every operation and device request that needs a credential: all `github.*` operations with the
     connection's token and the identity's signing key (`github/`), GitHub connect by device flow (`github/device_flow.py`),
     `mail.find` (`mail/`), `dfx.debug` (`dfxdebug/`), `credential.check` and `mailbox.check` (`login/requests.py`), the
-    revocation at GitHub (`github/revoke.py`) and the branch keeper's GitHub reads (`github/keeper.py`);
+    revocation at GitHub (`github/revoke.py`), the branch keeper's GitHub reads (`github/keeper.py`) and the periodic
+    reads of the pull requests' outcome with the acting person's identity (`contexts/outcomes.py`, HOT-53, runner
+    migration `0054_pull_outcomes`);
+  - runs the full login's browser in a login VM on its own device (`LOGIN_SANDBOX=vm`, a work VM of scope `login`,
+    `login/sandbox.py`, ADR-100 §3), which holds the magic link and the login session;
   - on a Mac controller, calls the MDM's API with the operator's credential through the connector `MAC_MDM_COMMAND`
     (`mac/mdm.py`, `mac/service.py`, `agent-runner mac devices`; ADR-325 §6a);
   - on a pool device with the CI controller `agent-ci`, holds the private key of the GitHub App "agent CI" in a key
@@ -95,7 +99,8 @@ sentence names devices of an organization itself, that sentence holds.
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
-| `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads | Executed by the central executor (section 4). |
+| `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads, the pull requests' outcome reads (HOT-53) | Executed by the central executor (section 4); for the outcome reads the runner hands the sealed pull-request link of the task to the central executor, which reads the state and reports `POST /v1/device/pr-outcomes` itself (P4). |
+| The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The central executor runs no VM (section 1): it runs the browser with `LOGIN_SANDBOX=process` on its own host (the process sandbox of 05-runner.md §11.3); the scope `login` of the work VMs is removed from runner devices with P6. |
 
 ### 3. Model access through the central model relay
 
@@ -125,6 +130,9 @@ sentence names devices of an organization itself, that sentence holds.
 
 ### 4. Operations and device requests with credentials
 
+- The pull requests' outcome reads (HOT-53) move with P4 as well: the repository and number of a task's pull request
+  exist only on the device today; the runner hands them sealed to the central executor's key, which reads the
+  outcome with the acting person's identity and reports it.
 - The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`) to a central executor - for sessions on platform devices; devices of an organization are the
@@ -259,9 +267,15 @@ sentence names devices of an organization itself, that sentence holds.
   - **Operator's secrets re-issued.** A rotation re-encrypts the same token values, and the runner devices read the
     operator's secrets in plaintext (files, operations). So the strip re-issues each at its provider and revokes the old
     one: a new OpenRouter key and management key, a new operator GitHub token, a new login of every operator
-    subscription (the old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI" (the
-    old key deleted at GitHub); the new values exist only as records of the central family. P6 counts as done when
-    they are re-issued. Persons' tokens that runner devices opened for operations are a residual (section 8).
+    subscription (the old token revoked) with a new password of its mailbox first, so a copied password cannot log it
+    in again, a new MDM credential and a new private key of the GitHub App "agent CI" (the old key deleted at GitHub);
+    the new values exist only as records of the central family. P6 counts as done when they are re-issued.
+  - **Long-lived secrets of persons and organizations** that runner devices opened in plaintext are not re-issued by
+    the platform; each stays a residual (section 8) with its remedy, which the P6 release names to the owner in the
+    web: a person's or company's commit signing key (a new key, the old one removed at GitHub), an organization's
+    GitHub App private key of ADR-681 (a new key, the old one deleted at GitHub), a person's GitHub token and
+    subscription tokens (connect or log in again), the password of a subscription's mailbox (change it at the mail
+    provider) and the `dfx.debug` sign-in (a new sign-in).
   - Residual: until a person's or an organization's rotation is done, a runner device that copied that `CK` or that
     `cred` key before the strip can open the records sealed under it with its copy (section 8); no new secret is sealed
     for a key it holds.
@@ -322,8 +336,8 @@ path is removed only after every running session moved over by itself.
    access. The guest's boot key and the pinned cryptography library of the guest agent (section 3, with the change of
    KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records; the
    pool serves from records only.
-5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers and
-   the GitHub calls of the CI controller run centrally; from this step the workspace transfers of `github.checkout`
+5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
+   the GitHub calls of the CI controller and the pull requests' outcome reads run centrally; from this step the workspace transfers of `github.checkout`
    and `github.commit` are sealed between the central executor and the guest's boot key (section 4), never carried in
    plaintext.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
@@ -352,10 +366,10 @@ path is removed only after every running session moved over by itself.
   Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
   can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
   organization or workgroup epoch it copied before P7 keeps opening the content sealed under it before that rotation
-  (section 4a). The token values a runner device used or read before the strip (persons' GitHub tokens and
-  subscription tokens it opened for operations) stay valid at their providers until they expire or are re-issued; the
-  operator's secrets are re-issued at the strip (section 5), the persons' are a residual their owners can end by
-  connecting again. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while
+  (section 4a). The secrets a runner device used or read before the strip - persons' GitHub tokens and subscription tokens,
+  commit signing keys of persons and companies, organizations' GitHub App keys, mailbox passwords, the `dfx.debug`
+  sign-in - stay valid until they expire or are re-issued; the operator's secrets are re-issued at the strip, the
+  others are a residual their owners end with the remedy section 5 names. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while
   they run, also by giving the central executor a key of its own instead of the guest's boot key; Apple
   virtualization offers no attestation that would close this. What it can take is the session grants and session keys
   of its own running sessions and the content of those sessions (A7) - never a workgroup or organization key, a

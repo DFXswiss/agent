@@ -290,8 +290,8 @@ lose model access.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
 7. After the last device, re-issue every operator secret the runner devices held at its provider and revoke the old
-   one (ADR-538 §5): a new OpenRouter key and management key, a new operator GitHub token, a new login of every
-   operator subscription (old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI"
+   one (ADR-538 §5): a new OpenRouter key and management key, a new operator GitHub token, a new password of every operator
+   subscription's mailbox and then a new login of the subscription (old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI"
    (old key deleted at GitHub); store the new values only as records of the central family with the operator CLI.
 8. Then follow the open rotations (ADR-538 §5): every person's `CK` (the P6 release of the browser
    and of the agent tool rotates it once, at the next unlock or start, without any list of the hub) and the `cred`
