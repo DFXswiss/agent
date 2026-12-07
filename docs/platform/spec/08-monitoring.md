@@ -305,7 +305,8 @@ without one or after a counter reset; computed when a sample is read, never stor
 them as well) and of a series (the rate metrics), the shares of a sample (`mem_share`, `disk_share`,
 `guest_mem_available_share`: used over present by one rule, `agent_hub.monitoring.read.share`, null when the values do
 not fit together, §1), the moment a sample turns stale (`stale_at`, 60 s after it), the share of the context window a
-session's newest request used (`context_share`), the VM of each session (`vm_id`) and the counts of the warnings
+session's newest request used (`context_share`, `agent_hub.consumption.totals.context_share`), the VM of each session
+(`vm_id`) and the counts of the warnings
 (`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
 or VM, counted before the session cap). The web client and the agent tool show them; neither computes them. Only
 presentation stays in the client: units and locale (a byte count in GiB, a share in percent, the hub's
