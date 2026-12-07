@@ -179,7 +179,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "sync",
+        "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -202,9 +202,48 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["workvm_boundary"] == [("ok", "off", None)]
     assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
+    assert found["workvm_queue"] == [("ok", "empty", "waiting=0,oldest_s=0")]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
+    """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    case.enroll()
+    case.golden()
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        [(result, detail, value)] = check_map(out)["workvm_queue"]
+        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
+        return result, detail, waiting, oldest
+
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES"
+            " ('00000000000000a1', 'session', now() - interval '1 hour', now() + interval '1 minute'),"
+            " ('00000000000000a2', 'work', now() - interval '10 seconds', NULL)"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (0, "ok", "moving", 1)
+    assert 10 <= oldest < 60
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since) VALUES"
+            " ('00000000000000a3', 'work', now() - interval '377 seconds')"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
+    assert oldest >= 377
+    assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+
+def test_the_work_vm_queue_check_without_the_store() -> None:
+    found = checks.check_workvm_queue(checks.StoreFacts())
+    assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
 
 
 @pytest.mark.parametrize(
@@ -853,15 +892,15 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
 
 def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-059 addendum 4: held (a VM that is not stopped, a pool entry), free, stopped and waiting, and what the
-    device's admission sees free; the slots follow the RAM above the reserve (no fixed number: a former
-    `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and every VM adds its host share (ADR-075
-    addendum 4)."""
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB: 7 VMs of 8 GiB + 208 MiB
+    device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
+    overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
+    every VM adds its host share (ADR-075 addendum 4)."""
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
-    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("7", "0", "none")
+    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("14", "0", "none")
     case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
-    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "3"
+    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
     del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
     case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"
     now = datetime(2026, 11, 26, 9, tzinfo=UTC)
@@ -887,7 +926,7 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     oldest = int(found.pop("oldest_wait_s"))
     load = int(found.pop("cpu_load_pct"))  # of the machine running the test
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
-    assert found == {"slots": "3", "held": "2", "free": "1", "stopped": "2", "waiting": "2",
+    assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
                      "memory_free_mib": str(32768 - 2 * (8192 + 208)), "cpu_load_max_pct": cpu_max,
                      "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
     assert 90 <= oldest < 150
@@ -976,7 +1015,8 @@ def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytes
 
         return probe
 
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3 * 8400)
+    # the admission admits three standard VMs: the RAM above the base need with the overcommit (twice 12700 MiB)
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 12700)
     assert doctor_cli.workvm_slots(config(), installed(True)) == 3
     assert doctor_cli.workvm_slots(config(), installed(False)) == 0
     assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2

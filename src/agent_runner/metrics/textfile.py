@@ -53,6 +53,10 @@ those whose memory was read): `agent_runner_vm_guest_memory_{available,total,res
 `10s`/`60s`), `agent_runner_vm_oom_kills_total`, `agent_runner_vm_memory_state{state}` and
 `agent_runner_vm_memory_alarm`, which the alert `agent-runner-vm-memory` watches.
 
+Disk inside the workgroup VMs (ADR-539, only those whose guest answered): `agent_runner_vm_guest_disk_free_bytes`,
+`agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`) and `agent_runner_vm_disk_low`, which the alert
+`agent-runner-vm-disk-low` watches.
+
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
@@ -353,6 +357,15 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
             "agent_runner_vm_guest_service_memory_bytes", "Resident memory of a guest service inside the VM."
         ),
         "service_threads": _gauge("agent_runner_vm_guest_service_threads", "Threads of a guest service inside the VM."),
+        "disk_free": _gauge(
+            "agent_runner_vm_guest_disk_free_bytes", "Free bytes of the root file system inside the VM (its guest)."
+        ),
+        "disk_min": _gauge(
+            "agent_runner_vm_guest_disk_min_free_bytes", "Free disk a VM keeps to take sessions (VM_DISK_FREE_MIN_MIB)."
+        ),
+        "disk_low": _gauge(
+            "agent_runner_vm_disk_low", "1 while the free disk inside the VM is below its minimum: it takes no session."
+        ),
     }
     for vm in snapshot.vms:
         labels: Labels = (("vm", vm.vm_id), ("wg", vm.wg_id or ""))
@@ -374,6 +387,10 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         for service, values in sorted(vm.guest_services.items()):
             gauges["service_mem"].add((*labels, ("service", service)), values.rss_bytes)
             gauges["service_threads"].add((*labels, ("service", service)), values.threads)
+        if vm.disk is not None:
+            gauges["disk_free"].add(labels, vm.disk.free_bytes)
+            gauges["disk_min"].add(labels, vm.disk.min_bytes)
+            gauges["disk_low"].add(labels, vm.disk.low)
     return list(gauges.values())
 
 

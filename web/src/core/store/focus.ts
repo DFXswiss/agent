@@ -32,6 +32,8 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
 export const OTHER_KINDS: readonly string[] = [
   // the state of a session's browser (ADR-085): one per open and close, never in masses
   'browser.state',
+  // one check of a pull request head on the platform's own CI (ADR-691): a few per check, never in masses
+  'ci.check',
   'device.profile',
   // a session's dedicated Mac (ADR-325): waiting, assigned, released - a handful per Mac
   'mac.state',
@@ -43,6 +45,9 @@ export const OTHER_KINDS: readonly string[] = [
   'org.profile',
   'platform.read',
   'prompt',
+  // the rules of the organization and of a workgroup (ADR-478 section 2): one per change, never in masses
+  'rules.org',
+  'rules.workgroup',
   // a session's failure: one per failure, never in masses
   'session.error',
   // a text message of the starter of a local session (ADR-308): one per message, like a prompt

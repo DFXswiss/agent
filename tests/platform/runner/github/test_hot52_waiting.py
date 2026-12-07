@@ -9,6 +9,7 @@ asked GitHub at the same moment as the waiting steps.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -28,9 +29,7 @@ ROUTE = "GET /repos/{owner}/{repo}"
 
 async def guest_at(r: R10, version: str, changes: tuple[str, ...] = ()) -> None:
     async with r.ok.env.pool.connection() as conn:
-        await conn.execute(
-            "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, list(changes))
-        )
+        await conn.execute("UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, list(changes)))
 
 
 def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
@@ -179,6 +178,12 @@ def test_the_keeper_waits_while_operations_wait_for_github(monkeypatch: pytest.M
     assert keeper._github_waiting(context)
     found.waiting = False
     assert not keeper._github_waiting(context)
+    # `keep` itself skips the candidate before it reads anything (no session, no client: an empty environment)
+    found.waiting = True
+    deliverer: Any = type("Deliverer", (), {"env": type("Env", (), {"context": context})()})()
+    with pytest.raises(keeper.Skip) as skipped:
+        asyncio.run(keeper.keep(deliverer, keeper.Candidate("s", REPO, 1)))
+    assert str(skipped.value) == "github_waiting"
 
 
 def test_a_wait_of_an_operation_whose_session_is_gone_holds_nothing(

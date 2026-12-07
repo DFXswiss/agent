@@ -40,6 +40,7 @@ import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
@@ -231,12 +232,10 @@ describe('situation view', () => {
     fireEvent.click(screen.getByTestId('overview.count.working'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('w')).getByTestId('attention.item.subagents')).toHaveTextContent('2 of 3 helpers active');
-    // under "Running" a card whose agent ended its turn says so twice alike: never "Running for …" beside "Result ready"
-    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(
-      /^Result ready – waiting for you$/,
-    );
-    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
-    expect(within(entry('w3')).queryByTestId('attention.item.subagents')).toBeNull();
+    // the card says the hub's word and its "since" line, whatever the main session's row says meanwhile (the hub
+    // sends the record again with the session's change)
+    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
+    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Running for /);
     // helpers work while the main agent waits for them: a session works, and the card says so once
     expect(within(entry('w')).getByTestId('attention.item.state')).toHaveTextContent(
       /^Agent is working · Helpers are working$/,
@@ -322,14 +321,26 @@ describe('situation view', () => {
         },
       ],
     });
+    /** The record of the subscription, sealed by the user (it verifies: one that does not is "not verifiable" and asks
+     *  nobody, ADR-082 section 9.14). */
+    const serveRecord = async (w: TaskWorld) => {
+      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at }] }));
+      // the record needs only the user and its `CK` of the task world (no device, no credential store)
+      const world = w as unknown as CredWorld;
+      const sealed = await storedRecord(
+        world,
+        'claude_subscription',
+        { kind: 'setup_token', email: null },
+        { id: SUB },
+      );
+      w.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
+    };
     const tile = () => screen.getByTestId('overview.count.decision');
     // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + 1), the sum of the
     // open tasks does not (it is no task)
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => listed(true));
-    t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(t);
     const router = mount(t, `/o/${t.org}?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
     const entry = await within(group).findByTestId('attention.subscription');
@@ -352,9 +363,7 @@ describe('situation view', () => {
     // with a task as well: the subscription stands first
     const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'credit_empty' })] }));
     both.client.on('GET /v1/me/subscriptions', () => listed(true));
-    both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(both);
     cleanupAll();
     mount(both, `/o/${both.org}?show=decision`);
     const second = screen.getByTestId('attention.group.situation:decision');
@@ -364,9 +373,7 @@ describe('situation view', () => {
     // a subscription that needs nothing asks nobody: the empty list says so
     const none = await world();
     none.client.on('GET /v1/me/subscriptions', () => listed(false));
-    none.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(none);
     cleanupAll();
     mount(none, `/o/${none.org}?show=decision`);
     const third = screen.getByTestId('attention.group.situation:decision');
@@ -501,9 +508,7 @@ describe('situation view', () => {
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings');
     expect(within(entry('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
-    expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent(
-      'Credit has been requested from the operator',
-    );
+    expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent('Credit has been requested from DFX');
     fireEvent.click(within(entry(E)).getByTestId('attention.continue'));
     await waitFor(() => expect(within(entry(E)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, E)).toEqual(['Continue.']);
@@ -519,7 +524,8 @@ describe('situation view', () => {
     const placement = { device_id: DEVICE, vm_id: null };
     const failed = { category: 'blocked', reason: 'device_failed', ref_id: null, ref_kind: null };
     const t = await world((w) => ({
-      'situation:stuck': [item(w, E, failed, { placement }), item(w, F, failed)],
+      // the hub offers "Choose automatically" only on the pinned task's record (`next_action`)
+      'situation:stuck': [item(w, E, { ...failed, next_action: 'automatic' }, { placement }), item(w, F, failed)],
     }));
     t.client.on(`PUT /v1/tasks/${E}/placement`, () => ({ task: taskRow(t, { task_id: E, main_session_id: null }) }));
     mount(t, `/o/${t.org}?show=stuck`);
@@ -788,15 +794,25 @@ describe('agent tree', () => {
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.toggle')).toHaveLength(2));
-    // never started: the hub's done/idle reads "No agent started" and when it was captured, never "Finished"
-    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
+    // a closed task reads the hub's "Closed" and when it was finished
+    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^Closed$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
       expect(within(entry('d')).getByTestId('attention.tree')).toHaveTextContent('No agent has started yet.'),
     );
     fireEvent.click(within(entry('x')).getByTestId('attention.item.toggle'));
     expect(await within(entry('x')).findByTestId('attention.tree.error')).toBeInTheDocument();
+  });
+
+  it('names a task nobody started "No agent started" with the time it was captured', async () => {
+    const t = await world((w) => ({
+      'situation:todo': [item(w, 'u', { category: 'done', reason: 'unstarted', ref_kind: null, ref_id: null })],
+    }));
+    mount(t, `/o/${t.org}?show=todo`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(entry('u')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('u')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
   });
 });
 
@@ -1188,9 +1204,9 @@ describe('badge and notifications', () => {
     );
     const time = formatClock(Date.parse(until), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
     expect(screen.getAllByTestId('notifications.text').map((node) => node.textContent)).toEqual([
-      `Task “…”: model switched: Claude subscription → DFX access over OpenRouter because Claude subscription is used up until ${time}`,
+      `Task “…”: model switched: own subscription → DFX access over OpenRouter (own subscription used up until ${time})`,
       'Task “…”: model switched: DFX access over OpenRouter → API key',
-      'Task “…”: model switched: operator subscription → DFX access over OpenRouter',
+      "Task “…”: model switched: organization's subscription → DFX access over OpenRouter",
       'Task “…”: model switched',
     ]);
   });

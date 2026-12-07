@@ -229,7 +229,8 @@ MANDATORY = [
     "your new migrations of one series take `free`, `free + 1`, ... in the order they must run",
     "Refer to a migration everywhere by its full stem",
     "Never edit, rename or remove a migration that is on the base branch",
-    "restore its exact name and bytes from the base branch and put the change into a new migration",
+    "restore its exact name and bytes from the base branch and put the change into a new migration - except for the"
+    " repair of a duplicate below.",
     "taken, used twice, a gap or a name that is not `NNNN_<name>.sql`",
     "rename that migration of your branch to that number",
     "update only the references to it in files your branch adds or changes",
@@ -237,7 +238,32 @@ MANDATORY = [
     ' platform names (status, "Pull requests" page or notice)',
     "follow the rest of the notice, for example check out the branch again when it says so",
     "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
-    " branch; change one only when your instruction asks for it.",
+    " branch; change one only when your instruction asks for it, or for a reference to a migration a repair of a"
+    " duplicate moves (above).",
+    # ADR-504 sections 6 and 7: the repair of a duplicate on the base branch
+    "Repair of a duplicate: when the base branch holds two migrations with the same number in one series (or the same"
+    " ID)",
+    "you may rename the migrations no release shipped. A migration listed in `released.txt` of its series is never"
+    " renamed.",
+    "Move only unreleased migrations of that series, from the duplicate on, in an order that keeps every dependency"
+    " between them",
+    "(`scripts/new_migration.py --restamp <file>... --repair`)",
+    "Rewrite the references to the moved migrations, also in lines that are on the base branch.",
+    "Name in the pull request the duplicate, the release commits you compared with, that no release shipped the moved"
+    " files, and the dependencies between them.",
+    # ADR-504 section 6: series that take IDs instead of numbers
+    "A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers. For such a series"
+    " the points below replace the points above about numbers (`NNNN_<name>.sql`, `free`, renumbering); the rules above"
+    " about migrations, references and ADRs that are on the base branch stay as they are:",
+    "never change a reference to a migration or to an ADR that is on the base branch, as above - also here except for"
+    " the repair of a duplicate ID, as above.",
+    "otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits",
+    "When a migration builds on another one, name it in a header line `-- requires: <stem>`.",
+    "Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement",
+    "together with the branch's later migrations of that series, in their order: with the repository's tool where it"
+    " has one (`scripts/new_migration.py --restamp <file>`), otherwise by hand.",
+    "When a notice says the platform gave a migration a new ID in a merge commit already, nothing is needed for that"
+    " migration; follow the rest of the notice, for example check out the branch again when it says so.",
     # ADR-497: a moved target branch is never a reason to wait
     "## A moved target branch is never a reason to wait",
     "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"
@@ -249,6 +275,28 @@ MANDATORY = [
     "never a target branch that has stopped moving.",
     "When your change is finished, run its tests, reviews and reports now.",
     "is counted, shown to the people of the workgroup and answered with this rule.",
+    # ADR-552: tests of a public repository run on GitHub Actions, never in a work VM
+    "## Tests of a public repository run on GitHub Actions",
+    "The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never"
+    " in a work VM of the platform",
+    "A private repository keeps its tests in the work VMs",
+    "For a public repository request no `test.run` and run no `agent a38 run`.",
+    "(`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`)",
+    "Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA",
+    "Never run them in a work VM instead.",
+    "This is for private repositories only",
+    # ADR-655: the full test suite of a pull request runs only after its defect-free Review 1 comment
+    "## The full test suite runs only after Review 1",
+    "The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports"
+    " no defect",
+    "A new head needs a new Review 1 comment before its next full run.",
+    "Review 2 may run in parallel to the full suite or after it.",
+    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
+    "The A38 guard refuses a local CI report whose run started before that comment.",
+    # ADR-692: DFXswiss/agent holds its own GitHub Actions checks until that comment; a held run is no defect
+    "DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692)",
+    "Such a failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold`"
+    " starts the run again by itself.",
 ]
 FORBIDDEN = [
     "say so in your answer",

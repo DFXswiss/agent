@@ -29,7 +29,9 @@ that changed a repository without a pull request (contracts/changes/DRAFT-PR.md)
 sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task list shows "No PR" from that time on.
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
-no write when it passes, so a session that stops writing before the limit is marked as well.
+no write when it passes, so a session that stops writing before the limit is marked as well. `waiting_action` is the
+step a person may take while the task waits for a place to run (`agent_hub.attention.derive.waiting_action`: `assign`
+a device, or let the platform choose, `automatic`); it is left out for every other task.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
@@ -125,7 +128,6 @@ SESSION_FIELDS = (
     "failover_of",
     "agent_profile",
     "agent_path",
-    "local_session",
     "recovery_of",
     "recovery_cause",
     "recovery_attempt",
@@ -135,7 +137,7 @@ SESSION_COLUMNS = (
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path, local_session, recovery_of, recovery_cause, recovery_attempt"
+    " failover_of, agent_profile, agent_path, recovery_of, recovery_cause, recovery_attempt"
 )
 USAGE_FIELDS = (
     "requests",
@@ -189,6 +191,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["completed_by"] = completed_by
     if first_change is not None:
         found["no_pr_at"] = as_json(first_change + NO_PR_AFTER)
+    action = waiting_action(found["state"], found["state_reason"], device is not None)
+    if action is not None:
+        found["waiting_action"] = action
     return found
 
 

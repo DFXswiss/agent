@@ -3,8 +3,9 @@
 // which GitHub account opened it ("Opened by <login>": the person's own account or a company account, ADR-113),
 // its state (open, draft, merged, closed) and for an open one the conflict state ("Conflict", "Being checked" – never
 // "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
-// to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54: "Not mergeable" with what
-// to rename, the new migrations, other pull requests taking the same number), the task's newest review verdict with
+// to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54, ADR-504: "Not mergeable"
+// with what to rename, the new migrations, late IDs, other pull requests taking the same number or ID), the task's
+// newest review verdict with
 // its head (marked when the head has moved on since), and the controls:
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
@@ -12,7 +13,8 @@
 // - "Check again" reads the state once more;
 // - a request the device refused with `github_not_connected` offers "Connect GitHub" right in the row (E-05), then
 //   reads again;
-// - "Unlink" for a link a person made (users with write access to the workgroup).
+// - "Unlink" for a link a person made (users with write access to the workgroup);
+// - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The row stacks on a phone.
 import { useState } from 'react';
@@ -23,7 +25,7 @@ import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import type { MigrationCheck } from '../../core/pulls/checks';
-import { canFix, migrationNumber } from '../../core/pulls/view';
+import { canFix, isMigrationId, migrationNumber } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { useI18n } from '../i18n';
@@ -31,6 +33,7 @@ import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { usePull, useTaskTitle } from './hooks';
+import { Involved } from './Involved';
 
 const BUTTON = 'min-h-11 rounded px-4 disabled:opacity-50';
 const PRIMARY = `${BUTTON} bg-blue-700 text-white`;
@@ -71,12 +74,24 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   );
 }
 
-/** The migration check of an open pull request (HOT-54): "not mergeable" with the findings, or its new migrations,
- * and the other pull requests that take one of its numbers. */
+/** The text of a finding: `name` and `duplicate` have their own in an ID series - with a suggested ID, or without one
+ * (`free` null, which a numbered series never sends for them); every other code has one text. */
+const findingText = (code: string, free: number | null): string => {
+  if (code !== 'name' && code !== 'duplicate') return code;
+  if (free === null) return `${code}-id-bare`;
+  return isMigrationId(free) ? `${code}-id` : code;
+};
+
+/** The migration check of an open pull request (HOT-54, ADR-504 section 6): "not mergeable" with the findings, or
+ * its new migrations (a late one with the ID it applies after on existing databases), and the other pull requests that
+ * take one of its numbers or IDs. A finding with a suggested ID and an overlap on an ID have their own texts. */
 function MigrationLines({ check }: { readonly check: MigrationCheck }) {
   const { t } = useI18n();
   if (!check.blocked && check.added.length === 0) return null;
   const numbers = check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
+  const late = check.added.flatMap(({ series, version, late: after }) =>
+    after === undefined ? [] : [{ series, version, after }],
+  );
   return (
     <div
       className="flex flex-col gap-1 text-sm"
@@ -88,13 +103,23 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
       ) : (
         <span className="text-gray-700">{t('pulls.migrations.ok', { numbers })}</span>
       )}
+      {!check.blocked &&
+        late.map((item) => (
+          <p key={`late/${item.series}/${item.version}`} className="text-gray-700" data-testid="pulls.migrations.late">
+            {t('pulls.migrations.late', {
+              series: item.series,
+              version: migrationNumber(item.version),
+              after: migrationNumber(item.after),
+            })}
+          </p>
+        ))}
       {check.findings.map((item) => (
         <p
-          key={`${item.series}/${item.file}`}
+          key={`${item.series}/${item.code}/${item.file}`}
           className="break-words text-red-800"
           data-testid="pulls.migrations.finding"
         >
-          {t(`pulls.migrations.finding.${item.code}`, {
+          {t(`pulls.migrations.finding.${findingText(item.code, item.free)}`, {
             series: item.series,
             file: item.file,
             free: item.free === null ? '' : migrationNumber(item.free),
@@ -107,7 +132,7 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
           className="text-amber-900"
           data-testid="pulls.migrations.overlap"
         >
-          {t('pulls.migrations.overlap', {
+          {t(isMigrationId(item.version) ? 'pulls.migrations.overlap-id' : 'pulls.migrations.overlap', {
             number: String(item.number),
             series: item.series,
             version: migrationNumber(item.version),
@@ -265,7 +290,9 @@ export function PullRow({
             type="button"
             className={PRIMARY}
             disabled={busy}
-            onClick={() => void run(() => fixConflicts(app.tasks, task, pull!), sendErrorCode, { kind: 'sent' })}
+            onClick={() =>
+              void run(() => fixConflicts(app.tasks, task, pull!, { org, wg }), sendErrorCode, { kind: 'sent' })
+            }
             data-testid="pulls.fix"
           >
             {t('pulls.fix')}
@@ -288,6 +315,7 @@ export function PullRow({
           </button>
         )}
       </div>
+      <Involved org={org} link={link} />
       {action.kind === 'sent' && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fix.sent">
           {t('pulls.fix.sent')}

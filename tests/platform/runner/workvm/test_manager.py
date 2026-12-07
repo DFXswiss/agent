@@ -408,7 +408,8 @@ def test_a_request_gives_up_after_the_queue_time(world: World) -> None:
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 1})
 
     async def body(vms: WorkVms) -> None:
-        await request(vms)
+        first = await request(vms)
+        vms.calls[first["workvm_id"]] += 1  # in use: it never gives its slot away
         await request(vms, {}, session(CHILD, task_id=TASK_B))
 
     with pytest.raises(OperationFailed) as caught:

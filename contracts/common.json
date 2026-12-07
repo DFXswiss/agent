@@ -241,9 +241,6 @@
         "agent_gen_mismatch",
         "placement_forbidden",
         "placement_invalid",
-        "input_forbidden",
-        "session_ended",
-        "session_local",
         "identity_forbidden",
         "not_watched",
         "orchestrator_unavailable",
@@ -316,7 +313,8 @@
         "device_failed",
         "vm_set_aside",
         "stalled",
-        "local_unreachable"
+        "local_unreachable",
+        "local_session_removed"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -549,6 +547,8 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "rules.org",
+        "rules.workgroup",
         "support.info",
         "task.meta",
         "task.agent_name",
@@ -568,8 +568,22 @@
         "test.run",
         "browser.action",
         "browser.state",
-        "mac.state"
+        "mac.state",
+        "ci.check"
       ]
+    },
+    "rules_text": {
+      "type": "string",
+      "description": "Markdown rules text of a level (ADR-478 sections 2, 3 and 5): at most 20 000 characters, no NUL, and no line (lines end at LF or CR) that starts with '# Level ', the reserved headings of the harness file; may be empty",
+      "pattern": "^(?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?(?:[\n\r](?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?)*$",
+      "maxLength": 20000
+    },
+    "rules_text_set": {
+      "type": "string",
+      "description": "rules_text with at least one character that is not a space, tab or line break: 1 to 20 000 characters, no NUL, no line that starts with '# Level ' (ADR-344, ADR-478 section 3)",
+      "pattern": "^(?:[\t ]*[\n\r])*(?:[\t ]*[^#\u0000\n\r\t ][^\u0000\n\r]*|[\t ]+#[^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)(?:[\n\r](?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?)*$",
+      "minLength": 1,
+      "maxLength": 20000
     },
     "credential_kind": {
       "type": "string",
@@ -593,7 +607,8 @@
         "github.pull_status",
         "vnc.open",
         "mac.restore",
-        "process.profile"
+        "process.profile",
+        "terminal.attach"
       ]
     },
     "request_state": {
@@ -664,7 +679,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib, less the RAM of the work and CI VMs waiting in the device's queue (contracts/changes/DEVICE-CPU.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
@@ -672,7 +687,7 @@
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
-          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted"
+          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted, except a work VM waiting in its queue while no other start of that queue boots"
         }
       },
       "required": [
@@ -1006,6 +1021,8 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "rules.org",
+            "rules.workgroup",
             "support.info",
             "task.meta",
             "task.agent_name",
@@ -1025,7 +1042,8 @@
             "test.run",
             "browser.action",
             "browser.state",
-            "mac.state"
+            "mac.state",
+            "ci.check"
           ]
         },
         "ref": {
@@ -4033,7 +4051,7 @@
     },
     "vm_upgrade_hold": {
       "type": "object",
-      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing, workspace_incomplete (a paused session's newest checkpoint is due, missing or left part of the workspace out), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
+      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing, workspace_incomplete (a paused session's newest checkpoint is due, missing or left part of the workspace out), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
       "properties": {
         "reason": {
           "type": "string",

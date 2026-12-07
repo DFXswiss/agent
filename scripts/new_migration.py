@@ -13,10 +13,17 @@ migration the branch already has. The series and their directories come from `.a
     python scripts/new_migration.py --restamp <file> [--base <ref>]
         gives a new ID to a migration of the branch that the base does not have, and to the branch's later migrations of
         the same series, in their order (a duplicate ID, or a requirement on a migration with a larger ID)
+    python scripts/new_migration.py --restamp <file>... --repair [--base <ref>]
+        repairs a duplicate on the base (ADR-504 sections 6 and 7): moves the named migrations of the base, whose
+        version another migration of the base has too, and every unreleased migration of the series with a larger
+        version, in the order the base added them (`git log`), then the branch's own; a numbered series takes the
+        numbers above the files that stay (they must be gapless), an ID series new IDs. A migration listed in
+        `released.txt` of the series is never moved; a moved numbered migration keeps its bytes
 
-Every command refuses a file that is on the base branch (`--base`, default `origin/develop`, read with `git ls-tree`).
-It prints one line `<old> -> <new>` per renamed or written file; references to a renamed migration in other files are
-left to the caller (the branch keeper rewrites them in the branch's own lines, ADR-386 section 3).
+Every command but `--repair` refuses a file that is on the base branch (`--base`, default `origin/develop`, read with
+`git ls-tree`). It prints one line `<old> -> <new>` per renamed or written file; references to a renamed migration in
+other files are left to the caller (the branch keeper rewrites them in the branch's own lines, ADR-386 section 3; a
+repair rewrites them also in lines that are on the base).
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from agent_runner.store.migration_files import (
     FILE_RE,
     FIRST_ID,
     STEM_RE,
+    MigrationFile,
     MigrationFileError,
     check_series,
     read_file,
@@ -46,9 +54,13 @@ DECLARATION = ".agent/migrations.json"
 DEFAULT_BASE = "origin/develop"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 REQUIRES_LINE = re.compile(r"^([ \t]*--[ \t]*requires:[ \t]*)(\S+)", re.MULTILINE)
+RELEASED = "released.txt"
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 BaseFiles = Callable[[Path, str, str], set[str]]
 """`(root, base, directory)` -> the file names of `directory` on the base."""
+BaseOrder = Callable[[Path, str, str], dict[str, int]]
+"""`(root, base, directory)` -> file name -> the position of the base's commit that added it (earlier is smaller)."""
 
 
 class ToolError(Exception):
@@ -92,6 +104,60 @@ def git_base_files(root: Path, base: str, directory: str) -> set[str]:
     if result.returncode != 0:
         raise ToolError(f"cannot read {directory} on {base}")
     return {line for line in result.stdout.splitlines() if line}
+
+
+def git_merge_order(root: Path, base: str, directory: str) -> dict[str, int]:
+    """The position of the commit of `base` that brought each file of `directory` (`git log --diff-filter=A`), along
+    the first parents only, so a file merged with a pull request takes the position of its merge commit: the merge
+    order, not the time its own commit was made."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "log",
+            "--reverse",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--diff-filter=A",
+            "--format=%H",
+            "--name-only",
+            base,
+            "--",
+            directory,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ToolError(f"cannot read the history of {directory} on {base}")
+    order: dict[str, int] = {}
+    position = 0
+    for line in result.stdout.splitlines():
+        if COMMIT_RE.fullmatch(line):
+            position += 1
+        elif line:
+            order.setdefault(line.rpartition("/")[2], position)
+    return order
+
+
+def released_stems(directory: Path) -> set[str]:
+    """The stems `released.txt` of the series lists (`<stem> <release>` lines, `#` comments)."""
+    try:
+        text = (directory / RELEASED).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise ToolError(f"{RELEASED} of {directory.name} cannot be read: the released migrations are unknown") from None
+    stems: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        stem, _, release = stripped.partition(" ")
+        if STEM_RE.fullmatch(stem) is None or not release.isdigit():
+            raise ToolError(f"{RELEASED} of {directory.name} has a line that is not <stem> <release>: {stripped!r}")
+        stems.add(stem)
+    return stems
 
 
 def _series_of(path: Path, dirs: dict[str, Path]) -> tuple[str, Path]:
@@ -223,11 +289,96 @@ def restamp(root: Path, path: Path, base: str, base_files: BaseFiles, now: datet
     return _rename(root, directory, moves, rewrite_requires=True)
 
 
+def _duplicated(
+    name: str, version: int, directory: Path, dirs: dict[str, Path], on_base: Callable[[Path], set[str]]
+) -> bool:
+    """Whether another migration of the base has `version`: in the series of `directory`, for an ID in any series."""
+    for other in dirs.values() if version >= FIRST_ID else [directory]:
+        for listed in on_base(other):
+            match = FILE_RE.fullmatch(listed)
+            if match is not None and int(match["version"]) == version and (other, listed) != (directory, name):
+                return True
+    return False
+
+
+def _moving(
+    files: dict[str, MigrationFile], named: Sequence[str], released: set[str], order: dict[str, int], on_base: set[str]
+) -> list[MigrationFile]:
+    """The named migrations and every unreleased one of the same kind (numbers or IDs) with a larger version than the
+    smallest named one, in the order the base added them, then the branch's own (by version)."""
+    ids = files[named[0]].is_id
+    if any(files[name].is_id != ids for name in named):
+        raise ToolError("the files mix numbered migrations and migrations with IDs")
+    first = min(files[name].version for name in named)
+    moving = [
+        item
+        for name, item in files.items()
+        if name in named or (item.is_id == ids and item.version > first and item.stem not in released)
+    ]
+
+    def position(item: MigrationFile) -> tuple[int, int, int, str]:
+        name = f"{item.stem}.sql"
+        return (
+            (0, order.get(name, len(order)), item.version, item.name) if name in on_base else (1, 0, item.version, "")
+        )
+
+    return sorted(moving, key=position)
+
+
+def repair(
+    root: Path, paths: Sequence[Path], *, base: str, base_files: BaseFiles, base_order: BaseOrder, now: datetime
+) -> list[tuple[str, str]]:
+    """Move the named migrations of a duplicate on the base and the unreleased later ones of the series (module
+    docstring)."""
+    dirs = series_dirs(root)
+    resolved = [path.resolve() for path in paths]
+    if len(set(resolved)) != len(resolved):
+        raise ToolError("a file is named twice")
+    found = {_series_of(path, dirs) for path in resolved}
+    if len(found) != 1:
+        raise ToolError("the files must belong to one series")
+    _series, directory = found.pop()
+    listed: dict[Path, set[str]] = {}
+
+    def on_base(where: Path) -> set[str]:
+        if where not in listed:
+            listed[where] = base_files(root, base, str(where.relative_to(root)))
+        return listed[where]
+
+    files = {path.name: read_file(path.name, path.read_bytes()) for path in sorted(directory.glob("*.sql"))}
+    released = released_stems(directory)
+    for path in resolved:
+        if path.name not in files:
+            raise ToolError(f"{path.name} does not exist")
+        if path.name not in on_base(directory):
+            raise ToolError(f"{path.name} is not on {base}; --repair moves migrations of the base, use --restamp")
+        if not _duplicated(path.name, files[path.name].version, directory, dirs, on_base):
+            raise ToolError(f"{path.name}: no other migration on {base} has its version; --repair repairs a duplicate")
+        if files[path.name].stem in released:
+            raise ToolError(f"{path.name} is listed in {RELEASED}; a released migration is never renamed")
+    order = base_order(root, base, str(directory.relative_to(root)))
+    moving = _moving(files, [path.name for path in resolved], released, order, on_base(directory))
+    if moving[0].is_id:
+        targets = next_ids(len(moving), now, dirs)
+    else:
+        staying = sorted(item.version for item in files.values() if item not in moving and not item.is_id)
+        if staying != list(range(1, len(staying) + 1)):
+            raise ToolError("the numbers that stay are not 1, 2, ... without a gap; name every file the repair moves")
+        targets = list(range(len(staying) + 1, len(staying) + 1 + len(moving)))
+    moves = [
+        (directory / f"{item.stem}.sql", f"{stem_of(new, item.name)}.sql")
+        for new, item in zip(targets, moving, strict=True)
+        if new != item.version
+    ]
+    return _rename(root, directory, moves, rewrite_requires=moving[0].is_id)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
     root: Path = REPO_ROOT,
     base_files: BaseFiles = git_base_files,
+    base_order: BaseOrder = git_merge_order,
     now: Clock = system_clock,
 ) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -235,18 +386,25 @@ def main(
     parser.add_argument("--purpose", default="", help="one line that says what the new migration does")
     parser.add_argument("--requires", action="append", default=[], help="stem of a migration the new one builds on")
     parser.add_argument("--convert", nargs="+", type=Path, help="numbered migrations of the branch to convert")
-    parser.add_argument("--restamp", type=Path, help="a migration of the branch that needs a new ID")
+    parser.add_argument("--restamp", nargs="+", type=Path, help="a migration of the branch that needs a new ID")
+    parser.add_argument("--repair", action="store_true", help="with --restamp: repair a duplicate on the base")
     parser.add_argument("--base", default=DEFAULT_BASE, help="the base branch (default origin/develop)")
     args = parser.parse_args(argv)
     root = root.resolve()
     modes = [bool(args.target), args.convert is not None, args.restamp is not None]
     if sum(modes) != 1:
         parser.error("give either <series> <name>, --convert or --restamp")
+    if args.repair and args.restamp is None:
+        parser.error("--repair goes with --restamp")
+    if args.restamp is not None and not args.repair and len(args.restamp) != 1:
+        parser.error("--restamp takes one file (several only with --repair)")
     try:
         if args.convert is not None:
             done = convert(root, args.convert, args.base, base_files, now())
+        elif args.repair:
+            done = repair(root, args.restamp, base=args.base, base_files=base_files, base_order=base_order, now=now())
         elif args.restamp is not None:
-            done = restamp(root, args.restamp, args.base, base_files, now())
+            done = restamp(root, args.restamp[0], args.base, base_files, now())
         elif len(args.target) == 2:
             done = create(
                 root,

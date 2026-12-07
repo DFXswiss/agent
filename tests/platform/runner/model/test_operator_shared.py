@@ -16,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.credentials import subscriptions
+from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
 from agent_runner.model import access, exhaustion, gateways, limits, operator, provision
 from agent_runner.model.operator import BLOCKED, USABLE, Entry, Pool, Use
@@ -189,6 +190,21 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         before = pool.shared[name]
         await operator.refresh_shared(context, pool)
         assert pool.shared[name] is before  # the same version is not opened again
+        # but its author is checked again: one that is no writer any more (a new pairing replaced the agent that wrote
+        # it, ADR-082 section 9.14) takes the entry out of the pool, and no session is offered it
+        verify = subscriptions.verify
+
+        async def refused(*_args: object) -> Any:
+            raise RecordRefused("author_not_writer")
+
+        monkeypatch.setattr(subscriptions, "verify", refused)
+        await operator.refresh_shared(context, pool)
+        assert pool.entries() == {}
+        assert await operator.pick(context, ORG) is None
+        assert f"shared_unusable id={record} reason=invalid" in context.log.getvalue()
+        monkeypatch.setattr(subscriptions, "verify", verify)
+        await operator.refresh_shared(context, pool)
+        assert sorted(pool.entries()) == [name]  # a writer again (re-signed): opened and back
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None
@@ -196,6 +212,28 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)
         assert pool.entries() == {}
+
+    run(store_dsn, body)
+
+
+def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart a pool of shared subscriptions only is not built before its first choice; `bound` builds it
+    (`ensure`), so the binding of a session still running on it is seen (no own subscription is assumed)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        sid = "01930005-0000-7000-8000-000000000001"
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (sid, "sub-" + record)
+            )
+        assert await operator.bound(context, sid) is None  # nothing listed: no pool
+        listing(monkeypatch, [(record, ALICE)])
+        assert operator.pool_for(context) is None  # restarted: not built yet
+        assert await operator.bound(context, sid) == "sub-" + record
 
     run(store_dsn, body)
 

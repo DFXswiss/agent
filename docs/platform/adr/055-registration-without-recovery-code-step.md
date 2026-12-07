@@ -1,6 +1,8 @@
 # ADR-055: Passkeys must deliver PRF; the registration has no recovery-code step
 
-Status: Accepted (2026-11-23)
+Status: Accepted (2026-11-23); decisions 1–2 superseded by ADR-563 §6 (rule E-55, 2026-12-04; built by AUTH-06): a
+passkey without PRF is no longer refused or withdrawn, it opens the identity with a passphrase and the user sees a
+non-blocking notice. Decisions 3–6 stay (no recovery-code step; ADR-563 §9 extends it to every account).
 
 - [KONZEPT](../KONZEPT.md): §5, §14.1
 - Deviates from DESIGN.md: no

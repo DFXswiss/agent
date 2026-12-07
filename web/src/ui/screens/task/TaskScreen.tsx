@@ -1,7 +1,8 @@
 // The task page (06-web.md sections 2.4 and 5, route `/o/:org/t/:task`, right `task:read`): title and state, the task
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
-// (ADR-027 section 4): Claude Code (default, KONZEPT E-43, ADR-105), Chat and Sessions here; Operations, Whiteboard and
-// Audit join from their packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
+// (ADR-027 section 4): Details (the task itself, the default since the owner's decision of 2026-12-02, ADR-105
+// addendum), Claude Code (KONZEPT E-43), Chat and Sessions here; Operations, Whiteboard and Audit join from their
+// packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
 // the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
 // every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
@@ -213,7 +214,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
+              <AgentStateLine attention={record} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>

@@ -3,7 +3,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { navEntries } from '../../src/ui/nav';
-import { chatItems } from '../../src/ui/registries/chat-items';
+import { chatItems, claudeItems } from '../../src/ui/registries/chat-items';
 import { headerItems } from '../../src/ui/registries/header-items';
 import { settingsSections } from '../../src/ui/registries/settings-sections';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
@@ -63,12 +63,23 @@ describe('task tabs (src/ui/task-tabs/<area>/)', () => {
   });
 });
 
-describe('chat items (src/ui/chat-items/<kind>.tsx)', () => {
-  it('uses the specified glob', () => {
-    expect(globPatterns('src/ui/registries/chat-items.ts')).toEqual(["'../chat-items/*.tsx'"]);
+describe('chat items (src/ui/chat-items/<kind>.tsx) and their Claude Code look (src/ui/claude-items/<kind>.tsx)', () => {
+  it('uses the specified globs', () => {
+    expect(globPatterns('src/ui/registries/chat-items.ts')).toEqual([
+      "'../chat-items/*.tsx'",
+      "'../claude-items/*.tsx'",
+    ]);
     // the base items of WEB-05; operation cards follow in WEB-09
     const kinds = ['prompt', 'session.output', 'session.tool', 'session.file', 'session.hook', 'session.status'];
     expect([...chatItems().keys()]).toEqual(expect.arrayContaining([...kinds, 'countdown']));
+    // the tab "Claude Code" draws every kind the chat draws, and its own runs of tool calls and ends of turns
+    expect([...claudeItems().keys()].sort()).toEqual([...chatItems().keys(), 'tool-group', 'turn'].sort());
+  });
+
+  it('collects the Claude Code renderers of fixture modules by their export', () => {
+    const modules = { './claude-items/prompt.tsx': { claudeItem: { kind: 'prompt', Component: () => null } } };
+    expect([...claudeItems(modules).keys()]).toEqual(['prompt']);
+    expect(() => claudeItems({ './claude-items/prompt.tsx': { chatItem: { kind: 'prompt' } } })).toThrow('claudeItem');
   });
 
   it('collects fixture items keyed by kind', () => {

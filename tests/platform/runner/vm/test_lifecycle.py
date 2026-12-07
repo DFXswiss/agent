@@ -396,6 +396,74 @@ def test_idle_work_vms_give_way_before_another_workgroup_is_stopped(harness: Har
     assert not any(name == "vm.lru_stop" for name, _ in harness.logs)
 
 
+@pytest.mark.parametrize("yielding", [False, True])
+def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding: bool) -> None:
+    """Owner, 2026-12-03: the device's one admission lock is shared with every work VM start, so what gives room back
+    to a workgroup VM - idle work VMs stopped, a pool VM deleted, another workgroup's VM stopped - runs outside it; a
+    work VM start never waits for a `limactl stop` of another VM. Red before: the stops ran under the lock. The slot is
+    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400
+    harness.settings = settings(pool_size=0)
+    harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=int(yielding), yielding_mib=8192 * yielding)
+
+    async def body(manager: VmManager) -> list[Any]:
+        seen: list[tuple[bool, bool, int]] = []
+        reclaim = manager.env.reclaim
+
+        async def watched(need_mib: int) -> int:
+            seen.append(
+                (manager.env.admission.lock.locked(), manager.room_lock.locked(), manager.env.admission.pending())
+            )
+            return await reclaim(need_mib)
+
+        manager.env.reclaim = watched
+        row = await manager.ensure_vm(ORG, WG_A)
+        return [row.state, seen, await manager.env.admission.waiting(), manager.reserved]
+
+    # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
+    assert harness.run(body) == ["running", [(False, True, 8192 + 208)], {}, 0]
+    assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
+
+
+def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
+    """Second review: a claim cancelled after its slot was reserved (here while the admission ends its hold) gives the
+    reservation back; before, one workgroup VM of room stayed reserved until the restart."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> int:
+        async def cancelled(_kind: str) -> None:
+            raise asyncio.CancelledError
+
+        manager.env.admission.started = cancelled  # type: ignore[method-assign,assignment]
+        with pytest.raises(asyncio.CancelledError):
+            await manager.ensure_vm(ORG, WG_A)
+        return manager.reserved
+
+    assert harness.run(body) == 0
+
+
+def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:
+    """Nothing idle gives room back (a busy work VM, no other workgroup): `capacity_exhausted` `memory`, and the session
+    keeps its place in the admission (a hold), as when the check refused it under the lock."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400
+    harness.settings = settings(pool_size=0)
+    harness.other = Usage(vms=1, memory_mib=8192)
+
+    async def body(manager: VmManager) -> list[Any]:
+        async def busy(_need_mib: int) -> int:
+            return 0
+
+        manager.env.reclaim = busy
+        with pytest.raises(RunnerError) as refused:
+            await manager.ensure_vm(ORG, WG_A)
+        return [refused.value.code, refused.value.name, await manager.env.admission.waiting(), manager.reserved]
+
+    assert harness.run(body) == ["capacity_exhausted", "memory", {"session": 1}, 0]  # the reservation is given back
+
+
 @pytest.mark.parametrize(("cpu", "disk", "reason"), [(0.99, None, "cpu"), (0.0, 1024, "disk")])
 def test_the_admission_refuses_a_workgroup_vm_without_cpu_or_disk_and_keeps_its_place(
     harness: Harness, cpu: float, disk: int | None, reason: str
