@@ -729,10 +729,13 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
-waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
-device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+budget), and every input of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `CAPACITY-STATE.md`):
+`memory_free_mib` (the room as far as the memory goes, whatever the CPU, at most the RAM above the reserve - the room
+`vm_slots_free` is derived from), `memory_measured_free_mib` (the real room alone), `memory_promised_mib` with its
+bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's queue with their RAM (`vms_queued`,
+`memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
+so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
+`cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
@@ -1447,7 +1450,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
 - Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
-  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
+  session waiting in its terminal; an older guest's is not asked and holds its VM until a prompt reaches it or it is
+  stopped) for
   `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
@@ -1635,6 +1639,17 @@ null only for such a session resolved before the label was stored. Deltas of dif
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
+  operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
+  a session that finds its own pull request again -, pushed,
+  rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
+  most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
+  after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
+  an operation of the same task that names that head and waits up to two days for one; only then another task's
+  operation counts, the one nearest in time to the push. A failing
+  hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
+  hour; the waits and the failed attempts are counted apart, each pacing its own backoff
+  (`runner.context_pr_involvement` keeps the state of each operation).
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
@@ -2285,10 +2300,14 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`). With `org_id` (only accepted by the hub from an admin of that
-organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
-stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the
-credential body. The agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078
-section 7, below), sealed under the org key and signed; it refuses any other token (`github_app_refused`, reason
+organization; the device checks the admin role in the verified log again) only the operator's organization is
+served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request
+`{step:"failed", code:"flow_unavailable"}` right after these checks, before any call to GitHub – no device code, no
+token checked, no signing key, nothing remembered for revocation (ADR-681) – and the agent tool reports that as
+`github_app_refused`, reason `token_company`. For the operator's organization the device stores nothing: the final
+answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the credential body. The
+agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078 section 7, below), sealed
+under the org key and signed; it refuses any other token an older device still answers (`github_app_refused`, reason
 `token_company`, nothing stored), and the browser stores none. The company account of a team organization is its
 GitHub App (ADR-681, `agent-platform github connect --app-id`); a person's token stored as a company record does not
 act (`github.identity.valid_body`). On a platform device with
@@ -2499,7 +2518,9 @@ Pipeline for every `request_operation`:
    writes); `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
    `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
-   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
+   `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
+   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
    upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
@@ -2556,6 +2577,8 @@ Pipeline for every `request_operation`:
 | `github.update_pull_request` (HOT-30) | `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state; `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close |
 | `github.list_pull_requests` | `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header) |
 | `github.request_connection` | no GitHub call: `{login}` of the acting user's credential |
+| `github.get_job_logs` (ADR-552) | the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`: GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"` |
+| `github.rerun` (ADR-552) | pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's; the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied` |
 | `subagent.request` | hub returns `child_session_id`; runner starts the child (§13) |
 | `task.set_title` | device-authored `task.meta` event |
 
@@ -2566,7 +2589,8 @@ reaches GitHub this holds the operation for a new connection, §12 step 3); `404
 that an organisation requires SSO authorisation of the token (the URL of the header is never kept); other `403` →
 `upstream_error`. Every executor works with both kinds of connection (device flow and existing token, §11.4).
 Every GitHub request carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, timeout
-30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL).
+30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL) and job logs (to the
+`https` storage URL GitHub names, without the token; ADR-552).
 
 ### 12.2 Operations without a VM; `mail.find` (KOR-74, ADR-099)
 

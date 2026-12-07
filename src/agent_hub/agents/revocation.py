@@ -35,7 +35,7 @@ def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None) -> lis
             for notice in account_change(connection, user, "agent_revoked", now, target=agent)
         ]
         hints = orchestrator.session_hints(connection, revoked)
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     close_keys(user, [key_id_of(agent) for agent in revoked])
     orchestrator.publish_hints(hints)
     return revoked

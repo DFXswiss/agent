@@ -11,19 +11,27 @@ the pull request's repository and number sealed under the same workgroup key and
 (`crypto.context.open_pr_link`, which also recomputes the tag). The tool opens every row with the user's own key of
 the row's epoch: a row whose key the user does not hold is `locked`, one without `sealed` (registered by an older
 runner) has its details `unavailable`, and one that does not open, names another pull request than its tag or does not
-fit the row shape is left out and counted (`unverified`).
+fit the row shape is left out and counted (`unverified`). An opened link says whether its session `adopted` the pull
+request (found it open already, CI-02) instead of creating it (`crypto.context.open_pr_link_body`; null while locked
+or unavailable).
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links` (newest first, `cursor`), for `--org`
   in every workgroup of the org the user can read, and adds each task's verified title.
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
-  holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`.
+  holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
+  reads `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` instead, which carries the link as well, and adds
+  `involved`: every task and session that took part in the pull request with its roles and times, the commits of its
+  pushes, and for a pull request no platform task touched a `note` that says so (ADR-650, `involvement.read`).
+- `pr fix-conflicts` records that the person asked the task to work on the pull request (`involvement.record_ask`,
+  `asked`); a refusal of that record never fails the command, whose instruction was sent already.
 - `pr link --task` looks the tag up in the task's workgroup first: a pull request linked already is reported with its
   task (`created: false`) and never moved; otherwise `POST /v1/workgroups/{wg}/pr-links` under the workgroup's current
   epoch (refused while its rotation is owed, `rotation_pending`) with `origin = user:<the user>`.
 - `pr unlink` deletes every link a person made (`DELETE .../{epoch}/{tag}`); a link the device registered is a fact of
   the task and stays (`kept`).
-- The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to a device that
-  serves the workgroup (the task's device first, then online ones), at most `PULLS_MAX` pull requests per request.
+- The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
+  prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
+  online first; E-58), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
   `no_device`) instead of failing; `--no-status` skips the read.
@@ -40,13 +48,13 @@ import argparse
 import re
 import time
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import tasks
+from agent_platform import involvement, tasks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.devicereq import Keys, device_keys, submit, wait
+from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
@@ -156,6 +164,7 @@ def open_row(
         "created_at": row.get("created_at"),
         "repo": None,
         "number": None,
+        "adopted": None,
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -163,7 +172,7 @@ def open_row(
     if sealed is None:
         return {**item, "details": "unavailable"}
     try:
-        repo, number = crypto.open_pr_link(
+        repo, number, adopted = crypto.open_pr_link_body(
             crypto.pr_link_body_key(key),
             crypto.pr_link_key(key),
             wg_id=wg,
@@ -175,7 +184,7 @@ def open_row(
         )
     except CryptoError:
         return None
-    return {**item, "repo": repo, "number": number, "details": "available"}
+    return {**item, "repo": repo, "number": number, "adopted": adopted, "details": "available"}
 
 
 def _pages(account: Account, wg: str, task: str | None) -> Iterator[dict[str, Any]]:
@@ -251,20 +260,14 @@ def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str
 # --- the fresh state ---
 
 
-def status_device(account: Account, wg: str, first: str | None) -> tuple[str, Keys]:
-    """A device that serves the workgroup (`first`, the task's device, before the others; online before offline),
-    with its keys from the verified logs; `no_device` without one."""
-    rows = [
-        row
-        for row in rows_of(account.call("GET", "/v1/me/devices"), "devices")
-        if isinstance(row.get("wg_ids"), list) and wg in row["wg_ids"] and isinstance(row.get("device_id"), str)
-    ]
-    rows.sort(key=lambda row: (row["device_id"] != first, row.get("online") is not True, row["device_id"]))
-    for row in rows:
-        keys = device_keys(account, row["device_id"])
-        if keys is not None:
-            return row["device_id"], keys
-    raise PlatformError("no_device")
+def status_device(account: Account, wg: str, task: str | None) -> tuple[str, Keys]:
+    """The device the hub prefers for a pull-status read of the workgroup (`pull_status`: the device of the task's
+    main session first, then the workgroup's devices, online first), with its keys from the verified logs;
+    `no_device` without one or when the logs do not confirm it."""
+    found = preferred_device(account, PULL_STATUS, wg=wg, task=task)
+    if found is None:
+        raise PlatformError("no_device")
+    return found
 
 
 def _ask(
@@ -287,12 +290,12 @@ def _ask(
 
 
 def read_states(
-    account: Account, place: tuple[str, str, str | None], pulls: list[Pull], seconds: int, first: str | None = None
+    account: Account, place: tuple[str, str, str | None], pulls: list[Pull], seconds: int
 ) -> dict[Pull, dict[str, Any]]:
     """The fresh state of every pull request by its `key_of`, read through one device of the workgroup
     `place = (org, wg, task or None)`; a `checking` one is asked once more after `RECHECK_S`."""
     wanted = list({key_of(*pull): pull for pull in pulls}.values())
-    target = status_device(account, place[1], first)
+    target = status_device(account, place[1], place[2])
     states: dict[Pull, dict[str, Any]] = {}
     for start in range(0, len(wanted), PULLS_MAX):
         states.update(_ask(account, target, place, wanted[start : start + PULLS_MAX], seconds))
@@ -311,7 +314,7 @@ def _status_error(error: PlatformError) -> str:
 
 
 def _with_states(
-    account: Account, place: tuple[str, str, str | None], items: list[dict[str, Any]], seconds: int, first: str | None
+    account: Account, place: tuple[str, str, str | None], items: list[dict[str, Any]], seconds: int
 ) -> None:
     """Add `pull`, `merge_state` and `status_error` to the items that name a pull request."""
     named = [item for item in items if item["repo"] is not None]
@@ -320,7 +323,7 @@ def _with_states(
     if not named:
         return
     try:
-        states = read_states(account, place, [(item["repo"], item["number"]) for item in named], seconds, first)
+        states = read_states(account, place, [(item["repo"], item["number"]) for item in named], seconds)
     except PlatformError as error:
         code = _status_error(error)
         for item in named:
@@ -331,12 +334,9 @@ def _with_states(
         item.update(pull=pull, merge_state=merge_state(pull))
 
 
-def _task_device(account: Account, task: str) -> tuple[dict[str, Any], str | None]:
-    """The task row and the device of its main session (None without one)."""
-    answer = tasks.task_answer(account, uuid_argument(task))
-    session = tasks.main_session(answer)
-    device = session.get("device_id") if session is not None else None
-    return answer["task"], device if isinstance(device, str) else None
+def _task_row(account: Account, task: str) -> dict[str, Any]:
+    """The task row."""
+    return cast(dict[str, Any], tasks.task_answer(account, uuid_argument(task))["task"])
 
 
 # --- commands ---
@@ -347,9 +347,8 @@ def pr_list(
 ) -> dict[str, Any]:
     """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state."""
     wg, task, org = where
-    first: str | None = None
     if task is not None:
-        row, first = _task_device(account, task)
+        row = _task_row(account, task)
         groups = [(find_org(account, str(row["wg_id"])), str(row["wg_id"]))]
     elif wg is not None:
         groups = [(find_org(account, uuid_argument(wg)), wg)]
@@ -363,29 +362,39 @@ def pr_list(
     for place_org, place_wg in groups:
         items, left_out = wg_links(account, place_org, place_wg, task)
         if status:
-            _with_states(account, (place_org, place_wg, task), items, seconds, first)
+            _with_states(account, (place_org, place_wg, task), items, seconds)
         links.extend(items)
         skipped += left_out
     return {"links": links, "unverified": skipped}
 
 
 def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: int) -> dict[str, Any]:
-    """A pull request: its links (task, session, who linked it) and its fresh state."""
+    """A pull request: its links (task, session, who linked it), every task and session involved in it with their
+    roles (ADR-650, `involvement.read`) and its fresh state."""
     repo, number = parse_ref(ref)
-    links = lookup(account, (repo, number), wg)
-    result: dict[str, Any] = {"repo": repo, "number": number, "links": links}
+    found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
+    links = found["links"]
+    result: dict[str, Any] = {
+        "repo": repo,
+        "number": number,
+        "links": links,
+        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated")},
+        "unverified": found["unverified"],
+    }
     shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number}
     if not status:
         return result
-    if links:
-        task = str(links[0]["task_id"])
-        _row, first = _task_device(account, task)
-        place: tuple[str, str, str | None] = (str(links[0]["org_id"]), str(links[0]["wg_id"]), task)
+    tasks_found = found["tasks"]
+    if tasks_found:
+        # the task that owns the pull request (its link) reads the state, else the task that took part first - never
+        # merely the newest one, which may be a review in another workgroup without access to the repository
+        lead = links[0] if links else min(tasks_found, key=lambda item: str(item["first_at"]))
+        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), str(lead["task_id"]))
     elif wg is not None:
-        place, first = (find_org(account, wg), wg, None), None
+        place = (find_org(account, wg), wg, None)
     else:
         return {**result, "pull": None, "merge_state": None, "fixable": False, "status_error": "no_workgroup"}
-    _with_states(account, place, [shown], seconds, first)
+    _with_states(account, place, [shown], seconds)
     pull = shown["pull"]
     return {
         **result,
@@ -399,7 +408,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: i
 def pr_link(account: Account, ref: str, task: str) -> dict[str, Any]:
     """Link the pull request to the task under the workgroup's current epoch, or report the link it has."""
     repo, number = parse_ref(ref)
-    row, _first = _task_device(account, task)
+    row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     existing = lookup(account, (repo, number), wg)
@@ -469,20 +478,21 @@ def fix_conflicts(
     chosen = _chosen_task(links, None if task is None else uuid_argument(task))
     mine = [link for link in links if link["task_id"] == chosen]
     shown = str(mine[0]["repo"]) if mine else repo
-    row, first = _task_device(account, chosen)
-    task_wg = str(row["wg_id"])
+    task_wg = str(_task_row(account, chosen)["wg_id"])
     pull: dict[str, Any] | None = None
     if not anyway:
         place = (find_org(account, task_wg), task_wg, chosen)
-        pull = read_states(account, place, [(shown, number)], seconds, first)[key_of(shown, number)]
+        pull = read_states(account, place, [(shown, number)], seconds)[key_of(shown, number)]
         if not fixable(pull):
             found = merge_state(pull) or pull["code"]
             raise PlatformError("pr_no_conflict", reason="fork" if found == "conflict" and is_fork(pull) else found)
         shown = str(pull["repo"])
     text = instruction(shown, number)
     sent = tasks.task_prompt(account, chosen, text)
+    asked = involvement.record_ask(account, task_wg, (shown, number), chosen)
     return {
         **sent,
+        "asked": asked,
         "repo": shown,
         "number": number,
         "instruction_version": INSTRUCTION_VERSION,
@@ -545,9 +555,10 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "a pull request: the task and session it belongs to and its fresh state (conflict, checking, clean)",
+        "a pull request: every task and session that worked on it with their roles, and its fresh state",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
-        words="pullrequest pull request ansehen aufgabe sitzung konflikt prüfen pr view task session conflict check",
+        words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
+        " involved who subagent review conflict check",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
     )
     sub.add_argument("pull", help=PULL_HELP)

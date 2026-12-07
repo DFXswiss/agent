@@ -26,7 +26,7 @@ from agent_hub.events.notify import announce
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
-from agent_hub.notifications.rules import publish_rows
+from agent_hub.notifications.rules import publish_rows, publish_rows_async
 from agent_hub.orgs import logs, rights
 from agent_hub.orgs.append import Appender, AppendResult, append_batch, require_alongside
 from agent_hub.orgs.genesis import Created, create_org
@@ -77,9 +77,24 @@ def user_of(principal: CurrentPrincipal) -> Appender:
     return actor(principal)
 
 
-def publish_append(result: AppendResult) -> None:
+def publish_append(result: AppendResult, pool: Any) -> None:
     """The live frames and the signal of a committed append (module docstring); the verified log after the append
-    is cached only now, after the commit (`logs.remember`)."""
+    is cached only now, after the commit (`logs.remember`). The notifications of the append read their recipients'
+    unread counts (`agent_hub.notifications.rules.publish_rows`): call it off the event loop, from a request handler
+    `publish_append_async`."""
+    _publish_log(result)
+    publish_rows(result.notices, pool)
+    _publish_after_rows(result)
+
+
+async def publish_append_async(context: HubContext, result: AppendResult) -> None:
+    """`publish_append` from a request handler: the notifications on a worker thread (`publish_rows_async`)."""
+    _publish_log(result)
+    await publish_rows_async(context, result.notices)
+    _publish_after_rows(result)
+
+
+def _publish_log(result: AppendResult) -> None:
     logs.remember(result.org_id, result.log)
     head = result.head
     publish(Audience("org", result.org_id), "log", {"org_id": str(result.org_id), "head": head.to_json()})
@@ -95,11 +110,13 @@ def publish_append(result: AppendResult) -> None:
         # an agent receives on its user's channel (ADR-082)
         publish(Audience(kind, UUID(principal.parent or recipient)), "wraps", {})
     announce(result.events)
-    publish_rows(result.notices)
+
+
+def _publish_after_rows(result: AppendResult) -> None:
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(result.hints)
-    signals.emit("log.appended", org_id=result.org_id, seq=head.seq)
+    signals.emit("log.appended", org_id=result.org_id, seq=result.head.seq)
 
 
 def _create(context: HubContext, appender: Appender, body: CreateOrgRequest) -> Created:
@@ -121,7 +138,7 @@ def _create(context: HubContext, appender: Appender, body: CreateOrgRequest) -> 
 async def post_orgs(context: Context, principal: CurrentPrincipal, body: CreateOrgRequest) -> dict[str, Any]:
     created = await asyncio.to_thread(_create, context, user_of(principal), body)
     if created.result is not None:
-        publish_append(created.result)
+        await publish_append_async(context, created.result)
     answer: dict[str, Any] = {"org_id": str(created.org_id), "default_wg": str(created.default_wg)}
     if created.replayed:
         answer["replayed"] = True
@@ -262,5 +279,5 @@ async def post_log(context: Context, principal: CurrentPrincipal, org: str, body
         if browser_refuses(entry.get("body")):
             raise HubError("request_invalid", detail={"pointers": [f"/entries/{index}"]})
     result = await asyncio.to_thread(_append, context, org_id, user_of(principal), body)
-    publish_append(result)
+    await publish_append_async(context, result)
     return {"head": result.head.to_json()}

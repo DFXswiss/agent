@@ -844,7 +844,7 @@ def test_a_new_member_of_the_private_organization_ends_the_orchestrator(
     assert row is not None
     assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
     published.clear()
-    publish_append(result)
+    publish_append(result, scene.hub.pool)
     assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
     assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
     assert scene.view()["reason"] == "not_private"

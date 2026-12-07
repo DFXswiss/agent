@@ -49,7 +49,8 @@ All settings are environment variables `AGENT_RUNNER_*` ([05 §1.3](../spec/05-r
 an unknown name or an invalid value stops the process with `config_invalid <NAME>` (the value is never echoed).
 Required for the daemon: `AGENT_RUNNER_HUB_URL` (`https://`), `AGENT_RUNNER_PLATFORM_ROOT_KEY`; connecting GitHub with the device flow
 needs `AGENT_RUNNER_GITHUB_CLIENT_ID` (the GitHub App of ADR-015 with the repository permissions Contents, Pull
-requests and Issues "Read and write" and Metadata "Read-only") and, so that one sign-in reaches every repository of
+requests and Issues "Read and write" and Metadata "Read-only"; Actions "Read and write" for `github.get_job_logs` and
+`github.rerun`, ADR-552) and, so that one sign-in reaches every repository of
 the account (rule E-29, ADR-077), `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`: the public client ID of an OAuth App the
 operator registers once at GitHub (Settings → Developer settings → OAuth Apps → New OAuth App; any homepage and
 callback URL, the callback is not used; tick "Enable Device Flow"; no client secret is created or stored). With it

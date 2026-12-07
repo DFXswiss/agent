@@ -129,6 +129,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
+    # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
+    TableRule("task_link", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
@@ -216,6 +218,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # who took part in a pull request (ADR-650): rows of a workgroup, by their task
+    TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
     TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),

@@ -77,7 +77,7 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
         {head}
       </div>
       {failed && <p data-testid="terminal.start.body">{`  ⎿  ${message.body}`}</p>}
-      {view.phase === 'waiting' && <WaitingAction task={task} reason={reason} />}
+      {view.phase === 'waiting' && <WaitingAction task={task} />}
       <div data-testid="terminal.start.steps">
         {view.steps.map((step, index) => (
           <div

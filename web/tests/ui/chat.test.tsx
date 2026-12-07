@@ -18,6 +18,7 @@ import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
 import Markdown from '../../src/ui/task-tabs/chat/Markdown';
 import { UsageSlot, usageStrip } from '../../src/ui/task-tabs/chat/UsageSlot';
 import { I18nProvider } from '../../src/ui/i18n';
+import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { labelDevice } from './device-labels';
@@ -33,6 +34,8 @@ async function taskPage(
     locale?: 'en' | 'de';
     /** The search of the page: the chat tab unless a test names another (`''`: the default tab). */
     search?: string;
+    /** The task's attention record of the hub's read (absent: none). */
+    attention?: unknown;
   } = {},
 ) {
   const t = await taskWorld();
@@ -40,8 +43,11 @@ async function taskPage(
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({
     task: row,
     sessions: options.session === null ? [] : [{ session: sessionRow(t, options.session ?? {}), transitions: [] }],
+    ...(options.attention === undefined ? {} : { attention: options.attention }),
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // the tab "Details" shows the task's links (ADR-455); a hub with the route needs no extra read of the task
+  t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   const search = options.search ?? '?tab=chat';
   const mounted = mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}${search}`, options.locale);
   await screen.findByTestId('task.screen');
@@ -115,6 +121,8 @@ describe('task page', () => {
   it('shows an unverifiable title and the closed state without a task menu', async () => {
     const { t } = await taskPage({
       task: { state: 'closed', closed_at: '2026-11-21T12:00:09.000Z', title_event_id: 'bad' },
+      // the hub's word of a closed task (contracts/changes/ATTENTION-STATE.md)
+      attention: record(TASK, { category: 'done', reason: 'closed' }),
     });
     put(t, {
       ...verified(t, 'task.meta', null),
@@ -125,7 +133,7 @@ describe('task page', () => {
       body: null,
     });
     expect(screen.getByTestId('task.title')).toHaveTextContent('Unverifiable title (signature_invalid)');
-    expect(screen.getByTestId('task.state')).toHaveTextContent('Closed');
+    await waitFor(() => expect(screen.getByTestId('task.state')).toHaveTextContent('Closed'));
     expect(screen.queryByTestId('task.menu')).toBeNull();
   });
 
