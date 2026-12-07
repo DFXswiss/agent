@@ -1419,7 +1419,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
    the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
    target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
-   open); a check the target lost (`gone`) before it started there the source may run itself; the controller sets the
+   open); a check the target lost (`gone`) before it started there - in a restart, or because it cannot read the copy
+   now (`restore_failed`, `context_unavailable`) - the source may run itself; the controller sets the
    commit status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
    work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive
    into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's
