@@ -453,9 +453,7 @@ class Gateway:
             for name, value in upstream.getheaders():
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
-            meter = UsageMeter(
-                streaming=content_type.lower().startswith("text/event-stream"), wire_api=call.wire_api
-            )
+            meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"), wire_api=call.wire_api)
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
