@@ -10,7 +10,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   rotation of the owner's key by a client that does not know further subscriptions leaves none behind (a try that
   wrote nothing is not repeated within `POLL_S`);
 - **when**: every `POLL_S` per record; after `429` not before `max(Retry-After, 300 s)`; a record whose token the usage
-  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login);
+  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a record whose
+  version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is measured
+  at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`;
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -113,6 +115,8 @@ class FurtherPoller:
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it without a token)."""
+    polled: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version of its last measurement (a newer version is measured at once)."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -184,6 +188,7 @@ class FurtherPoller:
             self.logins,
             self.failed,
             self.sent,
+            self.polled,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -281,11 +286,12 @@ class FurtherPoller:
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
-        if state.unavailable_version is not None:
-            if state.unavailable_version == item.version and now < state.unavailable_until:
+        if self.polled.get(item.id, item.version) == item.version:  # else a new version: measured at once
+            if state.unavailable_version is not None:
+                if state.unavailable_version == item.version and now < state.unavailable_until:
+                    return
+            elif now < state.next_at:
                 return
-        elif now < state.next_at:
-            return
         await self.poll(item, state, now)
 
     async def _token(self, item: subscriptions.Subscription) -> str | None:
@@ -303,6 +309,7 @@ class FurtherPoller:
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
+        self.polled[item.id] = item.version
         token = await self._token(item)
         if token is None:
             return
