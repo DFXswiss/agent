@@ -574,6 +574,15 @@ describe('loadHistory', () => {
       ['title', NONE, { type: 'text', text: 'First' }],
       ['title', { type: 'locked' }, { type: 'text', text: 'First' }],
     ]);
+    // the failed events are taken in `scope_seq` order, whatever order they come in: event 2 still locks event 3
+    const unordered = [
+      { scopeSeq: 4, kind: 'task.meta' },
+      { scopeSeq: 2, kind: 'task.meta' },
+    ];
+    expect(brief(historyEntries([], events, people, false, unordered))).toEqual([
+      ['title', NONE, { type: 'text', text: 'First' }],
+      ['title', { type: 'locked' }, { type: 'text', text: 'First' }],
+    ]);
     // without it the equal title is no change; an unverified event of the other kind locks nothing here
     expect(brief(historyEntries([], events, people))).toHaveLength(1);
     expect(brief(historyEntries([], events, people, false, [{ scopeSeq: 2, kind: 'task.fields' }]))).toHaveLength(1);
