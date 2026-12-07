@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from .ai_accounts import load_ai_accounts
+from .ai_accounts import load_ai_accounts, load_driver_configuration
 from .allow import GATE_PAIRS, both_second_reviews_na, evaluate_allow
 from .model_slots import (
     ModelSlots,
@@ -247,6 +247,30 @@ def clear_reply_recovery(c: dict[str, Any]) -> None:
     c.pop("replies_consumed_through", None)
 
 
+DRIVER_PLACEHOLDER = "<driver>"
+
+
+def without_driver_ids(store: Store, message: str) -> str:
+    """``message`` with every driver id of ``drivers.json`` replaced (ADR-657).
+
+    The operator chooses the driver ids, so one may name a vendor or a model of AI;
+    a blocker posted to GitHub names neither, so each id that stands apart from
+    letters and digits reads ``<driver>``. Longer ids go first, so an id inside
+    another one cannot split it. An unreadable configuration names no id.
+    """
+    try:
+        drivers = load_driver_configuration(store.home).drivers
+    except StoreError:
+        return message
+    for driver in sorted(drivers, key=len, reverse=True):
+        message = re.sub(
+            rf"(?<![A-Za-z0-9]){re.escape(driver)}(?![A-Za-z0-9])",
+            DRIVER_PLACEHOLDER,
+            message,
+        )
+    return message
+
+
 def publish_blocker(
     store: Store,
     worker: WorkerConfig,
@@ -308,7 +332,7 @@ def publish_blocker(
             runner,
             repo=target[0],
             number=target[1],
-            body=f"Blocked: {redact(message)}",
+            body=f"Blocked: {redact(without_driver_ids(store, message))}",
             kind=kind,
             occurrence=resolved_occurrence,
             target=target[2],

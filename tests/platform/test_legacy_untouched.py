@@ -91,6 +91,7 @@ ORDERED_NAME_FILES = frozenset(
         "docs/runner.md",
         "examples/a38-review-comments.md",
         "src/agent_cli/coordinator_a38.py",
+        "src/agent_cli/coordinator_github.py",
         "src/agent_cli/coordinator_lanes.py",
         "src/agent_cli/main.py",
         "src/agent_cli/runner_worker.py",
@@ -98,7 +99,9 @@ ORDERED_NAME_FILES = frozenset(
         "tests/test_coordinator.py",
         "tests/test_coordinator_a38.py",
         "tests/test_coordinator_a38_model.py",
+        "tests/test_coordinator_text.py",
         "tests/test_order_report.py",
+        "tests/test_orders_runtime.py",
         "tests/test_runner_worker.py",
     }
 )

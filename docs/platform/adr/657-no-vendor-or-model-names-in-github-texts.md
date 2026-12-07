@@ -67,7 +67,10 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    so. The other texts `agent_cli` posts through its own path name neither the driver nor the model either: a
    rejected gate's review reads `**<stage> <dimension> — rejected** at <head>` (`coordinator_lanes`, `agent gate
    record` in `main.py`), and the runner worker's review and analysis read `Review at <head>: <result>` and
-   `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`). The legacy files this changes outside the
+   `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`). A blocker the coordinator posts names the
+   stage of an incomplete review, not its driver, and every driver id of `drivers.json` in a posted blocker - a
+   configuration error or a lane output may quote one - reads `<driver>` (`coordinator_github.without_driver_ids`,
+   used by `publish_blocker` and the blocker of an incomplete review). The legacy files this changes outside the
    platform areas (the coordinator, the runner worker and their tests, the guides, the worked comments and the review
    skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py` (`ORDERED_NAME_FILES`, next
    to `ORDERED_CI_FILES`).

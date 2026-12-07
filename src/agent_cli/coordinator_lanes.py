@@ -4394,8 +4394,9 @@ def phase_pr_gates(
         f"result={model_result or 'empty'}"
         for prep, _outcome, status, model_result, _evidence in incomplete_outcomes
     )
+    # Posted to GitHub: names the stage, never the driver (ADR-657).
     incomplete_blocker = (
-        f"{vendor} {incomplete_affected} review unavailable/incomplete "
+        f"{stage} {incomplete_affected} review unavailable/incomplete "
         f"({incomplete_details}). Not a code rejection."
     )
     incomplete_excerpts: list[str] = []
@@ -4416,6 +4417,11 @@ def phase_pr_gates(
         # then runs to the end of the text. It can only consume later excerpts,
         # never the status details or the fixed sentence.
         incomplete_blocker += f" Lane output: {'; '.join(incomplete_excerpts)}"
+    from .coordinator_github import without_driver_ids
+
+    # A lane output may quote its driver id; the comment and the stored blocker
+    # carry `<driver>` instead, and both posts of this blocker stay one text.
+    incomplete_blocker = without_driver_ids(store, incomplete_blocker)
     incomplete_retry: list[str] | None = None
 
     # Complete both dimensions' durable work before the first external call.

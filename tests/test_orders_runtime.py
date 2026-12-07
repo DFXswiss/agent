@@ -38,6 +38,7 @@ from agent_cli.coordinator_github import (
     phase_read_replies,
     pin_owner_repository,
     publish_blocker,
+    without_driver_ids,
 )
 from agent_cli.coordinator_lanes import _post_issue_status, phase_pr_gates, write_review_context
 from agent_cli.coordinator_orders import (
@@ -78,6 +79,7 @@ from agent_cli.orders import _render_list, _render_show
 from agent_cli.preconditions import CHECKS
 from agent_cli.runtime import Completed
 from agent_cli.store import Store, StoreError
+from driver_fixtures import write_drivers
 from test_coordinator_support import (
     OPEN_ORDER_SEEDS,
     FakeGh,
@@ -269,6 +271,39 @@ def test_issue_blocker_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     )
     assert len(fake.comments) == 1 and fake.comments[0]["body"].startswith("Blocked: stop")
     assert fake.pr_comments == []
+
+
+def test_a_posted_blocker_names_no_driver_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, worker, fake = prepare(tmp_path, monkeypatch)
+    task = seed_issue_task(store, worker, TID, phase="tests")
+    message = "implementer = driver-a is refused; unknown phase pr_gates_driver-c"
+    lines = publish_blocker(store, worker, task, fake, message)
+    assert lines[0] == f"blocked: {message}"
+    body = comment_posts(store)[0]["payload"]["body"]
+    assert body.startswith(
+        "Blocked: implementer = <driver> is refused; unknown phase pr_gates_<driver>"
+    )
+    assert "driver-a" not in fake.comments[0]["body"]
+    assert "driver-c" not in fake.comments[0]["body"]
+
+
+@pytest.mark.no_pg
+def test_a_driver_id_is_replaced_only_where_it_stands_apart(tmp_path: Path) -> None:
+    write_drivers(tmp_path)
+    store = SimpleNamespace(home=tmp_path)
+    assert without_driver_ids(store, "driver-a, driver-ab and xdriver-b stay") == (
+        "<driver>, driver-ab and xdriver-b stay"
+    )
+
+
+@pytest.mark.no_pg
+def test_without_a_readable_driver_configuration_nothing_is_replaced(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "drivers.json").write_text("[]", encoding="utf-8")
+    assert without_driver_ids(SimpleNamespace(home=tmp_path), "driver-a") == "driver-a"
 
 
 def test_order_blocker_without_draft_is_local_only(
