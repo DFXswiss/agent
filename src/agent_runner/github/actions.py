@@ -292,7 +292,13 @@ async def rerun_check(request: PrecheckRequest) -> PrecheckResult:
     pool = request.context.pool
     async with access.client(request) as github:
         await access.repository(github, repo)
-        run = await read_run(github, repo, run_id, CheckFailed)
+        try:
+            run = await read_run(github, repo, run_id, CheckFailed)
+        except GitHubError as error:  # an App without the Actions permission: the access refusal with its next step
+            refused = reach.refusal(github, repo, error)
+            if refused is not None:
+                raise refused from None
+            raise
         attempt = ops.integer(run.get("run_attempt"))
         if run.get("status") != "completed":
             raise CheckFailed("rights_denied", message=RUNNING)
