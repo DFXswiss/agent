@@ -21,7 +21,7 @@ import { excludedFor } from '../log/platform';
 import { compareSlots, CRED, mayWrapCred, slotKey, type WrapRecord, type WrapSlot } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { selfWrapperKey } from '../github/connection';
+import { selfWrapperKey } from '../github/wrapper-keys';
 import { keyRing, verifiedPlatform } from '../org/batch';
 import { orgEntry } from '../store/slices/orgs';
 import { current, type JobContext, type JobRegistration, type JobRun } from './index';

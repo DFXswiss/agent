@@ -1,6 +1,9 @@
 # ADR-113: Which GitHub account writes – always the person's own in the private organization, optionally a company account in workgroups
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): the company
+account of a team organization is a GitHub App owned by its GitHub organization, acting as `<slug>[bot]`; a person's
+user token is no longer a company account (those records were removed on 2026-12-05), GitHub signs the App's commits
+instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5).
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -72,6 +75,15 @@ An organization whose verified log the runner has not loaded counts as private (
   (`github_identity` of an operation or of `subagent.request`) is not enabled by the migration (the hub does not keep
   those choices); an admin enables it for the workgroup.
 
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the company account of a team
+> organization is a GitHub App owned by its GitHub organization (`agent-platform github connect --org <org> --app-id
+> <id> --private-key <file>`), not the token of a person's GitHub user account; the records of that kind were removed
+> on 2026-12-05. The web's company accounts screen registers none (it names the agent-tool command and the setup
+> guide), and `github connect --org` without `--app-id` stores only the operator's account and refuses any other token
+> (`github_app_refused`, reason `token_company`). Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
+> `github.*` type acts as `<slug>[bot]`, and a default that cannot be read holds the operation instead of falling back
+> to the person's own account. Setup: `docs/github-app-company-identity.md`.
+
 ### 3. A commit of a company account
 When the author or the committer of `github.commit` is a company record:
 - author and committer are that same record (`identity_forbidden` otherwise) – the commit carries the account's login
@@ -92,6 +104,11 @@ When the author or the committer of `github.commit` is a company record:
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
 turn's prompt, the co-author is that person.
 
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** for a GitHub App record the commit is
+> created without author, committer and signature, so GitHub signs it and names the bot (`<slug>[bot] <<bot
+> id>+<slug>[bot]@users.noreply.github.com>`) as author and committer; the record holds no signing key, and
+> `signing: "none"` stays `identity_forbidden`. The trailer of the person and everything else of this section stay.
+
 ### 4. Audit
 Every `operation.*` audit row already names the identity that acted (`github_identity`) and the person it acted for
 (`triggered_by`, `on_behalf_of`, ADR-078 section 6, ADR-095); the operation rows carry both, so the web shows
@@ -109,6 +126,11 @@ person without an own account (section 3), a repository that lists the account t
 required: such a commit is made, and the guard fails it visibly on the pull request until the person connects an own
 account and the commit is made again. The runner does not read the repository's guard configuration.
 
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** `company_accounts` also accepts the bot
+> login of a GitHub App (`<slug>[bot]`, case ignored). A commit whose GitHub author or committer is such a listed login
+> needs the human trailer as above, and a bot is never that human: a trailer whose name or noreply address names a
+> `[bot]` login does not count, listed or not.
+
 ### 6. Web
 The company accounts screen of the organization shows per account the enabled workgroups and lets admins choose them;
 in a private organization it says that every GitHub action uses the person's own account. The workgroup's default
@@ -123,9 +145,11 @@ German and English.
 - A company record that a workgroup used only by naming it per operation, without a default or task choice, is
   `identity_forbidden` there until an admin enables it for the workgroup.
 - A company account without a signing key can no longer commit; reconnecting it with `signing_key: true` creates and
-  registers the key (it needs `write:ssh_signing_key`).
+  registers the key (it needs `write:ssh_signing_key`). (Since ADR-681 a company account is a GitHub App, which needs
+  no signing key.)
 - The key of a company account has the reach of its token: the organization's devices and, once, the storing admin.
-  A device that leaves the organization may have read both; revoke them at GitHub (ADR-078).
+  A device that leaves the organization may have read both; revoke them at GitHub (ADR-078). (For a GitHub App record
+  this is the App's private key; revoke it in the App's settings, ADR-681.)
 - Roll-out: the hub first (migration, endpoints, device state), then runners (`github.enablement` feature); the hub
   refuses a non-empty enablement while a device of the organization has not announced it (`409 peer_outdated`).
 - Old browsers ignore `enablement`; they may offer a company account the hub then refuses with `identity_forbidden`.

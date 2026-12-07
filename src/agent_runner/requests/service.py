@@ -29,7 +29,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    (the slot of a kind is a field of the **decrypted** body, `SLOTS`: `claude.login` - its `subscription_id`, so the
    logins of different subscriptions run side by side, KOR-73, ADR-100 section 2; `vnc.open` - the `id` of its
    screen, so the owner holds one connection per screen, ADR-106; `process.profile` - its `vm` and `target`, so
-   captures of different processes run side by side, ADR-465; a body without it is a slot of its own): a newer
+   captures of different processes run side by side, ADR-465; `terminal.attach` - its `window`, so the windows of a
+   person run side by side, ADR-544; a body without it is a slot of its own): a newer
    root (header time, then ID) replaces the running flow of its slot (the hub has already failed the older chain),
    an older one is answered `{step:"failed", code:"busy"}`; so is a root of a new slot while `MAX_SLOTS` flows of the
    owner and kind run. A kind without handler is answered `failed` `upstream_error`. A follow-up request (`follows` =
@@ -39,7 +40,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    the device, `seq` 1..n per request without a gap, `final:true` on the last. The next `seq` is stored before the
    response is sent and the same envelope is resent on transport errors (the hub accepts an identical retry); a number
    used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`;
-5. **ends** a flow: the handler's final response; the request's 15 minutes (`{step:"failed", code:"timeout"}`); a
+5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`,
+   `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
    the root in two consecutive desired states (answered, expired or replaced: the flow is abandoned without answer);
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
@@ -86,6 +88,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 EXPIRY_S = 15 * 60
+EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600}
+"""A kind whose request lives longer than `EXPIRY_S`, as the hub keeps it (`agent_hub.requests.store.TTL_BY_KIND`):
+the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for hours, not 15 minutes."""
 FUTURE_SKEW_S = 120
 RESPOND_DELAYS = (1.0, 2.0, 4.0)
 MISSING_LIMIT = 2
@@ -97,15 +102,27 @@ REFRESH_TRIES = 3
 """Failed log refreshes after which such a request is judged against the device's copy alone."""
 MAX_WAITING = 10_000
 """Bound of the memory of requests waiting for a log refresh (the oldest entry is dropped when reached)."""
-MAX_SLOTS = 40
-"""Flows of one owner and kind at the same time (the number of subscriptions a user may hold, ADR-100 section 2)."""
+MAX_SLOTS = 200
+"""Flows of one owner and kind at the same time: the number of subscriptions a user may hold
+(`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`, ADR-100 section 2), so every subscription of a user can log in at
+once."""
 SLOTS: dict[str, str | tuple[str, ...]] = {
     "claude.login": "subscription_id",
     "vnc.open": "id",
     "process.profile": ("vm", "target"),
+    "terminal.attach": "window",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
-`process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465)."""
+`process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
+`terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
+window replaces its former connection (ADR-544)."""
+
+
+def expiry(kind: str) -> float:
+    """Seconds a request of `kind` lives after its header time (`EXPIRY_BY_KIND`, else `EXPIRY_S`)."""
+    return EXPIRY_BY_KIND.get(kind, EXPIRY_S)
+
+
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
 CLOSED = frozenset({ANSWERED, FAILED, ABANDONED, REJECTED})
 ATTRIBUTE = "request_service"
@@ -509,7 +526,7 @@ class RequestService:
             raise Refused(error.code) from None
         ts = parse_ms_time(str(header["ts"]))
         now = self.sync.wall()
-        if now - ts > EXPIRY_S:
+        if now - ts > expiry(str(header["kind"])):
             raise Refused("time_skew")
         if ts - now > FUTURE_SKEW_S:
             raise Refused("time_skew", transient=True)
@@ -573,7 +590,7 @@ class RequestService:
             await self.close_unanswerable(request, "upstream_error")
             return
         await self.mark(request, ACTIVE)
-        deadline = self.clock() + (request.ts + EXPIRY_S - self.sync.wall())
+        deadline = self.clock() + (request.ts + expiry(request.kind) - self.sync.wall())
         flow = Flow(service=self, request=request, deadline=deadline)
         self.flows[request.id] = flow
         flow.task = asyncio.create_task(self.run_flow(flow, handler), name=f"request-{request.id}")

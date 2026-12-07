@@ -4,6 +4,7 @@ GitHub double, and the real `git` reading a bundle made from them."""
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -53,6 +54,46 @@ def test_the_fetch_request_wants_each_commit_once_and_is_done() -> None:
     for bad in ([], ["F" * 40], [SHA[:7]]):
         with pytest.raises(ValueError, match="full lower-case SHAs"):
             gitwire.fetch_request(bad)
+
+
+def test_the_fetch_request_of_a_sha256_repository_names_its_format() -> None:
+    wanted = "c" * 64
+    body = gitwire.fetch_request([wanted])
+    assert gitpack.parse_fetch(body) == [wanted]
+    assert gitpack.requested_format(body) == "sha256"
+    assert gitpack.requested_format(gitwire.fetch_request([SHA])) == "sha1"
+    assert body.startswith(b"0012command=fetch\n0019object-format=sha256\n0001")
+    with pytest.raises(ValueError, match="one object format"):
+        gitwire.fetch_request([SHA, wanted])
+    for bad in (["c" * 63], ["C" * 64], ["c" * 41]):
+        with pytest.raises(ValueError, match="full lower-case SHAs"):
+            gitwire.fetch_request(bad)
+
+
+def test_the_bundle_header_of_a_sha256_repository_is_v3_with_its_format() -> None:
+    head = "c" * 64
+    header = gitwire.bundle_header([(head, "refs/heads/head"), (head, "HEAD")])
+    assert header == f"# v3 git bundle\n@object-format=sha256\n{head} refs/heads/head\n{head} HEAD\n\n".encode()
+    with pytest.raises(ValueError, match="bundle refs of more than one object format"):
+        gitwire.bundle_header([(head, "refs/heads/head"), (SHA, "HEAD")])
+
+
+def test_the_pack_of_a_sha256_repository_ends_with_its_sha256() -> None:
+    objects = ObjectStore("sha256")
+    who = Signature("Octo", "octo@example.com", 1_800_000_000)
+    tree = objects.build({"a.txt": (FILE_MODE, objects.put_blob(b"a\n"))})
+    head = objects.put_commit(Commit(tree, (), who, who, "First.\n"))
+    data = gitpack.pack(objects, [head])
+    assert data[-32:] == hashlib.sha256(data[:-32]).digest()
+    out = bytearray()
+    reader = gitwire.Answer(out.extend, "sha256")
+    reader.feed(gitpack.answer(data))
+    reader.close()
+    assert bytes(out) == data
+    sha1 = gitwire.Answer(bytearray().extend)  # read as SHA-1, the trailer of a SHA-256 pack does not match
+    sha1.feed(gitpack.answer(data))
+    with pytest.raises(gitwire.WireInvalid):
+        sha1.close()
 
 
 def test_the_bundle_header_names_its_refs() -> None:

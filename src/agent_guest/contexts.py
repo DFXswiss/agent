@@ -148,7 +148,7 @@ class _Reader:
         size = self._left if size < 0 else min(size, self._left)
         data = os.read(self._fd, size) if size else b""
         if len(data) != size:
-            raise FilesError("unavailable")
+            raise FilesError("unavailable", cause="file_changed")
         self._left -= size
         return data
 
@@ -332,6 +332,30 @@ def turn_ended(lines_from_end: Iterable[bytes]) -> bool:
         blocks = content if isinstance(content, list) else []
         return not any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks)
     return False
+
+
+def waits_for_input(session: Session, quiet_seconds: float, wall: Callable[[], float] = time.time) -> bool:
+    """The session's conversation ends with a final answer (``turn_ended``) and was not written for ``quiet_seconds``
+    (``control_routes.control.end_turn``); False without a conversation file."""
+    if session.uid < 0 or session.claude_session_id is None:
+        return False
+    try:
+        base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
+    except OSError:
+        return False
+    try:
+        fd = _open_conversation(base, cwd_key(session.workspace), session.claude_session_id, session.uid)
+    finally:
+        os.close(base)
+    if fd is None:
+        return False
+    try:
+        info = os.fstat(fd)
+        if wall() - info.st_mtime < quiet_seconds:
+            return False
+        return turn_ended(_lines_backward(fd, complete_length(fd, info.st_size), TAIL_BYTES))
+    finally:
+        os.close(fd)
 
 
 def _open_conversation(base: int, slug: str, claude_session_id: str, uid: int) -> int | None:
@@ -535,7 +559,7 @@ def _ensure_root(sessions_root: str) -> str:
     with contextlib.suppress(FileExistsError):
         os.mkdir(root, 0o700)
     if not stat.S_ISDIR(os.lstat(root).st_mode):
-        raise FilesError("unavailable")
+        raise FilesError("unavailable", cause="stage_root_invalid")
     os.chmod(root, 0o700)
     return root
 

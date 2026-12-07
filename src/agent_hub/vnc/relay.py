@@ -1,9 +1,12 @@
-"""The relay of VNC tunnels (ADR-106 section 3).
+"""The relay of VNC tunnels (ADR-106 section 3) and of terminal tunnels (ADR-544).
 
 A tunnel belongs to one active `vnc.open` device request: its two ends are the WebSocket of the owner's client
-(`GET /v1/vnc/{request}`) and the WebSocket of the request's device (`GET /v1/device/vnc/{request}`). `Tunnels.run`
-holds one end until the other one joins (at most `PAIR_SECONDS`; an end that leaves or sends before is let go at once),
-then tells both ends `{"type":"paired"}` (the waiting end first, before any record is copied) and copies
+(`GET /v1/vnc/{request}`) and the WebSocket of the request's device (`GET /v1/device/vnc/{request}`). A terminal
+tunnel belongs to a `terminal.attach` request in the same way (`agent_hub.terminal.routes`); its client end names the
+pairing message each side gets (`texts`). `Tunnels.run` holds one end until the other one joins (at most
+`PAIR_SECONDS`; an end that leaves or sends before the other one joined is let go at once; a record an end sends
+right after its pairing message is handed on, ADR-544), then tells both ends `{"type":"paired"}` or the message named
+for them (the waiting end first, before any record is copied) and copies
 the binary records of each end to the other unchanged until one end leaves, a record breaks the form (text, or more
 than `RECORD_MAX` bytes) or the request's expiry is reached; then both ends are closed. The records are encrypted by
 the two ends (`agent_runner.vnc.tunnel`): the hub never sees the screen, the keys typed or the one-time password.
@@ -12,7 +15,8 @@ One end per side and request: a second end of the same side is closed at once (p
 the memory of the hub process (the hub runs as one process, runbooks/hub-operation.md).
 
 Audit (metadata only): `vnc.connect` when both ends are joined, `vnc.close {reason, seconds, bytes}` when the tunnel
-ends, both with the user as actor, the device and the request as target.
+ends, both with the user as actor, the device and the request as target (`terminal.connect {session_id, access}` and
+`terminal.close` for a terminal tunnel).
 """
 
 from __future__ import annotations
@@ -60,6 +64,10 @@ class Pair:
     opened: float | None = None
     bytes: int = 0
     reason: str | None = None
+    texts: dict[str, str] = field(default_factory=dict)
+    """The pairing message of a side when it is not `PAIRED` (a terminal tunnel's, set by its client end)."""
+    detail: dict[str, int | str] = field(default_factory=dict)
+    """The detail of the connect audit row (a terminal tunnel's session and access)."""
 
 
 class Tunnels:
@@ -70,22 +78,37 @@ class Tunnels:
         self.clock = clock
         self.pairs: dict[UUID, Pair] = {}
 
-    async def run(self, side: str, end: End, request_id: UUID, *, seconds: float, audit: Audit) -> None:
-        """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring)."""
+    async def run(
+        self,
+        side: str,
+        end: End,
+        request_id: UUID,
+        *,
+        seconds: float,
+        audit: Audit,
+        texts: Mapping[str, str] | None = None,
+        connect: Mapping[str, int | str] | None = None,
+        prefix: str = "vnc",
+    ) -> None:
+        """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring); `texts` are the
+        pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
+        `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`)."""
         pair = self.pairs.setdefault(request_id, Pair(request_id))
         if side in pair.ends:
             await end.close(POLICY_VIOLATION)
             return
         await end.accept()
         pair.ends[side] = end
+        pair.texts.update(texts or {})
+        pair.detail.update(connect or {})
         try:
             if len(pair.ends) == 2:
                 # both ends learn of the pairing before any record is copied (the waiting end first)
-                await pair.ends[OTHER[side]].send_text(PAIRED)
-                await end.send_text(PAIRED)
+                await pair.ends[OTHER[side]].send_text(pair.texts.get(OTHER[side], PAIRED))
+                await end.send_text(pair.texts.get(side, PAIRED))
                 pair.opened = self.clock()
                 pair.ready.set()
-                await audit("vnc.connect", {})
+                await audit(f"{prefix}.connect", dict(pair.detail))
             await self._serve(side, end, pair, seconds)
         finally:
             pair.ends.pop(side, None)
@@ -101,35 +124,50 @@ class Tunnels:
                     seconds_open = int(self.clock() - pair.opened)
                     reason = pair.reason or f"{side}_left"
                     detail: dict[str, int | str] = {"reason": reason, "seconds": seconds_open, "bytes": pair.bytes}
-                    await audit("vnc.close", detail)
+                    await audit(f"{prefix}.close", detail)
 
     async def _serve(self, side: str, end: End, pair: Pair, seconds: float) -> None:
         started = self.clock()
-        if not pair.ready.is_set() and not await self._paired(end, pair, min(self.pair_seconds, seconds)):
-            return
+        early: Mapping[str, Any] | None = None
+        if not pair.ready.is_set():
+            joined, early = await self._paired(end, pair, min(self.pair_seconds, seconds))
+            if not joined:
+                return
         left = seconds - (self.clock() - started)
         try:
-            await asyncio.wait_for(self._copy(side, end, pair), max(left, 0.0))
+            await asyncio.wait_for(self._copy(side, end, pair, early), max(left, 0.0))
         except TimeoutError:
             pair.reason = pair.reason or "expired"
 
     @staticmethod
-    async def _paired(end: End, pair: Pair, seconds: float) -> bool:
+    async def _paired(end: End, pair: Pair, seconds: float) -> tuple[bool, Mapping[str, Any] | None]:
         """Wait for the other end; False when the time runs out or this end leaves (or sends) before it joined, so a
-        gone end never holds its side."""
+        gone end never holds its side. A record this end sent right after its pairing message, while the joining end
+        still tells the other end, is no early record: it is handed on (the second value) and copied first - a
+        program that writes the moment it is paired (an SSH client's version line, ADR-544) is not let go."""
         ready = asyncio.ensure_future(pair.ready.wait())
         leaving = asyncio.ensure_future(end.receive())
         try:
             done, _ = await asyncio.wait((ready, leaving), timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for waiter in (ready, leaving):
-                waiter.cancel()
+            ready.cancel()
+            if leaving not in done:
+                leaving.cancel()
             await asyncio.gather(ready, leaving, return_exceptions=True)
-        return ready in done and leaving not in done
+        if leaving not in done:
+            return ready in done, None
+        message = leaving.result()
+        if len(pair.ends) < 2 or message.get("type") == "websocket.disconnect":
+            return False, None
+        try:  # the joining end sends the pairing messages, then sets it
+            await asyncio.wait_for(pair.ready.wait(), seconds)
+        except TimeoutError:
+            return False, None
+        return True, message
 
-    async def _copy(self, side: str, end: End, pair: Pair) -> None:
+    async def _copy(self, side: str, end: End, pair: Pair, early: Mapping[str, Any] | None = None) -> None:
         while True:
-            message = await end.receive()
+            message, early = (early, None) if early is not None else (await end.receive(), None)
             data = message.get("bytes")
             if message.get("type") == "websocket.disconnect":
                 pair.reason = pair.reason or f"{side}_left"

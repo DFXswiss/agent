@@ -24,6 +24,10 @@ Distinguish a requirement (DESIGN §19.7), an implemented module, and a verified
 deployment. This document does not invent evidence that a device is running the
 coordinator.
 
+Commit SHAs: wherever this document says 40-hex, a 40-digit number or a
+40-character SHA, a full object id of a SHA-256 repository (64 lower-case hex
+digits) is accepted the same way; any other length stays refused.
+
 ## Explicit configuration
 
 `$AGENT_HOME/coordinator.json` starts absent. A missing file, `{}`, or
@@ -429,6 +433,15 @@ One head follows this order:
 | 6 | second review pair | `pr_gates_second` | quality and logic, slot `second` |
 | 7 | second review comment (A38 model route) | `a38_second_comment` | none |
 | 8 | CI, readiness, Ready | `ci` … | none |
+
+This order still runs the complete suite (step 3) before the first review comment (step 5). Since ADR-655
+([Full suite after Review 1](a38.md#full-suite-after-review-1)) the full suite of a pull request runs only after the
+defect-free Review 1 comment of the same head, so step 3 belongs after step 5; the coordinator does not follow that
+order yet. Until it does, the A38 guard refuses the report that step 3 publishes before the first review comment of the
+head (`local CI run started before the defect-free Review 1 comment of this head`): an A38 task of the coordinator
+reaches Ready only with a report waiver of its target repository (for example the write waiver). Moving step 3 behind
+step 5 touches every phase transition of the coordinator (`coordinator_runtime.py`, `coordinator_a38.py`,
+`coordinator_github.py`, `coordinator_lanes.py`, `preconditions.py`) and is a change of its own.
 
 Steps 1 and 2 repeat with fresh implementer and reviewer lanes until approval.
 A rejection at step 3, 4, 6 or 8 returns to step 1 with the findings. Every
@@ -950,8 +963,8 @@ explicitly. Required shape (exact HEAD + base binding):
 
 ```json
 {
-  "head": "<40-hex current clean signed HEAD>",
-  "base": "<40-hex pinned base_sha>",
+  "head": "<40/64-hex current clean signed HEAD>",
+  "base": "<40/64-hex pinned base_sha>",
   "contributing_ok": true,
   "deviation": { "declared": false }
 }
@@ -961,8 +974,8 @@ When a human-authorized exception exists (never inferred):
 
 ```json
 {
-  "head": "<40-hex>",
-  "base": "<40-hex pinned base_sha>",
+  "head": "<40/64-hex>",
+  "base": "<40/64-hex pinned base_sha>",
   "contributing_ok": true,
   "deviation": {
     "declared": true,
@@ -2123,7 +2136,7 @@ PR visibility differs from the stored A38 report; a merged PR cannot be
 remeasured`). An inventory waiver without a report body has nothing to
 revalidate. A later valid merge
 timestamp always replaces a fallback anchor. Merge commit ids must be
-40-character hexadecimal SHAs and merge times must be parseable timezone-aware
+40- or 64-character hexadecimal SHAs and merge times must be parseable timezone-aware
 timestamps. Invalid values are missing. For A38, merged-head/base validation and
 the merged-head second-review outcome are evaluated before retrying a missing or
 non-SHA merge commit, and that retry still happens before visibility, CI, merge

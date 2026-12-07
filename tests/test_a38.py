@@ -1478,7 +1478,7 @@ class LocalCiCliPinTests(unittest.TestCase):
             "checkout, or Git could not report its HEAD, so the report would be written by an "
             "unknown CLI version. Install the "
             f"CLI from a Git checkout at or after {pin}, or set A38_LOCAL_CI_REVISION to its "
-            "40-character commit SHA."
+            "40- or 64-character commit SHA."
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1537,7 +1537,7 @@ class LocalCiCliPinTests(unittest.TestCase):
                 self.assertIn("A38_LOCAL_CI_REVISION", str(raised.exception))
                 self.assertEqual(
                     str(raised.exception),
-                    "A38_LOCAL_CI_REVISION must be a 40-character lowercase hexadecimal "
+                    "A38_LOCAL_CI_REVISION must be a 40- or 64-character lowercase hexadecimal "
                     "commit SHA",
                 )
 

@@ -90,6 +90,79 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "status": {
+              "description": "the state the hub computes (ADR-320 section 1a); clients show it and derive nothing",
+              "type": "object",
+              "properties": {
+                "phase": {
+                  "type": "string",
+                  "enum": [
+                    "closed",
+                    "ended",
+                    "stopping",
+                    "waiting",
+                    "starting",
+                    "paused",
+                    "connecting",
+                    "running"
+                  ]
+                },
+                "step": {
+                  "description": "the session state of a start (phase starting), else null",
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "reason": {
+                  "description": "the failure reason (ended), the pause reason (paused) or the task's waiting reason (starting), else null",
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "until": {
+                  "description": "when a model-quota pause ends by itself, else null",
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    }
+                  ]
+                },
+                "resumable": {
+                  "description": "a prompt of the user continues the orchestrator now (never while a prompt already waits for it)",
+                  "type": "boolean"
+                },
+                "prompt_waiting": {
+                  "description": "a prompt of the task waits undelivered for the session",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "phase",
+                "step",
+                "since",
+                "reason",
+                "until",
+                "resumable",
+                "prompt_waiting"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -99,7 +172,8 @@
             "task_state",
             "created_at",
             "session",
-            "agent"
+            "agent",
+            "status"
           ],
           "additionalProperties": false
         }
