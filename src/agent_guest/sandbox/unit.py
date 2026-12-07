@@ -71,7 +71,11 @@ MODEL_ENV_KEYS = frozenset(
 )
 SESSION_ENV = (("TERM", "xterm-256color"), ("LANG", "C.UTF-8"), ("PATH", "/usr/bin:/bin"))
 
-RESOURCES = ("MemoryMax=4G", "CPUQuota=200%", "TasksMax=256")
+SWAP_MAX = "MemorySwapMax=512M"
+"""The swap one session may use (ADR-364 addendum 1 point 4): the VM's zram is a net for peaks, so a session keeps a
+hard bound - 4G of RAM plus at most 512M of swap, a quarter of the 2 GiB zram of an 8 GiB VM - instead of paging
+without limit and starving the other sessions."""
+RESOURCES = ("MemoryMax=4G", SWAP_MAX, "CPUQuota=200%", "TasksMax=256")
 RUNTIME_MAX = {"main": "8h", "subagent": "30min"}
 
 LANDLOCK_SYSCALLS = "landlock_create_ruleset landlock_add_rule landlock_restrict_self"

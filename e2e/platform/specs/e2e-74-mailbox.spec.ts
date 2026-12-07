@@ -47,8 +47,8 @@ test('@E2E-74 @needs-vm a session finds the sign-in mail of a double with mail.f
     `SELECT id::text FROM hub.wg WHERE org_id = '${uuid(onboarded.org)}' AND is_default`,
   );
 
-  // The mailbox, added and released in the settings.
-  await openSettings(page);
+  // The mailbox, added and released on the page "Connections" of the account (ADR-642).
+  await openSettings(page, 'settings-connections', 'mailboxes.section');
   const section = page.getByTestId('mailboxes.section');
   await section.scrollIntoViewIfNeeded();
   await section.getByTestId('mailboxes.add').click();

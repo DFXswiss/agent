@@ -19,7 +19,11 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive), schedules devices and fans out changes.
 - **Users trust the execution device that serves their workgroup**, not the hub. Browsers and runners encrypt,
   decrypt and verify; keys never leave them unwrapped ([ADR-006](adr/006-passkey-prf-key-management.md),
-  [ADR-007](adr/007-devices-receive-org-key.md)).
+  [ADR-007](adr/007-devices-receive-org-key.md)). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule
+  [E-62](KONZEPT.md#e-62)): a runner device of the platform is only hardware - the credentials, the operations with a
+  credential and the calls to outside services move to the central executor of the platform, and session content is
+  sealed between the guest and its reader (ADR-538 §4a); the runner row and B6 below describe the state built today
+  (devices of an organization: ADR-538 §6, D-538-1).
 - **Identity by invitation, passkey and membership log** without a keys file
   ([ADR-004](adr/004-invitation-identity-without-keys-file.md), [ADR-005](adr/005-invitation-code-lifecycle.md),
   registration only with a proof of the code: [ADR-043](adr/043-invitation-proof-at-registration.md));
@@ -55,9 +59,9 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 | B1 browser ↔ hub | browser | end-to-end encryption, client-side log verification, signed events; the hub can withhold, not read or forge |
 | B2 runner ↔ hub | runner | same as B1; the runner verifies the log and every author signature before acting |
 | B3 hub ↔ internet | hub | signed requests, passkey ceremonies, rate limits, input limits, strict CSP |
-| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys |
+| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys (target of ADR-538 §4a, step P7: the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key) |
 | B5 guest agent ↔ session | guest agent | managed settings + hooks, and the OS sandbox; sessions reach only `127.0.0.1:7700` with a peer-bound token |
-| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks |
+| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks; target of ADR-538: the central executor holds this side, not the runner device of the platform |
 
 Where each check happens: [00 §3.1](spec/00-overview.md#31-where-each-check-happens-binding); threat model and
 residual risks: [04 §9](spec/04-crypto.md#9-threat-model).

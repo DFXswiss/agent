@@ -169,7 +169,9 @@ serves the web build). Each stage is a separate signed commit per repository.
    refuses the parameters is asked again without them (as `core/net/pages.ts`). The rules for the board's listed
    entries and for the device presence poll are documented in the loaders' module comments.
 10. **Work VM runs.** The run list of the session's work VM panel (KOR-29) is a windowed list
-   (`session.workvm.runs`, 20 at a time, at most 100), rendered only while its `details` is open.
+   (`session.workvm.runs`, 20 at a time, at most 100), rendered only while its `details` is open. (Since
+   [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, the list and its ID are gone: the session's chat
+   lists the runs.)
 11. **Audit actions contract.** The rebase had dropped `credit.changed`, `billing.*`, `read.org.billing` and the
    charges reads from `contracts/enums/audit-actions.json`; develop's list is restored with `read.platform.ui_health`
    added, and the web's closed list follows it.
@@ -328,6 +330,7 @@ serves the web build). Each stage is a separate signed commit per repository.
 - **`list:session.workvm.runs`:** the view is right (a collapsed list that exists only while open; the seed has runs).
   The gate's locator `getByTestId('workvm.panel.runs').locator('summary')` also matches the `<summary>` of every run
   row inside the opened list (strict-mode violation, 21 elements) – a gate fix (`:scope > summary`), no product change.
+  (The list and the gate's spec of it are gone since [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04.)
 
 ## 11. Sign-in into a big org: the log readers were super-linear
 
