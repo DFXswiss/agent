@@ -45,7 +45,6 @@ import { listOwnKeys } from './records';
 import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
 
 export const KIND = 'telegram_bot';
-const PATH = `/v1/me/credentials/${KIND}`;
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 /** The link code: 8 Crockford-32 characters (40 random bits). */
 export const LINK_CODE_LENGTH = 8;
@@ -106,7 +105,7 @@ interface Opened {
 /** The stored record, or null when there is none. */
 async function fetchStored(context: RequestsContext): Promise<unknown> {
   try {
-    const answer = await context.client.request('GET', PATH);
+    const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
     return isRecord(answer) ? (answer.record ?? null) : null;
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
@@ -177,7 +176,7 @@ async function put(context: RequestsContext, stored: Fields | null, body: Telegr
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   let answer: unknown;
   try {
-    answer = await context.client.request('PUT', PATH, {
+    answer = await context.client.request('PUT', `/v1/me/credentials/${KIND}`, {
       body: { record, expected_version: expected, bot_id: body.bot_id },
     });
   } catch (error) {
@@ -244,7 +243,7 @@ export async function removeAccount(context: RequestsContext, telegramUserId: nu
 /** Deletes the record (`404` counts as done). */
 export async function disconnectTelegram(context: RequestsContext): Promise<void> {
   try {
-    await context.client.request('DELETE', PATH);
+    await context.client.request('DELETE', `/v1/me/credentials/${KIND}`);
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
