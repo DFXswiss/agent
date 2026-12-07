@@ -2,15 +2,15 @@
 
 A user with the platform role `inviter` (projection `platform_role` of the platform log) creates platform user
 invitations for customers: the browser generates the code, sends only `invite_id`, the public invitation key `pk_inv`
-and the expiry, and hands the code to the customer. The hub keeps an `invite` row (scope `platform`, kind `user`,
-`created_by` = the inviter, `pk_inv`); registering through it needs a signature of `sk_inv` (ADR-043), so other
-inviters, who see the `invite_id` in the listing, cannot take it. A `pk_inv` that is no Ed25519 public key is
-`400 params_invalid`. Expiry: in
-the future and at most 30 days ahead (`03-api.md` section 12). Repeating a create with identical content succeeds
-again; another invitation with the same ID is `409 id_conflict`. Inviters list the platform user invitations (newest
-first, the operator's ones with `created_by` null) and revoke open ones; a used invitation cannot be revoked
-(`invite_consumed`). The registration through a platform invitation (HUB-03) and its use by the private-org genesis
-(HUB-05) work on the same rows.
+and the validity in whole `hours` (the hub sets `expires_at` by its own clock and answers it; the absolute
+`expires_at` that clients before sent is still taken), and hands the code to the customer. The hub keeps an `invite`
+row (scope `platform`, kind `user`, `created_by` = the inviter, `pk_inv`); registering through it needs a signature
+of `sk_inv` (ADR-043), so other inviters, who see the `invite_id` in the listing, cannot take it. A `pk_inv` that is
+no Ed25519 public key is `400 params_invalid`. Expiry: in the future and at most 30 days ahead (`03-api.md` section
+12). Repeating a create with identical content succeeds again; another invitation with the same ID is
+`409 id_conflict`. Inviters list the platform user invitations (newest first, the operator's ones with `created_by`
+null) and revoke open ones; a used invitation cannot be revoked (`invite_consumed`). The registration through a
+platform invitation (HUB-03) and its use by the private-org genesis (HUB-05) work on the same rows.
 
 ADR-079 §3: while the switch `open_platform_invites` of the platform log is on (projection `platform_policy`), every
 user may create platform invitations; such a user without the role lists and revokes only the invitations it created
@@ -19,8 +19,9 @@ itself (the invitation stays mandatory: only who may invite changes).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -34,6 +35,8 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 
 MAX_LISTED = 1000
+MAX_HOURS = LIMITS["invite_max_seconds"] // 3600
+"""The longest expiry a client may ask for in whole hours (30 days, ADR-005)."""
 
 
 OPEN_INVITES = "open_platform_invites"
@@ -79,39 +82,61 @@ def _audit(connection: psycopg.Connection[Any], action: str, user: UUID, invite_
     )
 
 
+@dataclass(frozen=True)
+class Created:
+    """The answer of a create: whether the invitation is new (False: an identical repeat) and its stored expiry."""
+
+    new: bool
+    expires_at: str
+
+
 def create(
-    connection: psycopg.Connection[Any], user: UUID, invite_id: str, *, pk_inv: str, expires_text: str, now: datetime
-) -> bool:
-    """Create a platform user invitation (idempotent for an identical repeat: False)."""
+    connection: psycopg.Connection[Any],
+    user: UUID,
+    invite_id: str,
+    *,
+    pk_inv: str,
+    expires_text: str | None = None,
+    hours: int | None = None,
+    now: datetime,
+) -> Created:
+    """Create a platform user invitation; the expiry is `now + hours` by the hub's clock, or `expires_text` as clients
+    before the hub set it sent it (exactly one of them, `400 request_invalid` with the pointer `/hours` otherwise). An
+    identical repeat answers the stored expiry again (`new` False): for `hours` the same span from the stored creation
+    time."""
+    if (hours is None) == (expires_text is None):
+        raise HubError("request_invalid", detail={"pointers": ["/hours"]})
     require_inviter(connection, user)
-    expires = parse_time(expires_text)
+    expires = now + timedelta(hours=hours) if hours is not None else parse_time(cast(str, expires_text))
     if not now < expires <= now + timedelta(seconds=LIMITS["invite_max_seconds"]):
         raise HubError("request_invalid", detail={"pointers": ["/expires_at"]})
     key = b64u_decode(pk_inv, 32)
     if not ed25519_public_key_valid(key):
         raise HubError("params_invalid", detail={"pointers": ["/pk_inv"]})
     existing = connection.execute(
-        "SELECT scope, kind, created_by, expires_at, pk_inv FROM hub.invite WHERE id = %s FOR UPDATE", (invite_id,)
+        "SELECT scope, kind, created_by, created_at, expires_at, pk_inv FROM hub.invite WHERE id = %s FOR UPDATE",
+        (invite_id,),
     ).fetchone()
     if existing is not None:
-        scope, kind, created_by, stored_expires, stored_key = existing
+        scope, kind, created_by, created_at, stored_expires, stored_key = existing
+        expected = created_at + timedelta(hours=hours) if hours is not None else expires
         if (scope, kind, created_by, stored_expires, stored_key and bytes(stored_key)) != (
             "platform",
             "user",
             user,
-            expires,
+            expected,
             key,
         ):
             raise HubError("id_conflict")
         unchanged()
-        return False
+        return Created(False, format_time(stored_expires))
     connection.execute(
         "INSERT INTO hub.invite (id, scope, kind, created_by, created_at, expires_at, pk_inv)"
         " VALUES (%s, 'platform', 'user', %s, %s, %s, %s)",
         (invite_id, user, now, expires, key),
     )
     _audit(connection, "invite.create", user, invite_id, now)
-    return True
+    return Created(True, format_time(expires))
 
 
 def state_of(used_at: datetime | None, revoked_at: datetime | None, expires_at: datetime, now: datetime) -> str:

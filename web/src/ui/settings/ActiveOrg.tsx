@@ -1,7 +1,9 @@
 // The organization a settings section of the active org works on (KOR-68): its name, and a choice in place when the
 // user is a member of several. Choosing one makes it the active org (its live channel runs) and the last one used on
-// this browser. Without any org the line says so instead of waiting for one.
+// this browser; on a page of an organization (`/o/:org/billing`, ADR-642) it also opens that page of the chosen one.
+// Without any org the line says so instead of waiting for one.
 import { useEffect, useId } from 'react';
+import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { useStore } from '../hooks/useStore';
@@ -21,6 +23,8 @@ export function ActiveOrg({ testId }: { readonly testId: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
   const profile = useStore((state) => state.me.profile, app.store);
   const active = useStore((state) => state.session.activeOrg, app.store);
   const orgs = meOrgs(profile);
@@ -39,6 +43,9 @@ export function ActiveOrg({ testId }: { readonly testId: string }) {
   const choose = (org: string) => {
     app.activate(org);
     app.rememberOrg(org);
+    // on a page of an organization (`/o/:org/billing`, ADR-642) the address names the chosen one
+    const page = matchPath('/o/:org/*', pathname);
+    if (page !== null) navigate(`/o/${encodeURIComponent(org)}/${page.params['*']!}`);
   };
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid={testId}>

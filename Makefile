@@ -38,10 +38,12 @@ platform-ci-concurrent:
 	@printf '%s\n' platform-ci-linux
 	@if [ "$(PLATFORM_TEST_WORKERS)" != 0 ]; then printf '%s\n' platform-e2e; fi
 
-# Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH.
+# Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH. The migration series
+# are checked here, without a database, so a duplicate number fails the static job (scripts/check_migrations.py).
 platform-lint:
 	$(PYTHON) -m ruff check $(PY_PATHS)
 	$(PYTHON) -m ruff format --check $(PY_PATHS)
+	$(PYTHON) scripts/check_migrations.py
 
 platform-types:
 	$(PYTHON) -m mypy

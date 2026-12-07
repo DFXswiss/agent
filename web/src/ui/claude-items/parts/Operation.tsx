@@ -1,17 +1,18 @@
 // A platform operation in the tab "Claude Code" (06-web.md sections 5.2 and 5.4): the operation is the platform's own,
 // so it takes the form Claude Code gives a tool call – `● Type(subject)`, the bullet green once it succeeded, red when
 // it failed, was rejected or denied, dim while it runs; the head links the operation's details – and below it `⎿` lines
-// in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, a test run's
-// summary with its log, listed issues or pull requests, a read issue, the original of a duplicate, the error in red.
-// The data is the operation card's (`chat-items/operation/Card.tsx`, `useOperationView`).
+// in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, listed issues
+// or pull requests, a read issue, the original of a duplicate, the error in red. A test run's summary with its log is
+// the run's own item `test.run` (rule E-61, ADR-642 section 3). The data is the operation card's
+// (`chat-items/operation/Card.tsx`, `useOperationView`).
 import { Link } from 'react-router-dom';
 import type { IssueContent, Listing, ListEntry } from '../../../core/operations/view';
 import { LINK_REL } from '../../../core/chat/links';
 import { useI18n } from '../../i18n';
 import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
-import { FactItem, operationLink, TestRunLine, useOperationView, useTypeLabel } from '../../chat-items/operation/Card';
-import { Branch, Bullet, CLAUDE_LINES } from '../../task-tabs/terminal/look';
+import { FactItem, operationLink, useOperationView, useTypeLabel } from '../../chat-items/operation/Card';
+import { Branch, Bullet } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { FoldedLines } from './common';
 
@@ -174,11 +175,6 @@ export function ClaudeOperation({
             <FactItem key={`${fact.label} ${fact.text}`} fact={fact} org={org} />
           ))}
         </ul>
-      )}
-      {view.testRun !== null && (
-        <div className={`pl-[5ch] ${CLAUDE_LINES}`}>
-          <TestRunLine run={view.testRun} wg={wg} task={task} />
-        </div>
       )}
       {view.listing !== null && <ListingLines listing={view.listing} />}
       {view.issue !== null && <IssueLines issue={view.issue} />}

@@ -39,6 +39,10 @@ const hubRow = (id: string, extra: Record<string, unknown> = {}) => ({
   agent_version: '0.1.0',
   capacity: CAPACITY,
   capacity_low: false,
+  capacity_reasons: [],
+  memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
+  cpu_use: null,
+  session_limit: null,
   assigned_wgs: [],
   ...extra,
 });
@@ -272,7 +276,7 @@ describe('labelling devices without a label', () => {
 
   it('names nothing for an org whose log is not known', async () => {
     const { w, a } = await setup();
-    const rows = [hubRow(a.dev1!.id, { name_hint: 'Mac' }) as HubDevice];
+    const rows = [hubRow(a.dev1!.id, { name_hint: 'Mac' }) as unknown as HubDevice];
     expect(unnamed(w.store.getState(), 'unknown-org', rows, new Set())).toEqual([]);
     expect(unnamed(w.store.getState(), w.org, rows, new Set())).toEqual([{ device: a.dev1!.id, name: 'Mac' }]);
     expect(unnamed(w.store.getState(), w.org, rows, new Set([a.dev1!.id]))).toEqual([]);

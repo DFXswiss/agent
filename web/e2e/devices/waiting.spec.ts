@@ -86,7 +86,7 @@ test('a task that needs GitHub asks for the connection in its chat and goes on w
   await expect(card).toHaveText(/GitHub is connected – the task goes on\./);
   await expect(page.getByTestId('github.token.input')).toHaveCount(0);
   // the settings show the login, the source and the scopes
-  await page.goto('/settings');
+  await page.goto('/settings/connections');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('github.connected')).toHaveText('Connected as octo-cat');
   await expect(page.getByTestId('github.source')).toHaveText('Connected through: Stored token');

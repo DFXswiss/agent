@@ -316,13 +316,14 @@ def test_the_agent_creates_platform_invitations_as_an_inviter(hub: HubHarness) -
         "invite_id": found.invite_id,
         "pk_inv": found.pk_inv,
         "kind": "user",
-        "expires_at": "2026-11-22T12:00:00.000Z",
+        "hours": 24,
     }
     refused = client.post("/v1/platform/invites", json=body)
     assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
     platform.append("role_grant", subject=str(user), role="inviter")
-    assert client.post("/v1/platform/invites", json=body).json() == {}
-    assert client.post("/v1/platform/invites", json=body).json() == {}  # the repeat notifies nobody
+    created = client.post("/v1/platform/invites", json=body).json()
+    assert set(created) == {"expires_at"}
+    assert client.post("/v1/platform/invites", json=body).json() == created  # the repeat notifies nobody
     assert notices(hub, user) == [f"invite_created:{agent.agent_id}:platform"]
 
 
