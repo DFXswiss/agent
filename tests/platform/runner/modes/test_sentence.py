@@ -115,7 +115,7 @@ def test_the_precheck(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
             assert seen == [(b"key", "s", OWNER, "nutze den testmodus", False)]
             # the operation's own stamp of a typed turn goes to the check (ADR-636)
             await op_prechecks.mode_check(request({"mode": "test", "on": True, "quote": "q12"}, typed=True))
-            assert seen[-1] == (b"key", "s", OWNER, "q12", True)
+            assert seen[1:] == [(b"key", "s", OWNER, "q12", True)]
             answer["value"] = False
             with pytest.raises(CheckFailed) as refused:
                 await op_prechecks.mode_check(request({"mode": "test", "on": True}))
