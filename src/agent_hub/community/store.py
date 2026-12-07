@@ -90,20 +90,36 @@ def identity(connection: Connection, user: UUID) -> tuple[bytes, bytes] | None:
     return agent_keys(connection, user) if row is None else (bytes(row[0]), bytes(row[1]))
 
 
-def _member(connection: Connection, user: UUID, *, lock: bool = False) -> tuple[int, datetime | None] | None:
-    suffix = " FOR UPDATE" if lock else ""
+def _member(connection: Connection, user: UUID) -> tuple[int, datetime | None] | None:
     row = connection.execute(
-        f"SELECT last_read_seq, muted_at FROM hub.community_member WHERE user_id = %s{suffix}", (user,)
+        "SELECT last_read_seq, muted_at FROM hub.community_member WHERE user_id = %s", (user,)
     ).fetchone()
     return None if row is None else (int(row[0]), row[1])
 
 
-def require_member(connection: Connection, user: UUID, *, lock: bool = False) -> tuple[int, datetime | None]:
+def require_member(connection: Connection, user: UUID) -> tuple[int, datetime | None]:
     """`409 community_not_member` unless the user joined."""
-    found = _member(connection, user, lock=lock)
+    found = _member(connection, user)
     if found is None:
         raise HubError("community_not_member")
     return found
+
+
+PERSON_ROWS = "(user_id = %(user)s OR user_id IN (SELECT id FROM hub.agent WHERE user_id = %(user)s))"
+"""The member rows of a person: the user's own and those of its agents (ADR-082), with the parameter `user`."""
+
+
+def is_muted(connection: Connection, user: UUID) -> bool:
+    """The person the principal acts for is muted - on the user's row or on the row of any agent of the user: an agent
+    is never more than its user, and a mute named through the agent binds the user (ADR-082). A moderator is never
+    muted (ADR-069 section 5): a user granted the role after a mute named through it or its agent is free."""
+    person = acting_user(connection, user)
+    if is_moderator(connection, person):
+        return False
+    row = connection.execute(
+        f"SELECT 1 FROM hub.community_member WHERE muted_at IS NOT NULL AND {PERSON_ROWS} LIMIT 1", {"user": person}
+    ).fetchone()
+    return row is not None
 
 
 def is_moderator(connection: Connection, user: UUID) -> bool:
@@ -154,8 +170,51 @@ def _message_json(header: Any, ct: bytes, sig: bytes) -> dict[str, Any]:
     return {"header": header, "ct": b64u_encode(ct), "sig": b64u_encode(sig)}
 
 
-def messages(connection: Connection, *, before: int | None, after: int | None, limit: int) -> dict[str, Any]:
-    """A page of messages: newest first before `before`, or ascending after `after`; with the authors' keys."""
+def reader(connection: Connection, user: UUID) -> dict[str, Any]:
+    """The reader's figures the hub serves with `GET /v1/community`, `GET /v1/community/messages`,
+    `PUT /v1/community/read` and `DELETE /v1/community/messages/{id}` (14-community.md section 4.1): the unread
+    messages of others after the read position (removed ones never count), the newest `seq`, the read position (0
+    before joining) and whether the reader ever posted."""
+    member = _member(connection, user)
+    last_read = 0 if member is None else member[0]
+    posted = connection.execute("SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1", (user,)).fetchone()
+    unread = connection.execute(
+        "SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
+        (last_read, user),
+    ).fetchone()
+    return {
+        "unread": int(cast(tuple[int], unread)[0]),
+        "head_seq": head_seq(connection),
+        "last_read_seq": last_read,
+        "posted": posted is not None,
+    }
+
+
+def actions(deleted: str | None, *, own: bool, moderator: bool, author_moderator: bool) -> list[str]:
+    """What the viewer may do on a message (14-community.md section 4.1, the rights `delete` and `set_mute` enforce):
+    nothing on a removed one; `delete` on its own (`own`: the author acts for the same user as the viewer, as `delete`
+    decides it - an own-identity agent and its user, ADR-082); as a moderator `remove`, and `mute` unless the author is
+    a moderator (who cannot be muted)."""
+    if deleted is not None:
+        return []
+    if own:
+        return ["delete"]
+    if not moderator:
+        return []
+    return ["remove"] if author_moderator else ["remove", "mute"]
+
+
+def messages(
+    connection: Connection,
+    *,
+    before: int | None,
+    after: int | None,
+    limit: int,
+    viewer: UUID,
+    moderator: bool,
+) -> dict[str, Any]:
+    """A page of messages: newest first before `before`, or ascending after `after`; with the authors' keys, the
+    actions of `viewer` (`moderator`: the viewer's user is a moderator) and the viewer's figures (`reader`)."""
     if after is not None:
         rows = connection.execute(
             "SELECT seq, id, author_id, created_at, deleted_as, header, ct, sig FROM hub.community_message"
@@ -185,6 +244,16 @@ def messages(connection: Connection, *, before: int | None, after: int | None, l
     )
     found = {str(row[0]) for row in keys}
     agents = agent_authors(connection, [author for author in authors if str(author) not in found])
+    described = {
+        **{
+            str(user_id): {"sig_pub": b64u_encode(bytes(sig_pub)), "moderator": bool(is_mod)}
+            for user_id, sig_pub, is_mod in keys
+        },
+        **agents,
+    }
+    # "own" exactly as `delete` decides the author role: the same acting user (an agent acts for its user, ADR-082)
+    me = acting_user(connection, viewer)
+    owners = {author: acting_user(connection, author) for author in authors}
     return {
         "messages": [
             {
@@ -194,17 +263,18 @@ def messages(connection: Connection, *, before: int | None, after: int | None, l
                 "created_at": format_time(created_at),
                 "deleted": deleted_as,
                 "message": None if deleted_as is not None else _message_json(header, bytes(ct), bytes(sig)),
+                "actions": actions(
+                    deleted_as,
+                    own=owners.get(author) == me,
+                    moderator=moderator,
+                    author_moderator=described.get(str(author), {}).get("moderator") is True,
+                ),
             }
             for seq, message_id, author, created_at, deleted_as, header, ct, sig in rows
         ],
-        "authors": {
-            **{
-                str(user_id): {"sig_pub": b64u_encode(bytes(sig_pub)), "moderator": bool(moderator)}
-                for user_id, sig_pub, moderator in keys
-            },
-            **agents,
-        },
+        "authors": described,
         "next_before": next_before,
+        **reader(connection, viewer),
     }
 
 
@@ -335,15 +405,16 @@ def delete(
     return role, seq
 
 
-def mark_read(connection: Connection, user: UUID, seq: int) -> int:
-    """Move the read position forward to `seq` (never back, never beyond the newest message)."""
+def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
+    """Move the read position forward to `seq` (never back, never beyond the newest message); the reader's figures
+    after the move (`reader`)."""
     require_member(connection, user)
-    row = connection.execute(
+    connection.execute(
         "UPDATE hub.community_member SET last_read_seq = GREATEST(last_read_seq, LEAST(%s,"
-        " (SELECT COALESCE(max(seq), 0) FROM hub.community_message))) WHERE user_id = %s RETURNING last_read_seq",
+        " (SELECT COALESCE(max(seq), 0) FROM hub.community_message))) WHERE user_id = %s",
         (seq, user),
-    ).fetchone()
-    return int(cast(tuple[int], row)[0])
+    )
+    return reader(connection, user)
 
 
 def mutes(connection: Connection) -> list[dict[str, str]]:
@@ -354,20 +425,37 @@ def mutes(connection: Connection) -> list[dict[str, str]]:
     return [{"user": str(user_id), "muted_at": format_time(muted_at)} for user_id, muted_at in rows]
 
 
-def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> bool:
-    """Mute or unmute a member; True when the state changed (audited)."""
-    if muted and is_moderator(connection, target):
+def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> UUID | None:
+    """Mute or unmute a member and with it the person it acts for: a mute named through an agent binds its user and
+    every agent of the user, a moderator's agent is not muted, and an unmute through any of them frees them all
+    (ADR-082). The member rows of the person are locked first, in a fixed order: two moderators who name the person
+    through different IDs at once change it once. Returns the user to tell when the state changed (audited), else
+    None."""
+    user = acting_user(connection, target)
+    if muted and is_moderator(connection, user):
         raise HubError("forbidden")
-    found = _member(connection, target, lock=True)
-    if found is None:
+    locked = connection.execute(
+        f"SELECT user_id FROM hub.community_member WHERE {PERSON_ROWS} ORDER BY user_id FOR UPDATE", {"user": user}
+    ).fetchall()
+    if target not in {row[0] for row in locked}:
         raise HubError("not_found")
-    if (found[1] is not None) == muted:
+    if muted:
+        changed = not is_muted(connection, target)
+        if changed:
+            connection.execute(
+                "UPDATE hub.community_member SET muted_at = %s, muted_by = %s WHERE user_id = %s",
+                (now, moderator, target),
+            )
+    else:
+        freed = connection.execute(
+            "UPDATE hub.community_member SET muted_at = NULL, muted_by = NULL"
+            f" WHERE muted_at IS NOT NULL AND {PERSON_ROWS} RETURNING user_id",
+            {"user": user},
+        ).fetchall()
+        changed = bool(freed)
+    if not changed:
         unchanged()
-        return False
-    connection.execute(
-        "UPDATE hub.community_member SET muted_at = %s, muted_by = %s WHERE user_id = %s",
-        (now if muted else None, moderator if muted else None, target),
-    )
+        return None
     audit(
         connection,
         now,
@@ -376,7 +464,7 @@ def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool,
         target_kind="user",
         target_id=str(target),
     )
-    return True
+    return user
 
 
 def moderators(connection: Connection) -> list[dict[str, str]]:

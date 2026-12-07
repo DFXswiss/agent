@@ -17,6 +17,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
+import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
@@ -64,6 +65,7 @@ import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import { useViews, ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tasks';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 /** The choice shown while a saved view picked several organizations or workgroups. */
@@ -276,7 +278,16 @@ export function OverviewScreen() {
     () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
     [labels, table.filters],
   );
-  const loaded = useTaskCounts(listOrgs, key, picked, wgs);
+  // the hub counts exactly what the list shows: the chosen workgroups, or every organization of the user but the
+  // ones not listed (not verified, or not chosen by a view) – over too many of those the listed workgroups
+  // (`countsScope`); while neither fits one address the counters stay pending (`countsPending`, no request)
+  const scope = countsScope(
+    listOrgs,
+    picked,
+    places,
+    all.filter((id) => !listOrgs.includes(id)),
+  );
+  const loaded = useTaskCounts(listOrgs, key, scope.picked, wgs, scope.excluded);
   // the grouping of the list and the table (ADR-455 section 5a)
   // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
   const groupBy = groupingFor(grouping.by, fields);

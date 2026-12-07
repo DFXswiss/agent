@@ -1,41 +1,28 @@
 // The work VM panel of a session (13-work-vm.md section 10, KONZEPT ideas 27, 28 and 46, ADR-080): the state of the
 // session's work VM – none, starting (countdown to the 10 s target while its `workvm.request` operation is open or
 // an implicit start wrote `starting`), running, stopped (paused session; it starts again on the next use) or deleted
-// with the reason –, its size, the runtime of this VM (ticking every second while it runs), the runs of the session
-// (command, state, exit code, duration, stored output and full log: the `workvm.run` chat item) and its test runs
-// (latest per run, the newest `PANEL_TESTS`: state, summary and log, the `test.run` chat item), each in a collapsed
-// list.
+// with the reason –, its size and the runtime of this VM (ticking every second while it runs). The runs and test runs
+// of the session are the `workvm.run` and `test.run` items of its chat, their one place on the page (rule E-61,
+// ADR-642: until then this panel listed them a second time).
 // The panel has no "release" button: only the session can request operations (decision UI-1 of KOR-29); the VM is
 // torn down when the session releases it, after the idle time or when the session ends.
-import { useEffect, useMemo, useState } from 'react';
-import { selectTestRuns } from '../../../core/chat/testrun';
+import { useEffect, useMemo } from 'react';
 import {
   formatRuntime,
   selectWorkvmRequests,
-  selectWorkvmRuns,
   selectWorkvmStates,
   START_TARGET_MS,
   workvmPanel,
   workvmRuntime,
-  type WorkvmRun,
   type WorkvmState,
 } from '../../../core/chat/workvm';
-import { parseTime } from '../../../core/encoding/time';
 import { ensureOperations } from '../../../core/operations/load';
-import { TestRunView } from '../../chat-items/test.run';
-import { RunView } from '../../chat-items/workvm.run';
 import { useStateTitle } from '../../chat-items/workvm.state';
-import { OpenLog } from '../../logs/LogView';
 import { Digits, Ring, useSeconds } from '../../countdown/parts';
 import { TICK_MS, useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import '../../../core/i18n/lazy/testrun';
-
-/** At most this many test runs (the newest) are listed (a long session must not grow the panel without bound). */
-export const PANEL_TESTS = 50;
 
 function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) {
   const { t, locale } = useI18n();
@@ -57,65 +44,6 @@ function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) 
   );
 }
 
-/** Runs of the run list rendered at first and per move, and the cap (ADR-086 section 1). */
-export const RUNS_PAGE = 20;
-export const RUNS_MAX = 100;
-
-interface RunEntry {
-  readonly run: WorkvmRun;
-  readonly wg: string;
-  readonly task: string;
-}
-
-const runKey = (entry: RunEntry): string => entry.run.job_id;
-
-function RunRow({ item }: { readonly item: RunEntry }) {
-  const { t } = useI18n();
-  const { run, wg, task } = item;
-  return (
-    <RunView
-      run={run}
-      at={parseTime(run.started_at)}
-      log={
-        (run.log ?? null) === null ? null : (
-          <OpenLog source={{ wg, task, ref: run.job_id, log: run.log! }} label={t('workvm.run.log')} />
-        )
-      }
-    />
-  );
-}
-
-const sameRun = (a: RunEntry, b: RunEntry): boolean => a.run === b.run && a.wg === b.wg && a.task === b.task;
-
-/** The session's runs, newest first, collapsed; the list exists only while open and is windowed. */
-function Runs({ runs, wg, task }: { readonly runs: readonly WorkvmRun[]; readonly wg: string; readonly task: string }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const entries = useMemo(() => runs.map((run) => ({ run, wg, task })), [runs, wg, task]);
-  return (
-    <details data-testid="workvm.panel.runs" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-800">
-        {t('workvm.panel.runs', { count: runs.length })}
-      </summary>
-      {open && (
-        <WindowedList
-          listId="session.workvm.runs"
-          items={entries}
-          getKey={runKey}
-          Row={RunRow}
-          same={sameRun}
-          newest="start"
-          size={RUNS_PAGE}
-          page={RUNS_PAGE}
-          maxRows={RUNS_MAX}
-          className="flex flex-col gap-2"
-          testId="workvm.panel.runs.list"
-        />
-      )}
-    </details>
-  );
-}
-
 export function WorkvmPanel({
   wg,
   task,
@@ -132,14 +60,6 @@ export function WorkvmPanel({
     useMemo(() => selectWorkvmStates(wg, task, session), [wg, task, session]),
     app.store,
   ).session;
-  const runs = useStore(
-    useMemo(() => selectWorkvmRuns(wg, task, session), [wg, task, session]),
-    app.store,
-  );
-  const tests = useStore(
-    useMemo(() => selectTestRuns(wg, task, session), [wg, task, session]),
-    app.store,
-  );
   const requests = useStore(
     useMemo(() => selectWorkvmRequests(session), [session]),
     app.store,
@@ -183,29 +103,6 @@ export function WorkvmPanel({
       <p className="text-xs text-gray-600" data-testid="workvm.panel.note">
         {t(panel.phase === 'none' ? 'workvm.panel.none' : 'workvm.panel.release')}
       </p>
-      {runs.length > 0 && <Runs runs={runs} wg={wg} task={task} />}
-      {tests.length > 0 && (
-        <details data-testid="workvm.panel.tests">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-800">
-            {t('testrun.panel.runs', { count: tests.length })}
-          </summary>
-          <ul className="flex flex-col gap-2">
-            {tests.slice(0, PANEL_TESTS).map((run) => (
-              <li key={run.run_id}>
-                <TestRunView
-                  run={run}
-                  at={parseTime(run.started_at)}
-                  log={
-                    run.log === null ? null : (
-                      <OpenLog source={{ wg, task, ref: run.run_id, log: run.log }} label={t('testrun.log')} />
-                    )
-                  }
-                />
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </section>
   );
 }

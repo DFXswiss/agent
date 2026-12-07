@@ -1,6 +1,7 @@
 # ADR-080: Test runs as platform operations – a fresh VM per run, kept logs, billed and well-ended work VMs
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §1 (the duplicate join) - with the last steps of P7 the session's guest hands the runner a digest over the fields of the join, and the runner joins by that digest; §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no
@@ -128,8 +129,9 @@ Status: Accepted (2026-11-24)
   the countdown as for `workvm.request`.
 - Event `test.run` (scope `wg`, author the device): written when a run starts (`running`) and when it ends, with the
   result fields plus `operation_id`, `kind`, `command` (≤ 4096 characters), `cwd`, `size`, `started_at`, `ended_at`.
-  Web: chat card "Tests: 3 failed – open log", the operation card, the session's runs in the work VM panel, a windowed
-  log viewer with download. `agent-platform test list|show|log`.
+  Web: chat card "Tests: 3 failed – open log", the operation card, a windowed log viewer with download (the list of
+  the session's runs in the work VM panel is gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the
+  session's chat lists them). `agent-platform test list|show|log`.
 
 ## Consequences
 - The hub learns no content: run results and logs are encrypted; the hub stores the operation record, sealed chunks

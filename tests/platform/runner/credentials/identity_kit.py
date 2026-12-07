@@ -176,9 +176,14 @@ def session_of(
     )
 
 
-def operation_of(actor: str | None = ALICE, op_type: str = "github.comment") -> Any:
-    """An operation with its stamped acting user (HOT-14)."""
-    return SimpleNamespace(id=uuid7(), type=op_type, actor_id=actor, params={})
+SAME = "same"
+"""`operation_of(owner=SAME)`: the task owner is the acting user."""
+
+
+def operation_of(actor: str | None = ALICE, op_type: str = "github.comment", *, owner: str | None = SAME) -> Any:
+    """An operation with its stamped acting user (HOT-14) and its task owner (ADR-628; by default the acting user)."""
+    task_owner = actor if owner == SAME else owner
+    return SimpleNamespace(id=uuid7(), type=op_type, actor_id=actor, owner_id=task_owner, params={})
 
 
 async def deliver(

@@ -195,9 +195,12 @@ Operation types and parameter examples:
   the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Every
   comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
   `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
-  `<details>`; a text that breaks them is refused with `params_invalid` and a message `comment_rules=<codes>: ...`
-  naming each rule and its fix - correct the text and send it again. Put the finished text into `body` directly, not into a file of the work VM. A
-  comment carries content of the pull request or issue only, never a message to a person (`person.request`):
+  `<details>`. A pull request text may also show, after its summary and before `<details>`, the sections
+  `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
+  most six sentences or lines; no other heading. A text that breaks them is refused with `params_invalid` and a
+  message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again. Put the
+  finished text into `body` directly, not into a file of the work VM. A comment carries content of the pull request
+  or issue only, never a message to a person (`person.request`):
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and
@@ -268,7 +271,7 @@ Operation types and parameter examples:
   answer on that task's whiteboard or complete it. `text` holds the question, the context and what you need back (up
   to 4000 characters), `urgency` is optional; the result names the task (`task_id`):
   `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "Which window suits you: Tuesday or Thursday morning?"}}`
-- `github.list_identities` – the GitHub accounts you may act with in this task (your instructing user's own accounts,
+- `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts,
   company accounts of the organization, the operator's account), the one that applies now and the people you may name
   as co-authors; every other `github.*` type takes an optional `github_identity` (an `id` of this list), and
   `github.commit` also `author`, `committer` (account `id`s), `co_authors` (user IDs of this list) and `signing`
@@ -384,6 +387,18 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
+
+## No vendor or model names on GitHub
+
+No text you send to GitHub names a vendor or a model of AI, carries a "Generated with" footer or a co-author trailer
+of AI: pull request titles and texts, comments, review comments and local CI reports, issues, labels and commit
+messages. The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: ...` that names
+the field, the line and the column: correct the text and send it again. An A38 review comment names your review
+session instead of a model: the titles read `First review with Review session <ID>` / `Erster Review mit Review
+session <ID>` (`Second review` / `Zweiter Review` for the second run), and every pass lane records `Provider: agent`,
+`Model: Review session <ID>` and `Model number: <ID>`, where `<ID>` is your session ID (`get_context`). The content of
+files in a commit is not judged. When a word of that kind cannot be left out of a text (a path, a branch name), do not
+look for a way around the refusal: report the case to the person.
 
 ## The full test suite runs only after Review 1
 
@@ -606,7 +621,8 @@ workgroup) and the period; take both from it.
 
 ## Hosted orchestrator
 
-When the context of this session says that it is the user's hosted orchestrator, you do nothing yourself: you only
+When the context of this session says that it is a hosted orchestrator of the user (the user may have several, each a
+task of its own, next to local ones), you do nothing yourself: you only
 capture tasks and manage other sessions. The tools of the MCP server `orchestrator` act for the user on
 agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 

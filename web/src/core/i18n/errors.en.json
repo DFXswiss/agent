@@ -60,8 +60,8 @@
     "action": "Raise the budget or wait for the next period."
   },
   "capacity_exhausted": {
-    "title": "Devices fully used",
-    "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
+    "title": "Waiting for a free device",
+    "body": "No execution device could start the session just now (memory, CPU or disk busy) – the platform starts the task again as soon as there is room.",
     "action": "No action needed."
   },
   "ceremony_invalid": {
@@ -169,6 +169,11 @@
     "body": "The execution device is offline – the task starts as soon as it is back.",
     "action": "No action needed."
   },
+  "device_short": {
+    "title": "Ended for a move to a device with room",
+    "body": "This session ended because its device had no room and the task is to move to a device with room. The task continues from its last saved checkpoint.",
+    "action": "Nothing to do – the task continues by itself."
+  },
   "device_shutdown": {
     "title": "Execution device shut down",
     "body": "The execution device was shut down while the session was running.",
@@ -236,7 +241,7 @@
   },
   "identity_forbidden": {
     "title": "This GitHub account cannot be used here",
-    "body": "Only your own accounts and the company accounts of this organization can be chosen for its tasks.",
+    "body": "Only the task owner's own accounts and the company accounts of this organization enabled for the workgroup can be chosen for a task.",
     "action": "Choose another account or Automatic."
   },
   "identity_unavailable": {
@@ -432,12 +437,12 @@
   "model_access_unavailable": {
     "title": "No model access",
     "body": "No usable model access is configured for this task.",
-    "action": "Add model access in the settings."
+    "action": "Add model access under “AI subscriptions › Model access”."
   },
   "model_not_allowed": {
     "title": "Model not allowed",
     "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model in the settings."
+    "action": "Choose another model under “AI subscriptions › Model access”."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",
@@ -491,7 +496,7 @@
   },
   "orchestrator_unavailable": {
     "title": "Not possible for this session",
-    "body": "Only a running main session of your own task in your private organization on DFX hardware can become your main orchestrator.",
+    "body": "Only a running main session of your own task in your private organization on DFX hardware can become one of your orchestrators.",
     "action": "Open such a session, or connect your AI agent from your computer."
   },
   "origin_mismatch": {

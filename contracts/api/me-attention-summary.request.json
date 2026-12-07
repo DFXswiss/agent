@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-attention-summary.request.json",
+  "title": "GET /v1/me/attention/summary request",
+  "description": "query parameters (03-api.md section 4.6, HOME-TOTALS)",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "lower bound of done_since and closed_since of every org; default the last 24 h"
+    }
+  },
+  "additionalProperties": false
+}

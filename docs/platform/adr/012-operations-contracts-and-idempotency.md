@@ -1,6 +1,7 @@
 # ADR-012: Operations, formal checks and idempotency (KONZEPT §11, §14.5)
 
 Status: Accepted (2026-11-21)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the runner's formal checks on plaintext - with the last steps of P7 the session's guest makes them for the sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` against the same contracts and hands the runner the outcome (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): §10, §11, §14.5
 - Deviates from DESIGN.md: partly (§19.3 kept in spirit)

@@ -33,7 +33,7 @@ from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
 from .test_a38 import review_body
 from .test_app_pipeline import Kit, app_world
-from .test_app_refs import WORKFLOW, gated, with_app
+from .test_app_refs import WORKFLOW, agent_ci_green, gated, with_app, with_base_checks
 from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
 from .test_merge import REVIEW as REVIEW_PROFILE
 from .test_merge import profiles, verdict, with_reviews
@@ -338,10 +338,13 @@ def test_each_ref_move_of_a_workflow_change_needs_workflows(store_dsn: str, star
 def test_a_merge_needs_each_permission_its_gates_read(
     store_dsn: str, start_github: Any, tmp_path: Path, gate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world_with())
+    data = world_with()
+    github = start_github(world=with_base_checks(data) if gate == "agent_ci" else data)
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
     repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+    if gate == "agent_ci":
+        agent_ci_green(github, head)
     repo(github).reviews.append(Review(901, 1, "other-user", "APPROVED", head, "", 1_800_000_000))
     criteria = {
         "checks_green": {"checks_green": True},

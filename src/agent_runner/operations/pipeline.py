@@ -6,23 +6,24 @@
 `operations`) and by a scan every `PERIOD_S`:
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
-   whether a GitHub identity may be available for the acting user (`github.identity.available`, KOR-47; the acting
-   user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the receipt -
-   never the task owner as such), the task's commits, then the formal checks (`checks.check`), the type enabled on
-   this device (an executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's
-   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except
-   `github.app.NotInstalled` - the company account's GitHub App is not installed on the repository, ADR-681 - which is
-   `repo_not_accessible` with the next step to install it, `ops.not_installed`, held like every access refusal;
-   every `github.*` pre-check first resolves the identity the operation acts with, `github.identity`) and the
-   attribution (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"`
-   skips them: its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting
-   user (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
-   `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
+   whether a GitHub identity may be available for the task owner (`github.identity.available`, KOR-47, ADR-628; the
+   acting user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the
+   receipt, required for any personal connection, whose own account is used only when that person is the owner), the
+   task's commits, then the formal checks (`checks.check`), the type enabled on this device (an executor, and a
+   pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check (`extensions.PRECHECKS`;
+   any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` - the company account's
+   GitHub App is not installed on the repository, ADR-681 - which is `repo_not_accessible` with the next step to
+   install it, `ops.not_installed`, held like every access refusal; every `github.*` pre-check first resolves the
+   identity the operation acts with, `github.identity`) and the attribution (`register.attribution`: the identity of a
+   `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. An operation that needs
+   a personal connection (`acting.needs`) without an acting user (prompts of more than one person in the turn, or none
+   known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`, and one of a session without a known
+   task owner with `identity.OWNER_UNKNOWN`: it never uses anybody's connection and is never held.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
    = the request plus `HOLD_S`, and one `session.status` event `{state:"waiting", waiting_for:"github_connection",
-   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the acting user, who is asked to connect;
+   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect, ADR-628;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
    credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
@@ -76,15 +77,19 @@
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice.
+   twice. A planned restart avoids that with a drain (`drain.py`): while its marker holds, no executor starts - checked
+   in the transaction that would set `executing` -, an accepted operation stays `accepted` until the release ends the
+   drain (`drain_held` in the log, once per operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
-   status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the acting user
-   - the only person whose connection its checks and executor used or could use, HOT-14), then the
+   status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
+   the task owner - the only person whose connection its checks and executor used or could use, HOT-14; `dedupe_tag`:
+   the tag of the operation's registration when it had a dedupe slot), then the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
    `existing:true` (an open pull request found by the executor) is answered `status:"duplicate"` without `duplicate_of`.
 6. **Duplicates** (`_duplicate`): the original's outcome from its local row or its verified `operation.result` event
-   (`results.original_outcome`, an inbox pull per poll while the original is not local), polled every second
+   (`results.original_outcome`, an inbox pull per poll while the original is not local), counted only when the
+   original carries this operation's dedupe tag (any other original the hub names stays unanswered), polled every second
    within the MCP wait (20 s from the request): `duplicate` with `duplicate_of` and the original's result; an original
    that failed gives `failed` with its error; nothing final in time gives `pending` with `duplicate_of`.
 7. **Answer** (`_deliver`): up to 3 attempts (1 s, 2 s); a refusal of the guest (the pending call is unknown or
@@ -126,7 +131,7 @@ from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
-from agent_runner.operations import checks, records, register, results, rules
+from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -162,11 +167,13 @@ from agent_runner.vm import records as vm_records
 
 
 def _connection_of(op: Operation) -> dict[str, str]:
-    """`connection_of` of the result event (HOT-14): the acting user of a type that needs a personal connection - the
-    only person whose connection its pre-checks and executor used or could use; nothing otherwise."""
-    if op.actor_id is None or acting.needs(op.type) is None:
+    """`connection_of` of the result event (HOT-14, ADR-628): the task owner of a type that needs a personal connection
+    while an acting user instructed the turn - the only person whose connection its pre-checks and executor used or
+    could use (`acting.identity_user`); nothing otherwise."""
+    user = acting.identity_user(op)
+    if user is None or acting.needs(op.type) is None:
         return {}
-    return {"connection_of": op.actor_id}
+    return {"connection_of": user}
 
 
 ATTRIBUTE = "operation_pipeline"
@@ -229,19 +236,19 @@ WAITING_TEXTS = {
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
-    "github_connection": "The person who gave this instruction did not connect GitHub within 15 minutes.",
-    "github_access": "The person who gave this instruction did not give the GitHub connection access to the"
+    "github_connection": "The task owner did not connect GitHub within 15 minutes.",
+    "github_access": "The owner of the task's GitHub identity did not give the GitHub connection access to the"
     " repository within 15 minutes.",
 }
 FULL_MESSAGES = {
-    "github_connection": "The person who gave this instruction is already being asked to connect GitHub. Wait for"
-    " the pending GitHub operations of this session before you request more.",
-    "github_access": "The person who gave this instruction is already being asked to give GitHub access. Wait for"
+    "github_connection": "The task owner is already being asked to connect GitHub. Wait for the pending GitHub"
+    " operations of this session before you request more.",
+    "github_access": "The owner of the task's GitHub identity is already being asked to give GitHub access. Wait for"
     " the pending GitHub operations of this session before you request more.",
 }
 """The answer to an operation beyond `HOLD_MAX` (a fixed platform text)."""
 ACCESS_RECHECK_S = 30.0
-"""An operation held for repository access asks GitHub again at most this often while the acting user's credential
+"""An operation held for repository access asks GitHub again at most this often while the task owner's credential
 is unchanged (an installation, an organisation's approval or an SSO authorisation changes nothing the runner sees)."""
 NOT_CONNECTED_MESSAGE = checks.NOT_CONNECTED
 SESSION_ENDED = frozenset({"stopping", "stopped", "failed"})
@@ -336,6 +343,8 @@ class Pipeline:
         """Operations whose `operation.finished` notifier ran in this daemon (at most once each)."""
         self.picked: dict[str, tuple[float, float]] = {}
         """operation ID -> (pipeline clock when picked up, seconds since the request at that time)."""
+        self.drain_held: set[str] = set()
+        """Accepted operations a drain kept from their executor in this daemon (logged once each, `_execute`)."""
         self.unanswered: dict[str, float] = {}
         """operation ID -> pipeline clock of its first delivery round that failed (`_deliver`, `ANSWER_GIVE_UP_S`)."""
 
@@ -522,6 +531,10 @@ class Pipeline:
                     cause = await acting.unknown_cause(conn, session.id)
                 self.line(f"no_acting_user operation_id={op.id} session_id={session.id} {cause}")
                 error = CheckFailed("github_not_connected", message=acting.NO_ACTOR).error()
+            elif acting.needs(op.type) is not None and acting.identity_user(op) is None:
+                # the session names no task owner: no identity to act with, never held (ADR-628)
+                self.line(f"no_task_owner operation_id={op.id} session_id={session.id}")
+                error = CheckFailed("identity_forbidden", message=identity.OWNER_UNKNOWN).error()
             elif ended or (
                 op.held_reason == "github_connection"
                 and op.held
@@ -612,12 +625,12 @@ class Pipeline:
 
     def _hold_reason(self, op: Operation, error: dict[str, Any] | None) -> str | None:
         """The waiting reason of a failed check: GitHub's quota when the client noted it, GitHub that did not answer
-        (`github_unavailable`), else the reason of the error's code for an operation with an acting user
-        (`HOLD_CODES`); None: not held."""
+        (`github_unavailable`), else the reason of the error's code for an operation with an acting user and a
+        known task owner (`HOLD_CODES`, ADR-628); None: not held."""
         found = self._quota_until.get(op.id)
         if error is not None and found is not None:
             return found[0]
-        if acting.needs(op.type) is None or op.actor_id is None:
+        if acting.needs(op.type) is None or acting.identity_user(op) is None:
             return None
         return HOLD_CODES.get(str((error or {}).get("code")))
 
@@ -755,8 +768,11 @@ class Pipeline:
             }
             if op.held_repo is not None:
                 body["repo"] = op.held_repo
-            assert op.actor_id is not None
-            body["for_user"] = op.actor_id
+            # the person who can connect: the task owner, whose GitHub identities alone the operation may use (ADR-628)
+            owner = acting.identity_user(op)
+            # an operation without one is refused at step 1 and never held (`_hold_reason`)
+            assert owner is not None
+            body["for_user"] = owner
             if op.held_next is not None:
                 body["next"] = op.held_next
             body["until"] = session_records.time_text(op.held_until.timestamp())
@@ -1029,8 +1045,16 @@ class Pipeline:
             return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
         transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
         async with self.env.transaction() as conn:
-            await self.env.outbox.enqueue(conn, "operation_transition", transition)
-            await records.update(conn, op.id, state="executing")
+            # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
+            held = await drain.hold(conn, self.now())
+            if not held:
+                await self.env.outbox.enqueue(conn, "operation_transition", transition)
+                await records.update(conn, op.id, state="executing")
+        if held:
+            if op.id not in self.drain_held:
+                self.drain_held.add(op.id)
+                self.line(f"drain_held operation_id={op.id} type={op.type}")
+            return op
         op = await self._reload(op.id)
         result, failure = await self._attempts(op, session, executor)
         return await self._finish(op, result=result, failure=failure)
@@ -1090,6 +1114,10 @@ class Pipeline:
             await self.sleep(max(RETRY_DELAYS[attempt - 1], retry_after))
 
     def _result_draft(self, op: Operation, event_id: str, body: dict[str, Any], at: str) -> dict[str, Any]:
+        """The `operation.result` event; it carries the operation's dedupe tag when it has one, so a duplicate on any
+        device takes this result only for a request of the same tag (`results.original_outcome`)."""
+        if op.dedupe_tag is not None:
+            body = {**body, "dedupe_tag": op.dedupe_tag}
         return event_draft(
             id=event_id,
             org=op.org_id,
@@ -1158,7 +1186,7 @@ class Pipeline:
     async def _original(self, conn: Any, op: Operation) -> results.Outcome | None:
         assert op.duplicate_of is not None
         return await results.original_outcome(
-            conn, self.env.storage_key, op.duplicate_of, wg_id=op.wg_id, op_type=op.type
+            conn, self.env.storage_key, op.duplicate_of, wg_id=op.wg_id, tag=op.dedupe_tag
         )
 
     async def _original_is_local(self, original: str) -> bool:

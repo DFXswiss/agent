@@ -72,6 +72,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_device_reads_slow_total": 0,
             "agent_runner_device_loop_stalls_total": 2 + step,
             "agent_runner_device_target_moved_idle_total": 0,
+            "agent_runner_github_identity_foreign_total": 0,
             "agent_runner_workvm_starts_total": 3 + step,
             "agent_runner_workvm_cold_starts_total": 1 + step,
             "agent_runner_workvm_start_failures_total": 0,
@@ -191,6 +192,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         cpu_load=0.25,
         disk_used_gib=150,
         kinds={"session": (1, 0), "work": (2, 0), "ci": (0, 0)},
+        cpu_idle_cores=6.5,
     )
     store = (
         PoolStats(name="agent-runner", size=45, in_use=6, idle=2, waiting=0, timeouts=0, retired=3 + step),

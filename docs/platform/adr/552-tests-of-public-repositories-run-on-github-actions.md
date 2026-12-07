@@ -1,6 +1,7 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -98,12 +99,15 @@ reconciles when any of these workflows completes (`workflow_run`).
   legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
   and the quick web checks. Every test job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
-  by a time limit: a full run of one head starts about 26 jobs (2 `review 1` jobs, 2 scope jobs, 12 platform shards,
-  guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
+  by a time limit: a full run of one head starts about 27 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 12 platform
+  shards, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
   for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
   longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
-  and longer jobs. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
+  and longer jobs. Since #621 a pull request that changes code runs only the platform shards its selection needs (job
+  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a push to
+  `develop` runs all twelve platform shards and the guest tests. The Playwright suite of the web client takes far
+  longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
@@ -111,7 +115,7 @@ reconciles when any of these workflows completes (`workflow_run`).
   path filters for the static and web gates; the platform suite for every pull request into `develop`, drafts included, because
   its `combine` is required for their Ready (the guard's own ready event would start no run), but for Markdown files alone only
   one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
-  product module, test helper or `conftest.py` naming it, else the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
+  product module, test helper or `conftest.py` naming it, else the code path, which since #621 runs the tests the change touches); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
   platform file the legacy run loads (`tests/platform/conftest.py` and its imports) or a workflow file changed. `develop`
   runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
   run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once). The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's

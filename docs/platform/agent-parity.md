@@ -56,9 +56,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | push-remove | settings/push (stop push notifications to one app or browser of the account, also another device's) | `notifications push-remove --id` | done |
 | push-subscribe | settings/push, shell (switch push on for this browser: the browser's consent, its service worker, the hub's key and the subscription, renewed at every start of the app) | (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`) | n/a |
 | settings-model | settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on) | `settings set --model-access --model --fallback --fallback-platform` | done |
-| settings-billing | settings/billing (credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
+| settings-billing | settings/billing on the page screens/billing (`/o/:org/billing`, ADR-642: credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
 | task-charges | screens/task (tab "Costs": charges per session and the total, KOR-31) | `task charges --task` | done |
-| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, charges beside the comparison value, runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
+| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
 | task-order-consumption | screens/tasks (task overview and task list sorted by tokens, comparison value, CPU core time, memory peak, runtime or USD equivalent – `--order` `tokens`, `value`, `core_time`, `memory_peak`, `runtime` or `equivalent` – with the figures in each row; ADR-477 §4, §7) | `task overview --order`, `task list --order` | done |
 | market-prices | settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7) | `market-prices --org` | done |
 | credential-list | settings/credentials | `credentials list` | done |
@@ -69,15 +69,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credential-check | settings/credentials | `credentials check --kind --device --request --wait` | done |
 | credential-delete | settings/credentials | `credentials delete --kind` | done |
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
-| quotas | settings/quotas | `quotas` | done |
-| subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
-| subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
+| quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
+| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, without its owner, with the user's own use and tasks; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (`shared`; token files: `quotas --org`) | done |
+| subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
 | subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
 | subscriptions-preview | screens/subscriptions, the switch "Preview as long as the range" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free within 7 days; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason: it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
-| settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
-| subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
-| subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
-| subscriptions-mailbox | screens/subscriptions and settings/subscription-logins (the own mailbox of a subscription: set, remove, check; ADR-100 §1) | `subscriptions mailbox --id --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --clear --check` | done |
+| subscriptions-add | settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
+| subscriptions-add-many | settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
+| subscriptions-mailbox | settings/subscription-logins on the page "Manage subscriptions" (the own mailbox of a subscription: set, remove, check; ADR-100 §1) | `subscriptions mailbox --id --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --clear --check` | done |
 | subscriptions-check | screens/subscriptions (the check for humans of a running login: the live picture, a person's click, "sign in in my own browser"; ADR-100 §4) | `subscriptions check --request --out --click --relay` | done |
 | subscriptions-login | screens/subscriptions ("Log in now") and settings/subscription-logins (log a subscription in again) | `subscriptions login --id` | done |
 | subscriptions-edit | settings/subscription-logins (label and note) | `subscriptions rename --id --name`, `subscriptions note --id --note\|--clear` | done |
@@ -93,7 +92,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
-| model-quotas | settings/model-quotas (model access and quotas of the active organization: own subscription, operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, summary; ADR-081) | `quotas --org` | done |
+| model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
 | github-token | settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65) | `github connect --token --device --wait`, `github connect --from-gh` (this computer's GitHub CLI login, KOR-65) | done |
@@ -108,15 +107,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | passkey-forget-browser | settings/passkeys | (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key) | n/a |
 | recovery-new | settings/passkeys | `recovery new` (an agent with its own identity, ADR-082, holds no identity to seal: it opens the settings page in the user's browser, as passkey add does) | done |
 | agents-list | settings/agents | `agents list` | done |
-| agents-pair | settings/agents | `pair` (the user's passkey approval replaces the main orchestrator; `pair` opens the page) | done |
-| agents-confirm | screens/connect (the main orchestrator of an account without a passkey confirms a remote pairing itself, KOR-62) | `agents confirm --link --code` | done |
+| agents-pair | settings/agents | `pair` (the user's passkey approval adds a further orchestrator next to the others, ADR-432; `pair` opens the page) | done |
+| agents-confirm | screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432) | `agents confirm --link --code` | done |
 | agents-revoke | settings/agents | `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first) | done |
 | agents-activity | settings/agents | `audit` | done |
 | org-list | shell (org switcher) | `org list` | done |
 | org-create | screens/home | `org create` | done |
 | attention-view | screens/home | `status --attention --org` | done |
 | attention-list | screens/home | `task list --org --state --mine --limit` | done |
-| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md) | `status --overview --org` | done |
+| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md) | `status --overview --org` | done |
 | home-overview-list | screens/home (a number of the overview: exactly its tasks, `?show=working\|waiting\|no_agent`; the states `working`, `waiting`, `no-agent` of the tool) | `task list --org --state` | done |
 | agents-by-person | screens/home (switch "By situation \| By person", ADR-095 section 5: one row per person, a person's paged main agents with name, handle, state, GitHub identity and subagents) | `agents people --org --after --limit`, `agents list --org --owner --before --limit`, `task list --wg --by-person` | done |
 | agent-tree | screens/home (a main agent's tree on demand: handles, purposes, states, GitHub identities, ADR-095 sections 5 and 6) | `agents show --task` | done |
@@ -192,7 +191,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-workvm-items | screens/task (work VM runs and states in the chat) | `task show`, `task follow` | done |
 | test-runs | screens/session, screens/task (test runs: list, show, log; ADR-080, KOR-43) | `test list --session\|--task`, `test show --session\|--task`, `test log --session\|--task --offset --limit --output` | done |
 | platform-browser | screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44) | `browser list --session\|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds` | done |
-| task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
+| task-waiting | screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066, ADR-628, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
 | session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
@@ -211,7 +210,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
 | monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
-| audit | screens/audit | `audit --org --verify --action --actor --wg --task --session --before` | done |
+| audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
 | platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them) | `platform fleet` | done |
@@ -228,8 +227,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
-| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's hosted orchestrator, its task, session and agent, and its `status` computed by the hub - phase, step, since, reason, until, resumable; ADR-320 §1a) | `api GET /v1/me/orchestrator` (the same `status`) | done |
-| hosted-orchestrator-start | screens/orchestrator (creates the hosted orchestrator's task in the private organization and approves its session in the background with the unlocked identity of the browser; ADR-320 §2) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
+| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the list of the user's hosted orchestrators, each with its task, session, device, agent with its last use and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); "Close" is task-close of that task; ADR-320, ADR-432 §7) | `api GET /v1/me/orchestrator` (the same `status`) | done |
+| hosted-orchestrator-start | screens/orchestrator ("New orchestrator" creates one more hosted orchestrator's task in the private organization, "Open" starts the chosen one; both approve its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-432 §7) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | error-pages | screens/errors, screens/notfound | (no action: every failure of the tool is one JSON object with error and next) | n/a |
 | ui-health-report | shell (the browser's automatic, anonymous UI health report, ADR-086 section 5) | (no action: a browser measures its own main-thread blocks; nothing a person does or reads) | n/a |
 | agent-profiles | screens/wg-settings (rights profiles of the workgroup and the organization, ADR-094) | `profile list --wg`, `profile set --wg\|--org --name --operation --reads`, `profile delete --wg\|--org --name` | done |
@@ -247,7 +246,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
 | task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
 | task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
-| task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total, the ticket fields and the linked pull requests; 06-web.md §5.2b) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
+| task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
 | task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3) | `topic list --org`, `topic create --org --name --topic` | done |
 | tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-107 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
 | task-history | screens/task (tab "History": who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1) | `task history --task` | done |
@@ -338,6 +337,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
 | `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
 | `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
+| `GET /v1/me/attention/summary` | home-overview |
+| `GET /v1/me/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor, task-history |
@@ -462,7 +463,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | action:connect-agent | `register --own-account` (an account of its own through an invitation), `recover --hub` (an account of its own on another computer) | built |
 | action:register | `register --own-account` | built |
 | action:platform-browser | `browser list`, `browser show`, `browser frames` (the platform browser of a session, KOR-44: the agent reads the record and the live picture with its own key; no person and no web browser of its own are needed) | built |
-| action:agents-pair | `agents confirm` (an account without a passkey: its main orchestrator confirms the new agent) | built |
+| action:agents-pair | `agents confirm` (an account without a passkey: an orchestrator confirms a further agent) | built |
 | action:recovery-new | `recovery new` (an account of an agent alone: its agent holds the account's identity and makes the code itself; only the agent of an account with a passkey opens the browser) | built |
 | action:passkey-add | `status` (an account of an agent alone needs no passkey: the agent signs with its key) | built |
 | action:credential-claude-login | `claude connect` (the Claude Code login of this computer, read only), `credentials set-api-key`, `settings set --model-access` (the DFX model access); `claude setup-token` needs a person's click at claude.ai | outside |
@@ -484,7 +485,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:not_inviter | `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person) | built |
 | next:rotation_pending | `org rotate` (an admin or writer of the workgroup, person or agent) | built |
 | next:community_key_missing | `community key --wait` (the client of any online member, person or agent, hands the key over) | built |
-| next:not_own_account | the person's passkey approval of a new main orchestrator of an account with a passkey (concept idea 34): `pair --remote` | person |
+| next:not_own_account | the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` | person |
 | next:remote.NEXT_WAITING | `agents confirm` (an account of an agent alone) | built |
 | next:remote.NEXT_CONFIRMED | `agents confirm` | built |
 | next:hub_too_old | `register --own-account` (no pairing at all) | built |

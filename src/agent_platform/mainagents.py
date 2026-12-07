@@ -6,7 +6,7 @@ web client's grouping "By person" of the home page and of the agent tree, 06-web
   main agents, waiting for a decision, stuck, running, active subagents; `next_after` pages on.
 - `agents list --org ORG [--owner me|USER] [--before]`: the open main agents of one person, newest activity first
   (`GET /v1/orgs/{org}/main-agents`), each with handle, name (`agentnames`), workgroup, state and attention, the
-  task's GitHub identity (null = automatic: the instructing person's own account) and its subagents; `next_before`
+  task's GitHub identity (null = automatic: the task owner's own account) and its subagents; `next_before`
   pages on. Without `--org` the command lists the user's connected AI agents as before (`security.agents_list`).
 - `agents show --task TASK`: the agent tree of a task (`GET /v1/tasks/{task}`): every session in tree order with its
   handle, depth, state, GitHub identity (its own, else the task's), the person whose instruction created it

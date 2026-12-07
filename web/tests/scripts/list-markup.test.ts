@@ -23,6 +23,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
@@ -49,6 +50,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
       ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
+  },
+  'src/ui/screens/orchestrator/OrchestratorScreen.tsx': {
+    count: 1,
+    reason: "the user's hosted orchestrators whose task is not closed (at most 100, ADR-432 section 7)",
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
@@ -243,7 +248,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
-  'src/ui/settings/sections/quotas/index.tsx': { count: 1, reason: 'quota windows of one provider (closed list)' },
   'src/ui/settings/sections/billing/index.tsx': {
     count: 5,
     reason:
@@ -284,13 +288,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
-  'src/ui/screens/session/WorkvmPanel.tsx': {
-    count: 1,
-    reason: 'the newest PANEL_TESTS (50) test runs of one session, collapsed until opened',
-  },
   'src/ui/settings/sections/model-quotas/index.tsx': {
-    count: 2,
-    reason: 'the quota windows of one own subscription and the operator subscriptions configured for the platform',
+    count: 1,
+    reason: 'the operator subscriptions configured for the platform',
   },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
@@ -428,8 +428,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -470,11 +472,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 5,
+    count: 6,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) on the " +
-      'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
-      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
+      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
+      'MAX_SHARED of the hub; ADR-703) by provider (a closed set) within a category of the page, the two categories ' +
+      'of the page (DFX Workspace, View only), the counted windows of one subscription (5 hours and week, or the ' +
+      "week of Fable: at most 3), and on a shared one the user's use per running window (5 hours and week) and the " +
+      "user's tasks on it (at most 100 sessions per answer, ADR-703)",
   },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,

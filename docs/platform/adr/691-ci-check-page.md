@@ -1,6 +1,7 @@
 # ADR-691: A page per pull request head shows every check of the platform's own CI
 
 Status: Proposed (2026-12-06)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): a runner device of the platform loses the workgroup key with P7, so who writes the `ci.check` events and reads the pull-request links for the CI area from then on is part of open decision D-538-3 (recommendation: the central executor); until then the CI area on the runner does it as decided here.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

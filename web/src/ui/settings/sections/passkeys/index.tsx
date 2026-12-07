@@ -22,6 +22,7 @@ export function PasskeysSection() {
 
 export const section: SettingsSection = {
   id: 'passkeys',
+  page: 'account',
   order: 10,
   titleKey: 'passkeys.title',
   Component: PasskeysSection,

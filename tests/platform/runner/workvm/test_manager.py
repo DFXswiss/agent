@@ -4,6 +4,7 @@ fake job helper and a fake guest."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import tarfile
@@ -19,13 +20,14 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner.admission import Admission
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, records
+from agent_runner.workvm import firewall, image, records
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -177,7 +179,8 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
 
 def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
     """HOT-57 point 3: without the boundary the sentence names it, says that an update brings it back within minutes
-    and that the operator is alerted otherwise; a missing image or volume keeps the general sentence."""
+    and that the operator is alerted otherwise; a missing image keeps the general sentence (the volume has its own,
+    `test_task_vm_release`)."""
     world.image = None
     with pytest.raises(OperationFailed) as caught:
         world.run(request)
@@ -291,6 +294,48 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_beyond_the_count_whose_step_fails_stays_left_over(world: World) -> None:
+    """HOT-59: the leftover of a slot beyond the daemon's count whose step fails (here its deletion) stays in `left`,
+    the step is logged as failed, and the reconciliation is not done; the VM of the slot it has is taken up."""
+
+    async def body(vms: WorkVms) -> tuple[list[int], bool]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(vm: Any, **kwargs: Any) -> bool:
+            raise RuntimeError("down")
+
+        fewer.delete = broken  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return [vm.slot for vm in fewer.left or ()], fewer.reconciled
+
+    left, reconciled = world.run(body)
+    assert (left, reconciled) == ([1], False)
+    assert any(line.startswith("runner.workvm step_failed step=reconcile workvm_id=") for line in world.logs)
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
+def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world: World) -> None:
+    """HOT-59/HOT-60 review: the take-up of a VM beyond the daemon's slot count fails - it stays the leftover and the
+    reconciliation is not done, so the next round tries it again."""
+
+    async def body(vms: WorkVms) -> tuple[bool, list[int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
+            raise RuntimeError("once")
+
+        fewer._take_up = broken  # type: ignore[method-assign,assignment]
+        await fewer.reconcile()
+        return fewer.reconciled, sorted(vm.slot for vm in fewer.left or [])
+
+    assert world.run(body) == (False, [0, 1])
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_reconcile_lists_a_slot_once_for_all_its_vms(world: World) -> None:
     """A stopped VM and a running one share the only slot: Lima is asked for that slot once, both are taken up."""
     world.settings = replace(world.settings, slots=1)
@@ -381,6 +426,24 @@ def test_a_request_waits_in_the_queue_until_capacity_is_free(world: World) -> No
     assert result["created"] is True
     assert world.sleeps == [2.0, 2.0]
     assert result["ready_ms"] == 4000
+    # Release 44: the request says once why it waits, with the numbers of the admission's refusal (then every 30 s)
+    waits = [line for line in world.logs if "admission_wait" in line]
+    assert len(waits) == 1
+    assert " kind=work waited_s=0 reason=memory free_mib=0 need_mib=" in waits[0]
+
+
+def test_a_waiting_request_names_its_turn_or_the_missing_slot() -> None:
+    """The reason of a wait: its turn in the queue, or no slot, disk or RAM after the idle VMs gave way (no refusal of
+    the admission)."""
+    lines: list[str] = []
+    vms: Any = SimpleNamespace(deps=SimpleNamespace(admission=Admission(), log=lines.append))
+    waiter = Waiter("00000000000000ab")
+    manager_module.WorkVms._log_wait(vms, waiter, False, 3.0)
+    manager_module.WorkVms._log_wait(vms, waiter, True, 31.0)
+    assert lines == [
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=3 reason=queue",
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=31 reason=slot",
+    ]
 
 
 def test_a_request_gives_up_after_the_queue_time(world: World) -> None:
@@ -738,6 +801,12 @@ def test_sync_to_vm_of_a_path_and_from_vm(world: World) -> None:
     }
     assert part["path"] == "repos/o/r"
     assert part["files"] == 2
+    # HOT-60: applied below /workspace/repos/o/r with names relative to it, never /workspace/repos/o/r/repos/o/r/...
+    root, pushed = world.helper.applied[-1]
+    assert root == "repos/o/r"
+    with tarfile.open(fileobj=io.BytesIO(pushed)) as archive:
+        names = sorted(member.name for member in archive if member.isfile())
+    assert names == [".workvm-deletions.json", "a.py", "keep.env"]
     assert back["direction"] == "from_vm"
     assert back["path"] == "repos/o/r"
     assert (back["files"], back["deleted"]) == (2, 0)
@@ -911,6 +980,38 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     assert lost[0]["command"] == "sleep 100"
 
 
+def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world: World) -> None:
+    """HOT-60 review: `image build` retires superseded work images, and the orphan pass deletes each slot's clone base
+    of such an image (`image.base_suffix`); the base of an image a live VM still names stays, so does the current one.
+    A failed delete is logged and tried again in the next pass; a base is never counted as an orphan."""
+    old, busy = "wp-t-wimg-old", "wp-t-wimg-busy"
+    bases = {name: "wp-t-" + image.base_suffix(name) for name in (old, busy, "wp-t-wimg-1")}
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        await records.update(vms.deps.db, vm.id, image=busy)
+        async with vms.deps.db.connection() as conn:
+            for name in (old, busy):
+                await conn.execute(
+                    "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'retired', %s)", (name, START)
+                )
+        assert await records.retired_images(vms.deps.db) == [busy, old]
+        world.fail = {"delete"}
+        world.instances.update(dict.fromkeys(bases.values(), "Stopped"))  # in the Lima home of every slot
+        failed = await vms._delete_orphans("sweep")
+        assert bases[old] in world.instances
+        world.fail = set()
+        return failed, await vms._delete_orphans("sweep")
+
+    assert world.run(body) == (0, 0)
+    assert bases[old] not in world.instances
+    assert {bases[busy], bases["wp-t-wimg-1"]} <= set(world.instances)
+    assert any(line.startswith("runner.workvm base_delete_failed slot=0 ") for line in world.logs)
+    assert sum(line.startswith("runner.workvm base_deleted slot=") for line in world.logs) == 1
+    assert not any("orphan_deleted" in line for line in world.logs)
+
+
 def test_reconcile_takes_up_the_vms_of_the_sessions_and_deletes_only_orphans(world: World) -> None:
     """HOT-42: a restart of the runner keeps the work VMs of the sessions with their files and jobs."""
 
@@ -942,6 +1043,241 @@ def test_calls_without_a_vm(world: World) -> None:
         with pytest.raises(CallFailed) as caught:
             world.run(partial(_call, tool=tool, arguments=arguments))
         assert (caught.value.error, caught.value.message) == ("not_found", NO_VM)
+
+
+def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-60: the guest answered `timeout` while the mirror went on, and the command started afterwards unseen (a
+    repetition ran it twice). Now the call answers in time that nothing started, and the mirror finishes for the
+    next call."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, int, int, int, list[str], dict[str, Any]]:
+        created = await request(vms)
+        release = asyncio.Event()
+        mirrored: list[str] = []
+        began: list[str] = []
+
+        async def slow_push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            began.append(root)
+            await release.wait()
+            mirrored.append(root)
+            return {"files": 3, "bytes": 30, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", slow_push)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        waiting = len(vms.mirrors.background)
+        in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop
+        with pytest.raises(CallFailed):  # a repetition during the mirror joins it, nothing is queued again
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        started_mirrors = len(began)
+        release.set()
+        while vms.mirrors.background:
+            await asyncio.sleep(0)
+        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return caught.value, waiting, in_progress, started_mirrors, mirrored, again
+
+    failed, waiting, in_progress, started_mirrors, mirrored, again = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
+    assert (waiting, in_progress, started_mirrors) == (1, 1, 1)
+    # review of HOT-60: the repetition starts its command on the mirror that ended, no new export (which could outlast
+    # every repetition)
+    assert mirrored == ["."]
+    assert [spec["command"] for spec in world.started] == ["make test"]  # only the repetition started it
+    assert again["synced"] == {"files": 3, "bytes": 30, "deleted": 0}
+    assert any(line.startswith("runner.workvm push_continues") for line in world.logs)
+
+
+def test_a_cancelled_mirror_leaves_nothing_for_a_repetition(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mirror cancelled after its call answered MIRRORING (the daemon stops): it counts as a call no more and keeps
+    no result; the repetition mirrors anew."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[int, int, int, int, int]:
+        created = await request(vms)
+        gate = asyncio.Event()
+        count: list[str] = []
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        (mirror,) = vms.mirrors.background
+        mirror.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await mirror
+        await asyncio.sleep(0)  # its done callback
+        after = (len(vms.mirrors.background), len(vms.mirrors.unclaimed), vms.calls[created["workvm_id"]])
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return *after, len(vms.mirrors.pushing), len(count)
+
+    assert world.run(body) == (0, 0, 0, 0, 2)
+
+
+def test_a_repetition_that_joins_a_mirror_starts_its_command_on_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of HOT-60: a repetition that waited for the running mirror then started a new full export of its own;
+    when every export outlasts the budget, the command never started. Now it starts on the mirror it joined."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
+        await request(vms)
+        exports: list[str] = []
+
+        async def export_of_0_3_s(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            exports.append(root)
+            await asyncio.sleep(0.3)
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", export_of_0_3_s)
+        with pytest.raises(CallFailed):  # a budget of 0.2 s: the first call answers MIRRORING
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(exports), again
+
+    exports, again = world.run(body)
+    assert exports == 1
+    assert again["synced"] == {"files": 1, "bytes": 1, "deleted": 0}
+    assert [spec["command"] for spec in world.started] == ["make test"]
+
+
+@pytest.mark.parametrize(
+    ("second", "keep_seconds", "exports"),
+    [
+        ("make test", 120.0, 1),  # the repetition takes the mirror that ended
+        ("make lint", 120.0, 2),  # another command never runs on an older copy: a mirror of its own
+        ("make test", 0.0, 2),  # too old: a mirror of its own
+    ],
+)
+def test_only_a_recent_repetition_takes_a_mirror_that_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch, second: str, keep_seconds: float, exports: int
+) -> None:
+    """Review 2 of HOT-60: any later `workvm_exec` took the ended mirror for 300 s and ran on files older than the
+    session's edits."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+    monkeypatch.setattr(manager_module, "UNCLAIMED_SECONDS", keep_seconds)
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await request(vms)
+        count: list[str] = []
+        release = asyncio.Event()
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await release.wait()
+            await asyncio.sleep(0.01)
+            return {"files": len(count), "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        release.set()
+        while vms.mirrors.background:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)  # older than a keep time of 0
+        await vms.call(None, session(), "workvm_exec", {"command": second, "wait_seconds": 0.2})
+        return len(count), len(vms.mirrors.unclaimed)
+
+    assert world.run(body) == (exports, 0)  # a taken or expired result is gone either way
+
+
+def test_an_older_mirror_never_serves_another_command(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of HOT-60 (follow-up): `make test` answered MIRRORING, `make lint` began a mirror of its own, the first
+    mirror ended - a later `make lint` took the first mirror's result and ran without the session's edits."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> int:
+        await request(vms)
+        first = asyncio.Event()
+        count: list[str] = []
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await first.wait()  # only the mirror of `make test` outlasts its call
+            return {"files": len(count), "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})  # mirror 2
+        first.set()  # the older mirror ends after the newer one
+        while vms.mirrors.background:
+            await asyncio.sleep(0)
+        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(count)
+
+    # every later call mirrors anew: the older result is not kept once a later mirror began
+    assert world.run(body) == 4
+
+
+def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The join path removes an older unclaimed result, so no later call takes it."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> int:
+        created = await request(vms)
+        key = (created["workvm_id"], SESSION)
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic() - 1000, "make test")
+        gate = asyncio.Event()
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic(), "make test")
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(vms.mirrors.unclaimed)
+
+    assert world.run(body) == 0
+
+
+def test_a_work_image_of_other_sources_raises_the_alarm_until_a_current_one_is_ready(world: World) -> None:
+    """HOT-60: HOT-45 changed the image's sources, the work image of 2026-11-25 stayed in use, and nothing said so."""
+    world.image = "wp-t-wimg-20261125-20f7d8"  # a name before HOT-60: no source tag
+    world.image_tag = "0123456789ab"
+
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
+        await vms.reconcile()  # the daemon's start names it
+        first = (await vms.slot_state()).image_outdated
+        second = (await vms.slot_state()).image_outdated
+        await records.set_image(vms.deps.db, "wp-t-wimg-20261202-0123456789ab", "ready", START + timedelta(days=7))
+        return first, second, (await vms.slot_state()).image_outdated
+
+    assert world.run(body) == (1, 1, 0)
+    alarms = [line for line in world.logs if line.startswith("runner.alert workvm_image_outdated")]
+    assert alarms == [
+        "runner.alert workvm_image_outdated image=wp-t-wimg-20261125-20f7d8 image_tag=none source_tag=0123456789ab:"
+        " rebuild it with `agent-runner workvm image build`"
+    ]  # once per image, not per look
+
+
+def test_without_an_own_source_tag_the_image_is_not_compared(world: World) -> None:
+    world.image = "wp-t-wimg-20261125-20f7d8"
+    assert world.run(lambda vms: vms.slot_state()).image_outdated == 0
+    assert not any("workvm_image_outdated" in line for line in world.logs)
 
 
 def test_exec_obtains_a_vm_implicitly(world: World) -> None:
@@ -1993,7 +2329,7 @@ def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> Non
     """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
     became `restart`."""
 
-    async def cut_off(_vm: Any, *, reason: str) -> bool:
+    async def cut_off(_vm: Any, *, reason: str, by: str | None = None) -> bool:
         raise RuntimeError("the stop cancelled it")
 
     async def body(vms: WorkVms) -> None:
@@ -2028,7 +2364,7 @@ def test_an_assignment_between_the_two_reads_never_makes_an_orphan(
     async def live(_db: Any, *_states: str) -> list[Any]:
         before = not assigned
         assigned.append(True)
-        return [] if before else [SimpleNamespace(lima_name=name)]
+        return [] if before else [SimpleNamespace(lima_name=name, image="img")]
 
     monkeypatch.setattr(records, "pool", pool)
     monkeypatch.setattr(records, "live", live)
@@ -2167,7 +2503,7 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
         fresh = WorkVms(vms.deps)
         plain = fresh._take_up
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fresh._take_up = broken  # type: ignore[method-assign,assignment]

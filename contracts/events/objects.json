@@ -1315,6 +1315,18 @@
         "unsigned_commits": {
           "type": "boolean",
           "description": "github.commit may leave a commit unsigned when its request asks signing none (FIX-03; github.rebase and the branch keeper never write an unsigned commit); default false: every commit of a task is signed or refused"
+        },
+        "fixed_tasks": {
+          "type": "object",
+          "description": "the fixed task of a repository in this workgroup (spec 16 sections 17.3 and 17.9, D-12, CI-04): owner/name lower case -> task ID; the CI area of a runner drives the platform browser of agent-ci setup only for the main session of a task named here; absent or empty: none",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+          },
+          "additionalProperties": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxProperties": 500
         }
       },
       "required": [
@@ -1448,7 +1460,7 @@
         },
         {
           "type": "object",
-          "description": "an operation of the session waits for the person who gave the instruction (for_user; absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
+          "description": "an operation of the session waits for the task owner (for_user; ADR-628; from HOT-14 until ADR-628 the person who gave the instruction, absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
           "properties": {
             "state": {
               "type": "string",
@@ -1460,7 +1472,7 @@
                 "github_connection",
                 "github_access"
               ],
-              "description": "github_connection: the person who gave the instruction has no usable GitHub connection; github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
+              "description": "github_connection: the task owner has no usable GitHub connection (ADR-628); github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
             },
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1473,7 +1485,7 @@
             },
             "for_user": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "the acting user: the person whose instruction requested the operation and whose own GitHub connection it will use (HOT-14); only this person is asked to connect"
+              "description": "the task owner, whose own GitHub connection the operation will use (ADR-628; HOT-14 named the person whose instruction requested it); only this person is asked to connect"
             },
             "next": {
               "$ref": "#/$defs/github_next_step"
@@ -2589,7 +2601,11 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the person who gave the instruction, the only one whose own connection its checks and execution used or could use (HOT-14); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+            },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
             },
             "status": {
               "type": "string",
@@ -2614,7 +2630,11 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the person who gave the instruction, the only one whose own connection its checks and execution used or could use (HOT-14); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+            },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
             },
             "status": {
               "type": "string",

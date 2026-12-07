@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from agent_runner.errors import RunnerError
-from agent_runner.workvm import accounts
+from agent_runner.workvm import accounts, volume
 
 
 def invalid(field: str) -> tuple[str, str]:
@@ -244,6 +244,19 @@ def test_sudoers() -> None:
         accounts.sudoers("agent", [])
     with pytest.raises(RunnerError, match="wrapper"):
         accounts.sudoers("agent", ["a"], wrapper="/usr/bin/*")
+
+
+def test_sudoers_lets_the_daemon_mount_the_volume_back_by_its_uuid() -> None:
+    """Bug of 2026-12-04: the daemon may mount the volume of the slot homes back - exactly these two commands."""
+    uuid = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+    text = accounts.sudoers("agent", ["a"], volume_commands=volume.daemon_commands(uuid))
+    assert text.splitlines()[-1] == (
+        f"agent ALL = (root) NOPASSWD: /usr/sbin/diskutil unmount {uuid},"
+        f" /usr/sbin/diskutil mount -mountPoint /var/agent-workvm {uuid}"
+    )
+    for bad in ([], ["/usr/sbin/diskutil", "mount", "*"], ["/usr/sbin/diskutil", "a,b"], ["x y"]):
+        with pytest.raises(RunnerError, match="volume_command"):
+            accounts.sudoers("agent", ["a"], volume_commands=[bad])
 
 
 def test_delete_commands() -> None:

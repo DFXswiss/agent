@@ -1,6 +1,7 @@
 # ADR-631: A task moves off a device that is short of room while another device has room
 
 Status: Accepted (2026-12-04, decided by the orchestrator on the owner's rule)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7 with addendum item 5 and §8 - with the last steps of P7 the prompt of a remote child, each instruction and the child's answer are sealed between the parent's guest and the child's guest, so neither runner builds or reads them and the runners hand them over as ciphertext, and the workspace copy of a handed-over test run and the head archive of a handed-over CI check are no longer sealed or opened by a runner with the workgroup key: the session's guest seals the copy to the guest of the run's VM, the log is sealed by the central executor, and where the head archive of a CI check is opened for the CI VM is placed with the inventory of P7 (§4a). Which device runs the child, the run or the check stays as decided here. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -25,6 +26,14 @@ What the code does today:
    free RAM. Open pull request #626 (ADR-626) replaces that order with
    the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
    does not go to the busy device while another one has room.
+
+   *Amended by [ADR-626](626-placement-follows-cpu-load.md): the last resort and a device catching up still go
+   last (the first two keys, as before), then a device over its CPU bound with its starts in flight (`Candidate.cpu_over`), then a
+   device short of memory (`Capacity.memory_short`, the memory reasons of `Capacity.reasons`), then the CPU headroom
+   step and the RAM step. "Busy" in this ADR's terms (section 1) is `cpu_over` or `Capacity.memory_short`, and a new
+   task avoids a busy device only among the devices that are not the last resort and not catching up: when the only
+   other device with room is one of those, the busy device still takes it. The steps of ADR-626 are measured from the
+   best device, not from the bound.*
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
    - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), on the

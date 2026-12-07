@@ -88,6 +88,9 @@ BOUNDS: dict[str, str] = {
     "/v1/health": ONE,
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
+    # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
+    "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
+    "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
@@ -100,21 +103,24 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    "/v1/me/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
+    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
+    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
+    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
+    "/v1/me/subscriptions": "capped:200",
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
     "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 200) and per granted token file one sample per step, at most 400"
-        " steps plus the newest sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB"
-        " (history.PAGE_BYTES)"
+        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions may"
+        " use (at most 100, ADR-703) and per granted token file one sample per step, at most 400 steps plus the newest"
+        " sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB (history.PAGE_BYTES)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
-    "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
+    "/v1/me/orchestrator": "capped:100",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",

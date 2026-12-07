@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-02). Amends ADR-075 §3 and §5 (a platform device is no longer assigned only by an admin; the
 order of the devices) and ADR-079 §3 a (platform access no longer waits for an admin's assignment).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the central executor joins like a platform device; runner devices stop receiving the keys (§4a, P7).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-11](../KONZEPT.md#e-11), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -131,7 +132,16 @@ zero, so no fixed boundary splits the devices; two devices less than one VM apar
 neighbouring steps, never more than one apart. A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
-chose are unchanged.
+chose are unchanged. (Addendum 2026-12-05, ADR-631, behind the hub's `AGENT_HUB_CAPACITY_MOVE`: a test run or a CI
+check of a device short of room may run on a device with room; ADR-631 §8, 13-work-vm.md §12.2a, 16-ci-runners.md
+§18.1.)
+
+*Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
+CPU comes before the RAM - after the last resort and the catch-up, which stay the first two keys, a device whose CPU
+load with its starts in flight is over its bound after every device that is not, then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
+before it (last resort, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
+candidates.*
 
 ### 5. Visible
 

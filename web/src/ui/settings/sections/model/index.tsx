@@ -156,4 +156,10 @@ export function ModelSection() {
   );
 }
 
-export const section: SettingsSection = { id: 'model', order: 60, titleKey: 'model.title', Component: ModelSection };
+export const section: SettingsSection = {
+  id: 'model',
+  page: 'access',
+  order: 60,
+  titleKey: 'model.title',
+  Component: ModelSection,
+};

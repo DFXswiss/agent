@@ -1,5 +1,5 @@
 // Registration through an invitation (04-crypto.md section 5.1 steps 1, 3 and 4; 03-api.md section 4.1): the lookup
-// of the code's `invite_id`, then `register/begin` (ES256 only, checked by `creationOptions`), gesture 1
+// of the code's `invite_id` with the proof `lookup_sig`, then `register/begin` (ES256 only, checked by `creationOptions`), gesture 1
 // (`create()` with PRF) and `register/finish` with the identity created in this browser, the (unset) recovery slot,
 // the self-wrap of the user's credential key `CK_1`, signed by the new identity, and the invitation
 // proof `inv_sig` (ADR-043: `sk_inv` of the code signs the ceremony challenge, so that only the code's holder can
@@ -13,7 +13,7 @@
 // an account nor a bound invitation remains.
 import { isUuid7 } from '../encoding/ids';
 import { fail } from '../crypto/errors';
-import { inviteId, inviteSecrets, parseCode, signRegister } from '../crypto/invite';
+import { type InviteSecrets, inviteSecrets, parseCode, signLookup, signRegister } from '../crypto/invite';
 import { Identity } from '../crypto/keys';
 import { unsetRecoverySlot } from '../crypto/recovery';
 import { Secret } from '../crypto/secret';
@@ -37,17 +37,26 @@ export interface Lookup {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
-/** Parses the code text of the fragment (`invite_code_length`, `invite_code_invalid`) and derives `invite_id`. */
-export async function codeToInviteId(text: string): Promise<string> {
-  return inviteId(parseCode(text));
+/**
+ * Parses the code text of the fragment (`invite_code_length`, `invite_code_invalid`) and derives its secrets
+ * (`invite_id`, `sk_inv`).
+ */
+export async function codeToSecrets(text: string): Promise<InviteSecrets> {
+  return inviteSecrets(parseCode(text));
 }
 
-/** `POST /v1/invites/lookup`; unknown, used, revoked and expired invitations are `invite_unknown` (HubError). */
-export async function lookupInvite(anon: AnonRequest, id: string): Promise<Lookup> {
-  const body = await anon('POST', '/v1/invites/lookup', { invite_id: id });
+/**
+ * `POST /v1/invites/lookup` with the proof of the code (`lookup_sig`, which an org invitation requires); unknown, used,
+ * revoked and expired invitations and a refused proof are `invite_unknown` (HubError).
+ */
+export async function lookupInvite(anon: AnonRequest, secrets: InviteSecrets): Promise<Lookup> {
+  const body = await anon('POST', '/v1/invites/lookup', {
+    invite_id: secrets.inviteId,
+    lookup_sig: await signLookup(secrets),
+  });
   if (!isRecord(body) || (body.scope !== 'platform' && body.scope !== 'org')) fail('header_invalid');
   return {
-    inviteId: id,
+    inviteId: secrets.inviteId,
     kind: String(body.kind),
     scope: body.scope,
     expiresAt: String(body.expires_at),

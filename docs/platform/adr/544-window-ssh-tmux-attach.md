@@ -1,6 +1,7 @@
 # ADR-544: The window of a cloud task is a real tmux attach over OpenSSH to the session's pane, relayed through the hub
 
 Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): "Files into the window" - with P7 the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, and the runner device carries ciphertext (§4a). The SSH stream of the window stays end to end between the person and the VM. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -32,8 +33,9 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    paired, starts in the VM `agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's `limactl shell` and joins its
    standard input and output with the tunnel. The hub's relay is the one of the VNC tunnels (`agent_hub.vnc.relay`,
    generalized for the pairing text and the audit names); the records are those of `agent_runner.vnc.tunnel`; the
-   tool's local end is the one of the VNC viewer (`agent_platform.vnc.join`, generalized for the starter and the
-   check of the pairing message), with its time limits.
+   tool's local end is `agent_platform.vnc.join` (with the starter and the check of the pairing message), with the
+   time limits of the VNC viewer; the VNC viewer itself has its own local end, which first takes the one-time password
+   (`agent_platform.vnc.bridge`).
 2. **The VM side: one `sshd -i` per connection, a forced command.** `agent_guest.attach` writes a private directory
    below `/run/agent-guest/attach` with an `sshd_config` and the one allowed key (`restrict,pty,command=...`) and runs
    `sshd -i`: public key only, only `root` and only with the forced command (`PermitRootLogin forced-commands-only`,
