@@ -6,6 +6,7 @@ The bridge token never leaves this process: the client answers the nonce the bri
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -103,26 +104,22 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
 
 def _exchange(host: str, port: int, token: str, argv: list[str]) -> object:
     """Read the bridge nonce, send ``argv`` with its proof, and return the decoded answer line."""
-    sock = None
     try:
-        sock = socket.create_connection((host, port), timeout=CHALLENGE_TIMEOUT)
-        try:
-            challenge = _read_line(sock)
-        except TimeoutError as exc:
-            # A bridge from before the request proof sends nothing first and waits for the request.
-            raise SystemExit(NO_CHALLENGE) from exc
-        nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
-        if not isinstance(nonce, str) or nonce == "":
-            raise SystemExit("cli-bridge: invalid response")
-        sock.settimeout(ANSWER_TIMEOUT)
-        request = {"proof": request_proof(token, nonce, argv), "argv": argv}
-        sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
-        answer = _read_line(sock)
+        with contextlib.closing(socket.create_connection((host, port), timeout=CHALLENGE_TIMEOUT)) as sock:
+            try:
+                challenge = _read_line(sock)
+            except TimeoutError as exc:
+                # A bridge from before the request proof sends nothing first and waits for the request.
+                raise SystemExit(NO_CHALLENGE) from exc
+            nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
+            if not isinstance(nonce, str) or nonce == "":
+                raise SystemExit("cli-bridge: invalid response")
+            sock.settimeout(ANSWER_TIMEOUT)
+            request = {"proof": request_proof(token, nonce, argv), "argv": argv}
+            sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
+            answer = _read_line(sock)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SystemExit("cli-bridge: invalid response") from exc
-    finally:
-        if sock is not None:
-            sock.close()
     return answer
 
 
