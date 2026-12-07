@@ -72,6 +72,10 @@ Corrections from AUD-01 (A-02, A-14, B-06, B-21). Architecture: ADR-043.
 16. **After a recovery (review of A-14).** The replacement without assertion now needs a used `recovery`
     registration ceremony without `hub_value` whose finish added a passkey (`passkey.created_at = ceremony.used_at`),
     so neither the proof ceremony nor a finish that failed after consuming its ceremony opens it.
+16a. **After a recovery, only the new passkey's session.** The replacement without assertion is bound to the caller's
+    browser session: its `browser_session.credential_id` must be the passkey that recovery added. Any other session
+    of the user, one signed in before the recovery or with another passkey, needs the assertion of item 13. The web
+    signs in with the new passkey right after the recovery and replaces the code there, so its flow is unchanged.
 17. **Migration outside the area paths.** `0008_ceremony_recovery_rotate.sql` widens the ceremony kind check; new
     migrations take the next free number (ADR-027 §5), no central list is edited.
 18. **Review points not adopted (low).** `allowCredentials` stays empty (the web's request-options check and the hub

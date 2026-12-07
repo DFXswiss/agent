@@ -68,7 +68,7 @@ describe('work VMs of the overview', () => {
     const applied = applySamples(overview, samples);
     expect(applied.unknown).toEqual([`workvm ${W2}`]);
     expect(applied.overview.workvms[0]!.latest!.cpu_ratio).toBe(3);
-    expect(applied.overview.workvms[0]!.previous!.ts).toBe(iso(T0));
+    expect(overview.workvms[0]!.latest!.ts).toBe(iso(T0));
     const carried = carryOver(applied.overview, parseOverview(overviewBody({ workvms: [workvm(W1, S1)] })));
     expect(carried.workvms[0]!.latest!.ts).toBe(iso(T0 + 15_000));
   });

@@ -14,10 +14,12 @@ import pytest
 
 from agent_runner.mac import box as box_module
 from agent_runner.mac.box import (
+    FINGERPRINT_RE,
     BoxShell,
     MacError,
     Probe,
     SshControl,
+    fingerprint,
     parse_host_key,
     parse_probe,
     run_command,
@@ -185,6 +187,14 @@ def test_parse_host_key() -> None:
     for text in ("", f"h {KEY}\nh ssh-ed25519 {'B' * 68}\n", "h ssh-rsa AAAA\n"):
         with pytest.raises(MacError):
             parse_host_key(text)
+
+
+def test_fingerprint_is_the_one_ssh_keygen_prints() -> None:
+    # `ssh-keygen -lf` of a generated key: `256 SHA256:K96QeI2JgYUYK8WsxDwt9FKq99a4q1E/OIAjp+kG6dA x (ED25519)`
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAc0RznY5Gmxqc3NTrZsEhWQE89CsUz3KRJ/uqe5p8qV"
+    assert parse_host_key(f"192.0.2.2 {key}\n") == key
+    assert fingerprint(key) == "SHA256:K96QeI2JgYUYK8WsxDwt9FKq99a4q1E/OIAjp+kG6dA"
+    assert FINGERPRINT_RE.fullmatch(fingerprint(KEY)) is not None
 
 
 def test_ssh_control_pins_probes_and_adds_accounts(tmp_path: Path) -> None:

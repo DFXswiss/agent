@@ -1,7 +1,7 @@
 """U-HUB-stream (browsers): `GET /v1/stream` on a real uvicorn server with a streaming client - hello and heads,
 live frames, heartbeat comments, cursor replay, the gap trigger, resync after a replay past the limit, a buffer
-overflow and a hub restart, and the rights filter per frame including watched browsers (03-api.md section 5). There
-is no terminal frame (E-46). Every frame is validated against contracts/ws/sse/."""
+overflow and a hub restart, the rights filter per frame including watched browsers and the bound of open streams per
+user (03-api.md section 5). There is no terminal frame (E-46). Every frame is validated against contracts/ws/sse/."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.stream import sse
 from agent_hub.stream.publish import Audience, Published, publish
 from tests.platform.hub.conftest import HubHarness
@@ -378,6 +379,33 @@ def test_a_closing_hub_refuses_new_streams(scene: Scene, live: LiveHub) -> None:
     with pytest.raises(Refused) as refused:
         live.stream(_key(scene.reader), org=scene.org)
     assert (refused.value.status, refused.value.body) == (503, {"error": "unavailable"})
+
+
+def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -> None:
+    key = _key(scene.reader)
+    user = uuid.UUID(scene.reader.id)
+    second = live.keys.session(user)  # a second browser session of the same user shares the count
+    bound = MAX_STREAMS_PER_USER
+    streams = [live.stream(key, org=scene.org) for _ in range(bound - 1)] + [live.stream(second, org=scene.org)]
+    assert [stream.frame().event for stream in streams] == ["hello"] * bound  # type: ignore[union-attr]
+    with pytest.raises(Refused) as refused:
+        live.stream(key, org=scene.org)
+    assert (refused.value.status, refused.value.body) == (429, {"error": "rate_limited"})
+    assert refused.value.headers["retry-after"] == "15"  # the heartbeat period (sse.HEARTBEAT_SECONDS)
+    assert len(live.service.by_user[user]) == bound
+    live.service.heartbeat_seconds = 0.2  # a fraction of a second still waits one whole second
+    with pytest.raises(Refused) as again:
+        live.stream(second, org=scene.org)
+    assert (again.value.status, again.value.headers["retry-after"]) == (429, "1")
+    other = live.stream(_key(scene.writer), org=scene.org)  # another member of the org keeps opening streams
+    assert other.frame().event == "hello"  # type: ignore[union-attr]
+    streams[0].close()  # an ended stream frees its place
+    assert wait_for(lambda: len(live.service.by_user.get(user, ())) < bound)
+    reopened = live.stream(key, org=scene.org)
+    assert reopened.frame().event == "hello"  # type: ignore[union-attr]
+    _post_wg(scene)
+    held = [*streams[1:], reopened]
+    assert [stream.frame().event for stream in held] == ["event"] * bound  # type: ignore[union-attr]
 
 
 def test_query_parser() -> None:

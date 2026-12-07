@@ -5,14 +5,17 @@
   further own records and company records live in `records` by ID; `org_epochs` holds each organization's `cred`
   epoch;
 - `GET /v1/me/github-identities`: the own records and the company records of the caller's orgs (newest change
-  first), the defaults of those orgs and of their workgroups;
+  first), the defaults of those orgs and of their workgroups, the enablement and per workgroup the caller has access
+  to the `choices` (with the hub's own rule, `agent_hub.github.identities.choosable`);
 - `GET /v1/github-identities/{id}`: a visible record (own, or a company record of an org the caller is a member of),
   else `404`;
 - `PUT /v1/github-identities/{id}`: an own record signed by the caller under the current `CK` epoch (`409
   epoch_stale` otherwise), or a company record by an admin (`403 forbidden` otherwise) with `key {epoch, wraps}`
   (`400 request_invalid` without), the epoch the org's current one + 1 (`409 version_conflict`, `detail.expected`),
   every wrap passing W3 for the org's `cred` scope and covering every reader device; the version must be the stored
-  one (`409 version_conflict`, `detail.expected`); a first own record becomes primary;
+  one (`409 version_conflict`, `detail.expected`); a first own record becomes primary; `app {app_id, slug}` (ADR-681)
+  only with a company record (`403 identity_forbidden` otherwise), `409 peer_outdated` while `app_outdated` names
+  devices, kept with the version (a version without it removes it) and named in the metadata and the record read;
 - `DELETE /v1/github-identities/{id}` (company records by admins only), `PUT …/primary` (own records only),
   `PUT …/workgroups` (company records by admins of their org; the list answers `enablement`, ADR-113);
 - `PUT /v1/github-defaults/{scope}/{scope_id}` (org: admins; wg: admins and writers; a company record of that org
@@ -26,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.github import identities
 from agent_runner.crypto.credential import verify_credential
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.wraps import CRED, check_cred_wrap, cred_readers
@@ -43,6 +47,8 @@ class Identities:
     enabled: dict[str, list[str]] = field(default_factory=dict)
     """The workgroups each company record is enabled for (ADR-113)."""
     outdated: list[str] = field(default_factory=list)
+    app_outdated: list[str] = field(default_factory=list)
+    """Devices that have not announced `github.app`: a company write with `app` is `409 peer_outdated` (ADR-681)."""
     puts: list[Json] = field(default_factory=list)
 
 
@@ -92,7 +98,7 @@ def add_record(hub: HubFake, owner: str, kind: str, record: Json, *, epoch: int 
 
 def meta(row: Json) -> Json:
     keys = ("id", "owner_id", "owner_kind", "primary", "version", "epoch", "created_at", "updated_at")
-    return {key: row[key] for key in keys}
+    return {**{key: row[key] for key in keys}, "app": row.get("app")}
 
 
 def install(hub: HubFake) -> None:  # noqa: PLR0915
@@ -142,7 +148,33 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             if identity in found.records and found.records[identity]["owner_id"] in orgs
             for wg in wg_ids
         ]
-        return 200, {"identities": [meta(row) for row in listed], "defaults": defaults, "enablement": enablement}
+        answer = {"identities": [meta(row) for row in listed], "defaults": defaults, "enablement": enablement}
+        return 200, {**answer, "choices": choices(user, orgs, listed)}
+
+    def choices(user: str, orgs: list[str], listed: list[Json]) -> list[Json]:
+        """`choices` as `agent_hub.github.identities._choices` computes them, with the hub's own rule
+        (`identities.choosable`) over the workgroups the caller has access to."""
+        own = [row["id"] for row in listed if row["owner_kind"] == USER]
+        company = [row for row in listed if row["owner_kind"] == ORG]
+        places = sorted(
+            (wg, org)
+            for org in orgs
+            for wg in hub.orgs[org].log.state.workgroups
+            if hub.orgs[org].log.state.wg_access(user, wg) is not None
+        )
+        made: list[Json] = []
+        for wg, org in places:
+            private = hub.orgs[org].log.state.private
+            enabled = {identity for identity, wgs in found.enabled.items() if wg in wgs}
+            usable = [
+                row["id"]
+                for row in company
+                if not private and identities.choosable(row["owner_id"], org, enabled=row["id"] in enabled)
+            ]
+            named = [found.defaults.get(key, {}).get("identity_id") for key in (("wg", wg), (ORG, org))]
+            automatic = None if private else next((item for item in named if item in enabled), None)
+            made.append({"wg_id": wg, "usable": own + usable, "automatic": automatic})
+        return made
 
     def enable(request: Request, body: Json, identity: str) -> tuple[int, Any]:
         """`PUT /v1/github-identities/{id}/workgroups` (ADR-113): admins of the owning org, company records only."""
@@ -161,7 +193,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if row is None:
             return 404, {"error": "not_found"}
         keys = ("owner_id", "owner_kind", "primary", "record")
-        return 200, {key: row[key] for key in keys}
+        return 200, {**{key: row[key] for key in keys}, "app": row.get("app")}
 
     def current(identity: str, user: str) -> tuple[int, Json | None]:
         primary = primary_row(hub, user)
@@ -219,15 +251,20 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 return 400, {"error": "request_invalid"}
         if not cred_readers([log.state], org, skip) <= {wrap["recipient_id"] for wrap in key["wraps"]}:
             return 400, {"error": "request_invalid"}
+        if "app" in body and found.app_outdated:
+            return 409, {"error": "peer_outdated", "detail": {"devices": found.app_outdated}}
         found.org_epochs[org] = key["epoch"]
         for wrap in key["wraps"]:
             hub.wraps.append({**wrap, "wrapped_by": user.id, "created_at": now_ms_text()})
         add_record(hub, org, ORG, record)
+        found.records[identity]["app"] = body.get("app")  # a version without `app` removes it (ADR-681)
         return 200, {"version": header["version"]}
 
     def put(request: Request, body: Json, identity: str) -> tuple[int, Any]:
         user = hub.users[cast(str, request.user)]
         found.puts.append(body)
+        if body["owner_id"] == user.id and "app" in body:
+            return 403, {"error": "identity_forbidden"}  # a personal record never holds a GitHub App (ADR-681)
         if body["owner_id"] == user.id:
             return put_own(user, identity, body)
         return put_company(user, identity, body["owner_id"], body)

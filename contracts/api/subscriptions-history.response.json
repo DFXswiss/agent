@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-history.response.json",
   "title": "GET /v1/me/subscriptions/history response",
-  "description": "The course of the readings the chart \"net free\" of \"My subscriptions\" is computed from (03-api.md section 4.8, ADR-091 section 3c): per own subscription record and per token file of a granted organization first its newest sample before the span (when there is one), then the newest sample of each step of the span that has one, oldest first. The browser decides gaps.",
+  "description": "The course of the readings the chart \"net free\" of \"My subscriptions\" is computed from (03-api.md section 4.8, ADR-091 section 3c): per own subscription record and per token file of a granted organization first its newest sample before the span (when there is one), then the newest sample of each step of the span that has one, oldest first. The browser decides gaps. Read with `cursor`, the answer is one page: the own records by ID after the cursor up to `PAGE_BYTES` (at least one), `operator` on the first page only, and `next_cursor` the ID that continues it (null on the last page).",
   "type": "object",
   "properties": {
     "since": {
@@ -38,7 +38,18 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 40
+      "maxItems": 200
+    },
+    "next_cursor": {
+      "description": "only when read with `cursor`: the `cursor` of the next page, null on the last one",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "operator": {
       "type": "array",

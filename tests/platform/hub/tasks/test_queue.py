@@ -17,9 +17,10 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import queue as task_queue
+from tests.platform.contracts.harness import ID_BASE, StrictValidator
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import SignedClient, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
@@ -161,6 +162,25 @@ def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(des
     with desk.hub.pool.connection() as connection:
         routed = prompts.routing(connection, [task])[session]
         assert prompts.device_pending(connection, desk.scene.device.id) == [second]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
+def test_a_typed_turn_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """KONZEPT E-52 and the window of E-56: text the person typed into the pane starts a turn (`working` with the reason
+    `typed_prompt`); it does not consume the next instruction a person sends through the platform."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    desk.transition(session, "working", prompts.TYPED_TURN)
+    desk.walk(session, "idle")
+    second = follow(desk, task)
+    desk.transition(session, "working", prompts.TYPED_TURN)  # typed again while the instruction waits
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
     assert [prompt.event_id for prompt in routed.delivered] == [first]
     desk.walk(session, "working")  # the instruction's own turn
     assert states(desk, task) == []
@@ -486,6 +506,11 @@ def test_a_prompt_for_a_session_without_an_online_device_notifies_its_author(
     sent = [entry for entry in published.items() if entry.audience.kind == "user" and entry.frame == "notification"]
     assert [(str(entry.audience.id), entry.data["ref"]) for entry in sent] == [(writer.id, second)]
     assert sent[0].data["kind"] == "prompt.waiting_for_device"
+    # the frame is published after the commit with the author's unread count, the number the bell shows as it is
+    contracts = contracts_registry()
+    frame = {"$ref": f"{ID_BASE}ws/sse/objects.json#/$defs/data_notification"}
+    StrictValidator(frame, registry=contracts.registry).validate(sent[0].data)
+    assert sent[0].data["unread"] == writer.browser.get("/v1/me").json()["unread_notifications"] >= 1
     # a session that ended: the follow-up's new session finds no device either
     desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     third = follow(desk, task)

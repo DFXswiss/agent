@@ -3,7 +3,8 @@
 The box holds no platform key. The runner reaches it over SSH on the controller's private link as the controller
 account `agentctl`, with the runner's own key (`<home>/mac/id_ed25519`, created by `agent-runner mac key`; only its
 public half is on the box) and the box's host key pinned in `<home>/mac/known_hosts/<box>` (written at each
-verification). Strict host-key checking, no agent, no forwarding, batch mode.
+verification, only with the key the box held before or a key whose fingerprint the operator confirmed). Strict
+host-key checking, no agent, no forwarding, batch mode.
 
 - `BoxShell` runs one argv on the box (the `jobs.Shell` protocol, so `agent_runner.workvm.jobs` and `.sync` work on it
   unchanged): `workvm-job` of the box's bootstrap package speaks the protocol of the work VM's helper and runs every
@@ -17,7 +18,9 @@ verification). Strict host-key checking, no agent, no forwarding, batch mode.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import json
 import re
 import shlex
@@ -40,6 +43,7 @@ EXIT_TIMEOUT = 124
 ACCOUNT_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 GENERATION_RE = re.compile(r"^[0-9a-f-]{8,64}$")
 HOST_KEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}$")
+FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
 MAX_ACCOUNTS = 64
 CHUNK = 65536
 
@@ -216,6 +220,12 @@ def parse_host_key(text: str) -> str:
     if len(keys) != 1 or HOST_KEY_RE.fullmatch(keys[0]) is None:
         raise MacError("mac_host_key_invalid")
     return keys[0]
+
+
+def fingerprint(host_key: str) -> str:
+    """The SHA256 fingerprint of a host key as `ssh-keygen -lf` prints it (`SHA256:<base64 without padding>`)."""
+    blob = base64.b64decode(host_key.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
 
 
 Run = Callable[[Sequence[str], float], Awaitable[tuple[int, str]]]

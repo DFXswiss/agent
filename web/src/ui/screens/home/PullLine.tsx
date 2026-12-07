@@ -48,7 +48,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
   const fix = async () => {
     setStatus({ kind: 'sending' });
     try {
-      await fixConflicts(app.tasks, task, pull!);
+      await fixConflicts(app.tasks, task, pull!, { org, wg });
       setStatus({ kind: 'sent' });
     } catch (failure) {
       setStatus({ kind: 'error', code: sendErrorCode(failure) });

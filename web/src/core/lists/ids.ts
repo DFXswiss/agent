@@ -30,6 +30,12 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the history of a task (ADR-455 section 1)
+  'task.history',
+  // the links of a task (ADR-455 section 4, at most 1000)
+  'task.links',
+  // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
+  'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

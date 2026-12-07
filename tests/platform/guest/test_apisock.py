@@ -171,11 +171,67 @@ def test_client_parallel_calls(sock_path: str) -> None:
     assert sorted(result["args"]["i"] for result in results) == list(range(20))
 
 
+class Clock:
+    """`clock` and `sleep` of an `ApiClient`: a sleep moves the time on, `on_sleep` runs at each one."""
+
+    def __init__(self, on_sleep: Any = None) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+        self.on_sleep = on_sleep
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+        if self.on_sleep is not None:
+            self.on_sleep(len(self.slept))
+
+
 def test_client_without_server(short_tmp: Path) -> None:
-    client = ApiClient(str(short_tmp / "missing.sock"))
+    """No control process at all: the call waits `RECONNECT_SECONDS` for it in steps, then it is `unavailable`."""
+    time = Clock()
+    client = ApiClient(str(short_tmp / "missing.sock"), clock=time.clock, sleep=time.sleep)
     with pytest.raises(ApiSockError) as error:
         client.hello()
-    assert error.value.code == "unavailable"
+    assert (error.value.code, error.value.detail) == ("unavailable", [apisock.NOT_SENT])
+    assert sum(time.slept) == pytest.approx(apisock.RECONNECT_SECONDS)
+    assert max(time.slept) == apisock.RECONNECT_STEP
+
+
+def test_the_wait_for_the_control_process_never_outlasts_the_call(short_tmp: Path) -> None:
+    time = Clock()
+    client = ApiClient(str(short_tmp / "missing.sock"), timeout=0.625, clock=time.clock, sleep=time.sleep)
+    with pytest.raises(ApiSockError):
+        client.hello()
+    assert time.slept == [0.25, 0.25, 0.125]
+
+
+def test_a_call_waits_for_a_control_process_that_starts_again(short_tmp: Path) -> None:
+    """The control process ended (2026-12-04: the VM short of memory) and `Restart=always` brings it back: the call
+    that came meanwhile waits for it and goes through instead of failing the session's hook or tool."""
+    path = str(short_tmp / "r.sock")
+    servers: list[tuple[ApiSockServer, threading.Thread]] = []
+
+    def back(steps: int) -> None:
+        if steps == 3:  # the socket is there again after three steps
+            server = ApiSockServer(path, OPS, "ctx")
+            thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+            thread.start()
+            servers.append((server, thread))
+
+    time = Clock(back)
+    client = ApiClient(path, timeout=5, clock=time.clock, sleep=time.sleep)
+    try:
+        assert client.call("echo", {"n": 1})["args"] == {"n": 1}
+        assert len(time.slept) == 3
+    finally:
+        client.close()
+        for server, thread in servers:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
 
 
 def fake_server(path: str, reply: bytes) -> threading.Thread:
@@ -299,18 +355,97 @@ def test_a_send_that_fails_on_a_pooled_connection_goes_once_more(
         theirs.close()
 
 
-def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    client = ApiClient(sock_path, timeout=5)
+def test_a_new_connection_that_breaks_before_the_send_waits_for_the_control_process(
+    sock_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request did not leave (the control process is ending): it waits like for a missing socket, at most the
+    call's time for it, and goes through once a connection takes it."""
+    real = socket.socket.sendall
+    breaks = [2]
 
     def broken(self: socket.socket, data: bytes) -> None:
-        raise BrokenPipeError
+        if breaks[0] > 0:
+            breaks[0] -= 1
+            raise BrokenPipeError
+        real(self, data)
 
+    time = Clock()
+    client = ApiClient(sock_path, timeout=5, clock=time.clock, sleep=time.sleep)
     with monkeypatch.context() as patched:
         patched.setattr(socket.socket, "sendall", broken)
+        assert client.call("echo", {"n": 2})["args"] == {"n": 2}
+        assert time.slept == [apisock.RECONNECT_STEP, apisock.RECONNECT_STEP]
+        breaks[0] = 1000
         with pytest.raises(ApiSockError) as error:
             client.call("echo")
+    client.close()
     assert error.value.code == "unavailable"
+    assert error.value.detail == [apisock.NOT_SENT]  # nothing was sent
+
+
+def test_a_send_that_fails_otherwise_is_unavailable_at_once(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not a broken connection (an I/O error, a time-out of the send): no wait, `unavailable` without `SENT`."""
+
+    def failing(self: socket.socket, data: bytes) -> None:
+        raise TimeoutError
+
+    time = Clock()
+    client = ApiClient(sock_path, timeout=5, clock=time.clock, sleep=time.sleep)
+    with monkeypatch.context() as patched:
+        patched.setattr(socket.socket, "sendall", failing)
+        with pytest.raises(ApiSockError) as error:
+            client.call("echo")
+    assert (error.value.code, error.value.detail, time.slept) == ("unavailable", [apisock.NOT_SENT], [])
     assert client._idle == []
+
+
+def test_a_wait_that_broke_after_its_send_is_asked_again(short_tmp: Path) -> None:
+    """`pending.wait` only reads: a connection that ended under it is replaced and the wait goes on for its rest."""
+    path = str(short_tmp / "w.sock")
+    asked: list[dict[str, Any]] = []
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(4)
+
+    def serve() -> None:
+        for reply in (b"", b'{"id": 2, "ok": true, "result": {"state": "answered", "answer": {"status": "ok"}}}\n'):
+            connection, _ = listener.accept()
+            asked.append(json.loads(connection.makefile("rb").readline()))
+            if reply:
+                connection.sendall(reply)
+            connection.close()
+        listener.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    time = Clock()
+    client = ApiClient(path, timeout=5, clock=time.clock, sleep=time.sleep)
+    assert client.pending_wait("p-1", "s-1", 10) == {"status": "ok"}
+    thread.join(5)
+    assert [item["op"] for item in asked] == ["pending.wait", "pending.wait"]
+    assert asked[1]["args"]["timeout"] == pytest.approx(10 - apisock.RECONNECT_STEP)
+    client.close()
+
+
+def test_a_wait_whose_time_is_over_is_not_asked_again(short_tmp: Path) -> None:
+    """Broken after the send when the time is over: no answer in time (None, the caller's timeout), not 'unavailable'
+    - a wait for the control process before the send may have left the client too little time to read the answer."""
+    path = str(short_tmp / "o.sock")
+    thread = fake_server(path, b"")
+    time = Clock()
+    client = ApiClient(path, timeout=5, clock=time.clock, sleep=time.sleep)
+    assert client.pending_wait("p-1", "s-1", 0) is None
+    thread.join(5)
+    assert time.slept == []
+
+
+def test_a_wait_that_finds_no_control_process_is_unavailable(short_tmp: Path) -> None:
+    """Nothing was sent (no control process for the whole wait): `unavailable`, never taken for an empty answer."""
+    time = Clock()
+    client = ApiClient(str(short_tmp / "none.sock"), timeout=5, clock=time.clock, sleep=time.sleep)
+    with pytest.raises(ApiSockError) as error:
+        client.pending_wait("p-1", "s-1", 3)
+    assert (error.value.code, error.value.detail) == ("unavailable", [apisock.NOT_SENT])
 
 
 def test_token_sha256() -> None:

@@ -5,7 +5,8 @@
 * ``POST /v1/journal/ack {through}`` - acknowledges records up to ``through`` (``409 state_conflict`` beyond the head)
 * op ``journal.append {kind, session_id, body} -> {seq}`` - records of the API process. It may append only the kinds
   of ``API_KINDS``; kinds that need control-side checks (prompt origin, pending calls, transcript, files) get their
-  own ops. A ``session_id`` must name an active session; only VM-level kinds may omit it.
+  own ops. A ``session_id`` must name an active session - a ``usage`` record also one that ended meanwhile (the model
+  gateway reads an answer to its end after its session stopped, GST-04 decision 13); only VM-level kinds may omit it.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ def append(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         raise StateError("request_invalid")
     if session_id is not None:
         session = context.state.session(session_id) if isinstance(session_id, str) else None
-        if session is None or session.state in INACTIVE_STATES:
+        if session is None or (session.state in INACTIVE_STATES and kind != "usage"):
             raise StateError("not_found")
     try:
         seq = context.journal.append(kind, body, session_id)

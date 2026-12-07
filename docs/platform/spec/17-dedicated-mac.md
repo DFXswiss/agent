@@ -81,7 +81,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   loopback whichever address macOS binds its listener to.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
-  the host key is pinned at each verification (§6).
+  the host key is pinned at a verification (§6) only when it is the key pinned before or the operator confirmed its
+  fingerprint.
 - **Network** (ADR-325 §8): the box is cabled only to the controller (Thunderbolt Bridge or a USB-C Ethernet adapter),
   never to the site network; the controller forwards its traffic only out of the Cloudflare client's tunnel and blocks
   private, link-local, loopback and its own addresses (pf anchor `com.apple/001.agent.mac`, fail-closed; written by
@@ -102,8 +103,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   left `assigned` without an allocation is erased.
 
 ## 6. Erase and verification
-- States of a box: `setup` (waiting for the operator: a new box, or after a restore) → `free` → `assigned` →
-  `erasing` → `free` (or `setup` after a restore); `failed` (the operator decides); `retired`.
+- States of a box: `setup` (waiting for the operator: a new box, after a restore, or a new host key to confirm) →
+  `free` → `assigned` → `erasing` → `setup` (the new host key) → `free`; `failed` (the operator decides); `retired`.
 - Every erase has a method, `mdm` or `restore` (`runner.mac_erase.method`; the box's own `erase_method` is the
   default). The daemon's erase pass (every 30 s) asks the method's eraser how far it is: `running`, `done` (then the
   verification), `setup` (a click is needed: the box goes `setup` with the reason, its screen is offered,
@@ -135,7 +136,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   --ecid 0x…`): `sudo -n /usr/local/sbin/macvdmtool dfu`, then `cfgutil --format JSON list` every 3 s (at most 90 s)
   until the ECID shows up, then `cfgutil --ecid <ECID> restore` in the background (at most 2 h). After the restore,
   with a connector the MDM follow-up of `MdmEraser` (`done` / `setup`), else `setup`: the operator finishes Setup
-  Assistant with the checklist of `docs/platform/runbooks/dedicated-mac.md` and runs `agent-runner mac ready <box>`.
+  Assistant with the checklist of `docs/platform/runbooks/dedicated-mac.md` and runs `agent-runner mac ready <box>
+  --host-key SHA256:...`.
   A restore cut off by a runner restart starts again. Expected 20–40 minutes.
 - **`mac.restore`** (device request, `contracts/requests/mac.restore.*`): body `{box}`; only users in
   `MAC_OPERATORS` of the device (else `failed` `forbidden`); a box that is unknown, assigned, retired or has no ECID
@@ -145,7 +147,18 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
   answers, Screen Sharing is reachable on the loopback only (`screen_local`). Otherwise `failed` with the list of what
-  did not hold (`problem`), and the erase is recorded `failed`. Every erase is a row of `runner.mac_erase` (method, start, end, outcome).
+  did not hold (`problem`), and the erase is recorded `failed`; a new
+  host key without the operator's confirmation leaves the box in `setup` instead (next point), with its erase still
+  open until that check. Every erase is a row of `runner.mac_erase` (method, start, end, outcome); an erase or restore
+  of a box whose erase is still open (it waits in `setup`) continues that row under the new method, its commands of the
+  old one dropped, as the restore of an `erasing` box does.
+- **Host key**: a key read with `ssh-keyscan` is pinned (`known_hosts/<box>`, `runner.mac_box.host_key`) only when it is
+  the pinned key or its SHA256 fingerprint matches the one the operator read on the box itself and passed with
+  `agent-runner mac ready <box> --host-key SHA256:...`. A new key the erase pass reads is not pinned: the box goes to
+  `setup` (the `setup` problem names the command, log `runner.mac host_key_unconfirmed`), its screen is offered over
+  the KVM as in §6a of ADR-325 (`Deps.offer_screen`; until the KVM is there the operator reads it locally) and nothing
+  is sent to it over SSH; a key that does not match the confirmed fingerprint leaves the box `failed` ("host key does
+  not match the confirmed fingerprint").
 
 ## 7. Data (runner migration 0052)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
@@ -176,21 +189,26 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   connector for `MAC_MDM_COMMAND`; the APNs MDM push certificate (through the vendor, renewed yearly); the ADE profile
   of `EnrollmentSettings.profile()`; a Remote Management/Screen Sharing profile (macOS lets only an MDM switch Screen
   Sharing on remotely); the agent package signed with a Developer ID Installer certificate (Apple Developer Program).
-- A KVM over IP per box (e.g. PiKVM on HDMI/USB) only if the live test shows that Setup Assistant still needs a click.
+- A KVM over IP per box (e.g. PiKVM on HDMI/USB), so the operator can read the new host key's fingerprint on the box
+  after every erase (§6) and click Setup Assistant where the live test shows a click is still needed; without one,
+  someone reads it at the box itself.
 - Always: Apple Configurator (`cfgutil`, free) and `macvdmtool` on the controller for the emergency path.
 - Licence: macOS on Apple hardware, one user at a time per box (exclusivity).
 
 ## 11. Tests
 - `tests/platform/runner/mac/` against a migrated store with doubles for the box (`FakeControl`: host key, probe,
   account; the work VM's fake job helper) and the erase (`FakeEraser`): exclusive allocation under concurrency, waiting
-  with place and reason and the time-out, extension of a held Mac, every release reason, erase → verification → free,
+  with place and reason and the time-out, extension of a held Mac, every release reason, erase → `setup` until the
+  operator confirms the new host key → verification → free, a host key read from the network is never pinned without
+  that confirmation (`SshControl` with doubles at the process boundary),
   a box that was not erased (same host key or generation, accounts or `/workspace` left) stays `failed`, a box is never
   handed out again before its erase is verified, restore with the operator's `ready`, the tool calls (exec, output,
   kill, status, sync both ways), reconcile after a restart, the billing source and the capacity counters, the CLI.
 - MDM interface (`test_mdm.py`) with the MDM double (`mdm_double.py`: commands queued and acknowledged at the next
   check-in, re-enrollment after the erase, a pane that needs a click, failures per verb and command): the connector's
   closed answers, Activation Lock before the erase, the package, every failure, the state in the store, and the full
-  cycle release → `EraseDevice` → re-enrollment → package → verification → the next task gets the box.
+  cycle release → `EraseDevice` → re-enrollment → package → the operator's confirmation of the new host key →
+  verification → the next task gets the box.
 - Emergency path (`test_restore.py`, `test_requests.py`, manager tests): DFU, ECID wait, restore, time-out, the MDM
   follow-up, the fallback after a failed MDM erase, `mac.restore` only for `MAC_OPERATORS`.
 - Live test (manual, on the first box): erase cycle time, whether Setup Assistant runs through without a click (Return

@@ -67,6 +67,50 @@ def task_state(desk: Desk, task: str) -> tuple[str, str | None]:
     return found["state"], found["state_reason"]
 
 
+def test_a_new_main_session_drops_the_former_context_share_at_once(world: World, published: MemoryPublisher) -> None:
+    """The frame that creates the next main session carries the task's `task_usage` (the hub's `usage_totals`): the
+    context share is the newest main session's, unknown until its first usage item, so the chat's usage strip does
+    not keep the former main session's share. The counters stay; a later placement frame carries no totals."""
+    desk = Desk(org_device_scene(world))
+    device = desk.scene.device
+    desk.online(device)
+    task, first = desk.started()
+    counted = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, output_tokens, cache_read_tokens,"
+        " cache_write_tokens, thinking_tokens, cost_micro_usd, cost_basis, context_used_tokens,"
+        " context_window_tokens, last_provider, updated_at) VALUES (%s, 1, 100, 20, 3, 2, 0, 500, 'provider', 4000,"
+        " 16000, NULL, %s)",
+        first,
+        counted,
+    )
+    assert desk.scene.reader.browser.get(f"/v1/tasks/{task}").json()["usage"]["context_share"] == 0.25
+    desk.walk(first, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    published.clear()
+    desk.transition(first, "failed", "agent_start_failed")
+    _lost, attempt = mains(desk, task)
+    # the first frame of the new session is the one that creates it
+    created = next(item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"])
+    assert created["task_usage"] == {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_tokens": 5,
+        "value_micro_usd": 500,
+        "value_bases": ["provider"],
+        "context_share": None,
+        "updated_at": format_time(counted),
+    }
+    assert created["task_usage"] == desk.scene.reader.browser.get(f"/v1/tasks/{task}").json()["usage"]
+    # the placement of the waiting session later is a state change: no totals
+    published.clear()
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    desk.online(device)
+    assert place(desk) == 1
+    placed = [item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"]]
+    assert placed
+    assert all("task_usage" not in item for item in placed)
+
+
 def test_a_start_the_runner_could_not_make_is_made_again(
     world: World, fleet: Fleet, published: MemoryPublisher
 ) -> None:
@@ -146,6 +190,95 @@ def test_a_working_session_whose_vm_went_away_repeats_its_instruction(desk: Desk
     # the newest checkpoint is pinned: a late upload of the failed session never changes what the attempt restores
     assert desk.rows("SELECT restore_object::text FROM hub.session WHERE id = %s", attempt["id"]) == [(checkpoint,)]
     assert desk.session(attempt["id"])["triggered_by"] == desk.scene.writer.id
+
+
+@pytest.mark.parametrize(
+    ("cut", "then", "cause"),
+    [
+        ("device_restart", ("resuming",), "sandbox_failed"),  # 2026-12-04: the resume on the stopped VM failed
+        ("device_restart", (), "agent_exited"),  # the guest reported the agent the stop ended
+        ("vm_lost", ("resuming",), "guest_unreachable"),
+    ],
+)
+def test_a_turn_the_platform_cut_off_is_repeated_when_the_session_fails_later(
+    desk: Desk, cut: str, then: tuple[str, ...], cause: str
+) -> None:
+    """The runner found the VM of a working session stopped (or gone) and paused the session (`working` -> `idle` ->
+    `suspended` with the reason `cut`); it failed only afterwards, not `working` any more. Its instruction was never
+    answered: the attempt delivers it again, as for a session that failed while it worked."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", cut)
+    desk.transition(first, "suspended", cut)
+    desk.walk(first, *then)
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.transition(first, "failed", cause)
+    _lost, attempt = mains(desk, task)
+    assert (attempt["recovery_of"], attempt["recovery_cause"], attempt["failover_of"]) == (first, cause, first)
+    ids = prompt_ids(desk, task)
+    assert pending(desk, task, attempt["id"]) == ids
+    assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(ids[0],)]
+
+
+def test_a_turn_that_runs_again_after_the_cut_is_not_cut(desk: Desk) -> None:
+    """After a cut the session was resumed and works on a newer turn: the newest `working` has no transition after it
+    yet, so the turn that runs is not the cut one."""
+    _task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.walk(first, "resuming", "working")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
+
+
+def test_a_prompt_after_the_cut_replaces_the_cut_instruction(desk: Desk) -> None:
+    """The person wrote again after the platform cut the turn off; the resume for that prompt failed. A successful
+    resume would have handed over only the new prompt, so the attempt takes only that one - the cut instruction is not
+    repeated (it may have been replaced, "forget that, do Y")."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    desk.transition(first, "resuming")
+    desk.transition(first, "failed", "sandbox_failed")
+    _lost, attempt = mains(desk, task)
+    assert (attempt["recovery_of"], attempt["failover_of"]) == (first, None)
+    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)[1:]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
+
+
+@pytest.mark.parametrize("case", ["ended", "resumed", "interrupted"])
+def test_a_turn_that_ended_is_not_repeated_after_a_pause_of_the_platform(desk: Desk, case: str) -> None:
+    """Not repeated: the turn had ended before the pause (`idle` without a reason), the session worked again after its
+    resume and that turn ended, or a user interrupted the cut turn (only the platform's cut counts, the user's
+    interrupt wins). Nothing waits: no attempt."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    if case == "ended":
+        desk.transition(first, "idle")
+        desk.transition(first, "suspended", "device_restart")
+    elif case == "resumed":
+        desk.transition(first, "idle", "device_restart")
+        desk.walk(first, "suspended", "resuming", "working", "idle", "suspended")
+    else:
+        desk.hub.clock.advance(1)
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "interrupt"})
+        assert response.status_code == 200, response.text
+        desk.transition(first, "idle", "device_restart")
+        desk.transition(first, "suspended", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert (recovery.cut_by_platform(connection, UUID(first)) is not None) is (case == "interrupted")
+    before = len(mains(desk, task))
+    desk.transition(first, "failed", "agent_exited")
+    assert len(mains(desk, task)) == before
+    assert audit_rows(desk, "session.recovered") == []
 
 
 def online(desk: Desk) -> None:

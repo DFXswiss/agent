@@ -379,7 +379,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
-  `https://agent.dfx.swiss/agents.md`, ADR-492).
+  `https://agent.dfx.swiss/agents.md`, ADR-492). **Geändert durch [E-55](#e-55)** (2026-12-04): Der Nutzer legt nur
+  eine Anmeldemethode seiner Wahl an – Passkey (empfohlen), E-Mail und Passwort oder einen eigenen Schlüssel –, alles
+  andere richtet sein KI-Agent ein ([ADR-563](adr/563-one-account-model.md) §1; offen bis AUTH-04 und AUTH-05).
 
 <a id="e-04"></a>
 
@@ -520,7 +522,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   beim registrieren scheitern mit klarem Hinweis: Du brauchst einen PAsskey der PRF unterstützt. Hinweis: Bitwarden
   unterstützt kein PRF.“
 - **Bezug:** präzisiert [§1 Punkt 3](#k-1-b3) und [Idee 30](#k-idee-30).
-- **Umsetzung:** gebaut – [ADR-055](adr/055-registration-without-recovery-code-step.md) (KOR-22).
+- **Umsetzung:** **ersetzt durch [E-55](#e-55)** (2026-12-04): Ein Passkey ohne PRF wird nicht mehr abgewiesen; bei
+  Registrierung und Anmeldung erscheint ein Hinweis, der den Ablauf nicht blockiert, und die Daten öffnet eine
+  Passphrase ([ADR-563](adr/563-one-account-model.md) §6). Bis AUTH-06 gebaut ist, gilt der gebaute Stand –
+  [ADR-055](adr/055-registration-without-recovery-code-step.md) (KOR-22).
 
 <a id="e-13"></a>
 
@@ -732,7 +737,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** verschärft [E-04](#e-04); [E-12](#e-12) gilt weiter für die Registrierung eines Menschen im Browser;
   ändert [A3](#a-3) (Koppeln und Ersetzen nur mit Passkey-Geste gilt für das Konto eines Menschen) und ergänzt
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62).
+- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62). **Neu gefasst durch [E-55](#e-55)**
+  (2026-12-04): Jedes Konto kann alles ohne Passkey und ohne Browser; es gibt kein „Konto ohne Mensch“ mehr, sondern
+  Konten mit Anmeldemethoden. Das Konto, das ein Agent mit einer Einladung selbst anlegt, ist ein gewöhnliches Konto mit
+  der Methode Public Key; einen neuen Hauptorchestrator bestätigt jedes Konto mit einer seiner Anmeldemethoden, nie mit
+  dem delegierten Schlüssel allein ([ADR-563](adr/563-one-account-model.md) §10; offen bis AUTH-07). Der Satz „In das
+  bestehende Konto eines Menschen gelangt ein Agent nur mit dessen Zustimmung“ lautet damit: Ein delegierter Agent
+  kommt in ein Konto nur mit einer frischen Bestätigung durch eine Anmeldemethode dieses Kontos.
 
 <a id="e-28"></a>
 
@@ -978,7 +989,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt. **Neu
+  gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
+  die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
+  immer; ein delegierter Agentenschlüssel übernimmt nie die Fernsteuerung
+  ([ADR-563](adr/563-one-account-model.md) §10.5).
 
 <a id="e-40"></a>
 
@@ -1130,7 +1145,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
-  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. Das Fenster von
+  [E-56](#e-56) ist ein `tmux attach` über SSH; nach der Klarstellung vom 2026-12-04 ist das keine Ausnahme: seine
+  Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
+  gespeichert oder aufgezeichnet.
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
@@ -1212,7 +1230,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
 - **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
   `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
-  unter [Offene Abweichungen](#d-offen).
+  unter [Offene Abweichungen](#d-offen). **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
+  (2026-12-04, [ADR-563](adr/563-one-account-model.md) §10.5): (a) eine WebAuthn-Zeremonie braucht einen
+  Authenticator – eine Eigenschaft der Methode Passkey, nicht einer Art von Konto; (b) einen neuen Hauptorchestrator
+  bestätigt eine frische Bestätigung mit einer Anmeldemethode des Kontos, nie der delegierte Schlüssel allein; (c) eine
+  Prüfung für Menschen löst der Inhaber in einem Client, den er selbst bedient, nie ein delegierter Agentenschlüssel.
 
 <a id="e-50"></a>
 
@@ -1299,7 +1321,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `via_agent`. Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
-  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`).
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`). **Geändert
+  durch [E-56](#e-56):** das Fenster ist ein echtes `tmux attach` über SSH an die Pane der Hauptsession, `window new`
+  fragt nicht mehr nach einem Text; das Textprotokoll bleibt als `window log`.
 
 <a id="e-52"></a>
 
@@ -1315,7 +1339,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
   (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
-  aufgezeichnet oder übertragen).
+  aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
+  2026-12-04 erlaubt).
 - **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
   ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
 - **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
@@ -1360,6 +1385,388 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
 
+<a id="e-55"></a>
+
+### E-55 – Ein Kontomodell: drei gleichberechtigte Anmeldemethoden, keine Unterscheidung von Mensch und Agent
+
+- **Datum:** 2026-12-04
+- **Regel:** Jedes Konto hat genau eine kryptografische Identität und nutzt drei gleichberechtigte, eigenständige
+  Anmeldemethoden für Registrierung, Anmeldung, Verwaltung seiner Zugänge und Wiederherstellung: E-Mail und Passwort
+  (ohne Magic Link und ohne Einmalcode bei der Anmeldung), Public Key (ein eigener Schlüssel, auch im Browser) und
+  Passkey (stets vorgeschlagen und als besonders sicher gekennzeichnet; mit PRF ohne weitere Eingabe, ohne PRF mit
+  einer Passphrase und einem Hinweis, der den Ablauf nicht blockiert). Jede Methode schützt dieselbe Identität; keine
+  ist Voraussetzung einer anderen, und die Wahl ändert weder Funktionen noch Rollen, Rechte oder API-Zugriff. Eine
+  Unterscheidung zwischen Konten von Menschen und Konten von Agenten gibt es nirgends: weder im Frontend noch in der
+  API, im Datenmodell, in Verträgen, Tests, Spezifikationen, ADRs oder anderen Dokumenten. Technische Unterschiede
+  zwischen Clients, delegierten Schlüsseln und Berechtigungen bleiben erlaubt, solange sie nicht an eine solche
+  Einordnung gebunden sind. Frontend und API bieten für alle drei Methoden jederzeit denselben vollständigen
+  Funktionsumfang mit denselben Regeln; Tests sichern das für beide Wege. Anmeldung und Entschlüsselung sind getrennt:
+  Weder eine Anmeldung am Server noch ein Passwort-Reset, eine Übernahme der E-Mail oder das Hinzufügen einer Methode
+  öffnet die Identität ohne ein gültiges Geheimnis des Kontos. Ein Wiederherstellungscode ist für kein Konto Pflicht;
+  wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
+  wiederhergestellt werden kann – nichts weiter. Die Einladung bleibt Voraussetzung jeder Registrierung.
+- **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
+  (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
+  > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
+  >
+  > ## 1. Ziel
+  >
+  > Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden. PRF bleibt der
+  > bevorzugte Weg zur clientseitigen Entschlüsselung. Fehlende PRF-Unterstützung darf eine Registrierung oder
+  > Anmeldung nicht verhindern.
+  >
+  > ## 2. Authentifizierungsmethoden
+  >
+  > ### 2.1 E-Mail und Passwort
+  >
+  > - Die E-Mail-Adresse dient als Account-Identifier.
+  > - Kein Magic Link und kein E-Mail-Einmalcode sind für den Login erforderlich.
+  > - Das Passwort ist zugleich die Passphrase zur clientseitigen Entschlüsselung des individuellen Benutzerschlüssels.
+  > - Die Authentifizierung muss den Besitz des Passworts nachweisen, ohne die Passphrase oder den
+  >   Entschlüsselungsschlüssel dauerhaft serverseitig zu speichern.
+  >
+  > ### 2.2 Public-Key Authentication
+  >
+  > - Authentifizierung durch Besitz eines privaten kryptografischen Schlüssels, auf Basis der bestehenden
+  >   Ed25519-Signatur-Authentifizierung.
+  > - Der öffentliche Schlüssel wird registriert; der private Schlüssel verbleibt beim Client.
+  > - Diese Methode steht jedem Account offen, unabhängig davon, wer oder was ihn verwendet.
+  > - Die bestehende clientseitige Schlüsselverwaltung und Entschlüsselung bleiben erhalten.
+  >
+  > ### 2.3 Passkey (empfohlen)
+  >
+  > - Passkey ist stets die vorgeschlagene und bevorzugte Methode und wird als besonders sicher gekennzeichnet.
+  > - Bei Registrierung und Login wird geprüft, ob tatsächlich ein PRF-Ergebnis verfügbar ist.
+  > - Mit PRF erfolgt die Entschlüsselung wie bisher, ohne zusätzliches Passwort.
+  > - Ohne PRF funktionieren Registrierung und Login ebenfalls: Bei der erstmaligen Einrichtung wird eine Passphrase
+  >   gesetzt; bei einer späteren Anmeldung wird sie eingegeben, sofern kein bereits autorisierter
+  >   Entschlüsselungszustand besteht.
+  > - Der Nutzer wird ausdrücklich informiert, dass der Passkey kein PRF liefert und diese Kombination nicht die höchste
+  >   Sicherheitsstufe erreicht. Die Information darf den regulären Ablauf nicht blockieren.
+  > - Bei bestehenden Accounts darf ein neuer Passphrase-Zugang erst eingerichtet werden, nachdem die bestehende
+  >   Identität auf einem gültigen Weg entschlüsselt und autorisiert wurde.
+  >
+  > ## 3. Einheitliches Account-Modell
+  >
+  > - Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und eigenständig nutzbar. Keine Methode ist
+  >   Voraussetzung für eine andere (die Passphrase bei fehlendem PRF ist Bestandteil der Passkey-Methode).
+  > - Die Wahl der Authentifizierungsmethode darf weder den Funktionsumfang noch Rollen, Berechtigungen,
+  >   Account-Verwaltung oder API-Zugriff einschränken. Die Empfehlung für Passkey und die Sicherheitskennzeichnung sind
+  >   rein informativ und begründen keine funktionale Bevorzugung.
+  >
+  > - Die Unterscheidung zwischen menschlichen Accounts und Agenten-Accounts wird vollständig eliminiert.
+  > - Alle drei Authentifizierungsmethoden stehen allen Accounts zur Verfügung, sowohl im Frontend als auch über die API.
+  > - Keine Registrierung, Anmeldung, Berechtigung oder Wiederherstellung darf allein aufgrund einer Klassifizierung als
+  >   Mensch oder Agent eingeschränkt werden.
+  > - Die Unterscheidung ist repositoryweit aus Implementierung, Datenmodell, API-Verträgen, Tests, Spezifikationen,
+  >   ADRs und sämtlichen weiteren Dokumenten zu entfernen beziehungsweise historisch überholte Regeln ausdrücklich zu
+  >   ersetzen.
+  > - Technische Unterschiede zwischen Clients, delegierten Schlüsseln und Berechtigungen bleiben zulässig, sofern sie
+  >   nicht an eine Mensch/Agent-Klassifizierung gebunden sind.
+  >
+  > ## 4. Verbindliche Frontend-/API-Parität
+  >
+  > - Frontend und API müssen jederzeit denselben vollständigen Funktionsumfang für alle drei
+  >   Authentifizierungsmethoden anbieten: Registrierung, Anmeldung, Verwaltung der Zugangsmethoden und
+  >   Wiederherstellung.
+  > - Es darf keine ausschliesslich im Frontend oder ausschliesslich über die API verfügbare Authentifizierungsmethode
+  >   geben. Identische fachliche Regeln, Sicherheitsanforderungen und Berechtigungen gelten unabhängig vom Zugangsweg.
+  > - Es gibt keinerlei Unterscheidung zwischen Menschen und Agenten als Account-Typ, weder im Frontend noch in der API
+  >   oder an anderer Stelle im Repository.
+  > - Die Parität ist durch entsprechende Tests für beide Zugangswege sicherzustellen.
+  >
+  >
+  > - Bei Erstregistrierung und Login werden alle drei Optionen angezeigt: E-Mail und Passwort, Public-Key
+  >   Authentication, Passkey.
+  > - Passkey wird visuell bevorzugt und als besonders sicher empfohlen.
+  > - Public-Key Authentication darf nicht ausschliesslich über CLI oder Agenten-Schnittstellen verfügbar sein.
+  > - Der PRF-Fallback erfolgt innerhalb des normalen Passkey-Ablaufs mit verständlichem Sicherheitshinweis und
+  >   Passphrase-Eingabe beziehungsweise -Einrichtung.
+  >
+  > ## 5. Sicherheitsanforderungen
+  >
+  > - Authentifizierung und Entschlüsselung sind getrennte Funktionen. Eine erfolgreiche serverseitige
+  >   Authentifizierung allein darf keine Entschlüsselung ermöglichen.
+  > - Jeder Account besitzt einen individuellen kryptografischen Identitätsschlüssel. Die verschiedenen
+  >   Entschlüsselungsmethoden sollen denselben Schlüssel schützen, statt separate Identitäten zu erzeugen.
+  > - Passphrasen müssen ausreichend stark sein; kurze PINs genügen ohne unabhängige hardwareseitige Versuchslimits
+  >   nicht. Argon2id ist die vorgesehene Schlüsselableitung mit individuellem Salt und geeigneten Parametern.
+  > - Passphrase und daraus abgeleitete Entschlüsselungsschlüssel werden nicht dauerhaft serverseitig gespeichert.
+  >   Entschlüsselung erfolgt clientseitig.
+  > - Bei einem vollständigen Root-Zugriff auf den Server darf ein Angreifer nicht allein aufgrund des Serverzugriffs
+  >   die Schlüssel inaktiver Accounts entschlüsseln. Aktive beziehungsweise während des Angriffs interagierende Clients
+  >   dürfen im definierten Bedrohungsmodell kompromittierbar sein. Bereits abgegriffene Geheimnisse und
+  >   Offline-Angriffe auf schwache Passphrasen sind gesondert zu berücksichtigen.
+  > - Kein serverseitiger Passwort-Reset, keine E-Mail-Kontoübernahme und kein Hinzufügen einer
+  >   Authentifizierungsmethode darf die Entschlüsselung bestehender Daten ohne gültiges kryptografisches Geheimnis
+  >   ermöglichen.
+  > - Keine zusätzliche Hardware (Mac mini, YubiKey, HSM) und kein externer Dienst wie Turnkey sind für die gewählte
+  >   Lösung erforderlich.
+  > - Die bestehende PRF- und Recovery-Architektur soll soweit möglich wiederverwendet werden.
+  >
+  > ## 6. Abnahmekriterien
+  >
+  > - Alle drei Methoden ermöglichen eigenständige Erstregistrierung und Anmeldung sowie denselben Funktionsumfang und
+  >   dieselben Berechtigungen bei gleicher Rolle; keine Methode verlangt die vorherige Einrichtung einer anderen. Die
+  >   Passkey-Empfehlung verändert diese Gleichberechtigung nicht.
+  >
+  > - Jede der drei Methoden ist sowohl über das Frontend als auch über die API vollständig und mit identischen
+  >   fachlichen Regeln nutzbar. Keine Mensch/Agent-Klassifizierung beeinflusst die verfügbaren Funktionen.
+  >
+  > - Alle drei Methoden sind bei Registrierung und Anmeldung im Frontend sichtbar und nutzbar.
+  > - Passkey mit PRF funktioniert ohne zusätzliche Passphrase; Passkey ohne PRF funktioniert mit Passphrase und
+  >   Sicherheitshinweis.
+  > - E-Mail und Passwort funktionieren ohne Magic Link oder Einmalcode.
+  > - Public-Key Authentication funktioniert ohne Passkey und ohne Mensch/Agent-Sonderbehandlung.
+  > - Bestehende Accounts behalten ihre Identität und ihren Datenzugriff bei der Migration.
+  > - Tests decken die drei Methoden, PRF-Fallback, unautorisierte Änderungen von Zugangsmethoden, Recovery und den
+  >   Schutz inaktiver Accounts ab.
+  > - Repositoryweite Dokumentation und Implementierung verwenden ein einheitliches Account-Modell.
+  >
+  > ## 7. Noch technisch zu spezifizieren
+  >
+  > Die konkrete Passwort-Authentifizierung (z. B. ein geeignetes PAKE-Protokoll), E-Mail-Eindeutigkeit,
+  > Public-Key-Frontend-Interaktion, Argon2id-Parameter, Migration und Recovery sind im Implementierungsdesign
+  > festzulegen. Die E-Mail-Adresse ist ohne separate Verifikation kein Nachweis über den Besitz des Postfachs. Diese
+  > technischen Entscheidungen sind nicht Gegenstand der bisherigen Festlegung.
+
+  Entscheide (2026-12-04):
+  > - 2026-12-04, decision 5 (recovery code): NO mandatory recovery code for accounts without a passkey. When the user
+  >   sets a password, show a plain text notice that the account cannot be recovered if the password is lost. Nothing
+  >   more (no extra step, no confirmation, no forced recovery code).
+  > - 2026-12-04, decision 7 ([…]): encrypted wallet seeds MAY be stored in […] (required for the system to work); the
+  >   […] CONTRIBUTING rule "seeds or private keys never move into the service" must be amended accordingly (encrypted
+  >   only, never plaintext). The password method is offered for all wallets, including wallets holding funds; no
+  >   restriction by balance.
+  > - 2026-12-04, remaining decisions: the owner accepted all recommendations of the design report:
+  >   1. Password protocol: OPAQUE (RFC 9807), ristretto255 + 3DH + Argon2id; OPRF seed outside the database as a hub
+  >      environment secret.
+  >   2. Python OPAQUE binding: own minimal PyO3/maturin binding of opaque-ke kept in the repo (not opaque-ke-py).
+  >   3. Email: login handle for the password method, verified once when added (verification is not a login factor),
+  >      uniqueness only for verified handles, unverified reservations expire after 24 h, fake OPAQUE records for
+  >      unknown handles, email never opens anything and is never a recovery path.
+  >   4. Invitation stays required for registration.
+  >   6. Passphrase/password strength: at least ~60 bits estimated entropy (e.g. zxcvbn score 4) or a generated
+  >      passphrase of >= 5 words; same check in web and tool; online attempts rate-limited like recovery.
+  >
+  >   Platform key (ADR-470) vs. requirement 5: documented as an explicit, named exception (not redesigned now).
+  >   E-39 (person-only VNC): restated as a rule about the acting client (a delegated agent key cannot take over the
+  >   screen), not about the account type.
+  >   Key file format: two seeds (existing X25519 kem + Ed25519 sig form, fingerprint over both).
+  >   Rule changes accepted: ADR exception to 04-crypto.md:20 (library allow-list) and ADR-019 / 03-api.md:32 CSP
+  >   amendment for 'wasm-unsafe-eval'.
+  >
+  > Specific wording for the recovery decision: when a user sets a password (or a passphrase for a passkey without
+  > PRF), the UI shows a plain text notice that the account cannot be recovered if the password is lost. Nothing more:
+  > no mandatory recovery code, no confirmation step, no extra screen. A recovery code stays available as an optional
+  > method.
+- **Bezug:** ersetzt [E-12](#e-12) (ein Passkey ohne PRF wird nicht mehr abgewiesen, er öffnet die Daten mit einer
+  Passphrase); fasst [E-27](#e-27) neu (jedes Konto kann alles ohne Passkey und ohne Browser; das „Konto eines Agenten
+  allein“ ist ein gewöhnliches Konto mit der Public-Key-Methode); ändert [E-03](#e-03) („nur seinen Passkey“ heißt
+  jetzt: nur eine Anmeldemethode seiner Wahl); fasst die geschriebenen Ausnahmen von [E-49](#e-49) neu (die
+  WebAuthn-Zeremonien betreffen die Methode Passkey, nicht eine Art von Konto; ein neuer Hauptorchestrator braucht eine
+  frische Bestätigung mit einer Anmeldemethode des Kontos, nie den delegierten Schlüssel allein; das Lösen einer
+  Prüfung für Menschen nach [E-39](#e-39)); fasst [E-39](#e-39) als Regel über den handelnden Client (ein delegierter
+  Agentenschlüssel übernimmt nie die Fernsteuerung), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
+  [Idee 34](#k-idee-34) und in [A3](#a-3) als Freigabe mit einer Anmeldemethode des Kontos; liest „richten einen
+  Passkey ein“ in [§1 Punkt 3](#k-1-b3) und „Passkey-Login“ in [§2 Punkt 1](#k-2-b1) als die Anmeldemethode des
+  Nutzers; beantwortet für Passwort, Passphrase und Schlüssel [§5 Punkt 5](#k-5-b5) (Schlüsselableitung) und folgt
+  [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile, der Passkey bleibt die empfohlene Methode). Unverändert:
+  [E-13](#e-13), die Einladung ([§1 Punkt 1](#k-1-b1)), [E-40](#e-40) und [E-50](#e-50) – der Plattform-Schlüssel
+  ([ADR-470](adr/470-platform-key.md)) ist eine benannte Ausnahme der Forderung, dass Vollzugriff auf den Server die
+  Daten inaktiver Konten nicht öffnet (ADR-563 §12).
+- **Umsetzung:** offen – spezifiziert in [ADR-563](adr/563-one-account-model.md) (AUTH-01) mit
+  [spec/04-crypto.md](spec/04-crypto.md) §4.16–§4.18 und §5.14, [spec/03-api.md](spec/03-api.md) §4.1a,
+  [spec/06-web.md](spec/06-web.md) §3.7, [spec/11-agent-access.md](spec/11-agent-access.md) §13 und dem
+  [Schlüsselmodell](key-model.md); gebaut wird in den Paketen AUTH-02 … AUTH-08 (ADR-563 §16); offene Abweichung in
+  [Teil D](#d-offen).
+
+<a id="e-56"></a>
+
+### E-56 – Das lokale Fenster ist ein echtes `tmux attach` über SSH an die Cloud-Session
+
+- **Datum:** 2026-12-03
+- **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
+  Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
+  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
+  legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
+  (bis dahin sagt eine Zeile, dass sie startet). Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die
+  Session nicht an; erneutes Öffnen hängt wieder an. Schreibend hängt nur an, wer in den Task schreiben darf; wer ihn
+  nur lesen darf, bekommt `tmux attach -r`; wer ihn nicht lesen darf, wird abgewiesen. Es gibt kein selbstgebautes
+  Terminal-Rendering, kein Abgreifen der Pane und kein eigenes Tastenprotokoll: der Weg ist Standard-OpenSSH und tmux.
+  Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
+  SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
+  noch Tasten.
+- **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
+  rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
+  funktionierte sofort. Die Plattform baute stattdessen ein Textprotokoll-Fenster ([E-51](#e-51)) und plante eine
+  selbstgebaute Bildschirm-Übertragung (Pull Request #537, dort als E-53 geführt; auf `develop` trägt E-53 die
+  Landing-Page). Die Worte des Auftraggebers (der interne Name des entfernten Macs ist wie in Teil B üblich durch
+  „[…]“ ersetzt):
+  > es muss zwingend auf agent laufen mit den claude abos die bei agent hinterlegt sind, […] steht nicht zur option
+
+  auf die Frage, ob es sich genau so anfühlen muss wie mit dem Skript für den entfernten Mac:
+  > ich bin nicht dein versuchskaninchen
+
+  und auf den Vorschlag „dein Rechner hängt sich per SSH direkt an das tmux in der Cloud-VM, wo Claude Code auf den
+  Abos der Plattform läuft; nichts wird nachgebaut; die nachgebaute Bildschirm-Übertragung entfällt; dafür braucht es
+  einen direkten Zugang von deinem Rechner zur VM, den die Plattform heute nicht hat“:
+  > ja das will ich!
+- **Bezug:** **ersetzt den Übertragungsweg der in #537 geplanten Bildschirm-Übertragung** (dort E-53): kein
+  selbstgebautes Rendering, kein Abgreifen der Pane, kein eigener Tastentransport. **Ändert [E-51](#e-51):** das
+  Fenster zeigt nicht mehr das Textprotokoll mit einer Eingabezeile, sondern ist das Terminal von Claude Code selbst;
+  das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text. **Folgt der
+  Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
+  dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
+  nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
+  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
+  Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
+  einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
+- **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
+  des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
+  `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
+  gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
+  deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
+  ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“ Seine Antwort:
+  > ja
+
+  Seither gilt: Eine ins Fenster gezogene Datei und ein mit Ctrl+V eingefügtes Bild aus der Zwischenablage des Macs
+  kommen in der Session an wie bei einem lokalen Claude Code. Das Fenster erkennt auf dem Rechner der Person einen
+  hineingezogenen Pfad einer vorhandenen Datei, lädt die Datei als Anhang hoch (versiegelt, Rechte wie bei einem
+  Prompt) und gibt der Pane den Pfad, den sie in der VM hat. Nur die Datei geht diesen Weg; die Bytes des Terminals
+  werden weiter nur durchgereicht, nirgends gespeichert und nicht an die Plattform gegeben ([E-46](#e-46)). Umsetzung:
+  [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Files into the window“.
+
+<a id="e-57"></a>
+
+### E-57 – Ein Business-Agent arbeitet rund um die Uhr am wirtschaftlichen Erfolg von agent.dfx.swiss und mailt dem Owner einmal am Tag
+
+- **Datum:** 2026-12-04
+- **Regel (vorgeschlagen):** Ein Agent arbeitet ständig und ausschliesslich daran, dass agent.dfx.swiss echtes Geld
+  verdient: Er analysiert die Daten und den Zustand der Plattform, Preise, Markt und Marketing und schlägt vor, was die
+  Wirtschaftlichkeit verbessert. Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
+  einem festen Rhythmus weckt. Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
+  hinaus. Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
+  ist; das ist die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform
+  inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5, nach dem Vorbild der Pings von [§12 Punkt 5](#k-12-b5)):
+  nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
+  Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
+  Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt; Geld gibt er nie
+  ohne den Owner aus. Bisher ist das **nur ein Konzept**
+  ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
+  (§10).
+- **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
+  Business-Erfolge von agent.dfx.swiss kümmert. Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
+  echtes Geld verdienen und er ist für alles zuständig. Also er soll die ganzen Daten analysieren, den ganzen Zustand
+  analysieren, Marketing, wie wir einfach alles, was damit zusammenhängt, damit wir damit Geld verdienen. Das ist sein
+  Job. Er hat die Möglichkeit, mir einmal am Tag, also alle 24 Stunden, einmal eine E-Mail zu schreiben, wo er
+  zusammenfasst, was seiner Meinung nach jetzt am dringendsten ist. Und wenn ich Zeit habe, dann schreibe ich mit ihm
+  ganz normal übers Terminal. Genau. Aber er soll grundsätzlich den ganzen Tag sich Gedanken machen, wie man die
+  Wirtschaftlichkeit von agent.dfx.swiss verbessern kann, sodass man richtig gut Geld damit verdient und soll dann
+  immer einmal am Tag mit seinem täglichen Reporting dazu Stellung nehmen. Genau. Überlegt ihr bitte, also macht das
+  nicht selber, gibt es auch einem Agent zum Ausarbeiten und er soll da Konzept ausarbeiten, wie baut man das richtig
+  ein, damit der da 24/7 bei Agent läuft, damit der auf alle Daten Zugriff hat, die relevant sind und damit er mir
+  E-Mails schreiben kann und so weiter und so fort. Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
+- **Bezug:** eine Arbeitsweise nach [E-32](#e-32) ([ADR-098](adr/098-working-modes.md)), nie Pflicht und nie von
+  selbst an; liest nach [§8 Punkt 5](#k-8-b5) und [§8 Punkt 6](#k-8-b6) und baut auf der Prozessanalyse
+  ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt mit der Annahme
+  [ADR-098](adr/098-working-modes.md) §5 um die eine Tages-E-Mail, [§12 Punkt 5](#k-12-b5) bleibt unverändert; [§5 Punkt 2](#k-5-b2) bleibt (das Gerät verschickt sie, der Hub sieht den Text nie); Abrechnung nach
+  [E-14](#e-14) (die Organisation des Betreibers trägt die Kosten); Preise nach [E-15](#e-15).
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
+  Entscheiden des Owners (§10).
+
+<a id="e-58"></a>
+
+### E-58 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
+
+- **Datum:** 2026-12-04
+- **Regel:** Jede fachliche Grösse, jeder fachliche Zustand und jede fachliche Regel (Kontingente und Abos, Guthaben,
+  Preise und Verbrauch, Zustände von Tasks und Sessions mit ihrem Wortlaut, Platzierung, was eine Person tun darf,
+  Überwachungszahlen, Zustände von Pull Requests, Grenzen) wird einmal berechnet, vom Hub, und auf einer Route
+  ausgeliefert. Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
+  berechnet ihn ein zweites Mal. Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
+  die vom Hub unabhängige Prüfung des verifizierten Logs (Zero Trust) und reine Darstellung (Layout, Formatierung
+  eines Werts des Hubs, Sprache).
+- **Wortlaut:** Nachdem sich zeigte, dass die Seite „Abos“ „netto frei“ selbst aus Rohwerten berechnet:
+  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler. Das gehört doch
+  > in die API. Das gehört doch nicht ins Frontend.
+
+  und
+  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt. Untersuch das in der gesamten
+  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand. Kann nicht sein,
+  > dass irgendwas im Frontend berechnet wird, was ins Backend gehört.
+- **Bezug:** ergänzt [E-26](#e-26) und [E-49](#e-49) (ein KI-Agent mit dem Agentenwerkzeug sieht dieselben Zahlen
+  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral). Die Ausnahmen folgen
+  dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
+- **Umsetzung:** offen – Bestandsaufnahme und Plan in
+  [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
+
+<a id="e-59"></a>
+
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+
+- **Datum:** 2026-12-04
+- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
+  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
+  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“ (Vorgabe des Auftraggebers)
+- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
+  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
+- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
+- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
+  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
+  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
+  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
+  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
+<a id="e-60"></a>
+
+### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+
+- **Datum:** 2026-12-05
+- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+  Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  `.agent/ci.json`, den Guard, den Treiber),
+  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+- **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
+  er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
+  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  pro pr einstellbar“.
+- **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
+  Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
+  `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
+  `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
+  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
+  ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
+  Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
+  des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
+  Entscheiden des Owners (§9).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1382,6 +1789,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
   Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als
   „kontrollierte Operation“; das Ausführungsverbot betrifft Plattform-Sessions, nicht den Rechner des Nutzers.
+  Entschieden durch [E-55](#e-55) (2026-12-04): Koppeln und Ersetzen verlangen für jedes Konto eine frische
+  Bestätigung mit einer seiner Anmeldemethoden (Passkey, Passwort oder eigener Schlüssel); die Unterscheidung „Konto
+  eines Menschen“ / „Konto ohne Mensch“ entfällt ([ADR-563](adr/563-one-account-model.md) §10.4).
 <a id="a-4"></a>
 - **A4 – Verbrauchszahlen:** Mengen und Kosten (Zahlen, keine Inhalte) liegen im Klartext am Hub – ohne sie gibt es
   keine Abrechnung ([E-14](#e-14), [§5 Punkt 2](#k-5-b2)).
@@ -1505,13 +1915,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt. Gemeint ist:
   ein DFX-Server betreibt den Hub (`agent-core`), ein anderer die DFX-Cloud-Sessions (in der Spezifikation „hub
   device“ und „runner device“).
-- In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt.
+- In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
+  der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 
 <a id="d-offen"></a>
 
 ### Offene Abweichungen
 
-Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
@@ -1526,5 +1937,7 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
+| [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

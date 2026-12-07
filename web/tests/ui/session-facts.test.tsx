@@ -7,7 +7,7 @@ import { putSession, type TaskRow } from '../../src/core/store/slices/tasks';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { GUEST_ERROR_CODES } from '../../src/ui/chat-items/session.error';
-import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { sessionRow, SMALL_FIGURES, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
@@ -39,6 +39,9 @@ function device(online: boolean): Record<string, unknown> {
     agent_version: '1',
     capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 2, pool_ready: 1 },
     capacity_low: false,
+    // the hub's figures of that capacity: nothing short
+    ...SMALL_FIGURES,
+    memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
     assigned_wgs: [],
   };
 }

@@ -214,7 +214,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
+              <AgentStateLine attention={record} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>
@@ -272,7 +272,8 @@ export function TaskScreen() {
   useEffect(() => {
     void loadChat(app.tasks, task);
   }, [app, task]);
-  if (row !== null) return <TaskView row={row} />;
+  // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
+  if (row !== null) return <TaskView key={row.task_id} row={row} />;
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

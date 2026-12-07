@@ -70,8 +70,8 @@ def test_an_inviter_creates_lists_and_revokes(plat: Platform, hub: HubHarness) -
     user = str(client.key.principal.principal_id)
     first = new_invite_id()
     response = create(client, hub, first)
-    assert (response.status_code, response.json()) == (200, {})
-    assert create(client, hub, first).status_code == 200  # identical repeat
+    assert (response.status_code, response.json()) == (200, {"expires_at": "2026-11-24T12:00:00.123Z"})
+    assert create(client, hub, first).json() == {"expires_at": "2026-11-24T12:00:00.123Z"}  # identical repeat
     hub.clock.advance(1)
     second = new_invite_id()
     create(client, hub, second, hours=1)
@@ -156,6 +156,39 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     plat.append("platform_policy", name="open_platform_invites", on=False)
     closed = create(alice, hub, new_invite_id())
     assert (closed.status_code, closed.json()["error"]) == (403, "forbidden")
+
+
+def by_hours(client: SignedClient, invite_id: str, body: dict[str, Any], **kwargs: Any) -> Any:
+    """`POST /v1/platform/invites` in the current form: the validity in hours, the hub sets the expiry."""
+    key = INVITES[invite_id].pk_inv if invite_id in INVITES else new_invite().pk_inv
+    sent = {"invite_id": invite_id, "pk_inv": key, "kind": "user", **body}
+    return client.post("/v1/platform/invites", json=sent, **kwargs)
+
+
+def test_the_hub_sets_the_expiry_from_the_hours(plat: Platform, hub: HubHarness) -> None:
+    """03-api.md section 4.2: the hub sets `expires_at` = its own clock + `hours` (no client clock, no skew margin:
+    720 h is the full 30 days) and answers it; an identical repeat later answers the stored expiry again, other hours
+    for the same ID conflict."""
+    client = inviter(plat, hub)
+    invite_id = new_invite_id()
+    response = by_hours(client, invite_id, {"hours": 720})
+    expected = format_time(hub.clock() + timedelta(hours=720))
+    assert (response.status_code, response.json()) == (200, {"expires_at": expected})
+    hub.clock.advance(60)
+    assert by_hours(client, invite_id, {"hours": 720}).json() == {"expires_at": expected}
+    assert by_hours(client, invite_id, {"hours": 72}).json()["error"] == "id_conflict"
+    listed = client.get("/v1/platform/invites").json()["invites"]
+    assert [(item["invite_id"], item["expires_at"]) for item in listed] == [(invite_id, expected)]
+    # exactly one of `hours` and `expires_at`
+    for body in ({}, {"hours": 1, "expires_at": expected}):
+        refused = by_hours(client, new_invite_id(), body, extensions={"contract": False})
+        assert (refused.status_code, refused.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": ["/hours"]}},
+        )
+    for hours in (0, 721, "72", 1.5):
+        refused = by_hours(client, new_invite_id(), {"hours": hours}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), hours
 
 
 @pytest.mark.parametrize("hours", [-1, 0, 30 * 24 + 0.01])

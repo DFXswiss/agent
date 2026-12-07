@@ -8,6 +8,15 @@
     "agent": {
       "agent_id": "01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee",
       "state": "active"
+    },
+    "status": {
+      "phase": "running",
+      "step": null,
+      "since": "2026-11-30T12:01:00.000Z",
+      "reason": null,
+      "until": null,
+      "resumable": false,
+      "prompt_waiting": false
     }
   }
 }

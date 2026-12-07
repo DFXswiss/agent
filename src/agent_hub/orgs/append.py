@@ -39,8 +39,9 @@ routes: a batch that is rolled back (also one of several orgs in one transaction
 
 Refusals of the log rules keep their codes (03-api.md section 11). Other areas append through `append_batch` with an
 `extra` step that runs in the same transaction (HUB-11 stores the invitation package with its `invite` entry, HUB-08
-appends the device `accept` of an enrollment). The browser route refuses `invite`/`invite_revoke` entries (they exist
-only together with their invitation row, `POST /v1/orgs/{org}/invites`) and device `accept` entries (decision HUB-05).
+appends the device `accept` of an enrollment). The browser route and the batches of an agent confirmation or conversion
+(`agent_hub.agents.identity.apply_batches`) refuse `invite`/`invite_revoke` entries (they exist only together with
+their invitation row, `POST /v1/orgs/{org}/invites`) and device `accept` entries (`browser_refuses`, decision HUB-05).
 """
 
 from __future__ import annotations
@@ -76,6 +77,17 @@ from agent_hub.support import store as support
 Connection = psycopg.Connection[Any]
 Body = dict[str, Any]
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
+INVITE_TYPES = frozenset({"invite", "invite_revoke"})
+
+
+def browser_refuses(body: object) -> bool:
+    """Entries a browser or an agent confirmation never appends: `invite`/`invite_revoke` (only with their invitation
+    row, HUB-11) and a device `accept` (only through the enrollment of the device, HUB-08). A body without a string
+    `type` is left to the log rules (`header_invalid`)."""
+    kind = body.get("type") if isinstance(body, dict) else None
+    if not isinstance(kind, str):
+        return False
+    return kind in INVITE_TYPES or (kind == "accept" and cast(dict[str, Any], body).get("kind") != "user")
 
 
 AGENT_APPENDER = "agent"
