@@ -463,9 +463,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
   (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
   subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
-  the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
-  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
-  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  the own ones under "Used by your tasks, owned by others", their third level with a link to "Who used how much",
+  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
   100 most recently changed; when the hub's bound left some out, a note under them says
   so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
@@ -509,6 +508,24 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
   when shown, when
   the range changes and every minute; only the user reads it.
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
+  below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
+  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`: the tokens the overview "Who used how much"
+  counts, every use of the user's own subscriptions and the user's own use of other people's; the browser sums
+  nothing), an hour without use an empty slot. The hours are those of the viewer's clock (they begin at the minute of
+  the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
+  and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
+  form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
+  end) and the exact value under the mouse, and on the keyboard – the chart takes the focus, the arrow keys, Page Up and
+  Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars
+  on a phone and the data table with the hours and their exact values, newest first (at most 360 rows, §9.1: for 30 and
+  90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
+  keyboard). Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
+  shows them. Read when shown, when the range changes and every minute; only the user
+  reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
+  use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+  person's use of other people's subscriptions.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -546,9 +563,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `subscriptions summary` give the same rule over the 7 days of the milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
-  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  long), linked below the page's heading ("Who used how much") and from level 3 of each subscription of another owner
+  (ADR-703, rule E-61); a link "Back to My subscriptions" leads back. The same
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
-  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  overview (`GET /v1/me/subscriptions/usage`), and only while it is open; the page itself reads only the hourly sums of
+  its bar chart (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). The sub-page loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
   heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
   "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's

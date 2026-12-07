@@ -422,7 +422,7 @@ describe('loadSubscriptions', () => {
         shared,
         shared, // a repeated ID: once
         { ...shared, id: id(71), via: null }, // malformed: left out
-        { ...shared, id: id(72), mine: null },
+        { ...shared, id: id(72), mine: null }, // read: the page shows no `mine` (rule E-61)
         { id: 5 },
         'noise',
         { ...shared, id: id(73), reading: null, state: null, fable_state: null, tasks: null, mine: { week: 'x' } },
@@ -433,9 +433,10 @@ describe('loadSubscriptions', () => {
     expect(rows.map((row) => [row.key, row.source])).toEqual([
       [id(1), 'record'],
       [id(70), 'shared'],
+      [id(72), 'shared'],
       [id(73), 'shared'],
     ]);
-    const [, row, unread] = rows;
+    const [, row, , unread] = rows;
     expect(row).toMatchObject({
       name: null,
       email: null,
@@ -444,50 +445,26 @@ describe('loadSubscriptions', () => {
       use: { pool: true, orgs: [] },
     });
     expect(row!.reading!.deviceId).toBeNull();
-    expect(row!.shared).toEqual({
-      windows: [
-        {
-          window: 'five_hour',
-          since: ms(EARLIER),
-          requests: 2,
-          tokens: 4000,
-          sessions: 1,
-          tokenShare: 0.25,
-          estimatedPercent: 10,
-        },
-        {
-          window: 'week',
-          since: ms(EARLIER),
-          requests: 0,
-          tokens: 0,
-          sessions: 0,
-          tokenShare: 0,
-          estimatedPercent: null,
-        },
-      ],
-      tasks: [{ taskId: id(80), orgId: t.org, sessions: [id(81)], lastUsedAt: ms(AT) }],
-      tasksTruncated: false,
-      truncated: false,
-    });
-    // the hub's bound left some out: every shared row says so
+    // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
+    expect(row!.shared).toEqual({ truncated: false });
     expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared!.truncated).toBe(true);
-    // the hub's bound of sessions cut the tasks of one row (ADR-086 section 2)
-    expect(sharedRows({ shared: [{ ...shared, tasks_truncated: true }] })[0]!.shared!.tasksTruncated).toBe(true);
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
-    expect(unread).toMatchObject({ reading: null, shared: { windows: [], tasks: [] } });
+    expect(unread).toMatchObject({ reading: null, shared: { truncated: false } });
     expect(Object.keys(row!)).not.toContain('usage');
-    // an older hub sends none; a malformed window of `mine` is left out
-    for (const [body, windows] of [
-      [{ subscriptions: [] }, null],
-      [{ subscriptions: [], shared: 'x' }, null],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), since: 'x' } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 'x' as never) } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), tokens: -1 } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), token_share: '1' } } }] }, []],
-    ] as const) {
-      const found = sharedRows(body);
-      expect(windows === null ? found : found[0]!.shared!.windows).toEqual(windows ?? []);
-    }
+    // an older hub sends none; an item without its use or ID is left out, one without `mine` is read
+    expect(sharedRows({ subscriptions: [] })).toEqual([]);
+    expect(sharedRows({ subscriptions: [], shared: 'x' })).toEqual([]);
+    expect(
+      sharedRows({
+        shared: [
+          { ...shared, via: null },
+          { ...shared, id: 7 },
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      sharedRows({ shared: [{ ...shared, mine: undefined, tasks: undefined }] }).map((found) => found.key),
+    ).toEqual([id(70)]);
   });
 });
 

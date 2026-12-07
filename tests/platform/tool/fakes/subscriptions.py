@@ -13,6 +13,8 @@ section 4.8):
   the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries
   in `summary_queries`; without one the answer of a hub without any subscription (`empty_variant`, the course only
   with a span);
+- `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
+  `since`; the queries in `hours_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
@@ -61,6 +63,10 @@ class Subscriptions:
     summary_queries: list[dict[str, str]] = field(default_factory=list)
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
+    hours: Any = None
+    """The answer of `GET /v1/me/subscriptions/usage/hours` (SUB-HOURS), sent as it is; None answers one hour without
+    use from `since`."""
+    hours_queries: list[dict[str, str]] = field(default_factory=list)
 
 
 def empty_variant(query: dict[str, str]) -> Json:
@@ -209,10 +215,19 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
         return 200, found.summary if found.summary is not None else empty
 
+    def hours(request: Request, body: Any) -> tuple[int, Any]:
+        query = dict(request.query)
+        found.hours_queries.append(query)
+        if found.hours is not None:
+            return 200, found.hours
+        empty = {"start": query["since"], "tokens": 0}
+        return 200, {"since": query["since"], "until": query["until"], "minute": int(query["minute"]), "hours": [empty]}
+
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)
+    hub.add_route("GET", r"/v1/me/subscriptions/usage/hours", hours)
     hub.add_route("GET", r"/v1/me/subscriptions/summary", summary)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)

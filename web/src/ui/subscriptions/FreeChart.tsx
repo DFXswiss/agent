@@ -37,6 +37,8 @@ export function FreeChart({
 }: {
   /** The summary's figures in the variant of the switch "Fable". */
   readonly variant: Variant;
+  /** The range of the switch (`DEFAULT_HISTORY_RANGE` at first): the page keeps it and reads the summary with it; the
+   *  bars of the token use per hour follow it (`HoursChart`). */
   readonly range: HistoryRange;
   readonly onRange: (id: string) => void;
   /** The summary holds the course of `range` (false while the course of a newly chosen range is read). */

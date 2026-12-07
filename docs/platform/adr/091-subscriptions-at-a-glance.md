@@ -32,8 +32,9 @@ subscriptions of the operator, records measured by the central executor, and end
 
 1. **No new hub data** (but the samples of §3c and, since 2026-12-04, the figures of §3e; amended by
    [ADR-703](703-subscriptions-my-tasks-may-use.md): `shared` of the list, the subscriptions of other owners the
-   user's sessions may use, with their reading, the hub's states and the user's own use and tasks - shown as the hub
-   gives them, never opened). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
+   user's sessions may use, with their reading and the hub's states - shown as the hub gives them, never opened; the
+   user's own use and tasks on them, which the list carries as well, are shown on "Who used how much" only, rule
+   E-61). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
    every record itself (`GET /v1/subscriptions/{id}`, checked like every own record) for name, note, address, token or
    none ("not logged in") and use – the hub never sees them. A record that does not verify keeps its reading and
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
@@ -351,8 +352,9 @@ subscriptions of the operator, records measured by the central executor, and end
    the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
-   caller also sees every subscription of another owner the caller's sessions may use, with its measured use, the
-   caller's own use and tasks, never its owner and nothing of other people's use.
+   caller also sees every subscription of another owner the caller's sessions may use, with its measured use, never
+   its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
+   (rule E-61).
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

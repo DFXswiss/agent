@@ -1118,6 +1118,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.subscriptions.usage.hours",
+      "group": "read"
+    },
+    {
       "action": "read.me.subscriptions.summary",
       "group": "read"
     },

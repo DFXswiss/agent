@@ -16,7 +16,8 @@
 //    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
 //    nameless usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
 //    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
-//    apart, under "Used by your tasks, owned by others"; their third level adds the user's own use and tasks.
+//    apart, under "Used by your tasks, owned by others"; their third level links to "Who used how much", the one
+//    place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
 //    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
 //    and age of its measurement; also what the table showed before it was removed (2026-12-02: every piece of
@@ -33,8 +34,6 @@ import {
   freeLevel,
   loginPath,
   providerName,
-  type SharedTask,
-  type SharedUse,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -49,8 +48,7 @@ import {
 } from '../../core/subscriptions/summary';
 import { useI18n } from '../i18n';
 import { NoName } from '../names/names';
-import { TaskLink } from '../pulls/PullRow';
-import { OLD_MS, percent, useTexts, useWhen } from './texts';
+import { OLD_MS, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -434,7 +432,16 @@ function Account({
               <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
-            {row.shared !== undefined && <Mine use={row.shared} />}
+            {row.source === 'shared' && (
+              <Link
+                // the user's own use of it and tasks on it: their one place (rule E-61, ADR-642)
+                to="/subscriptions/usage"
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.mine"
+              >
+                {t('subscriptions.mine.link')}
+              </Link>
+            )}
             {row.source === 'record' && (
               <Link
                 // the own subscription where its login lives (`loginPath`), a further one on the page "Manage
@@ -457,58 +464,6 @@ function Account({
  *  of "Sorted by". */
 export interface Shown extends Ordering {
   readonly entries: ReadonlyMap<string, Entry>;
-}
-
-/** One task of the user on another owner's subscription: the task link of the pull requests (its verified title, its
- *  page) and how many of its sessions used it. */
-function SharedTaskLine({ task }: { readonly task: SharedTask }) {
-  const { t } = useTexts();
-  return (
-    <li data-testid="subscriptions.account.mine.task" data-task={task.taskId}>
-      <TaskLink org={task.orgId} task={task.taskId} />
-      <span className="text-gray-700"> · {t('subscriptions.mine.task.sessions', { n: task.sessions.length })}</span>
-    </li>
-  );
-}
-
-/** Level 3 of another owner's subscription (ADR-703): the user's own use of it per running window – tokens, sessions,
- *  the share of the tokens and the estimated share of the quota – and the user's tasks on it. */
-function Mine({ use }: { readonly use: SharedUse }) {
-  const { t, windowName } = useTexts();
-  return (
-    <div className="flex flex-col pt-1 pl-10 text-xs" data-testid="subscriptions.account.mine">
-      <span className="font-semibold">{t('subscriptions.mine.title')}</span>
-      <ul>
-        {use.windows.map((found) => (
-          <li key={found.window} data-testid="subscriptions.account.mine.window" data-window={found.window}>
-            {t('subscriptions.mine.window', {
-              window: windowName(found.window === 'week' ? 'seven_day' : 'five_hour'),
-              tokens: found.tokens,
-              sessions: found.sessions,
-              share: percent(found.tokenShare * 100),
-            })}
-            {found.estimatedPercent !== null &&
-              ` · ${t('subscriptions.mine.estimated', { p: percent(found.estimatedPercent) })}`}
-          </li>
-        ))}
-      </ul>
-      {use.tasks.length === 0 ? (
-        <span data-testid="subscriptions.account.mine.none">{t('subscriptions.mine.none')}</span>
-      ) : (
-        <>
-          <span>{t('subscriptions.mine.tasks')}</span>
-          <ul>
-            {use.tasks.map((task) => (
-              <SharedTaskLine key={task.taskId} task={task} />
-            ))}
-          </ul>
-        </>
-      )}
-      {use.tasksTruncated && (
-        <span data-testid="subscriptions.account.mine.truncated">{t('subscriptions.mine.tasks.truncated')}</span>
-      )}
-    </div>
-  );
 }
 
 /** The subscriptions of a total (level 2), in the order of "Sorted by": the user's own first, then apart those of

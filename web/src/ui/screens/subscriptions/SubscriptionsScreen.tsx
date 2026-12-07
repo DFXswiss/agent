@@ -18,7 +18,9 @@
 // category and provider, each the total the categories below show, following the switch "Fable", with the preview as
 // long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers without further use, and when it
 // reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are the user's own and, apart, those
-// of other owners the user's sessions may use without their owner: `loadSubscriptions`, ADR-703).
+// of other owners the user's sessions may use without their owner: `loadSubscriptions`, ADR-703). Below it the token
+// use per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS: the hub's hourly sums of the tokens the
+// usage overview counts).
 // "Log in now" opens the login dialog of KOR-69 (ADR-090 section 2: the login runs on a platform device, the user opens
 // the link and pastes the code); "Add subscription" leads to the page "Manage subscriptions", the one place of its form
 // (ADR-642). A subscription is never "not readable" (2026-12-01):
@@ -28,7 +30,8 @@
 // login is in its credentials on the page "Model access". Name, note, use, log out and remove are on the page "Manage
 // subscriptions", linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
 // subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
-// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read that overview
+// (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
@@ -44,6 +47,7 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { FreeChart } from '../../subscriptions/FreeChart';
+import { HoursChart } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
@@ -135,9 +139,14 @@ export function SubscriptionsScreen() {
         reload={error !== null ? reload : read.reload}
       />
       {page !== null && page.shown.entries.size === 0 && (
-        <p className="text-gray-700" data-testid="subscriptions.empty">
-          {t('subscriptions.empty')}
-        </p>
+        <>
+          <p className="text-gray-700" data-testid="subscriptions.empty">
+            {t('subscriptions.empty')}
+          </p>
+          {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
+              the range switch of its own (SUB-HOURS) */}
+          <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
+        </>
       )}
       {page !== null && page.shown.entries.size > 0 && (
         <>
@@ -150,6 +159,8 @@ export function SubscriptionsScreen() {
             fable={fable}
             now={now}
           />
+          {/* below it the token use per hour over the same range (SUB-HOURS) */}
+          <HoursChart range={historyRange(rangeId)} />
           <div className="flex flex-wrap gap-x-6">
             <label className="flex min-h-11 items-center gap-2">
               <input

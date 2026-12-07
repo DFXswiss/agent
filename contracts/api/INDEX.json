@@ -3455,6 +3455,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/subscriptions/usage/hours",
+      "name": "subscriptions-usage-hours",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-usage-hours.request.json",
+      "response": "api/subscriptions-usage-hours.response.json",
+      "read_resource": "me.subscriptions.usage.hours",
+      "streaming": false,
+      "owner": "SUB-HOURS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions/summary",
       "name": "subscriptions-summary",
       "section": "4.8",

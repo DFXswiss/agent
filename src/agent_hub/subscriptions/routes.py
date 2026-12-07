@@ -5,6 +5,7 @@
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
+| `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
@@ -57,7 +58,7 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import store, summary, usage
+from agent_hub.subscriptions import hours, store, summary, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
 from agent_hub.wraps.rules import cred_epoch
@@ -152,6 +153,22 @@ async def get_subscriptions_usage(
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task)
     return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
+
+
+@router.get(
+    "/v1/me/subscriptions/usage/hours", auth="browser", right="user", read_resource="me.subscriptions.usage.hours"
+)
+async def get_subscriptions_usage_hours(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    minute: str | None = None,
+) -> dict[str, Any]:
+    user = user_id(principal)
+    query = hours.checked(since, until, minute, context.clock())
+    return await _in_transaction(context, lambda c: hours.answer(c, user, query))
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")

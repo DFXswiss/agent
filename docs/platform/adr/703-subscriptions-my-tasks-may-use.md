@@ -33,7 +33,9 @@ The user decided (2026-12-03):
 
 1. **Scope: the rule of the use, on the hub's mirror** (`agent_hub.subscriptions.shared.usable_by`). A further
    `claude_subscription` record of another owner is listed when its use mirror (`hub.subscription_use`) names an
-   organization the caller is an active member of, or puts it into the operator's pool while the verified platform log
+   organization the caller is an active member of and the owner is an active member of as well (amended 2026-12-07
+   after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
+   organization and fill its members' lists; a device of that organization never fetches such a record), or puts it into the operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
    (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
@@ -52,28 +54,34 @@ The user decided (2026-12-03):
 2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
-   main line of a screen), `via` (the pool, and only the caller's organizations its use names), its newest
+   main line of a screen), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
    reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
    the caller's tasks (with their organization, for the link) and their sessions on it in the running week, the newest
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
-   bound left some out (ADR-086 §2; the page notes it below the tasks). No owner ID, no name, no note, no address, no device, nothing of other people but the measured
-   percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
+   §4). No owner ID, no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The figures count them.** Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
    `shared`, by their ID, in "DFX Workspace", and counts them in the totals, the orders of "Sorted by", the
    preview and - from their samples - the course, so the chart "net free" (ADR-091 §3c) stays the figure the page
-   shows. The answer holds figures only: no reading, no device, no owner. (As decided on 2026-12-03 the raw route
+   shows. The course covers the whole requested span, also the time before the subscription was shared with the
+   caller (2026-12-07): its samples are the measured percentages of the whole subscription, the same figure the
+   list gives now, and the hub keeps no history of the use mirror to cut them by. The answer holds figures only: no
+   reading, no device, no owner. (As decided on 2026-12-03 the raw route
    `GET /v1/me/subscriptions/history` gave their samples as `shared`, in pages with the own records; that route is
    gone with ADR-091 §3e, and its paging with it.)
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every
-   subscription and, on the page, the user's use per window and the tasks, each the task link of the pull requests
-   (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
+   subscription and a link to "Who used how much" (`/subscriptions/usage`), the one place of the user's own use of
+   them and the user's sessions with their tasks (rule E-61, ADR-642; amended 2026-12-07 after the second review of
+   #703: level 3 first repeated the user's use per window and the tasks, which "Who used how much" shows already).
+   The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5). Nothing
+   is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which
    count them in `workspace`, as the page (each under its label, `shared` true).

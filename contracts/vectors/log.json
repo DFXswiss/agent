@@ -7093,6 +7093,376 @@
     },
     {
       "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "u1jx4zQ_R83737vx_Cc25bngCtY1yM6-fQNhDw1KuTs",
+              "role": "member",
+              "seq": 18,
+              "ts": "2026-11-21T12:18:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "wp1gUduzf5Foa4FfKZ3AuDZSJPU-kYEJim6It6ju6SLFSrM4kHaiUDhDMf_kS3lbujY5UZWe5eqVrOvRCC_kDA"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "5oaa3c6kEBN7pTFb6Isz3RIHYoxs8NnhW0uuvTzRotQ",
+              "seq": 19,
+              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "ts": "2026-11-21T12:19:00.000Z",
+              "type": "remove",
+              "v": 1
+            },
+            "sig": "ybMSg7qNHmwPLmChFEpNU0e4uXhoPSwNcQ-Cf7cMc6OkyrT4a3hBp5GIYcPs74fC6iPCmJWcGFI0KiNmnXqqAA"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "cYtIMjxUvtSLG7AASJK4bWEecFMhG35x76RVgE-QoXE",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 20,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:20:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "1y-S-EBfOPbsM-h8uGtxLF0o4sNAYQLOYs7QhH7E7VulsiykPQ0Pc_aGJ9y-K7YrvZboCLeU010DQTvDab5xBg",
+            "sig": "ket9rqYO_K9b3NigNaz0TdqbtEr_VTT6ZlAFGwndRbR11oAS1WIKnqdWGmMfW289edGBj-L-9y-qivSDqwf3Cg"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 18,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "invite_of_removed_admin",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "u1jx4zQ_R83737vx_Cc25bngCtY1yM6-fQNhDw1KuTs",
+              "role": "admin",
+              "seq": 18,
+              "ts": "2026-11-21T12:18:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "iXcRIrVmQbrc4FPvOiWqqlM-wBC50GtsWEQytviXVDsjeg2OWBmDcfWfFQOnJ6obneyeAxHkTs9vIMPMzfQ5Bg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "-mCpzmaInSxFTofYNnsGb2NxH2PO5Fgqv25IPK3ZfMs",
+              "seq": 19,
+              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "ts": "2026-11-21T12:19:00.000Z",
+              "type": "remove",
+              "v": 1
+            },
+            "sig": "JoEXfUcqprRCqUQqz8IWqETfR0dFoKlVr7hGjyGW0l3E6-brgcuTniMyuwMu4JH0QFkfb9GCTGXLM2eJ_Hm8Ag"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "eiNS4NL9KSMBcSeMUmGkBB0qnULVKPPfFiTVtmCkCDY",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 20,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:20:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "w6W5tw6WdMI8pIN0PbEYKfGoY4vvU_wf2vRLoIsHE1IJlMYfiPPXhODIq3aDSOjrswOZjMcj6LVucRRjr8UDCg",
+            "sig": "WRjs0tTwoHfAq3GpDgHcxJHGZIa12NZ4rTetM6zWQ_-u7rg0NI7a5_p0YiSfC0S0n4HvtcxwnuuX7NJNcz1LBA"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 18,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "invite_of_admin_that_left",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "device",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "u1jx4zQ_R83737vx_Cc25bngCtY1yM6-fQNhDw1KuTs",
+              "seq": 18,
+              "ts": "2026-11-21T12:18:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "ZMccgp184GH4K8tKP1ZMP8zc6ybXG-LVOuCiInZ5Gq8aXR6jvKrYtJ4xOOWsvNylWUBfuxBwgTeo4ebxr3wxDQ"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "q45sJ5e2Pu6IcDbYfsFyprcX5k5Kh1NBd1WkZxqAoVE",
+              "seq": 19,
+              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "ts": "2026-11-21T12:19:00.000Z",
+              "type": "remove",
+              "v": 1
+            },
+            "sig": "TkLOyqAELhGf7rQnfmUJtQGRBNzJlgBy7CGCx4sJMu-lFQt8q31IIeA8hVEH3c84MBIU5eYu43oNiW_ba9jjAQ"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "device",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "fPyL8az5d8Q27sTD4peFuSn2GYdFbqVXKbpp-yo_LN8",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 20,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:20:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "PJ2zXR8BWUYSfR1o5HXkEZ52Wspvsd494NQWZShgrQU3CsN9AwFZg9uNi2fsSateiKOx1SAvgjaA3K8RKarwCg",
+            "sig": "Kyl5dkzI4O8hrmVnPIFF7lKY5lNlzt2hy7HWuUHMeGjxn9TfYXlW9auCXlJZQZUugPCj9U1Nt4I2hg9PsuLKDg"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 18,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "device_invite_of_removed_admin",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "aRgiy2OWaWIz7qfAj0M5zAakUv8m9r6nBDJIKF0B-Pw",
+              "role": "admin",
+              "seq": 11,
+              "ts": "2026-11-21T12:11:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "mkX26qIjLf2poJWlC5Msso-vhGcQqE6qHZ56iGJxY4SsQ1o-SxHWbZ-HnudN_T4FLPAE09S7pqJpiyVJau3JBA"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "b3SYKPmcXQW9vxDwMWk9tP3_hhSmkegwUCrVUXRh2KQ",
+              "role": "member",
+              "seq": 12,
+              "subject": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+              "ts": "2026-11-21T12:12:00.000Z",
+              "type": "role",
+              "v": 1
+            },
+            "sig": "dlR3mXhqG21UUtdeAhgGfpeizfkCY9Ea3BYMB-4zoDG8dUwjL0ObUJZdXwVnc6hJ_22wZ99YPaTaSSrjLJUACw"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "FacPRqFwVs4nMOhWOoNWOp-ST10hI7MOGGNduFoM71M",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 13,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:13:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "FzJJSTP7LSrd11okla29edMcUyhWhjOd3Gl6B-NpV7TldCAA3d46TR6RKDud-MZachv3Cdgn2akvTwXk3RjMCA",
+            "sig": "T-0K7HbNIz-7EQUxGVg_wY3p_UpkWLco25Kz_gdH9XI2pnb4hib5KnXQxBjWQPkugFlED6xs5BVGLsqAZYfvBw"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 11,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "invite_of_demoted_admin",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "aRgiy2OWaWIz7qfAj0M5zAakUv8m9r6nBDJIKF0B-Pw",
+              "role": "member",
+              "seq": 11,
+              "ts": "2026-11-21T12:11:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "KtU2m3620mMQchEIKYkthdCdRgXDrF273QM1lbxoLZ9YGUN1dZIdoyar_psoYyP-p-nt38Yl90xO8gX9GKyQAA"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "lqked_1-EnCBZua7IPU3wKkAA5zhkj9wacetR0IGflU",
+              "role": "member",
+              "seq": 12,
+              "subject": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+              "ts": "2026-11-21T12:12:00.000Z",
+              "type": "role",
+              "v": 1
+            },
+            "sig": "F5p2drL6tumaqKM0A-L4NqH_e98ecF_0tilpJ9i1-50lm1zTGZlbRi4konNaFsmMaI0Z-msJQtt8yGEX79wYCA"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "eD3JukjLaCTNZM-G-HSNuBsb27YGGn3UIDAyrkNIKOI",
+              "role": "admin",
+              "seq": 13,
+              "subject": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+              "ts": "2026-11-21T12:13:00.000Z",
+              "type": "role",
+              "v": 1
+            },
+            "sig": "iARGHzAnT0JoAQ2obVM2GBo6BVAp7asRa5IQCFxcFvm8qjEX7X9mZEADEDGc5RUI1ZGwEftnpmg9yDqRc2NBAg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "mv0U9P7ZXXMa4qjtZyp8AkC07ckxLMXj8eznYUpi1Fw",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 14,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:14:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "Br6J-JVp2xWF2jOO7QvDetHcH6SDnjL-qkEw91uEVS3vap8ABnbDo7cXivuDAszF8Gpeol30PJUEe6m_dAHODw",
+            "sig": "VmSi0NG3UJXDTmPt0EjcN0hvNsHm-jjXA8xybLKGaidJatTNAnyzM1sbvTnRB9grDYtGJLaanUHjPybN7LMlBw"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 11,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "invite_of_admin_promoted_again",
+      "op": "append_log"
+    },
+    {
+      "args": {
         "entries": [
           {
             "body": {
@@ -9235,6 +9605,87 @@
       },
       "error": "log_rights",
       "name": "platform_join_decertified",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "-To6vZYkkNvXOIbs3i5Lo_NL4qQCqkecZOjaVMIEwdA",
+              "role": "admin",
+              "seq": 21,
+              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "ts": "2026-11-21T12:21:00.000Z",
+              "type": "role",
+              "v": 1
+            },
+            "sig": "f0Zol57rIR95wza6YBuavlARlrgNXh-Oz0ZF5lXILYsSX0LV9sYpD3LdvXtrEkIPEExYencblFgrHPaTJfXACg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7491-bce8-a577fe38314d",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "4n_N74o8UZck_pFURK3smcRUPNWkP96_i71fO2tXwJo",
+              "role": "member",
+              "seq": 22,
+              "ts": "2026-11-21T12:22:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "zasPlsh9CoPylPNHJ-GbZb1BZpkbXSGUrHY1KSY_0Sev7HlOVFALOVFheBHdRvZbcPvew5Tbe1Pb-WJpgS_wBg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "2QM3sgWhHTPb9LtgwH3-eOecvy7ETginej0D5-1k0Oc",
+              "role": "member",
+              "seq": 23,
+              "subject": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "ts": "2026-11-21T12:23:00.000Z",
+              "type": "role",
+              "v": 1
+            },
+            "sig": "ZkGav_3PcVnMaHTn75JcyEVKXQUaX_7AuKI5bmtLRhB8BfbzIXfe7dkiM_ABxO_4dMw4jBUy-hAGw8DEXHDCCg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "user",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "HD_DjoBzCbldz-j_AQMP7PwvfpXUZ233rzMghTYrYA8",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 24,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:24:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "04BQWQrF_Fxy--0PscaVWKe2Fn3btvwPIyUxpbNQtiXM8iLrzf3HE7wMnZH84yh0h6OYqqxUk6RYifx8_yavAw",
+            "sig": "e30w3-a8t6aL85ARq10laXE00KxFZtWQaEdO92daZrrUM8QwRr9W8m9jRtJ38qRXPjtcIChtmTAvT7jMQRA9AA"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 21,
+          "name": "agents"
+        },
+        "now": "2026-11-21T12:30:00.000Z"
+      },
+      "error": "invite_revoked",
+      "name": "invite_of_agent_of_demoted_admin",
       "op": "append_log"
     },
     {

@@ -111,6 +111,9 @@ BOUNDS: dict[str, str] = {
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
+    "/v1/me/subscriptions/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
+    ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
         " may use (at most 100, ADR-703) and per granted token file its figure, the totals per category and provider,"
