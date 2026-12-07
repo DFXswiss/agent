@@ -152,9 +152,7 @@ def test_the_device_reports_the_state(writer: psycopg.Connection[Any]) -> None:
             "UPDATE hub.telegram_bot_use SET state = %s, refused = 3, blocked = 1, state_at = %s, device_id = %s",
             (state, AT, DEVICE),
         )
-        assert writer.execute("SELECT state, refused, blocked FROM hub.telegram_bot_use").fetchall() == [
-            (state, 3, 1)
-        ]
+        assert writer.execute("SELECT state, refused, blocked FROM hub.telegram_bot_use").fetchall() == [(state, 3, 1)]
 
 
 def test_the_row_goes_with_its_record(writer: psycopg.Connection[Any]) -> None:
