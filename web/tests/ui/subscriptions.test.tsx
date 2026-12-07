@@ -27,6 +27,7 @@ import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { names } from './org-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -998,6 +999,8 @@ describe('the page', () => {
     const shared = (n: number, tasks: unknown[]) => ({
       id: id(n),
       via: n === 70 ? POOL : { pool: false, orgs: [t.org] },
+      // ADR-754: an organization share names its owner by ID, the operator's pool nobody
+      owner_id: n === 70 ? null : t.ada.id,
       reading: { fetched_at: FRESH, unreadable: false, windows: [win('five_hour', 50, NOW + 3600_000)] },
       state: state(true, 'five_hour'),
       fable_state: state(true, 'five_hour'),
@@ -1016,29 +1019,40 @@ describe('the page', () => {
     };
     t.client.on(LIST, () => both);
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL });
+    // the organization's member list names the owner (ADR-754)
+    names(t as never, { [t.ada.id]: 'Ada' });
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await screen.findAllByTestId('subscriptions.section');
     const workspace = category('workspace');
-    // the total counts the own and the shared ones: (100 + 50 + 50) / 3
+    // the total counts the own and the shared ones, each once: (100 + 50 + 50) / 3
     expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('3 subscriptions');
     expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 3');
     expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 66.7% free');
     toggle(workspace, true);
-    // the own one first, then apart the shared ones, named by their ID only
+    // the own one first, then apart the shared ones, grouped by organization and the operator's pool last
     const apart = screen.getByTestId('subscriptions.shared');
     expect(within(apart).getByTestId('subscriptions.shared.title')).toHaveTextContent(
       'Used by your tasks, owned by others',
     );
-    expect(within(apart).getByRole('list')).toHaveAccessibleName('Used by your tasks, owned by others');
+    const groups = within(apart).getAllByTestId('subscriptions.shared.group');
+    expect(groups.map((group) => group.dataset.org)).toEqual([t.org, 'pool']);
+    expect(within(groups[0]!).getByRole('list')).toHaveAccessibleName(/^Shared with the organization \S+$/);
+    expect(within(groups[1]!).getByRole('list')).toHaveAccessibleName("The operator's pool");
     expect(within(apart).queryByText(/Team/)).toBeNull();
     expect(
       within(apart)
         .getAllByTestId('subscriptions.account')
         .map((found) => found.dataset.key),
-    ).toEqual([id(70), id(71)]);
+    ).toEqual([id(71), id(70)]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
+    // an organization share: its owner's member name of that organization, its ID beside it
+    const owned = within(account(id(71)));
+    await waitFor(() =>
+      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Subscription of AdaID: ${id(71)}`),
+    );
+    expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Subscription of Ada (ID: ${id(71)})`);
     const pooled = within(account(id(70)));
-    // a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
+    // the operator's pool: a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
     expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
     // the bar (and the (i) of the total) name it with its whole ID, so several shared ones stay apart
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
@@ -1057,6 +1071,9 @@ describe('the page', () => {
     expect(screen.queryByRole('link', { name: new RegExp(task) })).toBeNull();
     toggle(account(id(71)), true);
     expect(fact(id(71), 'use')).toBe('1 org(s)');
+    // naming the owner opens nothing to change: no way to manage it, no login (ADR-754)
+    expect(within(account(id(71))).queryByTestId('subscriptions.account.manage')).toBeNull();
+    expect(within(account(id(71))).queryByTestId('subscriptions.account.login')).toBeNull();
     expect(within(account(id(71))).getByTestId('subscriptions.account.mine')).toHaveAttribute(
       'href',
       '/subscriptions/usage',
@@ -1068,16 +1085,22 @@ describe('the page', () => {
     expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();
     // only shared ones: no own list above them; the hub's bound left some out, and the page says so
-    t.client.on(LIST, () => ({ subscriptions: [], shared: both.shared, shared_truncated: true }));
+    // (an older hub names no owner: the organization's share is then "Shared subscription" as well)
+    const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
+    t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     const details = screen.getByTestId('subscriptions.section.details');
-    expect(within(details).getAllByRole('list')).toHaveLength(1);
+    // one list per group (the organization, the pool), none of own subscriptions
+    expect(within(details).getAllByRole('list')).toHaveLength(2);
     expect(screen.getByTestId('subscriptions.shared.truncated')).toHaveTextContent(
       'Only the 100 most recently changed are listed and counted',
     );
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
+    expect(within(account(id(71))).getByTestId('subscriptions.account.toggle')).toHaveTextContent(
+      `Shared subscriptionID: ${id(71)}`,
+    );
   });
 
   it('shows the page in German', async () => {

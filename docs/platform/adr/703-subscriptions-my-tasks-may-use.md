@@ -1,6 +1,8 @@
 # ADR-703: "My subscriptions" shows every subscription my tasks may use
 
-Status: Accepted (2026-12-03)
+Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md)
+(2026-12-07): §2, §4 and §5 for organization shares - one shared with an organization names its owner and the
+shared subscriptions are grouped by organization; the operator's pool stays without owner
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

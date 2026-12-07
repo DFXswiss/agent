@@ -304,7 +304,8 @@ subscriptions of the operator, records measured by the central executor, and end
    admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
    caller also sees every subscription of another owner the caller's sessions may use, with its measured use, never
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
-   (rule E-61).
+   (rule E-61). Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
+   organization names its owner, as that organization's member list names the member; the pool's names nobody.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

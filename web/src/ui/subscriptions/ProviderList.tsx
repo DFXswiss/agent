@@ -13,7 +13,10 @@
 //    and when it resets in place of "usable"; it is never red. One that does not verify (`unverifiable`, ADR-082 section
 //    9.14) is named "not verifiable" with its code and why – never a nameless usable subscription – and is in no total
 //    of the first level (counted apart as "n not verifiable"). The subscriptions of other owners the user's sessions may
-//    use (ADR-703, `source` `shared`) follow the own ones apart, under "Used by your tasks, owned by others"; their
+//    use (ADR-703, `source` `shared`) follow the own ones apart, under "Used by your tasks, owned by others", grouped by
+//    the organization they are usable through and the operator's pool last (ADR-754, `sharedGroups`): one shared with
+//    an organization is "Subscription of <owner>" with the owner's member name of that organization, one of the pool
+//    "Shared subscription", each with its ID; they offer no change (no login, no link to "Manage subscriptions"); their
 //    third level links to "Who used how much", the one place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (5 hours, week; a token file its
 //    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
@@ -35,16 +38,23 @@ import {
   loginPath,
   type ProviderGroup,
   type Section,
+  sharedGroups,
   type SubscriptionRow,
   type Totals,
   unverifiable,
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
+import { orgEntry } from '../../core/store/slices/orgs';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { NoName } from '../names/names';
+import { NoName, personName } from '../names/names';
+import { useDirectory } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
 import { OLD_MS, useTexts, useWhen } from './texts';
+import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/subusage';
 
 const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
@@ -272,12 +282,15 @@ function Account({
   now,
   onLogin,
   fable,
+  owner = null,
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
   readonly onLogin: OnLogin;
   /** The switch "Fable" (its (i) names the windows the figure combines). */
   readonly fable: boolean;
+  /** Of one shared with an organization: its owner as that organization's member list names the member (ADR-754). */
+  readonly owner?: string | null;
 }) {
   const { t, age, rowName, netText } = useTexts();
   const when = useWhen();
@@ -285,7 +298,10 @@ function Account({
   const figure = accountFree(row, now);
   const windows = factors(row.reading?.windows ?? [], now);
   const read = row.reading?.fetchedAt ?? null;
-  const name = rowName(row);
+  // another owner's subscription: "Subscription of <owner>" when an organization names its owner, else the sentence
+  // "Shared subscription"; its ID always beside it (ADR-073 `NoName`, ADR-703, ADR-754)
+  const sharedText = owner === null ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
+  const name = owner === null ? rowName(row) : `${sharedText} (${t('names.id.value', { id: row.key })})`;
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
@@ -323,10 +339,10 @@ function Account({
                 <Triangle open={open} />
                 <span className="min-w-0">
                   <span className="font-medium">
-                    {/* another owner's subscription: a sentence, its ID as a small second line to tell them apart
-                        (ADR-073 `NoName`, ADR-703) */}
+                    {/* another owner's subscription: its owner or a sentence, its ID as a small second line to tell
+                        them apart (ADR-073 `NoName`, ADR-703, ADR-754) */}
                     {row.source === 'shared' ? (
-                      <NoName t={t} text={t('subscriptions.shared.name')} id={row.key} showId />
+                      <NoName t={t} text={sharedText} id={row.key} showId testId="subscriptions.account.shared" />
                     ) : (
                       name
                     )}
@@ -495,12 +511,81 @@ function Accounts({
             {t('subscriptions.shared.truncated')}
           </span>
         )}
-        <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
-          {items(shared)}
-        </ul>
+        {/* by the organization they are usable through, the operator's pool last; each once (ADR-754) */}
+        {sharedGroups(shared).map((group) =>
+          group.org === null ? (
+            <SharedGroup key="pool" title={t('subscriptions.shared.group.pool')} rows={group.rows} items={items} />
+          ) : (
+            <OrgGroup key={group.org} org={group.org} rows={group.rows} now={now} fable={fable} onLogin={onLogin} />
+          ),
+        )}
       </div>
     </div>
   );
+}
+
+/** One group of the subscriptions of other owners (`Accounts`): its heading and its list, named by the heading. */
+function SharedGroup({
+  title,
+  rows,
+  items,
+  org,
+}: {
+  readonly title: ReactNode;
+  readonly rows: readonly SubscriptionRow[];
+  readonly items: (rows: readonly SubscriptionRow[]) => ReactNode;
+  /** The organization of the group, none for the operator's pool. */
+  readonly org?: string;
+}) {
+  const label = useId();
+  return (
+    <div className="pt-1" data-testid="subscriptions.shared.group" data-org={org ?? 'pool'}>
+      <span
+        id={label}
+        className="block pt-1 text-xs font-semibold text-gray-700"
+        data-testid="subscriptions.shared.group.title"
+      >
+        {title}
+      </span>
+      <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
+        {items(rows)}
+      </ul>
+    </div>
+  );
+}
+
+/** The subscriptions shared with one organization (ADR-754): headed by the organization's name (`OrgName`), each
+ *  named by its owner's member name of that organization (`personName`, as the organization's member list names the
+ *  member). */
+function OrgGroup({
+  org,
+  rows,
+  now,
+  fable,
+  onLogin,
+}: {
+  readonly org: string;
+  readonly rows: readonly SubscriptionRow[];
+  readonly now: number;
+  readonly fable: boolean;
+  readonly onLogin: OnLogin;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useTexts();
+  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
+  const directory = useDirectory(org, verified);
+  const owner = (row: SubscriptionRow): string | null =>
+    row.shared!.owner === null ? null : personName(t, directory, row.shared!.owner);
+  const title = (
+    <>
+      {t('subscriptions.shared.group.org')} <OrgName org={org} />
+    </>
+  );
+  const items = (found: readonly SubscriptionRow[]) =>
+    found.map((row) => (
+      <Account key={row.key} row={row} now={now} fable={fable} onLogin={onLogin} owner={owner(row)} />
+    ));
+  return <SharedGroup title={title} rows={rows} items={items} org={org} />;
 }
 
 /**

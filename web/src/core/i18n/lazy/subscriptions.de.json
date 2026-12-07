@@ -153,5 +153,7 @@
   "shared.title": "Von deinen Aufgaben genutzt, im Besitz anderer",
   "mine.link": "Deine Nutzung davon und deine Aufgaben darauf: Wer hat wie viel verbraucht",
   "shared.truncated": "Nur die 100 zuletzt geänderten sind aufgeführt und gezählt; deine Sessions dürfen mehr nutzen.",
-  "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ihr Besitzer wird nicht gezeigt."
+  "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ein mit einer Organisation geteiltes nennt seinen Besitzer wie die Mitgliederliste der Organisation; eines aus dem Pool des Betreibers nennt niemanden. Ändern kannst du sie nicht.",
+  "shared.group.org": "Geteilt mit der Organisation",
+  "shared.group.pool": "Pool des Betreibers"
 }
