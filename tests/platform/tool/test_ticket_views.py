@@ -903,6 +903,37 @@ def test_the_history_reads_only_its_two_kinds_of_the_task(monkeypatch: pytest.Mo
     monkeypatch.setattr(taskhistory, "open_item", lambda *args, **_kwargs: args[3])
     found, unverified = taskhistory.task_events(SimpleNamespace(keys=lambda _org: None), C, F1, A)  # type: ignore[arg-type]
     assert (found, unverified) == ([meta], 2)
+    # an event that does not open stays in its place as a marker of the kind asked for, and counts as not verified
+    broken = {"scope_seq": 4, "kind": "task.fields", "task": A}
+    monkeypatch.setattr(customfields, "new_kind_events", lambda *_args: [broken])
+    monkeypatch.setattr(taskhistory, "open_item", lambda *args, **_kwargs: None if args[3] is broken else args[3])
+    found, unverified = taskhistory.task_events(SimpleNamespace(keys=lambda _org: None), C, F1, A)  # type: ignore[arg-type]
+    assert (found, unverified) == ([meta, {"kind": "task.fields", "unverified": True}], 2)
+
+
+def test_the_history_starts_from_locked_after_an_unverified_event() -> None:
+    join = _join()
+    join.events(
+        [
+            _event(1, "task.meta", {"title": "First"}),
+            _event(2, "task.fields", {"values": {F2: 3}, "labels": [L1]}),
+            {"kind": "task.meta", "unverified": True},
+            {"kind": "task.fields", "unverified": True},
+            # no entry for the unverified events; the equal values after them come from "locked"
+            _event(5, "task.meta", {"title": "First"}),
+            _event(6, "task.fields", {"values": {F2: 3}, "labels": [L1]}),
+            # the lock is over: an equal value is no change again
+            _event(7, "task.fields", {"values": {F2: 3}, "labels": [L1]}),
+        ]
+    )
+    assert [(e["field"], e["old"], e["new"]) for e in join.sorted()] == [
+        ("title", None, "First"),
+        ("Severity", None, 3),
+        ("labels", [], ["security"]),
+        ("title", "locked", "First"),
+        ("Severity", "locked", 3),
+        ("labels", "locked", ["security"]),
+    ]
 
 
 def test_history_of_a_device_author() -> None:

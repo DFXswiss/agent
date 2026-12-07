@@ -11,7 +11,8 @@ Not a store of its own: it joins two verified sources here.
 2. **The task's signed events** `task.meta` and `task.fields`, verified and opened like every event; consecutive ones
    are compared field by field (title, description, GitHub organisation, repository, every custom field value, the
    labels), the author and the time from the signed envelope. An event this user cannot open is an entry `locked`, and
-   the next value of a field after it has the old value `locked` - never an empty one.
+   the next value of a field after it has the old value `locked` - never an empty one. An event that fails
+   verification is no entry (`unverified` counts it), but the next value after it starts from `locked` as well.
 
 Entries come oldest first: `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}` - `actor`
 the person's name from the member directory (for an agent account the name of its person), `by_agent` for an agent
@@ -227,6 +228,11 @@ class Join:
         stored: customfields.Stored | None = None
         locked = dict.fromkeys(EVENT_KINDS, False)
         for event in events:
+            if event.get("unverified"):
+                # an event that failed verification shows nothing, but what it changed is unknown: the next readable
+                # event of its kind starts from locked, as after a locked one (the web's history alike)
+                locked[str(event["kind"])] = True
+                continue
             actor, at, kind = self.event_actor(str(event["author"])), event["ts"], str(event["kind"])
             if event.get("locked"):
                 self.add(at, actor, kind, (None, LOCKED), source="event")
@@ -278,15 +284,26 @@ class Join:
 
 
 def task_events(account: Account, org: str, wg: str, task: str) -> tuple[list[dict[str, Any]], int]:
-    """The task's verified `task.meta` and `task.fields` events in scope order, and how many did not verify."""
+    """The task's verified `task.meta` and `task.fields` events in scope order, and how many did not verify.
+
+    An event that does not open is a marker `{"kind", "unverified": True}` in its place, its kind the one asked for:
+    `Join.events` starts the next readable event of that kind from locked."""
     ring = account.keys(org)
-    items = scope_events(account, wg, {"kinds": "task.meta", "task": task})
-    items += customfields.new_kind_events(account, wg, {"kinds": customfields.VALUES_KIND, "task": task})
-    items.sort(key=scope_seq)
-    opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in items]
-    # only the two kinds asked for (a hub that answers another kind changes no history)
-    found = [event for event in opened if event is not None and event["task"] == task and event["kind"] in EVENT_KINDS]
-    return found, len(items) - len(found)
+    asked = [("task.meta", item) for item in scope_events(account, wg, {"kinds": "task.meta", "task": task})]
+    values = customfields.new_kind_events(account, wg, {"kinds": customfields.VALUES_KIND, "task": task})
+    asked += [(customfields.VALUES_KIND, item) for item in values]
+    asked.sort(key=lambda pair: scope_seq(pair[1]))
+    found: list[dict[str, Any]] = []
+    verified = 0
+    for kind, item in asked:
+        event = open_item(account, org, (WG, wg), item, ring=ring)
+        if event is None:
+            found.append({"kind": kind, "unverified": True})
+        # only the two kinds asked for (a hub that answers another kind changes no history)
+        elif event["task"] == task and event["kind"] in EVENT_KINDS:
+            found.append(event)
+            verified += 1
+    return found, len(asked) - verified
 
 
 def task_history(account: Account, task: str) -> dict[str, Any]:
