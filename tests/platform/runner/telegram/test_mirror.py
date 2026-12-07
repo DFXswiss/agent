@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.telegram import bridge, mirror, store, texts
+from agent_runner.telegram import bot, bridge, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import split_text
 
@@ -144,6 +144,50 @@ def test_a_failed_part_is_sent_again_and_a_sent_part_never(store_dsn: str, monke
         assert await once(rig) == 2.0
         assert (await out(rig))[("m2", CHAT)] == (store.FAILED, 0, mirror.MAX_ATTEMPTS)
         assert "kind=invalid" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_final_chat_is_skipped_and_the_read_goes_on_to_an_open_row(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A message sent to one chat and pending for the other goes again to the other only; a newer message settled for
+    every chat does not end the read of the drafts while an older open row was not seen yet."""
+
+    async def body(rig: Rig) -> None:
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await ready(rig, both)
+        await rig.output("first", "m1")
+        rig.bot.scripted["sendMessage"] = [NORMAL, refusal(500, "Internal Server Error")]
+        assert await once(rig) == 2.0
+        assert await out(rig) == {("m1", CHAT): (store.SENT, 1, 0), ("m1", SECOND_CHAT): (store.PENDING, 0, 1)}
+        await due_now(rig)
+        assert await once(rig) == 2.0  # the first chat's row is final: skipped; the second chat gets it
+        assert rig.bot.sent == [(CHAT, "first"), (SECOND_CHAT, "first")]
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        async with rig.env.pool.connection() as conn:
+            for chat in (CHAT, SECOND_CHAT):
+                await store.put_out(conn, MAIN, "m2", chat, state=store.SENT, parts_sent=1)
+            await store.put_out(conn, MAIN, "m1", SECOND_CHAT, state=store.PENDING, parts_sent=0, attempts=2)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent[2:] == [(SECOND_CHAT, "first")]
+        assert (await out(rig))[("m1", SECOND_CHAT)] == (store.SENT, 1, 2)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_gap_row_that_is_no_longer_pending_sends_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A row another pass settled (or removed) between the read and the gap: nothing is failed, no gap text, no log."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m1", CHAT, state=store.SENT, parts_sent=1)
+        async with bot.opened(rig.context, ALICE) as (_found, client):
+            await mirror._gaps(rig.context, ALICE, client, MAIN, frozenset({("m1", CHAT), ("m9", CHAT)}))
+        assert rig.bot.sent == []
+        assert "mirror_gap" not in rig.env.log()
+        assert await out(rig) == {("m1", CHAT): (store.SENT, 1, 0)}
 
     run(store_dsn, monkeypatch, body)
 
