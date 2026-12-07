@@ -148,6 +148,20 @@ describe('what a picker says of a model', () => {
     // the hub's result, never one of the client's own (KONZEPT E-58): the accesses are not read for it
     const hub = offeredModel({ ...MODELS.models[0]!, ...summary('not_offered') })!;
     expect([modelState(hub), selectable(hub)]).toEqual([{ kind: 'not_offered' }, false]);
+    // an access the person's access setting does not use (the hub's reason and state)
+    const barred = offeredModel(
+      model(
+        'm',
+        'M',
+        [access('subscription', 'not_preferred'), access('platform', 'no_access')],
+        summary('not_preferred'),
+      ),
+    )!;
+    expect([barred.access[0]!.reason, modelState(barred), selectable(barred)]).toEqual([
+      'not_preferred',
+      { kind: 'not_preferred' },
+      false,
+    ]);
     expect([opus, fable, sonnet, haiku, old].map((item) => selectable(item!))).toEqual([
       true,
       true,

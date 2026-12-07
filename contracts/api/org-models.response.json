@@ -99,10 +99,11 @@
             "enum": [
               "available",
               "quota_used_up",
+              "not_preferred",
               "no_access",
               "not_offered"
             ],
-            "description": "what a picker says of the model, computed by the hub (KONZEPT E-58): available when an access offers it now, else quota_used_up when an access has used up its quota for it, else no_access when an access the catalog allows for it is missing, else not_offered"
+            "description": "what a picker says of the model, computed by the hub (KONZEPT E-58): available when an access offers it now, else quota_used_up when an access has used up its quota for it, else not_preferred when only an access outside the caller's access preference would offer it, else no_access when an access the catalog allows for it is missing, else not_offered"
           },
           "until": {
             "anyOf": [
@@ -144,9 +145,10 @@
                       "enum": [
                         "not_offered",
                         "no_access",
-                        "quota_used_up"
+                        "quota_used_up",
+                        "not_preferred"
                       ],
-                      "description": "not_offered: the model catalog does not allow the model for this access (a refusal of the provider that only a runner learns, HOT-26, is not listed: the runner leaves that subscription out for the model); no_access: the caller has no such access for tasks of the organization; quota_used_up: every subscription of this access has used up a window that counts for the model (for Fable also the week of Fable) until `until`"
+                      "description": "not_offered: the model catalog does not allow the model for this access (a refusal of the provider that only a runner learns, HOT-26, is not listed: the runner leaves that subscription out for the model); no_access: the caller has no such access for tasks of the organization; quota_used_up: every subscription of this access has used up a window that counts for the model (for Fable also the week of Fable) until `until`; not_preferred: the access would offer the model (now or once its quota is free) but the caller's access preference (settings model_access) does not use it, as the runner does not for a task"
                     },
                     {
                       "type": "null"

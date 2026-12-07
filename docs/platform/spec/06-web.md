@@ -687,7 +687,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
   §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
-  counts for it) stays selectable and a line below the select says that the task waits until then; "no access" (an
+  counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
+  “Model access”" (only an access the person's access preference does not use would offer it), "no access" (an
   access would offer it, the person has none) and "not offered" (no access offers it) are listed but cannot be chosen,
   because no access of the person could run it (the start would fail `model_access_unavailable`). Below them, as a
   group "Not offered by the provider" that cannot be chosen, the models the provider withholds with their reason ("only

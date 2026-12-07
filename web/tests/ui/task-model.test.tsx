@@ -15,7 +15,7 @@ import { useOrgModels } from '../../src/ui/composer/ModelChoice';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
-import { MODELS, UNTIL } from '../core/tasks/models-fixtures';
+import { access, model, MODELS, summary, UNTIL } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
 
@@ -119,6 +119,23 @@ describe('the field "Model" of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(plain.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(plain.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('model_id');
+  });
+
+  it('lists a model only an access outside the access setting offers, as not selectable', async () => {
+    // only an access the person's access setting does not use would offer it: listed, not selectable (the hub's state)
+    const barred = model(
+      'claude-sonnet-5-5',
+      'Sonnet 5.5',
+      [access('subscription', 'not_preferred'), access('operator', 'no_access'), access('api_key', 'no_access')],
+      summary('not_preferred'),
+    );
+    await composer(() => ({ ...MODELS, models: [barred] }));
+    const sonnet = options(await screen.findByTestId('composer.model'))[1]!;
+    expect([sonnet.textContent, sonnet.disabled, sonnet.dataset.state]).toEqual([
+      'Sonnet 5.5 – not with your setting “Model access”',
+      true,
+      'not_preferred',
+    ]);
   });
 
   it('repeats the same request after a failed send and prepares it anew when the model changed', async () => {

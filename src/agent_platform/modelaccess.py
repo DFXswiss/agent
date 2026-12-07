@@ -25,7 +25,8 @@ The task's model (ADR-641; twin of the web's model picker):
 - `models [--org]`: `GET /v1/orgs/{org}/models` (members of the org; without `--org` the account's only
   organization, else `org_ambiguous`): the caller's default (`settings`), every model of the catalog with its label,
   retirement day, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`,
-  `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`),
+  `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`,
+  `not_preferred`: the person's access preference does not use that access),
   the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
   client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
   source: the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without
@@ -229,11 +230,12 @@ ACCESS_TEXT = {
     "api_key": "your own Anthropic API key",
     "platform": "DFX access over OpenRouter",
 }
-MODEL_STATES = ("available", "quota_used_up", "no_access", "not_offered")
+MODEL_STATES = ("available", "quota_used_up", "not_preferred", "no_access", "not_offered")
 REASON_TEXT = {
     "not_offered": "does not offer this model",
     "no_access": "you have no such access for tasks of this organization",
     "quota_used_up": "its quota for this model is used up",
+    "not_preferred": "your model access setting does not use it for your tasks",
 }
 WITHHELD_TEXT = {
     "verified_organizations_only": "the provider offers it only to organizations it verified",

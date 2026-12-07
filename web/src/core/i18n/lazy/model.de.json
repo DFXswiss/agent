@@ -81,6 +81,7 @@
   "task.reason.quota_used_up": "Kontingent erschöpft bis {time}",
   "task.reason.quota_used_up.open": "Kontingent erschöpft",
   "task.reason.no_access": "kein Zugang",
+  "task.reason.not_preferred": "nicht mit deiner Einstellung „Modellzugang“",
   "task.reason.not_offered": "nicht angeboten",
   "task.withheld": "Vom Anbieter nicht angeboten",
   "task.withheld.verified_organizations_only": "nur für vom Anbieter verifizierte Organisationen",

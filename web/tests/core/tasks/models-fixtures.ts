@@ -7,7 +7,7 @@ export const UNTIL = '2026-11-21T15:30:00.000Z';
 export const LATER = '2026-11-22T09:00:00.000Z';
 
 type Kind = 'subscription' | 'operator' | 'api_key' | 'platform';
-type Reason = 'not_offered' | 'no_access' | 'quota_used_up' | null;
+type Reason = 'not_offered' | 'no_access' | 'quota_used_up' | 'not_preferred' | null;
 
 /** One access entry. */
 export const access = (kind: Kind, reason: Reason, until: string | null = null) => ({
@@ -19,7 +19,7 @@ export const access = (kind: Kind, reason: Reason, until: string | null = null) 
 
 const PRICE = { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 };
 
-type State = 'available' | 'quota_used_up' | 'no_access' | 'not_offered';
+type State = 'available' | 'quota_used_up' | 'not_preferred' | 'no_access' | 'not_offered';
 
 /** The hub's result for a picker: `state`, `until` and `selectable` (contract). */
 export const summary = (state: State, until: string | null = null) => ({

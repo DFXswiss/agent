@@ -141,7 +141,7 @@ def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
     soon, later = now + timedelta(hours=1), now + timedelta(days=2)
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
-        " VALUES (%s, 'subscription', 'claude-opus-5-5', 'en', now())",
+        " VALUES (%s, 'auto', 'claude-opus-5-5', 'en', now())",
         writer.id,
     )
     _record(keys, writer.id, "claude_subscription")
@@ -151,7 +151,7 @@ def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
     _quota(keys, writer.id, "weekly:Fable", 100, later)
     _quota(keys, writer.id, "weekly:opus", 100, soon)
     found = _models(keys)
-    assert found["default"] == {"model_access": "subscription", "model_id": "claude-opus-5-5"}
+    assert found["default"] == {"model_access": "auto", "model_id": "claude-opus-5-5"}
     fable = _access(found, "claude-fable-5-2")
     assert fable["subscription"] == (False, "quota_used_up", format_time(later))
     assert fable["api_key"] == (True, None, None)
@@ -309,4 +309,42 @@ def test_the_result_for_a_picker() -> None:
     assert choice._summary(used) == ("quota_used_up", early)
     assert choice._summary([entry(False, "quota_used_up"), entry(False, "not_offered")]) == ("quota_used_up", None)
     assert choice._summary([entry(False, "not_offered"), entry(False, "no_access")]) == ("no_access", None)
+    assert choice._summary([entry(False, "no_access"), entry(False, "not_preferred")]) == ("not_preferred", None)
     assert choice._summary([entry(False, "not_offered")]) == ("not_offered", None)
+
+
+def test_the_access_preference_decides_which_accesses_offer_a_model(keys: Keys) -> None:
+    """A task walks only the accesses of its owner's preference (the runner's `selection.order` and `access.plan`): an
+    access outside it that would offer the model is `not_preferred`, and a model only such an access offers is not
+    selectable (its start would fail `model_access_unavailable`)."""
+    writer = keys.bill.scene.writer
+    later = keys.hub.clock() + timedelta(days=2)
+    _record(keys, writer.id, "claude_subscription")
+    _record(keys, writer.id, "anthropic_api_key")
+    _quota(keys, writer.id, "weekly:Fable", 100, later)
+
+    def prefer(access: str) -> Json:
+        keys.execute(
+            "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+            " VALUES (%s, %s, NULL, 'en', now())"
+            " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
+            writer.id,
+            access,
+        )
+        return _models(keys)
+
+    found = prefer("api_key")
+    assert _access(found, "claude-opus-4-8")["subscription"] == (False, "not_preferred", None)
+    assert _access(found, "claude-opus-4-8")["api_key"] == (True, None, None)
+    assert _summary(found, "claude-opus-4-8") == ("available", None, True)
+    found = prefer("subscription")
+    # the own subscription serves Opus; the API key is outside the preference
+    assert _access(found, "claude-opus-4-8")["api_key"] == (False, "not_preferred", None)
+    assert _summary(found, "claude-opus-4-8") == ("available", None, True)
+    # the week of Fable is used up on the own subscription: it waits, the API key does not help
+    assert _summary(found, "claude-fable-5-2") == ("quota_used_up", format_time(later), True)
+    found = prefer("platform")
+    # only DFX access over OpenRouter, which no organization of this test has: the own accesses are barred
+    assert _access(found, "claude-opus-4-8")["subscription"] == (False, "not_preferred", None)
+    assert _summary(found, "claude-opus-4-8") == ("not_preferred", None, False)
+    assert _summary(found, PLATFORM[0]) == ("no_access", None, False)

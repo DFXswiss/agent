@@ -81,6 +81,7 @@
   "task.reason.quota_used_up": "quota used up until {time}",
   "task.reason.quota_used_up.open": "quota used up",
   "task.reason.no_access": "no access",
+  "task.reason.not_preferred": "not with your setting “Model access”",
   "task.reason.not_offered": "not offered",
   "task.withheld": "Not offered by the provider",
   "task.withheld.verified_organizations_only": "only for organizations the provider verified",

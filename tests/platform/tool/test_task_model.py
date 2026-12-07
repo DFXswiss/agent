@@ -32,6 +32,8 @@ ACCESS: list[Any] = [
     # quota used up without a known end, and not offered without a reason
     {"kind": "operator", "available": False, "reason": "quota_used_up", "until": None},
     {"kind": "platform", "available": False, "reason": None, "until": None},
+    # an access the person's access preference does not use
+    {"kind": "api_key", "available": False, "reason": "not_preferred", "until": None},
     # left out: not an object, an unknown kind, no flag, an unknown reason, a malformed end
     "x",
     {"kind": "other", "available": True, "reason": None, "until": None},
@@ -316,6 +318,13 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
             "the organization's DFX subscriptions: its quota for this model is used up",
         ),
         ("platform", False, None, None, "DFX access over OpenRouter: not offered now"),
+        (
+            "api_key",
+            False,
+            "not_preferred",
+            None,
+            "your own Anthropic API key: your model access setting does not use it for your tasks",
+        ),
     ]
     assert (fable["retires"], fable["available"], fable["access"]) == ("2027-06-01", False, [])
     # the hub's result for a picker, as the hub names it (KONZEPT E-58)
