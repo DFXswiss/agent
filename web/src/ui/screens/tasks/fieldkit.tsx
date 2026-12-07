@@ -279,7 +279,8 @@ type T = (key: string, params?: Readonly<Record<string, string | number>>) => st
 
 /**
  * The text of a refused change: another task of the topic holds the value, the uniqueness could not be checked (not
- * every task of the topic was read), the newest event it builds on is locked (the task's values, a topic's fields, a
+ * every task of the topic was read), a new label or view name could not be checked (not every name of the org was
+ * read), the newest event it builds on is locked (the task's values, a topic's fields, a
  * label, a view), the hub does not support the kind yet, it does not fit (`invalid`), or the failure's catalog title
  * in `failed`.
  */
@@ -309,6 +310,8 @@ export function valueError(
       return t('ticketing.ref.locked');
     case 'view_name_taken':
       return t('ticketing.views.name-taken');
+    case 'names_unchecked':
+      return t('ticketing.names.unchecked');
     case 'ticketing_unsupported':
       return t('ticketing.unsupported');
     case 'labels_too_many':

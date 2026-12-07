@@ -7,7 +7,15 @@ import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import { byCodePoints, codePoints, folded, stripped } from './fields';
-import { changeOrgEvent, loadKindToStart, newestByRef, readKindToStart, refEntries, writeOrgEvent } from './org-events';
+import {
+  changeOrgEvent,
+  loadKindToStart,
+  newestByRef,
+  readKindToStart,
+  readToStart,
+  refEntries,
+  writeOrgEvent,
+} from './org-events';
 import type { TasksContext } from './pull';
 import { SendError } from './send';
 
@@ -96,7 +104,9 @@ export interface LabelInput {
  * new name another label of the organization has already (any case, archived ones included, as the agent tool checks;
  * every `label.profile` of the organization read from the hub first, never the bounded pull) is `duplicate` – a label
  * that keeps its name is never refused for it, so after two writers chose one name each label can still be recolored
- * or renamed; a newest version that does not fit the contract (`labelComplete`) is `label_locked`.
+ * or renamed; a new name is `names_unchecked` when that read stopped before the start (an eviction, or a concurrent
+ * read took the list over), never checked on part of the labels; a newest version that does not fit the contract
+ * (`labelComplete`) is `label_locked`.
  */
 export async function writeLabel(
   context: TasksContext,
@@ -122,6 +132,8 @@ export async function writeLabel(
     const wanted = folded(written.name);
     // only a name that changes is checked (`renamed`; one equal to the newest name in any case is no change)
     const changes = renamed && (newest === undefined || folded(newest.name) !== wanted);
+    // a read that stopped early (an eviction, or a concurrent read took the list over) leaves the names unknown
+    if (changes && !readToStart(state, org, LABEL_KIND)) throw new SendError('names_unchecked');
     const taken = selectLabels(org)(state).some((label) => label.id !== change?.id && folded(label.name) === wanted);
     if (changes && taken) throw new SendError('duplicate');
     return {

@@ -5,7 +5,7 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
-import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import {
   LABEL_KIND,
   labelName,
@@ -119,6 +119,29 @@ describe('labels', () => {
       eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
       eventsTarget(t.org, { kinds: ['label.profile'] }, { before: 8 }, PAGE_MAX),
     ]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  it('refuses a new name when the read of the labels stopped before the start (names_unchecked)', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    let page = 0;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      page += 1;
+      // more label events than the store keeps enter it meanwhile: the oldest are evicted, the read stops
+      if (page === 2)
+        putEvents(
+          t.store,
+          t.org,
+          Array.from({ length: MAX_EVENTS + 1 }, (_, index) => entry(t, 9000 + index, A, { name: 'Filler' })),
+        );
+      return { events: [], next_before: page === 1 ? 9000 : 50 };
+    });
+    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'bug', color: null, archived: false }))).toBe(
+      'names_unchecked',
+    );
+    expect(page).toBe(2);
+    expect(readToStart(t.store.getState(), t.org, LABEL_KIND)).toBe(false);
     expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 

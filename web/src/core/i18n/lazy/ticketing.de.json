@@ -237,5 +237,6 @@
   "views.shared-label": "Mit der Organisation geteilt",
   "views.invalid": "Eine Ansicht braucht einen Namen mit 1 bis 100 Zeichen auf einer Zeile.",
   "views.name-taken": "Du hast bereits eine andere Ansicht mit diesem Namen (in beliebiger Schreibweise). Wähle einen anderen Namen.",
+  "names.unchecked": "Nicht alle Namen der Organisation konnten gelesen werden, darum ließ sich der Name nicht prüfen. Nichts wurde gespeichert; versuche es noch einmal.",
   "views.failed": "Die Ansicht konnte nicht gespeichert werden: {reason}"
 }

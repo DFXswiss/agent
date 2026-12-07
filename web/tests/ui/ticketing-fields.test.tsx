@@ -134,6 +134,7 @@ describe('the field kit', () => {
     }
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
     expect(valueError(tt, title, 'view_name_taken')).toBe('ticketing.views.name-taken');
+    expect(valueError(tt, title, 'names_unchecked')).toBe('ticketing.names.unchecked');
     expect(valueError(tt, title, 'values_too_many', undefined, 'de')).toBe(
       `ticketing.value.too-many {"max":"${formatNumber(VALUES_MAX, 'de')}"}`,
     );
