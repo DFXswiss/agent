@@ -27,8 +27,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
-  Chromium of the login extra, `--version`. The running daemon is not touched; a release directory without its marker
-  is removed and prepared again, except the one `current` points to (`current_not_prepared`).
+  Chromium of the login extra (`login` and Chromium only where the device has its login browser, `Device.extras`),
+  `--version`. The daemon is not touched; a release without its marker is prepared again, except `current`'s.
 - `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
   when the daemon of `current` does not run): drain the
   operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
