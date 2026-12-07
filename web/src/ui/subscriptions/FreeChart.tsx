@@ -103,14 +103,16 @@ export function FreeChart({
       marks: preview(shown, lines, now, PREVIEW_MS),
     };
   }, [chart, rows, fable, now, range.seconds]);
-  // the data the chart draws: the course continued by the preview, or the course alone without its lead step (exactly
-  // the steps of the range, "now" at the right end)
+  // the course alone without its lead step (exactly the steps of the range, "now" at the right end): computed with the
+  // course only, so a tick of the page's clock gives the chart no new data while the preview is off, as before
+  const alone = useMemo(() => (chart === null ? null : withoutLead(chart)), [chart]);
+  // the data the chart draws: the course continued by the preview, or the course alone
   const shown = useMemo(
     () =>
-      found === null
+      found === null || alone === null
         ? null
-        : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : withoutLead(found.chart) },
-    [found, foresee],
+        : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : alone },
+    [found, alone, foresee],
   );
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (

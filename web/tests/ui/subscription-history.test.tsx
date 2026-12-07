@@ -22,6 +22,9 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
+/** Every data object the chart was drawn with, in order (`drawn`): a new object is a new `setData` of the real chart. */
+const { drawn } = vi.hoisted(() => ({ drawn: [] as unknown[] }));
+
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
   default: (props: {
     title: string;
@@ -36,20 +39,23 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
       top: number;
       span?: readonly [number, number];
     };
-  }) => (
-    <p
-      data-testid="uplot"
-      data-points={props.data.x.length}
-      data-from={props.preview?.from}
-      data-span={props.preview?.span?.join(' ')}
-      data-first={props.data.x[0]}
-      data-last={props.data.x.at(-1)}
-    >
-      {`${props.title}: ${props.labels.join(', ')}`}
-      {props.preview !== undefined &&
-        ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
-    </p>
-  ),
+  }) => {
+    drawn.push(props.data);
+    return (
+      <p
+        data-testid="uplot"
+        data-points={props.data.x.length}
+        data-from={props.preview?.from}
+        data-span={props.preview?.span?.join(' ')}
+        data-first={props.data.x[0]}
+        data-last={props.data.x.at(-1)}
+      >
+        {`${props.title}: ${props.labels.join(', ')}`}
+        {props.preview !== undefined &&
+          ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
+      </p>
+    );
+  },
 }));
 
 const NOW = T0 + 10 * 60_000;
@@ -275,6 +281,25 @@ describe('the course of "net free"', () => {
     // the milestones keep the next 7 days, whatever the range: both marks in 3 hours
     const marks = within(section).getAllByTestId('subscriptions.preview.mark');
     expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+  });
+
+  it('gives the chart no new data on a tick of the clock while the preview is off', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    await within(section).findByTestId('uplot');
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
+    expect(within(section).getByTestId('uplot')).not.toHaveAttribute('data-span');
+    const before = drawn.length;
+    const alone = drawn.at(-1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+    });
+    // the page drew again with the new clock, the chart kept the same course (no `setData`, no reset of its scales)
+    expect(drawn.length).toBeGreaterThan(before);
+    expect(drawn.slice(before).every((data) => data === alone)).toBe(true);
   });
 
   it('keeps "now" in the middle as the clock of the page goes on', async () => {
