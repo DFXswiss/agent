@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.monitoring import vm_queue
 from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item, sample
 
@@ -63,6 +64,8 @@ def test_the_newest_queue_of_the_item_is_kept_and_read_with_its_age(outbox: Outb
     assert found[UUID(device)] == {
         "ts": newer["ts"],
         "stale": False,
+        # the hub's moment of staleness (60 s after the sample), which the web compares with its own clock
+        "stale_at": format_time(parse_time(newer["ts"]) + timedelta(seconds=60)),
         "counts": newer["vm_queue"]["counts"],
         "entries": newer["vm_queue"]["entries"],
     }

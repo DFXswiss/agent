@@ -942,8 +942,12 @@ def scan_done(store_, runner_):
 
 def patch_command_runner(monkeypatch, fake):
     """Only operator check/readiness processes are replaced by this test transport."""
-    def command(argv, *, timeout, cwd=None, stdin_text=None, env=None, clear_ambient_github=False):
+    def command(
+        argv, *, timeout, cwd=None, stdin_text=None, env=None, clear_ambient_github=False, inherit_environment=True
+    ):
         assert cwd and timeout > 0
+        # these workers run their checks locally, so a check starts from the allow-listed environment
+        assert inherit_environment is False
         env = env or {}
         assert env.get("AGENT_COORDINATOR_HEAD") == fake.head
         if argv[0] == "/operator/checks":
