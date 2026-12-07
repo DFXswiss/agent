@@ -567,13 +567,21 @@ class Values:
                 return Tail([], None)
             raise
 
-    def _one(self, task: str) -> Stored:
+    def _one(self, task: str, strict: bool = False) -> Stored:
+        """The task's newest `task.fields` (hub filter `task`). With `strict` (a few tasks asked, not `bulk`: `task
+        show`, `task edit` and the re-read before a write) a newest event that does not verify locks the task, as the
+        web: what it holds is unknown, so a write never builds on an older set (`fields_locked`); the scans of many
+        tasks stay lenient and skip it."""
         before: int | None = None
+        newest = True
         while True:
             tail = self._page({"kinds": VALUES_KIND, "task": task}, before)
             self.read += len(tail.items)
             for item in reversed(tail.items):
                 found = self._open(item)
+                if found is None and newest and strict:
+                    return Stored({}, [], locked=True)
+                newest = False
                 if found is not None and found[0] == task:
                     return found[1]
             if tail.next_before is None:
@@ -603,7 +611,7 @@ class Values:
         if len(wanted) <= PER_TASK and not self.bulk:
             for task in wanted:
                 if task not in self.found and not self.done:
-                    self.found[task] = self._one(task)
+                    self.found[task] = self._one(task, strict=True)
         else:
             self._scan(wanted)
         return {task: self.found.get(task, EMPTY) for task in wanted}

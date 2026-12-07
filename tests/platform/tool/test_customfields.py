@@ -211,9 +211,10 @@ def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) 
     does not fit makes the task locked-like (`INVALID`), never one of its older ones."""
     reads: list[tuple[object, object]] = []
     values = _values_hub(monkeypatch, reads)
-    assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), TD: cf.INVALID}
-    # A: its newest at once; B: the newest does not verify, the next older one is read
-    assert reads == [(TA, None), (TB, None), (TB, 5), (TD, None)]
+    locked = cf.Stored({}, [], locked=True)
+    assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: locked, TD: cf.INVALID}
+    # A: its newest at once; B: the newest does not verify - locked (as the web), never its older set
+    assert reads == [(TA, None), (TB, None), (TD, None)]
     # a list reads in bulk: pages of the workgroup, never a request per task
     bulk_reads: list[tuple[object, object]] = []
     bulk = _values_hub(monkeypatch, bulk_reads)

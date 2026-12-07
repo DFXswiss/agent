@@ -23,6 +23,7 @@ from agent_platform import (
 )
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.reader import Tail
 from agent_runner.crypto.ids import uuid7
 from agent_runner.sync.backoff import Backoff
 
@@ -347,6 +348,32 @@ def test_an_import_update_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPat
         taskimport._update(known, item, {})  # type: ignore[arg-type]
     assert _reason(error) == "fields_locked"
     assert len(written) == 2
+
+
+def test_an_unverified_newest_set_refuses_the_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The re-read right before a write (`task edit`, the update of `task import`): a newest `task.fields` that does not
+    verify locks the task (`fields_locked`, as the web) - never the older readable set written over; a bulk read (a
+    list, a view) stays lenient and shows the older set."""
+    older = {"task": T1, "body": {"values": {F1: "K-1"}, "labels": []}}
+    unverified = {"task": T1, "bad": True}
+    monkeypatch.setattr(customfields, "newest_events", lambda *_args, **_kwargs: Tail([older, unverified], None))
+    monkeypatch.setattr(customfields, "open_item", lambda *args, **_kwargs: None if args[3].get("bad") else args[3])
+    written: list[object] = []
+    monkeypatch.setattr(customfields, "write", lambda *args: written.append(args))
+    account = Hub(lambda *_args: {})
+    assert customfields.task_values(account, ORG, WG, [T1], bulk=True) == {  # type: ignore[arg-type]
+        T1: customfields.Stored({F1: "K-1"}, [])
+    }
+    custom = tickets.Custom({F2: "C-2"}, [], [], {F2: "C-2"}, {F2: "C-2"}, [], [])
+    with pytest.raises(PlatformError) as error:
+        tickets.write_fresh(account, (ORG, WG, T1), custom)  # type: ignore[arg-type]
+    assert _reason(error) == "fields_locked"
+    known = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.Stored({F1: "K-1"}, []))])
+    item = taskimport.Planned(1, values={F2: "C-2"}, task_id=T1, changes=["Code"], custom=True)
+    with pytest.raises(PlatformError) as error:
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert _reason(error) == "fields_locked"
+    assert written == []
 
 
 def test_the_import_update_rereads_past_the_command_cache(monkeypatch: pytest.MonkeyPatch) -> None:
