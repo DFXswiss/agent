@@ -912,7 +912,9 @@ the newest version …", `views.loading`), and every change reads it again and i
 on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be
 read: …", `views.load-error`). Its owner is the author of the first event of its `ref`, so a change first reads every
 event of that `ref` to the start (`&ref=<id>`); "Rename" and "Share" change only the name or the flag of the stored
-body and a new version starts from the stored body as well, so keys a newer client wrote stay. An order by consumption
+body and a new version starts from the stored body as well, so keys a newer client wrote stay. Before a name is
+checked against the user's other own views (`view_name_taken`), saving, renaming and changing a view read the views of
+the organization to the start; when that read stops early the name is refused unchecked (`names_unchecked`). An order by consumption
 (tokens, value, core time, memory, runtime, equivalent) is no column of the hub: a view keeps no such order – it is
 saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
@@ -1119,7 +1121,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   removed are applied to the task's fresh set; a refusal names its cause: more than 20 labels, a stored text value of
   several lines or over 500 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
-  label has already, in any case, is refused);
+  label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
+  when the read of every label of the organization stopped before the start: `names_unchecked`);
   the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved). Newest definitions or a newest set of a task this client cannot read completely (a field of a type it
