@@ -371,7 +371,8 @@ Candidates = devices assigned to the workgroup, `active`, online. Levels: (1) de
 in state `running`; (2) device with a `stopped` VM of this workgroup; (3) a new VM. A device with `vm_slots_free = 0`
 and no VM of the workgroup is skipped. **Order** (ADR-471 §4, ADR-626; `agent_hub.scheduler.core.ranked`, the first
 key that differs decides): a device that would take the session only as the last resort (level 4, below) after all
-others; a device whose inbox is catching up (below) after one that is not; a device whose **CPU load with its starts
+others; a device whose work starts wait (**Work VM queue**, below) after one whose do not; a device whose inbox is
+catching up (below) after one that is not; a device whose **CPU load with its starts
 in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus
 `ceil(starting x 75 / cpus)` points, `starting` being the sessions the hub placed there that do not work yet (states
 `requested` … `prompt_delivering` and `resuming`, every workgroup; not a main session that started without a first
@@ -379,10 +380,11 @@ prompt and waits in `prompt_delivering` for the person until a prompt waits for 
 a device short of memory (the memory half of the capacity warning below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib` less
 `memory_queued_mib`, `Capacity.host_free_mib`) measured from the device with the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
-every key before it (last resort, catching up, CPU over, memory short, and for the RAM step the CPU step); the level; the most `vm_slots_free`; the most
+every key before it (last resort, work starts wait, catching up, CPU over, memory short, and for the RAM step the CPU
+step); the level; the most `vm_slots_free`; the most
 free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
 bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
-resort and not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
+resort, whose work starts do not wait and that are not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
 another such device is under its own, and within 20 points of headroom
 and one VM of RAM the level decides (no new VM elsewhere, no flapping, for a small difference). Every placement writes
 the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<reported>+<starts_pct>/<bound> starting=
@@ -406,8 +408,20 @@ device (`placement`) considers only that device and, with a VM, only that VM's r
 candidate the choice is ignored (automatic). **Inbox catch-up:** a device whose last pull with cursors and without
 `kinds` (§6.1 `GET /v1/device/pull`) did not drain the workgroup's scope (`device_presence.inbox_drained`; empty
 after a connect until its next pull) is still catching up: a new prompt would wait there behind older events. It goes
-after every other device with room (levels 1-3) and before a level-4 device; when it is the only device with room it
-is chosen, without a waiting reason (the pull skips the epochs it never held, so the catch-up is short). Reasons
+after every other device with room (levels 1-3) whose work starts do not wait (**Work VM queue**, below) and before
+a device whose work starts wait or a level-4 device; when no other device with room has work starts that do not wait,
+it is chosen by the rest of the order, without a waiting reason (the pull skips the epochs it never held, so the catch-up is short). **Work VM
+queue** (until ADR-631 moves tasks off a device that is short of room, the complete answer): a device whose newest VM
+start queue (VM-QUEUE, `08-monitoring.md` §4.2; its `ts` within 60 s of the hub's clock) holds a work start that had waited longer than 60 s
+(`WORK_WAIT_SECONDS`, the runner's alarm bound `SLOW_QUEUE_SECONDS`) when the device sampled it cannot start a work VM
+now, and the session's work VMs would run there (`13-work-vm.md`). It goes after every other device with room (levels
+1-3), also after one still catching up, over its CPU bound or short of memory, and before a level-4 device; when every device with room is such a device the order
+is the one above, without a waiting reason - the queue never keeps a session from being placed. The hub does not know
+whether a session will need a work VM, so every session is ordered this way, also away from a device with a running VM
+of the workgroup (level 1). The rule fails open where the hub cannot see the wait: a queue whose `ts` is more than 60 s
+behind or ahead of the hub's clock (a device clock off by more, samples arriving late, a `ts` in the future), the gap between two requests of a task after a
+time-out (its place is kept without a queue entry), and an entry whose `since` cannot be read (ADR-471 addendum of
+2026-12-07). Reasons
 while waiting and their category for the situation view:
 `capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
 tasks stored with it) →
