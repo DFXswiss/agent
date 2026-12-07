@@ -999,6 +999,28 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     expect(item(dev1.id)).toHaveFocus();
   });
 
+  it('gives no focus to the row when the focus had left the (i) before the warning ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const { dev1 } = w.others;
+    devices[0] = hubRow(dev1.id, { capacity: BUSY, ...BUSY_SERVED });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
+    const why = within(item(dev1.id)).getByTestId('devices.item.capacity-low.why');
+    why.focus();
+    expect(why).toHaveFocus();
+    // the focus leaves the badge (to the page) before the poll ends the warning
+    act(() => why.blur());
+    expect(document.body).toHaveFocus();
+    devices[0] = hubRow(dev1.id, { capacity: { ...BUSY, cpu_load_pct: 50 }, ...CALM_SERVED });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(within(item(dev1.id)).queryByTestId('devices.item.capacity-low.why')).toBeNull());
+    expect(item(dev1.id)).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   it('names both when both are short', async () => {
     const row = await shown(
       { ...BUSY, memory_free_mib: 0 },

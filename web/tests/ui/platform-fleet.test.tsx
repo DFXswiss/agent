@@ -253,6 +253,32 @@ describe('platform overview of devices and VMs', () => {
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
   });
 
+  it('shows a device without its cores and with an unreachable newest sample', async () => {
+    const w = await orgWorld();
+    role(w, 'operator');
+    const { cpus: _cores, ...noCores } = deviceJson().capacity as Record<string, unknown>;
+    w.client.on('GET /v1/platform/fleet', () => ({
+      devices: [
+        deviceJson({
+          org_ids: [],
+          capacity: noCores,
+          cpu_share: null,
+          latest: sample(new Date().toISOString(), { reachable: false }),
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+    }));
+    mount(w, at, '/platform/fleet');
+    const device = await screen.findByTestId('platform-fleet.device');
+    const reachable = within(device).getByTestId('platform-fleet.device.reachable');
+    expect(reachable).toHaveAttribute('data-reachable', 'false');
+    expect(reachable).toHaveTextContent('Unreachable');
+    // no cores reported: the total is none and there is no share
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/^CPU1\.5 of – cores$/);
+  });
+
   it('reads the overview again every 15 s while visible, with the network rate and the age', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const w = await orgWorld();
