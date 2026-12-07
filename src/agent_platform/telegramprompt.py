@@ -11,7 +11,10 @@ server's `run` (`connector.REFUSED`), and it is not in `relay.SESSION_ALLOWED`.
    guest recorded it, and the text (`tasks.PROMPT_MAX` characters, not blank); anything else is `invalid_argument`
    before the hub is asked.
 2. `GET /v1/me/orchestrator` through the relay: unless the hub names exactly this task as the user's hosted
-   orchestrator and this session as its newest main session, `not_orchestrator` - nothing is written.
+   orchestrator, this session as its newest main session and the orchestrator's phase as one whose main session runs
+   (`telegrambot.LINK_PHASES`: running, connecting, paused), `not_orchestrator` - nothing is written. In every other
+   phase (ended, stopping, closed, waiting, starting) a prompt could start a new session of the task, and a Telegram
+   text never restarts an ended orchestrator.
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
    `"channel": "telegram"` in its body, through `POST /v1/tasks/{task}/prompts` (a write of
    `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text is never
@@ -29,6 +32,7 @@ from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.session import _input, _uuid
+from agent_platform.telegrambot import LINK_PHASES
 
 COMMAND = "telegram-prompt"
 CHANNEL = "telegram"
@@ -36,14 +40,17 @@ CHANNEL = "telegram"
 
 def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:
     """Whether `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator with `session_id` as its
-    newest main session."""
+    newest main session, in a phase whose main session runs (`LINK_PHASES`)."""
     found = answer.get("orchestrator") if isinstance(answer, dict) else None
     session = found.get("session") if isinstance(found, dict) else None
+    status = found.get("status") if isinstance(found, dict) else None
     return (
         isinstance(found, dict)
         and isinstance(session, dict)
+        and isinstance(status, dict)
         and found.get("task_id") == task_id
         and session.get("session_id") == session_id
+        and status.get("phase") in LINK_PHASES
     )
 
 

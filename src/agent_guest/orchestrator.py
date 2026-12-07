@@ -29,11 +29,13 @@ session users (and Claude Code) can neither read the key nor start the tool.
   running state (``not_found`` for every other session, ``state_conflict`` for the orchestrator's session while it is
   not claimed or not running, or while the guest does not know its task). The tool (``agent-platform telegram-prompt
   --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session
-  and its task, checks at the hub that this session is the user's hosted orchestrator of that task and signs the text
-  as a prompt of the task with ``channel: "telegram"``; its answer ``{event_id, scope_seq, session_id}`` is returned.
-  The text is the user's content: never on a command line, in a log or in the journal (its relayed hub request carries
-  the sealed event only). The tool runs outside the lock, as its hub requests go through ``relay``. A refusal of the
-  tool keeps its code as ``cause``: ``not_orchestrator`` is ``state_conflict`` and ``invalid_argument`` is
+  and its task, checks at the hub that this session is the user's hosted orchestrator of that task in a phase whose
+  main session runs (running, connecting or paused) and signs the text as a prompt of the task with ``channel:
+  "telegram"``; its answer ``{event_id, scope_seq, session_id}`` is returned. The text is the user's content: never on
+  a command line, in a log or in the journal (its relayed hub request carries the sealed event only). The tool runs
+  outside the lock, as its hub requests go through ``relay``. A refusal of the tool keeps its code as ``cause``:
+  ``not_orchestrator`` (also for an orchestrator the hub reports ended, stopping, closed, waiting or starting) is
+  ``state_conflict``, like the guest's own refusal of a session that is not running, and ``invalid_argument`` is
   ``request_invalid`` (no prompt was sent); anything else is ``unavailable``, whose outcome the runner treats as
   unknown.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):

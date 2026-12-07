@@ -106,8 +106,8 @@ NEXT: dict[str, str] = {
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
     "not_orchestrator": (
-        "The hub does not name this session as the hosted orchestrator of this task (another session or task, or "
-        "none): nothing was sent to the hub."
+        "The hub does not name this session as the running hosted orchestrator of this task (another session or "
+        "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub."
     ),
     "bot_in_use": (
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: create "

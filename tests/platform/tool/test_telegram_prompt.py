@@ -23,7 +23,7 @@ import pytest
 
 from agent_guest import profiles
 from agent_hub.agents import scope as hub_scope
-from agent_platform import connector, relay, tasks, telegramprompt
+from agent_platform import connector, relay, tasks, telegrambot, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import b64u_encode
@@ -37,6 +37,7 @@ from .test_tasks import default_wg
 TEXT = "Please look at the failing build, the secret word is zebra-quartz."
 SECRET = "zebra-quartz"
 OTHER = "0193000a-0000-7000-8000-0000000000ff"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
@@ -72,8 +73,8 @@ def orch(tmp_path: Path, hub: HubFake, account: User, vm_relay: RelayFake, place
     return found
 
 
-def view(task: str | None, session: str | None) -> dict[str, Any]:
-    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it."""
+def view(task: str | None, session: str | None, phase: str = "running") -> dict[str, Any]:
+    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it (`me-orchestrator-get.response.json`)."""
     if task is None:
         return {"orchestrator": None}
     return {
@@ -85,7 +86,15 @@ def view(task: str | None, session: str | None) -> dict[str, Any]:
             "created_at": "2026-12-07T10:00:00.000Z",
             "session": None if session is None else {"session_id": session, "state": "idle", "device_id": None},
             "agent": None,
-            "status": {"phase": "running"},
+            "status": {
+                "phase": phase,
+                "step": None,
+                "since": "2026-12-07T10:00:00.000Z",
+                "reason": None,
+                "until": None,
+                "resumable": phase in {"ended", "paused"},
+                "prompt_waiting": False,
+            },
         }
     }
 
@@ -152,6 +161,8 @@ def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_cha
         "NO_SESSION",
         "MALFORMED",
         "SESSION_NOT_OBJECT",
+        "NO_STATUS",
+        "STATUS_NOT_OBJECT",
     ],
 )
 def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
@@ -164,6 +175,12 @@ def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
         "NO_SESSION": view(placed["task"], None),
         "MALFORMED": {"orchestrator": "x"},
         "SESSION_NOT_OBJECT": {"orchestrator": {**view(placed["task"], SESSION)["orchestrator"], "session": "s"}},
+        "NO_STATUS": {
+            "orchestrator": {
+                key: value for key, value in view(placed["task"], SESSION)["orchestrator"].items() if key != "status"
+            }
+        },
+        "STATUS_NOT_OBJECT": {"orchestrator": {**view(placed["task"], SESSION)["orchestrator"], "status": "running"}},
     }
     answer(hub, bodies[found])
     events = len(hub.events[placed["wg"]])
@@ -172,6 +189,41 @@ def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
     assert (code, document["error"]) == (1, "not_orchestrator")
     assert writes(hub, since) == []
     assert len(hub.events[placed["wg"]]) == events
+
+
+REFUSED_PHASES = ("ended", "stopping", "closed", "waiting", "starting")
+"""The phases of `GET /v1/me/orchestrator` in which no main session of the orchestrator runs."""
+
+
+def test_the_phases_split_the_contracts_phases() -> None:
+    schema = json.loads((REPO_ROOT / "contracts" / "api" / "me-orchestrator-get.response.json").read_text())
+    found = schema["properties"]["orchestrator"]["oneOf"][1]["properties"]["status"]["properties"]["phase"]["enum"]
+    assert set(telegrambot.LINK_PHASES) == {"running", "connecting", "paused"}
+    assert set(telegrambot.LINK_PHASES) | set(REFUSED_PHASES) == set(found)
+    assert set(telegrambot.LINK_PHASES).isdisjoint(REFUSED_PHASES)
+
+
+@pytest.mark.parametrize("phase", REFUSED_PHASES)
+def test_an_orchestrator_that_does_not_run_gets_no_prompt(
+    orch: Tool, hub: HubFake, vm_relay: RelayFake, placed: dict[str, str], phase: str
+) -> None:
+    """The hub names this task and session, but the orchestrator ended, stops, is closed or waits for a start: the
+    prompt is never sent (it could start a new session), nothing is written and nothing is paired."""
+    answer(hub, view(placed["task"], SESSION, phase))
+    events = len(hub.events[placed["wg"]])
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"]) == (1, "not_orchestrator")
+    assert writes(hub, since) == []
+    assert len(hub.events[placed["wg"]]) == events
+    assert {(r.method, r.path) for r in hub.requests[since:]} <= {("GET", "/v1/me/orchestrator")}
+    assert {line["op"] for line in vm_relay.lines} == {"relay"}
+    assert SECRET not in json.dumps(document)
+
+
+@pytest.mark.parametrize("phase", ["running", "connecting", "paused"])
+def test_a_running_connecting_or_paused_orchestrator_takes_the_prompt(phase: str) -> None:
+    assert telegramprompt.is_orchestrator(view(OTHER, SESSION, phase), SESSION, OTHER) is True
 
 
 def dropped(_body: object, _request: object) -> None:
