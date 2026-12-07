@@ -137,7 +137,9 @@ def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: M
     ]
     assert sum(tokens for _start, tokens in found) == _overview(reader, since, until)
     # an hour in which nothing of the stranger's counts (the stranger's own use is later): 0
-    assert _hours(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [(format_time(_at(9)), 0)]
+    assert _hours(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [
+        (format_time(_at(9)), 0)
+    ]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(
