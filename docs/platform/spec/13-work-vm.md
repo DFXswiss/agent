@@ -409,7 +409,10 @@ state file while it waits and asks systemd once, for its answer.
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
 - A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
-  and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never
+  and counts a deletion as done. While the volume of the slot homes is away nothing is deleted on that ground: the
+  start reconciliation and the slot pass are held (above), and a work VM left from before the restart waits for the
+  volume and is taken up again with its instance once it is back. Only a slot home missing while the volume is in
+  place lets such a VM go (its slot, listed again after a fresh look, lacks the instance), so the daemon task never
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
