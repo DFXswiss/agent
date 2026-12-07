@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import NOT_READY
+from agent_runner.ci.area import NOT_READY, TARGET
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
@@ -242,7 +243,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     stages = [(audit["task_id"], audit["detail"]["stage"], audit["result"]) for audit in link.audits]
     assert stages == [(PR_TASK, "accepted", "ok"), (PR_TASK, "ended", "ok"), (PR_TASK, "ended", "failed")]
     ended = link.audits[1]
-    assert ended["target_id"] == f"pull:7:{SHA[:12]}:unit"
+    assert ended["target_id"] == target_of(control.audit_key, REPO, 7, SHA, "unit")
+    assert link.audits[0]["target_id"] == target_of(control.audit_key, REPO, 7, SHA)
     assert ended["detail"] == {
         "stage": "ended",
         "event": "pull_request",
@@ -392,7 +394,7 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     page = f"https://agent.test/tasks/{FIXED_TASK}?tab=ci&run={control.heads[(REPO, 9)].run}"
     assert github.statuses[0][4] == page
     accepted = link.audits[0]
-    assert (accepted["task_id"], accepted["target_id"]) == (FIXED_TASK, f"pull:9:{SHA[:12]}")
+    assert (accepted["task_id"], accepted["target_id"]) == (FIXED_TASK, target_of(control.audit_key, REPO, 9, SHA))
     assert accepted["detail"]["stage"] == "accepted"
     assert (accepted["detail"]["basis"], accepted["detail"]["reason"]) == ("repository_task", "release_rule")
     assert f"ci.head_accepted number=9 checks=2 task_id={FIXED_TASK} rule=release_rule" in logs
@@ -860,6 +862,21 @@ def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
     assert not [status for status in github.statuses if status[0] == other]  # the others wait for the next tick
 
 
+def test_a_leftover_whose_text_the_client_refuses_is_dropped(tmp_path: Path) -> None:
+    """A status text the client refuses (ADR-657) never changes: its leftover is dropped at once, not posted again
+    until `LEFTOVER_KEEP_S`."""
+    control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    repository = control.config.repositories[0]
+    refused = Leftover(repository, SHA, "agent/ci", "error", "superseded by a newer head", None, 100.0)
+    control.leftovers = [refused]
+    github.fail["status"] = ["vendor_names"]
+    asyncio.run(control._flush())
+    assert control.leftovers == []
+    assert github.statuses == []
+    assert "ci.github_failed call=status error=vendor_names" in logs
+    assert "ci.leftover_dropped reason=vendor_names" in logs
+
+
 def test_an_aggregate_github_did_not_take_is_posted_again(tmp_path: Path) -> None:
     control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
     github.fail["status"] = ["server_error", "server_error"]  # the queued and the running aggregate
@@ -927,7 +944,8 @@ def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
     assert "ci.attribution_failed number=7 error=LinkDown" in logs
     _tick(control)
     assert (REPO, 7) in control.heads
-    assert any(line.startswith("ci.audit_failed target=pull:7:") for line in logs)
+    target = target_of(control.audit_key, REPO, 7, SHA)
+    assert f"ci.audit_failed number=7 target={target} stage=accepted error=LinkRefused" in logs
 
 
 def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
@@ -955,6 +973,44 @@ def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
     assert asyncio.run(find({"owner": "x"})) is None
     assert asyncio.run(find({"owner": {"org_id": 5}})) is None
     assert asyncio.run(find({"owner": PR_OWNER.body()})) == PR_OWNER
+
+
+def test_audit_targets_are_opaque_ids_the_area_takes(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(9, NEW, "develop")]
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    stages = sorted(audit["detail"]["stage"] for audit in link.audits)
+    assert stages == ["accepted", "ended", "refused"]
+    for audit in link.audits:
+        target = audit["target_id"]
+        assert TARGET.fullmatch(target), target
+        assert not any(part in target for part in ("pull", "unit", SHA[:7], NEW[:7]))
+    refused = target_of(control.audit_key, REPO, 9, NEW)
+    assert f"ci.audit number=9 target={refused} stage=refused" in logs
+    assert f"ci.audit number=7 target={target_of(control.audit_key, REPO, 7, SHA, 'unit')} stage=ended" in logs
+
+
+def test_a_target_is_a_keyed_digest_of_repository_head_and_check() -> None:
+    key, other = b"k" * 32, b"o" * 32
+    head = target_of(key, REPO, 7, SHA)
+    check = target_of(key, REPO, 7, SHA, "unit")
+    assert TARGET.fullmatch(head)
+    assert len(head) == 27
+    assert TARGET.fullmatch(check)
+    assert check.startswith(head + ":")
+    # HMAC-SHA-256 of `<repository>#<number>@<sha>` and of that text with `/<check>`, cut to 24 and 8 hex digits
+    text = f"{REPO}#7@{SHA}"
+    assert head == "ci:" + hmac.new(key, text.encode(), hashlib.sha256).hexdigest()[:24]
+    assert check == head + ":" + hmac.new(key, f"{text}/unit".encode(), hashlib.sha256).hexdigest()[:8]
+    assert target_of(key, REPO, 7, SHA) == head
+    assert len({head, target_of(other, REPO, 7, SHA), target_of(key, REPO, 8, SHA), target_of(key, REPO, 7, NEW)}) == 4
+    assert target_of(key, "example-org/other", 7, SHA) != head
+    assert target_of(key, REPO, 7, SHA, "lint") != check
+    keys = {Controller(config(), FakeLink(), FakeGitHub(Path(".")), print).audit_key for _ in range(2)}
+    assert len(keys) == 2
+    assert all(len(found) == 32 for found in keys)
 
 
 def test_descriptions_carry_state_duration_and_counts_only() -> None:
@@ -993,8 +1049,6 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "example" not in text
     metrics.polled_at = 50.0
     assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
-    assert target_of(7, SHA) == "pull:7:aaaaaaaaaaaa"
-    assert target_of(7, SHA, "unit") == "pull:7:aaaaaaaaaaaa:unit"
     assert not Head(repository, 7, SHA, None).runs
     assert Head(repository, 7, SHA, None).done
 
@@ -1299,6 +1353,23 @@ def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path)
     assert new.run != old
     assert [(body["run"], body["head"]["sha"]) for body in link.ops("report")][-2:] == [(new.run, SHA)] * 2
     assert restarted.page_of(new) == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={new.run}"
+    # the restart draws a new key: the same head is accepted again under another opaque target
+    accepted = [audit["target_id"] for audit in link.audits if audit["detail"]["stage"] == "accepted"]
+    assert accepted == [target_of(control.audit_key, REPO, 7, SHA), target_of(restarted.audit_key, REPO, 7, SHA)]
+    assert accepted[0] != accepted[1]
+
+
+def test_a_restarted_controller_refuses_an_open_pull_request_again_under_a_new_target(tmp_path: Path) -> None:
+    """A restart forgets what the controller refused: the pull request is refused and audited again, and the new key
+    gives that row another opaque target (spec 16 section 18.1)."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    github.open = [Pull(9, NEW, "develop")]
+    _tick(control)
+    restarted = Controller(control.config, link, github, logs.append, clock=lambda: clock[0], wall=lambda: 1_000_000.0)
+    _tick(restarted)
+    refused = [audit["target_id"] for audit in link.audits if audit["detail"]["stage"] == "refused"]
+    assert refused == [target_of(control.audit_key, REPO, 9, NEW), target_of(restarted.audit_key, REPO, 9, NEW)]
+    assert refused[0] != refused[1]
 
 
 def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> None:

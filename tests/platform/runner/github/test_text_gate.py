@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, precheck, text_gate
+from agent_runner.github import identity, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -116,7 +116,8 @@ def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> N
     for op_type in text_gate.GATED:
         assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
     for op_type in ("github.create_issue", "github.update_issue"):
-        assert PRECHECKS[op_type].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+        # an issue text follows no summary rule, but it names no vendor or model of AI (ADR-657)
+        assert PRECHECKS[op_type].__wrapped__ is text_gate.issue_checked  # type: ignore[attr-defined]
 
 
 def test_the_example_comment_is_refused_as_review_results_without_their_marker(store_dsn: str) -> None:
@@ -284,6 +285,7 @@ SECTIONS = (
 def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn: str) -> None:
     github = GitHub()
     github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+    github.files["docs/CONTRIBUTING.md@develop"] = contents(AGENT_RULES)  # the base of pull request 1
 
     async def body(env: Env) -> None:
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
@@ -293,6 +295,11 @@ def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn
         )
         assert (other.code, other.pointers) == ("params_invalid", ["/params/body"])
         assert str(other.message).startswith("comment_rules=section_unknown: The heading Notes is visible")
+        # the text of an existing pull request is judged the same way
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        notes = EN_DE_SUMMARY + "\n" + SECTIONS + "## Notes\n"
+        changed = await refusal(env, "github.update_pull_request", comment(notes))
+        assert str(changed.message).startswith("comment_rules=section_unknown:")
         # a comment has no sections: the team rule binds it as before
         failed = await refusal(env, "github.comment", comment(ONE_SENTENCE + "\n\n" + SECTIONS))
         assert str(failed.message).startswith("comment_rules=summary_too_long:")

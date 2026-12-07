@@ -13,6 +13,7 @@ device, runner device, second device. The cutover to production is a separate pl
 | [operator-subscriptions.md](operator-subscriptions.md) | The operator's Claude subscriptions for approved organizations: the central procedure (ADR-538), and on a platform device token files, approval, `doctor`, log and metrics as legacy path until the strip (ADR-052) |
 | [subscription-relogin.md](subscription-relogin.md) | Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls |
 | [model-access.md](model-access.md) | Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081) |
+| [platform-release.md](platform-release.md) | A release of the hub and every runner device with one command: phases, the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-618) |
 | [hub-operation.md](hub-operation.md) | Hub process (one per database), configuration, migrations, rate limits behind NAT, audit verification |
 | [monitoring-patch-handover.md](monitoring-patch-handover.md) | Rendering and handing over the monitoring patch for the infrastructure repository |
 | [export-restore.md](export-restore.md) | Org export and restore, projection rebuild, runner store wipe (DR-01) |

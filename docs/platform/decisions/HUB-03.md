@@ -30,6 +30,9 @@ section 2.1 and ADR-004/006/026 were silent or ambiguous.
    `agent_hub.auth.passkeys_manage.begin_add(context, principal)` when HUB-11 has created that module, else
    `403 forbidden`. HUB-11 does not need to edit `register.py`. This is a package-local hook between two owners of
    `auth/`, not a new platform-wide extension point of ADR-027 section 4 (the review asked to name it as such).
+   Superseded in part (04-crypto.md section 5.6): `{add:true}` carries `assertion`, a fresh assertion of an active
+   passkey of the caller over a `POST /v1/me/recovery/begin` challenge, handed on as
+   `begin_add(context, principal, assertion)`; a session alone (`403 forbidden`) adds no passkey.
 7. **Further passkeys.** `register/finish` already finishes ceremonies of kind `add_passkey` (only the ceremony's
    user, signed) and `recovery` (anonymous; the ceremony is the proof) with the second form of the request: the
    passkey is added to the existing user (`auth.passkey_add`, or `auth.recovery {step: "finish"}` for a recovery

@@ -1,4 +1,4 @@
--- 0085_orchestrator_profile_hosted_only: the built-in profile `orchestrator` belongs exactly to the tasks created as a
+-- 0090_orchestrator_profile_hosted_only: the built-in profile `orchestrator` belongs exactly to the tasks created as a
 -- hosted orchestrator (ADR-320 section 3; 03-api.md section 4.13).
 --
 -- From this hub on, only the creation of a hosted orchestrator gives a task that snapshot, and the snapshot alone
@@ -26,7 +26,7 @@
 --
 -- A task counts as created as a hosted orchestrator when its `task.create` audit row carries `orchestrator: true`
 -- (written in the creating transaction since 0053_hosted_orchestrator; the audit is never shortened, so this source
--- is complete) or when it is named by `hub.hosted_orchestrator`.
+-- is complete) or when it is named by `hub.hosted_orchestrator` or `hub.hosted_orchestrator_task`.
 --
 -- No audit row is written here: the audit hash chain cannot be written from SQL (a row needs its hash over the
 -- previous one, which only `agent_hub.audit.chain.append_audit` computes under its lock), and migrations are plain
@@ -39,7 +39,8 @@ UPDATE hub.task t
    AND NOT EXISTS (SELECT 1 FROM hub.audit a
                     WHERE a.task_id = t.id AND a.action = 'task.create' AND a.result = 'ok'
                       AND a.detail->>'orchestrator' = 'true')
-   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = t.id);
+   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = t.id)
+   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task h WHERE h.task_id = t.id);
 
 UPDATE hub.session s
    SET agent_profile = jsonb_build_object('name', 'orchestrator_assigned', 'operations', s.agent_profile->'operations',
@@ -48,7 +49,8 @@ UPDATE hub.session s
    AND NOT EXISTS (SELECT 1 FROM hub.audit a
                     WHERE a.task_id = s.task_id AND a.action = 'task.create' AND a.result = 'ok'
                       AND a.detail->>'orchestrator' = 'true')
-   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id);
+   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id)
+   AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task h WHERE h.task_id = s.task_id);
 
 UPDATE hub.task t
    SET agent_profile = jsonb_build_object('name', 'orchestrator', 'operations', '[]'::jsonb, 'reads', 'all')
@@ -56,7 +58,8 @@ UPDATE hub.task t
    AND (EXISTS (SELECT 1 FROM hub.audit a
                  WHERE a.task_id = t.id AND a.action = 'task.create' AND a.result = 'ok'
                    AND a.detail->>'orchestrator' = 'true')
-        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = t.id));
+        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = t.id)
+        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task h WHERE h.task_id = t.id));
 
 UPDATE hub.session s
    SET agent_profile = jsonb_build_object('name', 'orchestrator', 'operations', s.agent_profile->'operations',
@@ -66,4 +69,5 @@ UPDATE hub.session s
    AND (EXISTS (SELECT 1 FROM hub.audit a
                  WHERE a.task_id = s.task_id AND a.action = 'task.create' AND a.result = 'ok'
                    AND a.detail->>'orchestrator' = 'true')
-        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id));
+        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id)
+        OR EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task h WHERE h.task_id = s.task_id));

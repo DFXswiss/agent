@@ -16,6 +16,11 @@ export interface ChartProps {
   readonly yMax?: number;
   /** A preview after now (`ChartPreview`); absent, every point is measured. */
   readonly preview?: ChartPreview | undefined;
+  /** Bars instead of lines (`bars.ts`, SUB-HOURS): every point is a bar from its time for this many seconds, chosen
+   *  with the keyboard as well as the mouse. Absent, lines. */
+  readonly bars?: number | undefined;
+  /** The names of the axes (absent: none). */
+  readonly axes?: { readonly x: string; readonly y: string } | undefined;
 }
 
 /**

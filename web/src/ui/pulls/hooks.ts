@@ -1,5 +1,6 @@
 // Hooks of the pull-request rows (KOR-48): the status of a linked pull request – read lazily by the device request
-// once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request) – the fix feedback and the
+// once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request), never for a link the hub
+// knows as merged or closed (its outcome, contracts/changes/PR-LINKS.md) – the fix feedback and the
 // review verdict from the task's operation events (pulled once per task while the pull request is open) with the fresh
 // read after a fix, and the title of a linked task (its row loaded once when the browser does not hold it).
 import { useEffect, useMemo } from 'react';
@@ -9,7 +10,7 @@ import { type PullRef, pullKey } from '../../core/pulls/address';
 import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
 import { selectVerdict, type Verdict } from '../../core/pulls/verdict';
-import { displayOf, type PullDisplay } from '../../core/pulls/view';
+import { displayOf, type Ended, type PullDisplay } from '../../core/pulls/view';
 import { lastState, pullStatus, type PullStatus } from '../../core/pulls/state';
 import { selectTitle, type Title } from '../../core/tasks/directory';
 import { pullOnce } from '../../core/tasks/pull';
@@ -28,8 +29,13 @@ export interface PullView {
 
 const MISSING: Title = { status: 'missing' };
 
-/** The status, display and fix of a pull request linked to `target.task` (module comment); null: nothing is read. */
-export function usePull(target: StatusTarget & { readonly task: string }, pull: PullRef | null): PullView {
+/** The status, display and fix of a pull request linked to `target.task` (module comment); null: nothing is read.
+ *  `ended`: the hub's outcome of the link - such a pull request is shown with it and not read by itself. */
+export function usePull(
+  target: StatusTarget & { readonly task: string },
+  pull: PullRef | null,
+  ended: Ended | null = null,
+): PullView {
   const { app } = useAppEnv();
   const { org, wg, task } = target;
   const repo = pull?.repo ?? null;
@@ -37,7 +43,8 @@ export function usePull(target: StatusTarget & { readonly task: string }, pull: 
   // one object per pull request, whatever object the caller passes
   const ref = useMemo(() => (repo === null ? null : { repo, number }), [repo, number]);
   const status = useStore((state) => (ref === null ? null : pullStatus(state.pulls, wg, pullKey(ref))), app.store);
-  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status);
+  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended);
+  const known = ended !== null;
   // the head branch of the newest checked state: the fix feedback stays while the state is read again
   const last = lastState(status);
   const headRef = last?.found === true ? last.head_ref : null;
@@ -52,8 +59,8 @@ export function usePull(target: StatusTarget & { readonly task: string }, pull: 
   const head = last?.found === true ? last.head_sha : null;
   const commit = fixed?.commit ?? null;
   useEffect(() => {
-    if (ref !== null && status === null) checkPulls(app.tasks, { org, wg, task }, [ref]);
-  }, [app, org, wg, task, ref, status]);
+    if (ref !== null && status === null && !known) checkPulls(app.tasks, { org, wg, task }, [ref]);
+  }, [app, org, wg, task, ref, status, known]);
   useEffect(() => {
     if (live) pullOnce(app.tasks, org, wg, { kinds: OPERATION_KINDS, task }).catch(() => 0);
   }, [app, org, wg, task, live]);

@@ -187,6 +187,8 @@ def task_row(task: str, wg: str = WG, *, owner: str = ALICE, state: str = "worki
         "closed_at": None,
         "main_session_id": None,
         "title_event_id": None,
+        "pr_links": 0,
+        "pr_open": 0,
     }
 
 

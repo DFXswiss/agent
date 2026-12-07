@@ -634,6 +634,14 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.summary",
+      "group": "read"
+    },
+    {
+      "action": "read.me.tasks.counts",
+      "group": "read"
+    },
+    {
       "action": "read.me.agents",
       "group": "read"
     },
@@ -1107,6 +1115,10 @@
     },
     {
       "action": "read.me.subscriptions.usage",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.usage.hours",
       "group": "read"
     },
     {

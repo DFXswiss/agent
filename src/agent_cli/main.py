@@ -1857,7 +1857,7 @@ def _queue_gate_findings(
             "repo": repo,
             "number": number,
             "body": (
-                f"**{vendor.capitalize()} {dimension} — rejected** at `{head[:7]}`\n\n"
+                f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n"
                 f"{evidence}"
             ),
         },
@@ -2141,6 +2141,10 @@ def cmd_pair(args: list[str]) -> None:
         finally:
             hub.close()
         pair_url = prepared["pair_url"]
+        pair_code = prepared.get("pair_code")
+        if not isinstance(pair_code, str) or not pair_code:
+            die("pair response missing pair_code")
+        print(f"pairing code: {pair_code} (enter it on the pair page)")
         print(pair_url)
         webbrowser.open(pair_url)
         deadline = time.time() + int(timeout_raw)

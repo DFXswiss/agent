@@ -246,11 +246,15 @@ def test_check_environment_keeps_only_the_allow_list(
     monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
     monkeypatch.setenv("A38_LOCAL_CI_REVISION", "c" * 40)
     monkeypatch.setenv("DOCKER_HOST", "unix:///run/docker.sock")
+    monkeypatch.setenv("DOCKER_TLS_VERIFY", "1")
+    monkeypatch.setenv("DOCKER_CERT_PATH", "/etc/docker/certs")
     assert coordinator_exec.check_environment() == {
         "PATH": "/usr/bin",
         "LC_ALL": "C",
         "A38_LOCAL_CI_REVISION": "c" * 40,
         "DOCKER_HOST": "unix:///run/docker.sock",
+        "DOCKER_TLS_VERIFY": "1",
+        "DOCKER_CERT_PATH": "/etc/docker/certs",
     }
 
 

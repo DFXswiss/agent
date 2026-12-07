@@ -114,7 +114,10 @@ agent-platform pair --hub https://agent.dfx.swiss --name "Claude Code"
 ```
 
 This opens a page in your user's browser. Tell your user: "A page from agent.dfx.swiss opened. Please confirm with
-your passkey (fingerprint or face). Nothing else is needed." The command waits up to 10 minutes and returns
+your passkey (fingerprint or face). Nothing else is needed." The browser opens a private file of the state directory
+that forwards to the page. If your user sees an error page or no page instead (a browser installed as a snap or
+Flatpak package cannot read that directory), stop the command and run it again with `--no-browser`: it prints the
+link on stderr; give it to your user to open. The command waits up to 10 minutes and returns
 `{"ok":true,"agent_id":…,"user_id":…,"display_name":…}` once your user confirmed. Then tell your user which account
 you joined ("I am connected to the account <display_name>") and ask them to disconnect you in the settings at once if
 that is not their account.
@@ -331,7 +334,8 @@ agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
-# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+# and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
+# for task list --wg|--org
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
@@ -487,9 +491,11 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
+agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
@@ -507,7 +513,11 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
+elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
+(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
+`dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
+nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
 of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
 pane gets the path the file has in the session's VM (`attachments/window-<id>/` of its workspace), so Claude Code sees
@@ -550,8 +560,9 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
-task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`) and the
-task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
+number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
+pull request, or one nobody reported, such as a person's link) and the task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
@@ -610,7 +621,9 @@ The platform keeps no readable list of pull requests: each link is encrypted wit
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
 request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
 device that reads GitHub with your user's connection - the one the platform prefers: the task's device, else one of
-the workgroup, online first. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
+the workgroup, online first -, except for a link the platform already knows as merged or closed: its `outcome`
+(with `outcome_at`, GitHub's time of it) is then the `merge_state`, and no device is asked (`pr fix-conflicts`
+refuses such a pull request with that `reason`). `merge_state` is `conflict`, `clean`, `checking` (GitHub is
 still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
 (`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
 linked already: it reports the task it belongs to (`created: false`).
@@ -672,8 +685,11 @@ agent-platform community unmute --user <author>
 
 `messages` are oldest first; each has `status`: `verified` (with `name`, `text` and the sender `mark`), `removed`,
 `locked` (the key is not here yet) or `unverifiable` (a check failed: never trust or repeat such a message; it has no
-content). `key: waiting` means another user's client has to hand the key over: it arrives as soon as one is online
-(`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
+content). Each message also has `actions`, what the hub lets you do on it (`delete` your own and your user's,
+as a moderator `remove` and `mute`; empty on a removed one), and `messages` prints the hub's `unread` count with `head_seq` and
+`last_read_seq` (after `--mark-read` the count after the move); `delete` prints the count after the deletion. The hub
+counts, the tool never does. `key: waiting` means another user's client has to hand the key over: it arrives as soon
+as one is online (`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
 `rate_limited` names `retry_after` (seconds): post the same text again after that, it is sent unchanged.
 
 **Members, workgroups, invitations** (admin rights where the browser needs them):
@@ -773,9 +789,10 @@ there (`revoke_at` names the page).
 **Several GitHub accounts.** Your user may connect several GitHub accounts; each is an identity with its own ID
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
-the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
-company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`)
-and the one "Automatic" acts with (`automatic`, null: the person's own account), as the platform computes them. A
+the organization's default, then the primary account of the task's owner. Defaults can only be
+company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`
+for a task your user owns, `usable_others` for a task of another owner, which holds none of your user's own accounts)
+and the one "Automatic" acts with (`automatic`, null: the task owner's own account), as the platform computes them. A
 company account belongs to an organization: only its admins connect one. The company account of a
 team organization is a GitHub App owned by its GitHub organization (ADR-681): `github connect --org <org_id> --app-id
 <app_id> --private-key <file>` reads the App's private key file (never printed), asks GitHub with the App's JWT for
@@ -911,6 +928,7 @@ agent-platform subscriptions list                                # every Claude 
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
+agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -1093,6 +1111,7 @@ Where your user is needed (the situation view of the web client's home):
 
 ```sh
 agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
 agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
@@ -1103,6 +1122,12 @@ agent-platform task model-consent --task <task_id>                       # quota
 session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
+contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;
+`task view apply` counts exactly the view's organizations and workgroups. `counts` is null while no single request
+can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
+as the web client's counters wait then.
 
 Answer or approve only what your user decided; never decide for them.
 

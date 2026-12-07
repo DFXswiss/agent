@@ -45,7 +45,9 @@ developing itself.
   user member) with a fixed first prompt and **`orchestrator: true`** in `POST /v1/tasks`. Then it waits for the main
   session to run and, unless its agent is active already, approves it (§2). A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
-- **Exactly one per user** at the hub: `hub.hosted_orchestrator` (primary key `user_id`, unique `task_id`), written in
+- ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary
+  key `user_id`, unique `task_id`; since `0088_hosted_orchestrator_tasks` it only names the user's newest one for the
+  previous hub code, the rows per task are in `hub.hosted_orchestrator_task`), written in
   the transaction that creates the task. A second one is `409 id_conflict` while the first task is not closed; a closed
   one is replaced. Outside the user's private organization `409 orchestrator_unavailable` (`not_private`); never
   together with an analysis or as a captured task (`400 request_invalid`). The audit row `task.create` carries
@@ -55,15 +57,19 @@ developing itself.
   it.~~ **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** the hosted orchestrator's agent
   is added next to the person's local orchestrators and other platform orchestrators and replaces none of them; none
   of them replaces it. Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are
-  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) becomes a
-  list in the second step of ADR-432 (§7).
+  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) became a
+  list in the second step of ADR-432 (§7, built): `hub.hosted_orchestrator_task` has one row per task (migration
+  `0088_hosted_orchestrator_tasks`), a second and every
+  further one is created next to the others (no `409 id_conflict`), `GET /v1/me/orchestrator` adds the list
+  `orchestrators`, and the page lists them with "New orchestrator", "Open" and "Close" instead of finding or creating
+  exactly one; the start described above runs for the one the person chose.
 - Billing is that of every session of the task (KOR-31): the task is an ordinary task of the user. **Model access**
   (change of 2026-12-04): the orchestrator runs on the subscriptions of the user's other sessions, never on the
   user's own (private) subscription - its main session takes the platform's pool of an organization of the user
   (`agent_runner.model.hosted`, below).
 
 ### 1a. The page tells the truth (change of 2026-12-04)
-`GET /v1/me/orchestrator` carries the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
+`GET /v1/me/orchestrator` carries for each hosted orchestrator the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
 (`closed`, `ended`, `stopping`, `waiting` - its device failed and the platform continues it, ADR-087 -, `starting`,
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
@@ -74,8 +80,8 @@ A quota pause whose `until` has passed, or that the runner reported ended, is re
 quota stays suspended until its next prompt (`agent_runner.model.fallback`), and the runner delivers that prompt once
 the pause ends. The page and the agent tool (its `api GET /v1/me/orchestrator`) show the status as it is and derive
 nothing (task 01a24219: no business computation in the client); every reason the platform reports has words in both
-languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening the page continues a resumable
-orchestrator (one follow-up prompt: the resume prompt for a paused one, "kept across a pause", §4; the first prompt
+languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening an orchestrator ("Open", ADR-432 §7) continues
+it when it is resumable (one follow-up prompt: the resume prompt for a paused one, "kept across a pause", §4; the first prompt
 again for an ended one); a pause that cannot go on now, one still paused a minute after that prompt and any state that
 lasts longer than a start (a long start, a stop, a failover) are shown with their reason, since when and when they
 continue; the page follows them live, goes on by itself once the phase changes or a resume becomes possible, and
@@ -177,7 +183,7 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   change (the same refusal); no session gets it as the profile of a child either (`subagent.request` with
   `child_profile` `orchestrator` is `denied` with `rights_denied`, H2b of `agent_hub.operations.register`). The task's
   own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`. Migration
-  `0085_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
+  `0090_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
   gives the built-in `orchestrator` to every task created as a hosted orchestrator whose snapshot differs, and the name
   `orchestrator` to every child session of such a task whose snapshot has another name (with the child's operation
   types and read reach, as `profiles.store.for_task` names a new child), so the lock and every limit below apply to
@@ -299,7 +305,7 @@ Decision:
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
-- Migration `0085_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
+- Migration `0090_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
   to tasks created as a hosted orchestrator whose snapshot differs and its name to their child sessions with another
   snapshot name, and renames it on tasks not created
   as a hosted orchestrator and their child sessions to `orchestrator_assigned`: that keeps their operation types (none)

@@ -221,6 +221,9 @@ def test_the_agent_is_a_community_author_of_its_own(community: Community, publis
     founder_post = founder.post()
     assert founder_post.status_code == 200
     message_id = founder.sent[-1]["header"]["id"]
+    # the hub names the agent's actions: its own message, and moderation by its user's right
+    seen = agent.get("/v1/community/messages").json()["messages"]
+    assert [row["actions"] for row in seen] == [["remove", "mute"], ["delete"]]
     deleted = agent.client.delete(f"/v1/community/messages/{message_id}")
     assert deleted.status_code == 200, deleted.text
     assert community.world.rows("SELECT deleted_as FROM hub.community_message WHERE id = %s", message_id) == [
@@ -249,6 +252,12 @@ def test_an_agent_and_its_user_delete_each_others_messages_as_their_author(commu
     assert agent.post().status_code == 200
     by_agent = agent.sent[-1]["header"]["id"]
     stranger = community.holder(founder)
+    # the hub names `delete` exactly where it grants the author role: on each other's messages, never a stranger's
+    for member in (person, agent):
+        seen = {row["id"]: row["actions"] for row in member.get("/v1/community/messages").json()["messages"]}
+        assert seen == {by_person: ["delete"], by_agent: ["delete"]}
+    offered = [row["actions"] for row in stranger.get("/v1/community/messages").json()["messages"]]
+    assert offered == [[], []]
     refused = stranger.client.delete(f"/v1/community/messages/{by_agent}")
     assert refused.status_code == 403, refused.text
     for client, message_id in ((agent.client, by_person), (person.client, by_agent)):
@@ -382,13 +391,33 @@ def test_a_user_granted_moderator_after_a_mute_through_its_agent_is_free(communi
     agent.join()
     assert founder.client.put(f"/v1/community/mutes/{agent.id}", json={}).json() == {"muted": True}
     assert person.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
     community.moderator(person)
     assert person.state()["member"]["muted"] is False
     assert agent.state()["member"]["muted"] is False
     assert person.post().status_code == 200
+    assert founder.client.get("/v1/community/mutes").json() == {"mutes": []}  # the list names who is muted
     revoked = community.hub.root.post("/v1/community/moderators", json={"user": person.id, "granted": False})
     assert revoked.status_code == 200
     assert person.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
+
+
+def test_a_mute_through_the_user_binds_when_only_its_agent_joined(community: Community) -> None:
+    """The person is a member when any of its IDs joined: a mute and an unmute named through the user's ID work
+    while only its agent is a member, and the mute is stored and listed on the agent's row."""
+    founder = community.founder()
+    community.moderator(founder)
+    person = community.member(join=False)
+    _own, agent = community_agent(community, person)
+    assert founder.client.put(f"/v1/community/mutes/{person.id}", json={}).json() == {"error": "not_found"}
+    assert founder.client.delete(f"/v1/community/mutes/{person.id}").json() == {"error": "not_found"}
+    agent.join()
+    assert founder.client.put(f"/v1/community/mutes/{person.id}", json={}).json() == {"muted": True}
+    assert agent.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
+    assert founder.client.delete(f"/v1/community/mutes/{person.id}").json() == {"muted": False}
+    assert agent.state()["member"]["muted"] is False
 
 
 def test_only_an_active_agent_with_a_valid_certificate_has_community_keys(community: Community) -> None:

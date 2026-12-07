@@ -1,6 +1,7 @@
 # ADR-390: The work VM size comes from the script itself
 
 Status: Accepted (2026-12-01)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest reads the declaration and hands the runner the declared size with its reason; the runner no longer reads the script or the command (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

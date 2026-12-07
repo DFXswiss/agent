@@ -4,6 +4,18 @@
 > uses the tools of section 3 with `target: "mac"`, the job protocol of section 5, the records of section 8 and the
 > billing of section 7; everything else is in that chapter.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the guests of the work, test and browser VMs get a boot key, and what this chapter lets the runner read or
+> seal - the parameters and results of `workvm.*`, `test.run` and `browser.*` (commands, output, typed text, files,
+> downloads, screenshots), the workspace mirror of `workvm_sync` with its manifest, and the logs of jobs and test
+> runs sealed under `k_log` with their signed manifest (§12.3) - is sealed between the session's guest and the
+> executing VM's guest, the logs by the central executor; the `browser.state` event and the frames of the live
+> picture (§13.5, §13.6) are handed sealed by the browser VM's guest - the event is written by the party open
+> decision D-538-3 names for the session's events, the frames are sealed under `k_frame` by the central executor;
+> the runner carries ciphertext and keeps the
+> metadata it needs to act on the VM. Until then this chapter describes today's state. The content of `mac.*` on a dedicated Mac
+> is not part of P7 (ADR-538 §4a).
+
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
@@ -136,6 +148,10 @@ declaration. Several declarations in one command need the largest value of each.
 session's workspace, not from the VM, through the guest's export of listed paths, each only up to 1 MiB
 (`files/export {dir: ".", paths, head: 1048576}`; a guest before 0.25.0 refuses `head` and is asked again without it;
 `test.run` reads its own export). A file that exists only in the VM has no declaration.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the session's guest reads the declaration and hands the runner the declared size with its reason; the runner
+> no longer reads the script or the command. Until then this section describes today's state.
 
 **Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
 requested `size`). A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
@@ -409,8 +425,14 @@ state file while it waits and asks systemd once, for its answer.
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
-  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
-  names the volume (log `runner.workvm unavailable cause=volume`).
+  once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`); a tool
+  call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
+  `unavailable`, "The stopped work VM could not start yet: " and that sentence). A stopped VM stays stopped with its
+  disk meanwhile: its resume
+  gives no pool entry's slot back while the volume is away, and a start of it that finds no instance deletes it only
+  when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
+  `deletion_held step=resume`, the VM stopped again).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
@@ -615,10 +637,17 @@ machine-id at first boot (cloud-init new instance-id).
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; not while the volume of the slot homes is away, §6.1). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
-  queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
-  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
-  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  queue, in its own slot once that slot is free and its RAM fits. Before the queue it waits for the volume of the slot
+  homes as a new start does (a `workvm.request` up to 90 s, a call not), and the VM stays stopped: a `workvm.request`
+  is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
+  work VM could not start yet: " and that sentence (§6.1). A VM that does not start is deleted (`failed`) and a new one obtained -
+  unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
+  already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
+  answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42); and unless Lima found
+  no instance while a fresh look does not find the volume in place, a look fails, or its slot listed again still
+  names the instance (`instance_gone`, §6.1): then the VM stays stopped with its disk, the log says
+  `deletion_held step=resume`, and a `workvm.request` is answered `workvm_unavailable` with the volume's sentence, a
+  call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
@@ -820,10 +849,16 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
   without a known head as well. `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
   Every other command is a targeted run and stays allowed.
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+  P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
+  the runner the refusal code; the runner no longer reads the command or `cwd`. Until then they are the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
-  `run_id` and result). A finished run is never joined.
+  `run_id` and result). A finished run is never joined. Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
+  session's guest hands the runner a digest over these fields next to the sealed parameters, and the runner joins by
+  that digest.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
@@ -862,6 +897,11 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   ended run_id= state= exit_code= output_bytes= logged=`.
 
 ### 12.2a A test run on a device with room (ADR-631 §8)
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the session's guest reads the size declaration and seals the workspace copy with the run's parameters to the
+> guest of the run's VM on the target device; neither runner seals or opens it with the workgroup key, and the
+> result takes the path of the other results of `test.run`. Until then this section describes today's state.
+
 Until ADR-631 a run always started on the device of its session and waited in that device's queue. Now, while the hub
 sends `capacity_move` (behind `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged), a run
 whose device would not start its VM now may run on another device:
@@ -1026,6 +1066,9 @@ search is not switched on: open a search page with url, like a person."
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms, image, image_omitted}`; `image` `{type: "image/jpeg", width, height, data (b64u, ≤ 100
   KiB decoded, at most 960 px wide)}` or null; `image_omitted` `"too_large"`, `"unavailable"` or null. A **watched kind** (§13.6).
+  Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+  P7): the browser VM's guest builds the record and hands it sealed, and the party open decision D-538-3 names for the
+  session's events writes the event; until then its author is the device.
 - `browser.state` (same scope, author, right): `{browser_id, operation_id (null when implicit), implicit, state:
   "starting"|"open"|"restarted"|"closed", workvm_id, reason, url, actions, ready_ms, idle_seconds, opened_at,
   closed_at}`; `starting` before the VM

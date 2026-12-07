@@ -1,6 +1,6 @@
 {
   "name": "e2e-53-shared-task-github",
-  "description": "E2E-53 (HOT-14): Ada's task, Wendy writes in it. Ada's plain first prompt is answered with text. Wendy's prompt asks for a comment: the session requests github.comment at once; the runner holds it for Wendy (who has no GitHub) and the session waits with get_operation until Wendy connected her own account from the card, then answers. Ada's next prompt asks for another comment, which runs at once with Ada's account.",
+  "description": "E2E-53 (HOT-14, ADR-628): Ada's task, Wendy writes in it. Ada's plain first prompt is answered with text. Wendy's prompt asks for a comment: the session requests github.comment at once; the runner holds it for Ada (the task owner, not yet connected; Wendy's own account is never used) and the session waits with get_operation until Ada connected her own account from the card, then answers. Ada's next prompt asks for another comment, which runs at once with Ada's account.",
   "steps": [
     {
       "id": "first",

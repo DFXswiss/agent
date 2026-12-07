@@ -178,10 +178,10 @@ The hub reads the file from the deployed tree. After merge, the new roster appli
 
 Normal path (from the laptop):
 
-1. `agent pair --hub <url>` (or `AGENT_HUB`) creates or reuses `device_id`, creates a new challenge on every run, persists both in `device.json`, and calls `POST /pair/prepare`.
+1. `agent pair --hub <url>` (or `AGENT_HUB`) creates or reuses `device_id`, creates a new challenge on every run, persists both in `device.json`, and calls `POST /pair/prepare`. The hub refuses a challenge that is already pending (409) and answers with a short **pairing code** it generated; the CLI prints the code and never puts it into the URL.
 2. The printed URL opens `/pair?challenge=…`.
 3. If signed out, GitHub OAuth must return to that same `/pair?…` URL (not `/`).
-4. `POST /pair/confirm` with the cookie session binds the device to the GitHub login and issues a **device token** (HMAC, not a GitHub token).
+4. The person enters the printed pairing code on that page. `POST /pair/confirm` with the cookie session and the matching code binds the device to the GitHub login and issues a **device token** (HMAC, not a GitHub token). Without the matching code the hub answers 403 and the challenge stays pending.
 5. The CLI polls `GET /pair/wait` until it receives the token **once**. A second wait does not get the token again. Challenges expire.
 
 Website-first (phone, another machine): login shows the dashboard. No new device. Pairing still needs the CLI (or a short-lived pair mode). The public origin must not read the local store over CORS.
@@ -296,7 +296,8 @@ Ack of session mail is a **recipient-owned** `message.read` activity, not a muta
 - CLI: device token from pairing. `Authorization: Bearer …`.
 - Every `AGENT_CORE_*` environment variable is required. Missing or empty → process exit. No silent defaults.
 - OAuth `next` may only be a `/pair?…` path. Open redirects are 400.
-- Unauthenticated `POST /pair/prepare` is bounded (field lengths, expired rows deleted, pending-count cap).
+- Unauthenticated `POST /pair/prepare` is bounded (field lengths, expired rows deleted, pending-count cap) and never replaces a pending challenge.
+- `POST /pair/confirm` issues a token only with the pairing code that `POST /pair/prepare` returned to the device.
 - Pairing tokens are claimed in one locked transaction (one-shot).
 
 ## 13. Data class

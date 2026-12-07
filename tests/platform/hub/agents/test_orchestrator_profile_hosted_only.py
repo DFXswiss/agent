@@ -1,9 +1,9 @@
-"""MIG-01 for migration 0085_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
+"""MIG-01 for migration 0090_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, or one
-that `hub.hosted_orchestrator` names) keeps its snapshot of the built-in profile `orchestrator`, or gets it when its
-snapshot differs, and its child sessions with another snapshot name get the name `orchestrator`; any other task with
-that snapshot, and a child session of such a task with it, keeps its operation types and read reach under the name
-`orchestrator_assigned`, which is not locked; other profiles stay."""
+that `hub.hosted_orchestrator` or `hub.hosted_orchestrator_task` names) keeps its snapshot of the built-in profile
+`orchestrator`, or gets it when its snapshot differs, and its child sessions with another snapshot name get the name
+`orchestrator`; any other task with that snapshot, and a child session of such a task with it, keeps its operation
+types and read reach under the name `orchestrator_assigned`, which is not locked; other profiles stay."""
 
 from __future__ import annotations
 
@@ -81,6 +81,11 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
             "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
             (uuid7(), named, AT),
         )
+        numbered = _task(writer, REVIEW, hosted=None)  # named by its own row alone (ADR-432 section 7)
+        writer.execute(
+            "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 2)",
+            (numbered, OWNER, AT),
+        )
         changed = _task(writer, REVIEW, hosted=True)  # a hosted task with another snapshot
         cleared = _task(writer, None, hosted=True)  # a hosted task without a snapshot
         assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task with the built-in profile
@@ -110,7 +115,7 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         changed_child: {**REVIEW, "name": ORCHESTRATOR},
     }
     assert mains == (0,)  # a session without a snapshot keeps none
-    restored = (replaced, current, named, changed, cleared)
+    restored = (replaced, current, named, numbered, changed, cleared)
     assert [profiles[task] for task in restored] == [SNAPSHOT] * len(restored)
     renamed = {"name": RENAMED, "operations": [], "reads": "all"}
     assert [profiles[task] for task in (assigned, unaudited)] == [renamed, renamed]
