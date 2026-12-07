@@ -322,7 +322,7 @@ no live log. Who may read the task reads the page; nobody else.
   `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
   (the runner may still have taken that row when the connection broke after it; both lines name no repository; next
   to them stand the lines `ci.head_accepted`, `ci.head_refused`, `ci.check_ended` and, for checks cancelled with their
-  head, `ci.head_ended` of the same number); a pull request no session created gives one `refused` row under the fixed
+  head, `ci.head_ended` of the same number); a pull request no session created gives a `refused` row under the fixed
   task (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with
   reason `release_rule`). Within one start of the controller a head and its checks keep their targets, so rows the
   controller writes again for the same head carry the same targets; after a restart they carry new ones ("After a
