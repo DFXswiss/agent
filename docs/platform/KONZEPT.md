@@ -432,6 +432,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-23
 - **Regel:** Freigegebene Organisationen nutzen die Claude-Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
   etwas zu verbinden.
+  **Geschärft durch [E-61](#e-61)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
+  Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 - **Wortlaut:** „auch die abos verbinden ich will nicht selber machen, du hast doch alle abos, warum hast du sie
   nicht hinzugefügt?“
 - **Bezug:** ergänzt [§4 Punkt 2](#k-4-b2) und [§4 Punkt 4](#k-4-b4); zur Abrechnung [Idee 46](#k-idee-46).
@@ -954,7 +957,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „wenn ein agent einen unbuntu braucht um ein e-mail postfach abzurufen dann haben wir was falsch gemacht“
   (als fünf Agenten für neue Abos je eine Arbeits-VM starten mussten, nur um ihre Anmeldemail zu lesen)
 - **Bezug:** ergänzt [E-33](#e-33) (parallel, jeder Vorgang in seiner eigenen Sandbox) und [§10 Punkt 3](#k-10-b3)
-  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen).
+  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen). **Geschärft durch [E-61](#e-61)**
+  (2026-12-03): „auf dem Gerät“ heisst beim zentralen Ausführungsdienst der Plattform, nie auf einem Runner-Gerät
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).

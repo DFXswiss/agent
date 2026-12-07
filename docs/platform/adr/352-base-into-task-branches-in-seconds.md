@@ -9,6 +9,7 @@ in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-witho
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
 amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App company record's merge commit is
 signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

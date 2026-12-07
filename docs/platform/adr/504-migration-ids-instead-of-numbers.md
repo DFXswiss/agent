@@ -9,6 +9,7 @@ ADR-027 §5 and ADR-386, with one amendment that applies to every series from th
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
 "Amended by ADR-504 §7".
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): §6 - the keeper's merge commit that converts and restamps is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -355,7 +355,7 @@ bearing on keys).
 | [E-04](KONZEPT.md#e-04) | The agent can do everything the user can: as a sub-principal it receives and authors exactly what its user does. | carried | KM-39, KM-40, [§6](#6-where-plaintext-lies) |
 | [E-05](KONZEPT.md#e-05) | A missing key is shown as "being unlocked" and delivered by catch-up; a key the device cannot get triggers the assignment. | carried | [§4](#4-who-receives-which-scope-when), [§8](#8-reading-across-workgroups) |
 | [E-06](KONZEPT.md#e-06) | Operator GitHub account: a company account of the operator's organization in its device-only `cred` scope (KOR-47, ADR-078 §7); copies for listed users outside it stay in their `CK`. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-61](KONZEPT.md#e-61)): the token file of the runner devices is replaced by that record, used by the central executor only (P4, P6). | carried | [§2](#2-keys-per-principal) |
-| [E-07](KONZEPT.md#e-07) | Operator subscriptions on platform devices, outside the scope keys. | carried | [§2](#2-keys-per-principal) |
+| [E-07](KONZEPT.md#e-07) | Operator subscriptions on platform devices, outside the scope keys. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-61](KONZEPT.md#e-61)): records used by the central executor only, behind the central model relay; no token file on a runner device from P6. | carried | [§2](#2-keys-per-principal) |
 | [E-08](KONZEPT.md#e-08) | Work VM without credentials and keys. | carried | KM-37 |
 | [E-09](KONZEPT.md#e-09) | Nothing monitored in the work VM; it holds no platform key. | carried | [§6](#6-where-plaintext-lies) |
 | [E-10](KONZEPT.md#e-10) | Egress of work VMs. | none | – |

@@ -2532,7 +2532,9 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 > §12.3) is executed by the central executor for sessions on platform devices, never with a credential opened on a
 > runner device of the platform; the runner keeps the operations that act on VMs and carries only ciphertext for the
 > workspace transfers of `github.checkout`, `github.bundle` and `github.merge_base` (central executor to the guest's
-> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor); a guest without a boot key
+> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor), and the branch keeper's
+> merge commit for a migration renumbering (export and import sealed the same way; the central executor signs and
+> pushes); a guest without a boot key
 > keeps the old path until its VM moves to a golden of P3 or later (ADR-538 §4). Devices of an organization are the recorded exception
 > of ADR-538 §6 until open decision D-538-1. This section describes the state built today.
 
