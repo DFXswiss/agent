@@ -133,6 +133,7 @@ class MacWorld:
     offer_error: Exception | None = None
     # the work VM kit's doubles read these
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
+    on_shell: Callable[[MacWorld], None] | None = None
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
     started: list[dict[str, Any]] = field(default_factory=list)
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
