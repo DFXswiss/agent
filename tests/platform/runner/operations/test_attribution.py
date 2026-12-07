@@ -98,7 +98,7 @@ def test_a_subagent_may_only_get_an_identity_the_acting_human_may_use(rig: Rig) 
 
 
 def test_a_subagent_gets_no_company_identity_in_a_private_organization(rig: Rig) -> None:
-    """ADR-113 section 1: a private organization acts with the person's own account only."""
+    """ADR-113 section 1, ADR-636: a private organization acts with the task owner's own account only."""
 
     async def body(env: Any) -> None:
         hub = IdentityHub(env.hub).install()

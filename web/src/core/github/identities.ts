@@ -111,7 +111,7 @@ export interface GithubChoice {
   readonly wgId: string;
   /** The own records, then the company records enabled for the workgroup (none in a private organization). */
   readonly usable: readonly string[];
-  /** The record "Automatic" acts with; null: the person's own account. */
+  /** The record "Automatic" acts with; null: the task owner's own account, where released (ADR-636). */
   readonly automatic: string | null;
 }
 
@@ -513,7 +513,8 @@ export function usableIdentities(
 
 /**
  * The company record "Automatic" acts with in a task, as the hub computes it (`choices`, ADR-078 section 3, ADR-113,
- * E-58); null – the person's own account – without one, and while the verified log does not name a team organization.
+ * E-58); null – the task owner's own account, where released (ADR-636) – without one, and while the verified log does
+ * not name a team organization.
  */
 export function automaticIdentity(choices: readonly GithubChoice[], scope: TaskScope): string | null {
   return scope.private ? null : (choiceOf(choices, scope.wg)?.automatic ?? null);

@@ -100,7 +100,7 @@ def test_usable_own_task_org_and_operator_never_another_persons_or_orgs(store_ds
         assert use(ORG_B, "org", ALICE) == "operator"
         assert use(ORG_B, "org", ZED) is None
         assert use(ORG_Z, "org", ALICE) is None
-        # a task of a private organization: the person's own account only (ADR-113), whatever is enabled
+        # a task of a private organization: the task owner's own account only (ADR-113, ADR-636), whatever is enabled
         assert use(ALICE, "user", ALICE, org=ORG_B) == "own"
         assert use(ORG_B, "org", ALICE, org=ORG_B) is None
         assert use(ORG_A, "org", ALICE, org=ORG_B) is None

@@ -163,7 +163,8 @@ def _choices(connection: Connection, user: UUID, orgs: list[Any], listed: list[I
     organizations it is an active member of (sorted by workgroup), the records a task there may choose (`usable_by`
     with `wg_id`: the own records, then the company records, each in list order) and the record "Automatic" acts with
     (`automatic`: the workgroup's default, else the organization's, each only while enabled for the workgroup; null in
-    a private organization or without such a default, then the person's own account acts)."""
+    a private organization or without such a default, then the task owner's own account acts where the owner released it
+    to the workgroup, ADR-636)."""
     wgs = connection.execute(
         "SELECT a.wg_id, w.org_id, o.private FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org o ON o.id = w.org_id"

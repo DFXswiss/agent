@@ -1,9 +1,10 @@
 // The default GitHub identity of a workgroup (ADR-078 section 3, ADR-113, `PUT /v1/github-defaults/wg/{wg}`): only
 // company accounts of the workgroup's organization that an admin enabled for this workgroup (as the hub lists them for
 // the workgroup, `choices`, E-58), chosen by its admins and
-// the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else each person's
-// own account. Readers see the current choice. A `409 peer_outdated` names the devices to update. In a private
-// organization there is no choice: a line says that every GitHub action uses the person's own account. A company
+// the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else the task
+// owner's own account, where released (ADR-636). Readers see the current choice. A `409 peer_outdated` names the
+// devices to update. In a private organization there is no choice: a line says that every GitHub action uses the task
+// owner's released own account. A company
 // account whose newest version a replaced or disconnected agent wrote is not offered; when it is the current default
 // it stays shown with "Not verifiable (author_not_writer)", which says that an admin connects it again (ADR-082 section 9.14).
 import { useId, useState } from 'react';

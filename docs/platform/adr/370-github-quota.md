@@ -132,7 +132,8 @@ account with the person as co-author):
 > organization's devices, not an operator secret); the runner mints installation tokens narrowed to the repository and
 > the permissions of each operation, and every client of the record keeps the rate gate of its installation
 > (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
-> part "each person's own account" stays as written.
+> part "each person's own account" stays as written. Since [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
+> that own account is the task owner's, where the owner released it to the workgroup.
 
 ## Consequences
 

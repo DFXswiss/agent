@@ -1,12 +1,13 @@
 // The GitHub identity of a new task (ADR-078 section 3, ADR-113): "Automatic" (the workgroup's or organization's
 // default when it is enabled for the workgroup, else the user's primary account, else the operator's) or one of the
 // identities the task may choose – the user's own accounts and the company accounts of the organization enabled for
-// the workgroup, as the hub lists them for the workgroup (`choices`, E-58). Shown only when there is a choice. In a private organization only the own accounts are offered and a
-// line says that GitHub actions always use the person's own account. With a company account chosen a line says what
-// that means: the company account commits and opens the pull request, the person is named as co-author (when the
-// person has an own GitHub account). On an existing task (`owner`) the own accounts offered are the task owner's: a
-// task acts with its owner's records (KONZEPT E-59, ADR-636), so another writer sees "Automatic" and the company
-// accounts only.
+// the workgroup, as the hub lists them for the workgroup (`choices`, E-58). Shown only when there is a choice. In a
+// private organization only the own accounts are offered and a line says that GitHub actions always use the task
+// owner's released own account (ADR-636). With a company account chosen a line says what that means: the company
+// account commits and opens the pull request, the person who gave the instruction is named as co-author (when that
+// person has an own GitHub account; for typed text the task owner). On an existing task (`owner`) the own accounts
+// offered are the task owner's: a task acts with its owner's records (KONZEPT E-59, ADR-636), so another writer sees
+// "Automatic" and the company accounts only.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { useI18n } from '../i18n';
