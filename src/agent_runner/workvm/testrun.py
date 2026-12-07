@@ -513,6 +513,7 @@ class TestRuns:
             except WorkVmError:
                 outcome.unanswered = True  # HOT-45: its timeline is not asked for then (`_remember`)
             else:
+                outcome.unanswered = False  # the VM answered the last call for the job after all
                 tail = jobs.text(piece.body)[-TAIL_CHARS:]
                 outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)

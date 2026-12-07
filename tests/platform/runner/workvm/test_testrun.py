@@ -568,6 +568,8 @@ def test_a_time_limit_that_passes_while_the_vm_is_silent_ends_the_run_timed_out(
         ("stopped", "cancelled", False),  # credit used up after a poll the VM did not answer
         ("kill_failed", "timed_out", False),  # the VM did not answer the kill at the time limit
         ("answers", "timed_out", True),  # the VM answered every call: its timeline is read
+        # a poll the VM did not answer, then the read of the job's end it did answer: the last call counts
+        ("stopped_then_answers", "cancelled", True),
     ],
 )
 def test_a_run_that_ended_after_a_call_its_vm_did_not_answer_has_no_timeline(
@@ -590,6 +592,14 @@ def test_a_run_that_ended_after_a_call_its_vm_did_not_answer_has_no_timeline(
             async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
                 if argv[3] == "wait" and case == "stopped":
                     world.exhausted.add(ORG)
+                if argv[3] == "wait" and case == "stopped_then_answers" and argv[5] != "-1":
+                    if argv[5] != "0":  # every poll after the first: silence, and the credit runs out
+                        world.exhausted.add(ORG)
+                        return ShellResult(124, b"", False)
+                    answer = await call(argv, **kwargs)  # the first poll brings only the first five bytes
+                    header, rest = answer.stdout.split(b"\n", 1)
+                    head = json.loads(header) | {"body_bytes": 5}
+                    return ShellResult(0, json.dumps(head).encode() + b"\n" + rest[:5], False)
                 if argv[3] == "kill" and case == "kill_failed":
                     raise WorkVmError("workvm_timeout")
                 return await call(argv, **kwargs)
@@ -598,7 +608,14 @@ def test_a_run_that_ended_after_a_call_its_vm_did_not_answer_has_no_timeline(
 
         vms.deps.shell_for = shell_for
         result = await runs_for(vms, clock=Clock(step=100.0)).execute(
-            ctx({"kind": "unit", "command": "forever", "timeout_seconds": 250})
+            # the case that answers its read after a failed poll must end by the credit, before its time limit
+            ctx(
+                {
+                    "kind": "unit",
+                    "command": "forever",
+                    "timeout_seconds": 2500 if case == "stopped_then_answers" else 250,
+                }
+            )
         )
         assert not vms.alerted  # no alarm: the unanswered call alone keeps the VM from being asked
         return result
