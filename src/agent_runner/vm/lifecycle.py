@@ -481,7 +481,7 @@ class VmManager:
         waited = 0.0
         with requesting(task_id or dedicated):
             # this device refused the task's earlier attempt and the hub sent it back: its last resort (`_host_gate`)
-            returned = self.env.admission.hold(SESSION) is not None
+            returned = task_id is not None and self.env.admission.hold(SESSION) is not None
             while True:
                 placement = Placement()
                 asked = self.env.clock()
