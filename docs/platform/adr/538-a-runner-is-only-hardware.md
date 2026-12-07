@@ -79,7 +79,7 @@ sentence names devices of an organization itself, that sentence holds.
   verified platform log certifies at `seq`), an object outside the platform log as the platform-key certificate of
   ADR-470 §1 is, so that older verifiers do not stop at an unknown entry type. Only new code reads it: the hub routes
   credential work only to devices named there (P1), and the central platform key is wrapped only for them (P5, section 5). A runner
-  device is never named in a central certificate, and a central executor runs no VM and reports no VM capacity, so no
+  device is never named in a central certificate, and a central executor runs no session VM (only the login VMs of section 2) and reports no VM capacity, so no
   session is placed on it. More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
 - **The hub stays blind.** The central executor shares no key, account or process with the hub application; the hub
@@ -100,7 +100,7 @@ sentence names devices of an organization itself, that sentence holds.
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads, the pull requests' outcome reads (HOT-53) | Executed by the central executor (section 4); for the outcome reads the runner hands the sealed pull-request link of the task to the central executor, which reads the state and reports `POST /v1/device/pr-outcomes` itself (P4). |
-| The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The central executor runs no VM (section 1): it runs the browser with `LOGIN_SANDBOX=process` on its own host (the process sandbox of 05-runner.md §11.3), with a window on Xvfb and `x11vnc` on its loopback, so the owner's screen of ADR-106 for a check for humans stays: `vnc.open {kind: "login"}` is routed to the central executor; the scope `login` of the work VMs is removed from runner devices with P6. |
+| The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys; `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today. The scope `login` of the work VMs is removed from runner devices with P6. |
 
 ### 3. Model access through the central model relay
 
@@ -365,6 +365,10 @@ path is removed only after every running session moved over by itself.
 - *Compromised guest* (from P7): it reads what its own sessions read anyway, with their session keys (section 4a) -
   no workgroup or organization key, no other session's content, no credential and no session grant of another VM;
   the keys live in memory for the boot. Before P7 the guest holds no key (B4).
+- *A person who drives a login's browser* (screen of ADR-106) or a page that attacks it: it acts inside that login's
+  VM on the central executor's host, which holds no key of the central executor and only that login's magic link and
+  session; what it reaches is that one login, as today on a runner device. Residual: an escape from the VM would reach
+  the host that holds the keys - the reason the login runs in a VM and never as a process there.
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
@@ -440,8 +444,10 @@ path is removed only after every running session moved over by itself.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
 - [ADR-079](079-no-approval-as-precondition.md) decision (c): the operator pool is served by the central executor
   from further subscriptions of the operator, not from `OPERATOR_SUBSCRIPTION_DIR` on a runner device.
-- [ADR-106](106-vnc-when-a-human-is-needed.md): the screen of a login is served by the central executor (Xvfb and
-  `x11vnc` in its process sandbox) and `vnc.open {kind: "login"}` is routed to it (section 2).
+- [ADR-106](106-vnc-when-a-human-is-needed.md): the login VM with its screen runs on the central executor's host,
+  isolated from its keys, and `vnc.open {kind: "login"}` is routed to the central executor (section 2).
+- [ADR-100](100-parallel-subscription-logins.md) §3: the login VMs run on the central executor's host, never on a
+  runner device (section 2).
 - [ADR-387](387-tasks-the-system-books-as-completed.md): the central executor reads and reports the pull requests'
   outcome for sessions on platform devices (section 4).
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
