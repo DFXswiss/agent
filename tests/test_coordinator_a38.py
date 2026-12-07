@@ -264,6 +264,7 @@ def test_a38_cli_uses_worker_check_timeout(
     result = _run_cli(["policy", "--file", "policy.json"], worker=worker, cwd=tmp_path)
     assert result.returncode == 0
     assert captured["timeout"] == worker.check_timeout
+    assert captured["inherit_environment"] is False
 
 
 def test_a38_report_policy_is_normalized_with_readme_only_omit(

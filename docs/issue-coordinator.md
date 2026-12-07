@@ -83,8 +83,9 @@ The only accepted value is an object with exactly `mode` and `argv`, `mode`
 equal to `"delegate"`, and `argv` a nonempty list of nonempty single-line
 strings. Anything else, including JSON `null`, raises
 `check_execution requires exactly mode "delegate" and a nonempty argv of
-nonempty single-line strings`. Without the key every check runs locally exactly
-as before. With it, each delegated check uses the delegated-lane prefix form
+nonempty single-line strings`. Without the key every check runs locally, with
+the allow-listed check environment described under the environment context
+below. With it, each delegated check uses the delegated-lane prefix form
 and the [operator contract](ai-accounts.md#operator-contract), with the GitHub
 scrub and the coordinator environment in the argv after `--`:
 
@@ -405,6 +406,34 @@ for worker in workers.values():
   temporary `GH_CONFIG_DIR`. Script operations that need GitHub select their
   configured account through `Account.runner`; trusted check/readiness scripts
   must do the same (see [github-accounts.md](github-accounts.md)).
+- A check command the coordinator runs locally (`check_argv`, the A38 trusted
+  precheck and `readiness_argv` in the worktree, the A38 suite's `policy`,
+  `run` and `verify` steps, of which `run` reads the worktree, and the
+  conflict remedy's `check_argv`) does not inherit the coordinator's
+  environment. It starts from an allow-list of the coordinator's variables:
+  `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `TZ`, `LANG`,
+  `LANGUAGE`, every `LC_*` variable, `AGENT_HOME`, the A38 runner's settings
+  `A38_LOCAL_CI_REVISION`, `A38_MAX_IN_FLIGHT`, `A38_LOCK_ROOT` and
+  `A38_LOCK_POLL_SECONDS`, and the local Docker endpoint `DOCKER_HOST`,
+  `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`CHECK_ENV_KEEP` in
+  `src/agent_cli/coordinator_exec.py`), every variable the operator names in
+  the coordinator's `AGENT_CHECK_ENV_KEEP` (names separated by spaces or
+  commas, for example the companion checkout and ref variables of an A38
+  compose job), plus the empty `GH_CONFIG_DIR` and the context variables of
+  the site: `check_argv`, the A38 trusted precheck and `readiness_argv` get
+  the `AGENT_COORDINATOR_*` variables above, the conflict remedy's
+  `check_argv` gets the `AGENT_CONFLICTS_*` variables
+  ([conflict-mandate.md](conflict-mandate.md)), and the A38 suite's `policy`,
+  `run` and `verify` steps get none. The store DSN, model
+  and provider keys and every other variable are not passed to the check; a
+  check that needs a secret reads it itself. The allow-list limits what the
+  check receives and is not isolation: the check runs as the coordinator's
+  user, and isolating it (container, sandbox, separate user) is the
+  operator's responsibility, as for the conflict remedy's `check_argv`
+  ([conflict-mandate.md](conflict-mandate.md)). A delegated check starts the
+  trusted operator command with the coordinator's environment and passes the
+  context variables in the argv after `--`, as `check_execution` above
+  describes.
 - Models only edit/review/read. They never Git, GitHub, test, monitor, or merge.
   Reviewer approval is only `STATUS: complete` plus `RESULT: approved`.
 - Coordinator control/spec/log files live under
@@ -786,7 +815,8 @@ pair.
    stays on `readiness` and does not run the command; a different valid head
    raises `PR head does not match clean signed head` without discarding
    evidence; a moved base is reconciled or invalidated and returns to `tests`.
-   Then run `readiness_argv` (cwd = worktree, ambient GitHub tokens cleared).
+   Then run `readiness_argv` (cwd = worktree, the allow-listed check environment
+   described under the environment context above).
    Stdout must be the fixed JSON readiness contract below (trusted operator
    script output — not model/repo input). After the command, first re-verify
    the clean signed head (`verify_signed_clean_head`): a different head
