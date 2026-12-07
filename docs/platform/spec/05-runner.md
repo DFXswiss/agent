@@ -1688,11 +1688,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   the queue; no call is in progress (`Calls.running`) and none that reached a VM began in the turn (the call answered
   `starting` whose implicit start waits, `workvm_status`, `workvm_sync` and a call that failed before it reached a VM
   aside; a browser action counts); no delivery row open and no other queue prompt handed over in the turn; no job in a
-  work VM of the task or of a subagent; no operation of the task's sessions since the turn began of a class other than
-  `read` (`contracts/ops/classes.json`) in any state but `rejected` and `denied`, also one held before its
-  registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other session of
-  the task works, resumes or starts; no terminal attached; no held continuation. Otherwise `busy`, and the gate opens
-  again.
+  work VM of the task or of a subagent; no operation of the task's sessions of a class other than `read`
+  (`contracts/ops/classes.json`) that is open (`received`, `accepted`, `executing`) whatever its age, also one of an
+  earlier turn, or that was recorded since the turn began in any state but `rejected` and `denied`, also one held
+  before its registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other
+  session of the task works, resumes or starts; no terminal attached; no held continuation; and, read last, no
+  browser action of the task in flight (`Moves.acting_of`, from its leaving check to its end, whatever call or
+  operation it belongs to; ADR-631 addendum item 9). Otherwise `busy`, and the gate opens again.
 - **`releasing` / `cutting`.** Still under the locks: the task's sessions get the leaving mark (their work VM scopes take
   no new call, job or start), the main session moves to `stopping` with `device_short` - the Deliverer refuses it,
   `Turns` refuses its children, `PANE_STATES` has no `stopping`, so no prompt, instruction or typed turn starts after

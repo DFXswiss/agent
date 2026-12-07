@@ -655,3 +655,10 @@ open, it is recorded here; the sections above stay as accepted.
    later session, or when the follow-up runs on another device, no note is shown.
 8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
+9. **The device's bound of a cut is wider (section 6 steps 2 and 3, added 2026-12-07).** Besides the operations
+   recorded since the turn began, the device keeps the turn for every open operation of the task (`received`,
+   `accepted`, `executing`) whose class is not `read`, whatever its age - for example a `browser.open` of an earlier
+   turn whose start is granted during the decision -, and for every browser action of the task in flight from its
+   leaving check to its end, whatever call or operation it belongs to. The executing `workvm.request` or
+   `browser.open` whose own start waits in the queue and the operations the gate refused stay aside. The device then
+   answers `busy`; a cut is never taken where the text above would have refused it.

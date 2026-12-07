@@ -281,8 +281,8 @@ def test_no_navigation_or_action_goes_out_once_its_session_leaves(world: World) 
     assert [(body["seq"], body["ok"], body["error"]) for body in actions] == [
         (1, True, None),
         (2, True, None),
-        (3, False, browser.MOVED_ERROR),
-        (4, False, browser.MOVED_ERROR),
+        (3, False, moving.MOVING),
+        (4, False, moving.MOVING),
         (5, True, None),
     ]
     assert moves.acting == {}  # a refused action was never in flight

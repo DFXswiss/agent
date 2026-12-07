@@ -87,8 +87,6 @@ SEARCH_OFF = "Automated search is not switched on: open a search page with url, 
 LOST_ERROR = "The browser VM stopped answering and was removed; the next action starts a fresh one."
 FAILED_ERROR = "The browser did not answer as expected."
 BROKEN_ERROR = "The action did not complete on the runner."
-MOVED_ERROR = "The task moves to another execution device; the action did not run."
-"""The record of an action the move of its task refused (`_Moved`)."""
 TIMEOUT_ERROR = "timeout"
 CLOSED_TEXT = "The browser session was closed. Try again."
 BLANK = "about:blank"
@@ -385,7 +383,8 @@ class Browsers:
             finally:
                 moves.act_ended(session.task_id)
         except BaseException as error:  # the used seq still gets its entry: the record has no gaps
-            broken = _blank(row.url, MOVED_ERROR if isinstance(error, _Moved) else BROKEN_ERROR)
+            # a refused action records the text its caller gets (`moving.MOVING`)
+            broken = _blank(row.url, moving.MOVING if isinstance(error, _Moved) else BROKEN_ERROR)
             await asyncio.shield(
                 asyncio.ensure_future(
                     self._finish(row, seq, tool=tool, arguments=arguments, answer=broken, notices=notices, begun=begun)
