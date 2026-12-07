@@ -211,7 +211,7 @@ fast answer: it needs no VM and is red within one poll.
 
 Section 2, bullet "Pull requests" page, "the agent tool's `pr show` passes the field on": since
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show the state the
-platform keeps while the hub calls it current and then read no pull request through a device, so they carry no `pull`
-and no `migrations`. `pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`,
+platform keeps while the hub calls it current and then read no pull request through a device (except `pr show` of a
+kept `conflict`), so they carry no `pull` and no `migrations`; with `--fresh` both carry them. `pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`,
 for a kept `conflict`, and for a link without a current state. The web reads every link without an outcome through a
 device and shows the field as before.

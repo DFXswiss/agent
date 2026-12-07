@@ -3,7 +3,9 @@
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) (the hub keeps the merge state of
 each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (the merge state of a link
 is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
-[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices). The watch on the
+[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices), and in their texts on what
+`pr show` reads [ADR-107](107-captured-tasks.md) (point 9) and [ADR-386](386-migration-numbers-of-parallel-pull-requests.md)
+(the migration finding). The watch on the
 runner device, which reads pull requests with a person's identity and derives two keys from the workgroup key
 (04-crypto.md section 4.11b), moves to the central executor of [ADR-538](538-a-runner-is-only-hardware.md) in
 task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: move the runner-device
