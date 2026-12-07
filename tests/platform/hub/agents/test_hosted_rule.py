@@ -103,6 +103,24 @@ def test_the_rule_binds_only_the_hosted_offer(world: World, fleet: Fleet) -> Non
     refused(create(scene.user, body(scene.draft, scene.user)), 409, "id_conflict")
 
 
+def test_the_separate_one_active_agent_rule_stays(world: World) -> None:
+    """The hosted rule adds no index and drops none: `agent_one_per_user` (ADR-056) is still the unique partial index
+    of one confirmed or active agent per user, and `hub.hosted_orchestrator` keeps one row per user and per task."""
+    [(definition,)] = rows(
+        world.hub,
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = 'hub' AND indexname = 'agent_one_per_user'",
+    )
+    assert definition.startswith("CREATE UNIQUE INDEX agent_one_per_user ON hub.agent USING btree (user_id) WHERE")
+    assert "'confirmed'" in definition
+    assert "'active'" in definition
+    unique = rows(
+        world.hub,
+        "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
+        " WHERE i.indrelid = 'hub.hosted_orchestrator'::regclass AND i.indisunique ORDER BY a.attname",
+    )
+    assert unique == [("task_id",), ("user_id",)]
+
+
 def _called(node: ast.AST) -> str | None:
     if isinstance(node, ast.Call):
         if isinstance(node.func, ast.Attribute):
