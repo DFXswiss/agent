@@ -104,7 +104,7 @@ Findings reported, not changed here (see the SCN-01 report): pool VMs filled bef
     keeps its instances below the home, so T2 runner processes now get `HOME="~"` (expanded by the runner device's node)
     and inherit the rest from that device.
 21. **PERF onboarding pace**: the hub allows 30 anonymous requests per minute and source address (03-api.md §1, not
-    configurable), all browsers of a run share the relay's address and an onboarding makes about six; the PERF series
+    configurable; since 2026-12-04 per source: an IPv4 address or an IPv6 /64 network), all browsers of a run share the relay's address and an onboarding makes about six; the PERF series
     space onboardings by 15 s. Onboarding is not part of the measured time.
 22. **Countdown digits in E2E-06**: a warm-pool start reaches `working` in under a second, so the digits may be gone
     before the first check; the spec asserts the countdown panel and its one-line summary "Ready in x.y s" (rendered
