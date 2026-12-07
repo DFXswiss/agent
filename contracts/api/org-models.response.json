@@ -107,7 +107,7 @@
                     "api_key",
                     "platform"
                   ],
-                  "description": "subscription: the caller's own Claude subscription; operator: the DFX subscriptions the organization may use; api_key: the caller's own Anthropic API key; platform: DFX access over OpenRouter"
+                  "description": "subscription: the caller's own Claude subscription; operator: the organization's pool - the DFX subscriptions it is granted and the subscriptions shared with it or, while granted, with the operator's pool; api_key: the caller's own Anthropic API key; platform: DFX access over OpenRouter"
                 },
                 "available": {
                   "type": "boolean"

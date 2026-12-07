@@ -12,8 +12,10 @@
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:
   * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
-    subscription, HOT-39) and `operator` (the DFX subscriptions of the platform devices the verified platform log
-    grants the organization, ADR-079): `not_offered` when the catalog does not allow the model for `subscription`,
+    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
+    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions shared
+    with the organization or, while it is granted, with the operator's pool, ADR-090 section 3, `shared_with`):
+    `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
     of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
@@ -22,8 +24,9 @@
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
   "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
-  latest limit, `agent_hub.subscriptions.store.reading_of`) and of `GET /v1/orgs/{org}/quotas` for the DFX
-  subscriptions and DFX access (`agent_hub.models.quotas`); nothing here is a list of its own.
+  latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the token files and
+  DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
+  list of its own.
 """
 
 from __future__ import annotations
@@ -162,6 +165,26 @@ def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> 
     return _quota_entry("operator", releases, usable)
 
 
+SHARED_WITH = (
+    "SELECT q.windows, q.unreadable FROM hub.subscription_use u"
+    " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+    " LEFT JOIN hub.subscription_quota q ON q.credential_id = u.credential_id"
+    " WHERE u.orgs ? %(org)s OR (u.pool AND %(granted)s) ORDER BY u.credential_id"
+)
+
+
+def shared_with(connection: Connection, org: UUID, granted: bool) -> list[dict[str, Any]]:
+    """The further subscriptions the organization's pool serves besides the operator's token files (ADR-090 section 3,
+    the mirrored `use`: shared with the organization, or with the operator's pool while the organization is granted
+    it), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading is
+    unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`)."""
+    rows = connection.execute(SHARED_WITH, {"org": str(org), "granted": granted}).fetchall()
+    return [
+        {"state": USABLE, "windows": [] if windows is None or unreadable else list(windows), "until": None}
+        for windows, unreadable in rows
+    ]
+
+
 def _model(
     connection: Connection, model: str, info: Any, *, catalog: ModelCatalog, accesses: dict[str, Any], now: datetime
 ) -> dict[str, Any]:
@@ -202,11 +225,13 @@ def org_models(
         "SELECT COALESCE(model_access, 'auto'), model_id FROM hub.user_settings WHERE user_id = %s", (user,)
     ).fetchone()
     granted = platform is not None and platform.operator_subscribed(str(org))
+    shared = shared_with(connection, org, granted)
+    pool = (quotas.operator_files(connection, org) if granted else []) + shared
     accesses = {
         "user": user,
         "subscription": _record(connection, user, "claude_subscription")
         and user not in duplicate_owners(connection, [user]),
-        "operator": quotas.operator_files(connection, org) if granted else None,
+        "operator": pool if granted or shared else None,
         "api_key": _record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),
     }

@@ -67,7 +67,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).** For a task of the organization
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the
-   DFX subscriptions the organization may use), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
+   organization's pool as the runner serves it: the DFX subscriptions it is granted and the subscriptions shared with
+   it or, while granted, with the operator's pool, ADR-090 section 3, each with its own reading), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
    `available` and the reason it is not: `not_offered` (the catalog does not allow the model on that access),
    `no_access` (the caller has no such access for the organization) or `quota_used_up` with `until` (every subscription
    of that access has used up a window that counts for the model, for Fable the week of Fable). It is built from the

@@ -185,6 +185,75 @@ def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
     assert _access(_models(keys), "claude-fable-5-2")["subscription"] == (True, None, None)
 
 
+def _further(keys: Keys, owner: str, *, orgs: list[str], pool: bool, windows: list[Json] | None, read: bool) -> None:
+    """A further subscription of `owner` with its mirrored `use` and, with `read`, a reading (`windows` None:
+    unreadable)."""
+    record, now = uuid7(), keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, 'user', %s, false)",
+        record,
+        owner,
+        secrets.token_bytes(28),
+        secrets.token_bytes(64),
+        now,
+        now,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",
+        record,
+        owner,
+        pool,
+        json.dumps(orgs),
+        now,
+    )
+    if read:
+        keys.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            record,
+            owner,
+            None if windows is None else json.dumps(windows),
+            windows is None,
+            now,
+            keys.device.id,
+        )
+
+
+def test_subscriptions_shared_with_the_organization_count(keys: Keys) -> None:
+    """ADR-090 section 3: the runner's pool also serves an organization with subscriptions shared with it (`use.orgs`),
+    and with those shared with the operator's pool (`use.pool`) while the organization is granted the pool - also
+    without any token file. The list counts them under `operator`, with their own readings."""
+    writer, reader = keys.bill.scene.writer, keys.bill.scene.reader
+    later = keys.hub.clock() + timedelta(days=2)
+    # shared with the operator's pool only: nothing while the organization is not granted
+    _further(keys, reader.id, orgs=[], pool=True, windows=[], read=True)
+    assert _access(_models(keys), "claude-opus-4-8")["operator"] == (False, "no_access", None)
+    # shared with the organization, its week of Fable used up: Opus is offered, Fable waits for the reset
+    fable_full = [window("weekly:Fable", 100, format_time(later))]
+    _further(keys, writer.id, orgs=[keys.org], pool=False, windows=fable_full, read=True)
+    found = _models(keys)
+    assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+    assert _access(found, "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(later))
+    # another one shared with the organization, never read and one unreadable: both count as usable
+    _further(keys, reader.id, orgs=[keys.org], pool=False, windows=None, read=False)
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (True, None, None)
+    _further(keys, reader.id, orgs=[keys.org], pool=False, windows=None, read=True)
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (True, None, None)
+    # granted without any token file: the shared subscriptions still make up the pool
+    _grant_operator_subscriptions(keys)
+    assert _access(_models(keys), "claude-opus-4-8")["operator"] == (True, None, None)
+
+
+def test_a_subscription_shared_with_the_operators_pool_counts_once_granted(keys: Keys) -> None:
+    later = keys.hub.clock() + timedelta(days=2)
+    _further(keys, keys.bill.scene.reader.id, orgs=[], pool=True, windows=[window("weekly:Fable", 100, format_time(later))], read=True)
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
+    _grant_operator_subscriptions(keys)
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(later))
+    assert _access(_models(keys), "claude-opus-4-8")["operator"] == (True, None, None)
+
+
 def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     now = keys.hub.clock()
     soon, later = now + timedelta(hours=1), now + timedelta(days=2)
