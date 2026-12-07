@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,6 +14,7 @@ import psycopg
 import pytest
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
 from agent_runner.operations.settings import DEFAULTS, UNREADABLE, SettingsInvalid, WorkgroupSettings
 from agent_runner.operations.stored import open_stored
@@ -179,6 +181,157 @@ def test_the_latest_verified_settings_event_wins(rig: Rig) -> None:
         assert REPO not in str(rows)
 
     run(rig, body)
+
+
+OPEN = {"repositories": [], "protected_branches": [], "pr_draft_default": True, "unsigned_commits": True}
+STRICT = {
+    "repositories": [REPO],
+    "protected_branches": ["main"],
+    "pr_draft_default": True,
+    "unsigned_commits": False,
+    "merge_criteria": {"passed_verdicts": 1},
+}
+SIG = vectors.sig_pk("alice")
+STRICT_SETTINGS = WorkgroupSettings(
+    frozenset({REPO}), ("main",), True, merge_criteria=settings.MergeCriteria(passed_verdicts=1)
+)
+
+
+def settings_event(env: Any, label: str, ts: str, body: dict[str, Any]) -> dict[str, Any]:
+    return seal(env.world.orgs[ORG], "alice", "settings.workgroup", label=label, body=body, ts=ts)
+
+
+async def stored_settings(env: Any) -> tuple[WorkgroupSettings, list[Any]]:
+    async with env.pool.connection() as conn:
+        found = await settings.load(conn, env.sync.storage_key, WG)
+    return found, await env.rows("SELECT event_id::text, scope_seq FROM runner.workgroup_settings")
+
+
+def test_the_signed_time_orders_settings_events_not_their_scope_position(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, later)
+        env.world.add_event(WG, 2, earlier)
+        assert await pull(env) == 2
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_an_earlier_settings_event_served_again_after_a_restart_changes_nothing(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, earlier)
+        env.world.add_event(WG, 2, later)
+        await pull(env)
+        assert (await stored_settings(env))[0] == STRICT_SETTINGS
+        env.context.inbox = None  # a new daemon: a new inbox that has handled no event yet
+        env.world.add_event(WG, 3, earlier)
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # the device handled `handled` (signed 12:30) at position 1, then the scope order kept `kept` (position 2),
+        # although a writer whose clock was behind signed it at 12:20
+        handled = settings_event(env, "handled", "2026-11-21T12:30:00.000Z", STRICT)
+        env.world.add_event(WG, 1, handled)
+        await pull(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", OPEN)
+        env.world.add_event(WG, 2, kept)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.workgroup_settings")
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=2, author_sig=SIG, sealed=kept
+            )
+        assert stored is True
+        assert await pull(env) == 1  # position 2 is handled again: the row stays as it is
+        found, rows = await stored_settings(env)
+        assert found.repositories == frozenset()
+        assert rows == [(kept["header"]["id"], 2)]
+        # the next save of any writer is signed after the newest event it shows (`handled`) and replaces the row
+        later = settings_event(env, "after", "2026-11-21T12:30:00.001Z", STRICT)
+        env.world.add_event(WG, 3, later)
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 3)]
+
+    run(rig, body)
+
+
+def test_settings_events_signed_at_the_same_time_are_ordered_by_event_id(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        ts = "2026-11-21T12:40:00.000Z"
+        one, two = settings_event(env, "same-a", ts, OPEN), settings_event(env, "same-b", ts, STRICT)
+        low, high = sorted((one, two), key=lambda sealed: uuid.UUID(sealed["header"]["id"]))
+        env.world.add_event(WG, 1, high)
+        env.world.add_event(WG, 2, low)
+        await pull(env)
+        assert (await stored_settings(env))[1] == [(high["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_a_settings_event_signed_ahead_of_its_receipt_is_refused_and_audited(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", STRICT)
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        env.world.add_event(WG, 1, kept, received_at="2026-11-21T12:20:00.000Z")
+        env.world.add_event(WG, 2, ahead, received_at="2026-11-21T12:21:00.000Z")
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(kept["header"]["id"], 1)]
+        (audit,) = await env.audits()
+        assert audit["detail"] == {"source": "setting", "code": "time_skew"}
+
+    run(rig, body)
+
+
+def test_a_row_kept_before_the_window_and_signed_far_ahead_gives_way_to_the_next_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # a row the scope order kept before the window applied, signed far ahead of every clock
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        async with env.pool.connection() as conn:
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=ahead["header"]["id"], scope_seq=1, author_sig=SIG, sealed=ahead
+            )
+        assert stored is True
+        env.world.add_event(WG, 1, ahead, received_at="2026-11-21T12:10:00.000Z")
+        assert await pull(env) == 1  # position 1 is refused now (`time_skew`); the row stays until the next event
+        assert (await stored_settings(env))[1] == [(ahead["header"]["id"], 1)]
+        later = settings_event(env, "later", "2026-11-21T12:20:00.000Z", STRICT)
+        env.world.add_event(WG, 2, later, received_at="2026-11-21T12:20:00.000Z")
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_the_signed_time_may_be_up_to_two_minutes_after_the_receipt() -> None:
+    received = "2026-11-21T12:20:00.000Z"
+    assert settings.signed_in_time("2026-11-21T12:22:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:22:00.001Z", received)
+    assert settings.signed_in_time("2026-11-21T12:00:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:00:00.000Z", "yesterday")
 
 
 def test_invalid_settings_events_are_refused_and_audited(rig: Rig) -> None:
