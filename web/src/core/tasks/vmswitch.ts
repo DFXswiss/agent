@@ -1,8 +1,8 @@
 // The switch of a workgroup VM to the newest golden of its device (ADR-093 sections 3 and 5; 03-api.md section 4.5).
 //
-// - `upgradeOf`: the `upgrade` of a VM in `GET /v1/workgroups/{wg}` (contract `vm_upgrade`): the golden it moves to,
-//   `waiting` or `switching`, the holds (who or what keeps it on the old golden, since when) and the paused sessions
-//   that move with it. Malformed: null (nothing shown). A hold reason this client does not know is kept as `unknown`,
+// - `upgradeOf`: the `upgrade` of a VM in `GET /v1/workgroups/{wg}` (contract `vm_upgrade_view`): the golden it moves
+//   to, `waiting` or `switching`, the holds (who or what keeps it on the old golden, since when) and the paused
+//   sessions that move with it. Malformed: null (nothing shown). A hold reason this client does not know is kept as `unknown`,
 //   so a held VM never reads as "moves by itself". `checkpoint_impossible` (HOT-24) names a session that can never be
 //   saved on this VM; its `checkpoint_at` is the save it would continue from after a switch by hand (null: fresh).
 //   The hub derives the rest (KONZEPT E-58, `agent_hub.vmswitch.service.shown`), this client computes none of it:
