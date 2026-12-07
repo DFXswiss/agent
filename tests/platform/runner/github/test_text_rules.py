@@ -663,8 +663,14 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     assert setext.text.startswith("The line of - or = under Testing makes it a heading after a section")
     assert setext.text.endswith("put a blank line above the line of - or = or remove it.")
     # a list item or block quote that is empty or holds a heading or a rule is no paragraph to continue
-    for opener in ("> ## Q", ">", "> ---", "- ## Q", "- * * *"):
+    for opener in ("> ## Q", ">", "> ---", "- ## Q", "- * * *", "*"):
         assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == ["section_unknown"], opener
+        # but the line directly below such an item or quote is a thematic break or text, as before
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+    # an item or quote of inline code only, or of a line of `=`, is a paragraph the next lines continue
+    for opener in ("- `src/x.py`", "> `x`", "> ==="):
+        assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+        assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == [], opener
     # the empty quote line ends the quote, so the next line starts a section (else the summary has five lines)
     assert pulled("EN:\nOne.\nTwo.\n> q\n>\nDepends on: #1.\n") == []
     # only `1.` may start a list below a paragraph line: `10.` continues the paragraph, which `===` makes a heading

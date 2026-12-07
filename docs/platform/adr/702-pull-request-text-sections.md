@@ -42,7 +42,8 @@ Status: Accepted (2026-12-03)
    `- - -`, which is no list item), code, a list item or a block quote - also below a line that continues the item or
    quote, wrapped, lazy or as the item's next paragraph after a blank line, as CommonMark reads it - such a line is a
    thematic break or text and counts as a line. Only a list item or block quote whose text is a paragraph is continued
-   by the lines below it; one that is empty or holds a heading or a rule is not (`> ## Q`, `>`, `> ---`), and an
+   by the lines below it; one that is empty or holds a heading or a rule is not (`> ## Q`, `>`, `> ---`) - the line
+   directly below it is still a thematic break or text, but a later paragraph line may carry a heading - and an
    ordered item other than `1.` directly below a paragraph line is text of that paragraph, as in CommonMark.
    The refusal of a setext heading names the line of `=` or `-` and the fix (a blank line above it, or no such line);
    an `EN:` / `DE:` label after a section gets its own message. A line indented by four spaces or a tab below a
