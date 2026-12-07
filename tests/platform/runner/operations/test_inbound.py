@@ -623,8 +623,8 @@ def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, 
 
 def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
-    original succeeded - and, with `hub`, those the hub registered for it on another device (the repository from the
-    signed result's URL)."""
+    original with its dedupe tag succeeded - and, with `hub`, those the hub registered for it on another device (the
+    repository from the signed result's URL)."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -682,7 +682,11 @@ def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_
             return await kit_.request(sid, "github.create_pull_request", {**params, "repo": repo})
 
         tagged, untagged = await request("example-org/a"), await request("example-org/b")
-        same, other, bare = await request("example-org/a"), await request("example-org/b"), await request("example-org/a")
+        same, other, bare = (
+            await request("example-org/a"),
+            await request("example-org/b"),
+            await request("example-org/a"),
+        )
         remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
         stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)
         stored_other = remote_result(kit_, 2, {**succeeded(pull_result(8)), "dedupe_tag": OTHER_TAG}, task=OTHER_TASK)

@@ -209,9 +209,9 @@ async def task_pulls(
     """The pull requests of the task as `(repo in lower case, number)` (`github.rerun`, ADR-552): every pull request a
     `github.create_pull_request` of the task opened or found open (`existing`, the pull request a person or another
     device opened) on this device - a succeeded operation, or a duplicate whose original of its workgroup with its
-    dedupe tag succeeded (`original_outcome`) - and, with `hub`, those of its operations the hub registered on another device of the workgroup (a session that
-    moved devices; the repository from the pull request's `url` of the signed result, `_attested_results`). A hub that
-    does not answer adds nothing (fail closed)."""
+    dedupe tag succeeded (`original_outcome`) - and, with `hub`, those of its operations the hub registered on another
+    device of the workgroup (a session that moved devices; the repository from the pull request's `url` of the signed
+    result, `_attested_results`). A hub that does not answer adds nothing (fail closed)."""
     found: set[tuple[str, int]] = set()
     async with store_session(pool) as conn:
         cur = await conn.execute(
