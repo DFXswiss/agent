@@ -1,0 +1,10 @@
+{
+  "summary": "The new operation types github.get_job_logs (the logs of failed GitHub Actions jobs, cut to the places of failure) and github.rerun (a re-run of a run of the task's pull request).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/actions_job",
+    "contracts/ops/objects.json#/$defs/actions_run",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_get_job_logs",
+    "contracts/ops/objects.json#/$defs/result_github_rerun"
+  ]
+}

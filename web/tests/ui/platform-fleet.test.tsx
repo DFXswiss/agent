@@ -227,6 +227,37 @@ describe('platform overview of devices and VMs', () => {
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
   });
 
+  it('names what the hub found short (CAPACITY-STATE), for a device without cores that its hub cannot reach', async () => {
+    const w = await orgWorld();
+    role(w, 'operator');
+    const queued = deviceJson({
+      capacity: {
+        vm_memory_budget_mib: 28_672,
+        vm_memory_used_mib: 16_853,
+        vm_slots_total: 3,
+        vm_slots_free: 1,
+        pool_ready: 0,
+        vms_queued: 2,
+      },
+      capacity_low: true,
+      capacity_reasons: ['queued'],
+      latest: sample('2026-12-04T17:58:00.000Z', { reachable: false }),
+    });
+    const short = deviceJson({ device_id: OTHER_DEVICE, capacity_low: true, capacity_reasons: ['cpu', 'memory'] });
+    w.client.on('GET /v1/platform/fleet', () => ({ devices: [queued, short], vms: [], orgs: [] }));
+    mount(w, at, '/platform/fleet');
+    const [m6, other] = (await screen.findAllByTestId('platform-fleet.device')) as [HTMLElement, HTMLElement];
+    const badge = within(m6).getByTestId('platform-fleet.device.capacity-low');
+    // the fleet has no queue line: its badge gives the number
+    expect(badge).toHaveTextContent(/^VMs waiting for memory: 2$/);
+    expect(badge).toHaveAttribute('data-tone', 'amber');
+    expect(within(m6).getByTestId('platform-fleet.device.reachable')).toHaveAttribute('data-reachable', 'false');
+    expect(within(m6).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of – cores');
+    const red = within(other).getByTestId('platform-fleet.device.capacity-low');
+    expect(red).toHaveTextContent(/^Capacity low: CPU and memory$/);
+    expect(red).toHaveAttribute('data-tone', 'red');
+  });
+
   it('reads the overview again every 15 s while visible, with the network rate and the age', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const w = await orgWorld();

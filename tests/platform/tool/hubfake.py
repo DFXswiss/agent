@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agent_cli.keys import request_text, response_text
 from agent_hub.attention.derive import OVERVIEW, overview_of, served
 from agent_hub.placement.service import shown as placement_shown
+from agent_hub.requests import purposes
 from agent_hub.scheduler.load import Pin
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
@@ -527,7 +528,7 @@ class HubFake:
             ("GET", r"/v1/me/credentials", self.r_credentials),
             ("GET", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_get),
             ("PUT", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_put),
-            ("GET", r"/v1/me/devices", self.r_devices),
+            ("GET", r"/v1/me/devices", self.r_devices_chosen),
             ("GET", r"/v1/wraps", self.r_wraps),
             ("POST", r"/v1/wraps", self.r_wraps_post),
             ("POST", r"/v1/orgs", self.r_org_create),
@@ -702,6 +703,33 @@ class HubFake:
 
     def r_devices(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"devices": self.devices.get(cast(str, request.user), [])}
+
+    def r_devices_chosen(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/devices` as the hub answers it: the rows of `r_devices` (which the fakes replace) with `can`, and
+        for the query `purpose` in the order and with the `preferred` device of the hub's own rule
+        (`agent_hub.requests.purposes`); the device of a task's main session from `tasks`."""
+        status, answer = self.r_devices(request, body)
+        if status != 200:
+            return status, answer
+        rows = [
+            {**row, "can": row.get("can", purposes.can(row.get("features") or []))} if isinstance(row, dict) else row
+            for row in answer["devices"]
+        ]
+        purpose = request.query.get("purpose")
+        if purpose is None:
+            return 200, {**answer, "devices": rows}
+        task = request.query.get("task")
+        first = None
+        if task is not None:
+            found = self.tasks.get(task)
+            if found is None:
+                return 404, {"error": "not_found"}
+            main = found["task"].get("main_session_id")
+            sessions = [item["session"] for item in found.get("sessions", []) if isinstance(item, dict)]
+            first = next((item.get("device_id") for item in sessions if item.get("session_id") == main), None)
+        query = request.query
+        ordered, preferred = purposes.choose(rows, purpose, org=query.get("org"), wg=query.get("wg"), first=first)
+        return 200, {**answer, "devices": ordered, "preferred": preferred}
 
     def r_wraps(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"wraps": [wrap for wrap in self.wraps if wrap["recipient_id"] == request.user]}

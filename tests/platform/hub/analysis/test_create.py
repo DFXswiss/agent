@@ -16,6 +16,8 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 NOT_CONTRACT = {"contract": False}
+INITIAL = {"urgency": "normal", "assignee_id": None, "topic_id": None}
+"""The initial ticket fields of every new task in its audit row `task.create` (ADR-455 section 1)."""
 SINCE, UNTIL = "2026-11-01T00:00:00.000Z", "2026-11-21T12:00:00.000Z"
 
 
@@ -52,7 +54,7 @@ def test_an_analysis_task_reads_only_with_the_reach_of_its_scope(desk: Desk, sco
         (stored, _snapshot(reads))
     ]
     [row] = audit_rows(desk, "task.create")
-    assert row[-1] == {"origin": "browser", "analysis": scope}
+    assert row[-1] == {"origin": "browser", "analysis": scope, **INITIAL}
     assert desk.task(body["task_id"])["analysis"] == stored
     listed = desk.scene.writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks").json()["tasks"]
     assert [item["analysis"] for item in listed] == [stored]
@@ -64,7 +66,7 @@ def test_an_ordinary_task_has_no_analysis_and_no_profile(desk: Desk) -> None:
     task = response.json()["task"]
     assert (task["analysis"], task["agent_profile"]) == (None, None)
     [row] = audit_rows(desk, "task.create")
-    assert row[-1] == {"origin": "browser"}
+    assert row[-1] == {"origin": "browser", **INITIAL}
 
 
 def test_a_repetition_names_the_same_scope_and_the_same_explicit_times(desk: Desk) -> None:

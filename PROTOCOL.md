@@ -63,6 +63,7 @@ An `activity` insert with `payload.type=message` must set `payload.payload.to_se
 
 - Missing target session → 404.
 - Sender is not allowed to see the owning login of that session → 403.
+- `row_id` is not a lowercase UUID (`8-4-4-4-12` hex digits) → 400. The recipient's knock types this id into a session pane.
 - Open session ids are unique; the hub uses that uniqueness to route the snapshot.
 
 Website-created person pings use synthetic origin `web:<login>`. `POST /api/pings/{id}/ack` records a `web:<recipient-login>` event, does not transfer replica ownership of the ping row, and does not consume the sender device's `origin_seq`.

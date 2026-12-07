@@ -10,7 +10,9 @@ counters. The guest validates no part of `$defs/capacity` (`scripts/guest_versio
     `vm.capacity.compute` before the CPU cut, `Capacity.memory_free_mib`), at most `vm_memory_budget_mib` (what idle
     work VMs give back may count beyond what they really use); since 2026-12-03 (DFXswiss/agent#523) less the RAM of
     the work and CI VMs waiting in the device's queue (`Admission.queued_mib`, never below 0), so the hub places new
-    sessions on another device while this one has a queue - a standing queue can therefore show the warning;
+    sessions on another device while this one has a queue - a standing queue can therefore show the warning; since
+    CAPACITY-STATE.md (2026-12-04) the room before the queue again, the queue reported on its own and named as the
+    warning's reason;
   - `cpu_load_pct`: the host's 1-minute load average per core in whole percent (100 = every core busy);
   - `cpu_load_max_pct`: the admission's bound for that load in whole percent (`CPU_LOAD_MAX_PERCENT`, else about 1-2
     cores stay free, `vm.capacity.host_cpu_ratio`). The load is rounded to the side of the admission's verdict

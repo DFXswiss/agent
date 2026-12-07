@@ -164,6 +164,18 @@ class Given:
     """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
     start: bool = False
     """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
+    imported: bool = False
+    """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
+
+
+IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
+"""Served by the index `audit_task (task_id, seq DESC)`: only the audit rows of the one task are read."""
+
+
+def _was_imported(connection: Connection, task_id: UUID) -> bool:
+    """The task was created by a bulk import: its audit row `task.create` says `imported` (ADR-455 section 7)."""
+    found = connection.execute(IMPORTED_QUERY, (task_id,)).fetchone()
+    return found is not None
 
 
 def _replayed_create(
@@ -194,6 +206,8 @@ def _replayed_create(
     if chosen is not None and (found[3], found[4]) != chosen:
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
+    if _was_imported(connection, task_id) != given.imported:
         raise HubError("id_conflict")
     results = []
     for event in events:
@@ -267,15 +281,23 @@ def _profile_snapshot(
     return None if checked is None else Jsonb(checked.profile().as_json())
 
 
-def _create_detail(checked: analysis_request.Analysis | None, *, captured: bool, orchestrator: bool) -> dict[str, Any]:
+def _create_detail(
+    checked: analysis_request.Analysis | None,
+    ticket: Ticket,
+    *,
+    captured: bool,
+    orchestrator: bool,
+    imported: bool,
+) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured task (ADR-107)."""
+    scope, a captured (ADR-107) or imported task (ADR-455), and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
     if captured:
         detail["captured"] = True
-    return detail
+    detail.update({"imported": True} if imported else {})
+    return {**detail, **fields.initial(*ticket.stored())}
 
 
 def _placed(
@@ -312,6 +334,7 @@ def create_task(
     ticket: Ticket | None = None,
     orchestrator: bool = False,
     start: bool = False,
+    imported: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -323,7 +346,9 @@ def create_task(
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
-    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`)."""
+    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `imported` (ADR-455 section 7): a
+    captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
+    for any other task)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -333,6 +358,7 @@ def create_task(
         ticket=fields_given,
         orchestrator=orchestrator,
         start=start,
+        imported=imported,
     )
     actor = Actor("user", user)
     if start and (len(events) != 1 or analysis is not None or orchestrator):
@@ -340,6 +366,8 @@ def create_task(
     captured = len(events) == 1 and not start
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    if imported and not captured:
+        raise HubError("request_invalid", detail={"pointers": ["/imported"]})
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -402,7 +430,7 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(checked, captured=captured, orchestrator=orchestrator)
+        detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
@@ -521,8 +549,12 @@ def add_prompt(
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
         if main is None or main.state in ENDING or task.state == "closed":
-            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
-            fields.start_progress(connection, task.id)
+            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
+            # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
+            # a row `task.fields` of the task's history (ADR-455 section 1)
+            reopen = task.state == "closed"
+            if fields.start_progress(connection, task.id) or reopen:
+                audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
             decision = load.decide(
                 connection,
                 task.wg_id,
@@ -540,7 +572,7 @@ def add_prompt(
                 now,
                 actor=actor,
                 effects=outcome.effects,
-                reopen=task.state == "closed",
+                reopen=reopen,
                 triggered_by=user,
             )
             session_id = str(new_id)

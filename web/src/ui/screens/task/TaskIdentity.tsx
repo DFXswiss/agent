@@ -1,6 +1,6 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113): which account acts for it – its chosen identity, or for
-// "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
-// workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
+// "Automatic" the account that applies as the hub names it (`choices`, E-58: the workgroup's or organization's company
+// account when it is enabled for the workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
 // that person's own account; a company account whose newest version a replaced or disconnected agent wrote with the
@@ -37,11 +37,7 @@ export function TaskIdentity({
   const { state: log } = useOrgView(row.org_id);
   const isPrivate = log === null || log.private;
   const chosen = row.github_identity ?? null;
-  const automatic = automaticIdentity(identities.defaults, identities.enablement, {
-    org: row.org_id,
-    wg: row.wg_id,
-    private: isPrivate,
-  });
+  const automatic = automaticIdentity(identities.choices, { wg: row.wg_id, private: isPrivate });
   const acting = chosen ?? automatic;
   const company = acting !== null && isCompany(identities.identities, acting);
   // a replaced or disconnected agent wrote it: the devices refuse it, so the task page says so (ADR-082 section 9.14)
