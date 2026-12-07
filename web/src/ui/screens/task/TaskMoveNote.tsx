@@ -3,7 +3,7 @@
 // named as the page names devices (`useDeviceNames`, as the header's placement) – and, when a turn that waited for a
 // work VM was cut and is repeated there (`cut`, section 6), that it is repeated. Read from the audit row `task.moved`
 // (`core/sessions/moves.ts`) when the task opens, when the task or its main session changes state and after a
-// reconnect, as the model switch line reads its row. The row names the released session: the note shows right after
+// reconnect. The row names the released session: the note shows right after
 // its end, also when the end created no next session (the session is still the task's current main session, the
 // target the stored one), and stays while the next main session runs on the row's target (`movedHere`; a follow-up the
 // scheduler placed elsewhere, even back on the source device, shows none). A main session that repeats a cut turn

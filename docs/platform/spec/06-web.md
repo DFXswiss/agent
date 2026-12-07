@@ -993,7 +993,7 @@ error code).
 **A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
-`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+`GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
 task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
 the released session; the note is shown while that session is the task's current main session (right after its end,
 also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
