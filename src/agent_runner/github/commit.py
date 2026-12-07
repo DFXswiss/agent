@@ -61,28 +61,29 @@ email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the sig
 (`signer`, to open its key at execution); never a token or key.
 
 **Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
-organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key
-of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
-`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the person of
-the turn (`operation.actor_id`: the author of its prompt, or the attached writer of a typed turn, ADR-636) is the
-first co-author, once, whether `co_authors` names that person or
-not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
-without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
-the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
-and a missing own account of the person never blocks the tasks of a company account (Release 45). Further co-authors
-follow as above (a named co-author without an own identity stays `identity_unavailable`). The pull
-request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
-operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
-`source:"operator"`; only for a person without an own account, never in a private organization) is no company account
-here: its commit follows the rules above (signed, FIX-03). Any other record of the operator's organization is one.
+organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key of
+that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
+`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the person of the
+turn (`operation.actor_id`, the author of its prompt) - for a typed turn or a turn without one known person the task
+owner, never the attached writer, whose name is a guess (`_turn_person`, ADR-636 point 5) - is the first co-author,
+once, whether `co_authors` names that person or not (`Co-authored-by: <login> <noreply address>` of that person's own
+primary identity, `people.account`). A person without such an identity - none at all, only a copy of the operator's
+account, or one of the same GitHub account as the committer - is left out of the trailers, and the commit goes on: the
+commit is the company account's either way, and a missing own account of the person never blocks the tasks of a company
+account (Release 45). Further co-authors follow as above (a named co-author without an own identity stays
+`identity_unavailable`). The pull request of such a task is opened by the same company account (the acting identity of
+every `github.*` type). The operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding
+the operator's token, `source:"operator"`; only for a person without an own account, never in a private organization) is
+no company account here: its commit follows the rules above (signed, FIX-03). Any other record of the operator's
+organization is one.
 
 **Commit of a company account's GitHub App** (ADR-681 section 4): a committer in the App form (`identity.company_app`)
 is a company account as above - the author is the same record (`identity_forbidden` otherwise), `signing:"none"` is
-`identity_forbidden`, the person of the turn is the first co-author when that person has an own primary identity (none:
-left out, never a refusal), further co-authors as above. The App counts as a signer (FIX-03): the data's `signing` is
-`"github"` and no key is looked for. The executor posts `POST /repos/{r}/git/commits` with the installation token and
-only `message` (with the trailers), `tree` and `parents` - **no** `author`, `committer` or `signature` - so GitHub
-makes `<slug>[bot]` author and committer and signs the commit; `github.push` passes GitHub's `verification` on. A
+`identity_forbidden`, the person of `_turn_person` is the first co-author when that person has an own primary identity
+(none: left out, never a refusal), further co-authors as above. The App counts as a signer (FIX-03): the data's
+`signing` is `"github"` and no key is looked for. The executor posts `POST /repos/{r}/git/commits` with the installation
+token and only `message` (with the trailers), `tree` and `parents` - **no** `author`, `committer` or `signature` - so
+GitHub makes `<slug>[bot]` author and committer and signs the commit; `github.push` passes GitHub's `verification` on. A
 commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is
 asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
 
@@ -510,21 +511,24 @@ async def account_signer(
 
 
 def _turn_person(request: PrecheckRequest) -> str | None:
-    """The person of the turn (`operation.actor_id`), who instructed the task as well: named, never asked for access.
-    The writer of a typed turn is only the person attached when the journal arrived (ADR-636 point 5, a guess for the
-    audit), so a trailer that GitHub shows for good never names that person on its own: None then. Whether the turn
-    was typed is stamped with the operation at its receipt (`actor_typed`), so a held operation checked again in a
-    later turn keeps it."""
+    """The person a company commit names first: the person of the turn (`operation.actor_id`), who instructed the task
+    as well - named, never asked for access. The writer of a typed turn is only the person attached when the journal
+    arrived (ADR-636 point 5, a guess for the audit), so a trailer that GitHub shows for good never names that person on
+    its own; a typed turn and a turn without one known person name the task owner instead, whose agent the session is
+    (`acting.identity_user`, as the keeper's App merge commit does), so a commit typed into the window still carries a
+    human trailer (ADR-113 section 5). Whether the turn was typed is stamped with the operation at its receipt
+    (`actor_typed`), so a held operation checked again in a later turn keeps it."""
     person = request.operation.actor_id
     if person is None or getattr(request.operation, "actor_typed", False):
-        return None
+        owner = acting.identity_user(request.operation)
+        return None if owner is None else str(owner)
     return str(person)
 
 
 async def _co_authors(request: PrecheckRequest, committer: Mapping[str, Any], *, company: bool) -> list[dict[str, str]]:
     """The co-author trailers of the commit (module docstring): each named human must have instructed the task and
-    have an own primary identity; a company commit names the person of the turn first, once, when that person has one
-    and the turn was not typed (`_turn_person`)."""
+    have an own primary identity; a company commit names the person of `_turn_person` first, once, when that person
+    has one."""
     person = _turn_person(request)
     async with store_session(request.context.pool) as conn:
         humans = [*await acting.instructors(conn, request.session.task_id), *([person] if person else [])]

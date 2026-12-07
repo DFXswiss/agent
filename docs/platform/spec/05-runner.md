@@ -2485,7 +2485,8 @@ Pipeline for every `request_operation`:
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
    `identity_forbidden`, a record without key `identity_unavailable`; a GitHub App record holds no key and GitHub signs
    its commit, below) and names the person of the turn first as `Co-authored-by` with the login of that person's own
-   primary identity (a credit, no use of the person's access); a human without one (none, a copy of the
+   primary identity (a credit, no use of the person's access; for a typed turn or a turn without one known person the
+   task owner, ADR-636); a human without one (none, a copy of the
    operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
    **GitHub App as company account (ADR-681).** A company record may hold a GitHub App instead of a token

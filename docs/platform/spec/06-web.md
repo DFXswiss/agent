@@ -1525,8 +1525,8 @@ private organization, where a line says that commits, pushes, pull requests and 
 released own account. The task header names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
 for a company account, that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
-names the person who gave the instruction as co-author (when that person has an own GitHub account; nobody for a typed
-turn, ADR-636). Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
+names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
+typed turn, ADR-636). Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
 <login>", `opened_by` of `github.pull_status`). German and English.
 
 **A GitHub App as company account (ADR-681).** A company account whose metadata names a GitHub App (`app {app_id,

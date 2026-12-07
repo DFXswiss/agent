@@ -72,7 +72,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    never publishes that guess: the operation is stamped as coming from a typed turn at its receipt
    (`runner.operation.actor_typed`, runner migration `0072_operation_actor_typed`), and `github.commit` names its
    writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
-   (`github.commit._turn_person`). The guess is not passed on either: a pause of a typed turn records nobody for its
+   (`github.commit._turn_person`). A company or App commit of such a turn (and of a turn without one known person)
+   names the task owner first instead, whose agent the session is - the same person the keeper's App merge commit names
+   - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5). The guess is not passed on either: a pause of a typed turn records nobody for its
    continuation (`acting.TURN_ACTOR`), and a child's instruction from a typed turn carries nobody
    (`subagents.turns._passed_on`). That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
@@ -110,6 +112,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-088 section "Rights"**: the person of a child's instruction decides only `triggered_by`.
 - **ADR-095 section 6**: "automatic" shows the task owner's released account, not the instructing person's.
 - **ADR-096 section 4**: a support person's prompt changes neither the reads nor the GitHub identity of the session.
+- **ADR-113 sections 1 and 3** and **ADR-681 sections 3 and 4**: the own account that acts is the task owner's
+  released one; the person of the turn is the first co-author, the task owner for a typed turn, and the keeper's App
+  merge commit names the task owner.
 - **ADR-107 decision 1**: a session counts as its task owner, not as the person of its current instruction.
 - **ADR-351**: a `person.request` asks as the task owner: the captured task is the owner's, and the owner is the one
   it may not name (`agent_hub.operations.register._asker`); before, the person of the turn owned it.
@@ -142,7 +147,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
-| a commit of a typed turn never names its writer as a co-author, also when checked in a later turn (`actor_typed`, migration `0072_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
+| a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0072_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
 | a typed turn cannot switch a mode on (`turn_typed`, migration `0071_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout

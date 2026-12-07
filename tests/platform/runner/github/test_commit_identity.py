@@ -33,6 +33,8 @@ BOT_SEED = bytes(range(32, 64))
 BOT_TOKEN = "double-bot-token"  # not a secret: the double only compares it
 WHEN = 1_800_000_000
 COMMIT = {"repo": REPO, "branch": "work", "message": "Change."}
+OWNER_TRAILER = "Change.\n\nCo-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n"
+"""A company commit without a verified person of the turn names the task owner (alice, `octo-user`)."""
 
 
 def seeded() -> dict[str, Any]:
@@ -187,12 +189,13 @@ def test_a_company_account_commits_signs_names_the_person_and_opens_the_pull_req
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_the_writer_of_a_typed_turn_is_never_named_as_a_co_author_on_its_own(
+def test_a_typed_turn_names_the_task_owner_never_its_writer_as_co_author(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """ADR-636 point 5: the writer of a typed turn is the person attached when the journal arrived, a guess for the
-    audit; a `Co-authored-by` trailer stays on GitHub for good, so a company commit of a typed turn names nobody on its
-    own, and the writer is no person a commit may name unless a delivered prompt of theirs made them an instructor."""
+    audit; a `Co-authored-by` trailer stays on GitHub for good, so a company commit of a typed turn names the task
+    owner, whose agent the session is (a human trailer, ADR-113 section 5), never the writer, and the writer is no
+    person a commit may name unless a delivered prompt of theirs made them an instructor."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -211,7 +214,7 @@ def test_the_writer_of_a_typed_turn_is_never_named_as_a_co_author_on_its_own(
         assert refused(named) == "identity_forbidden"  # bob gave no prompt of the task
         assert (op.state, op.actor_id) == ("succeeded", BOB), op.answer
         assert op.result is not None
-        assert double_commit(github, op.result["commit_sha"]).message == "Change."  # no trailer
+        assert double_commit(github, op.result["commit_sha"]).message == OWNER_TRAILER  # the owner, not bob
         assert r.ok.hub.requests[-1]["triggered_by"] == BOB  # the audit still names the writer
 
     run10(store_dsn, github, tmp_path, body)
@@ -222,7 +225,7 @@ def test_an_operation_of_a_typed_turn_keeps_that_turn_when_it_is_checked_in_a_la
 ) -> None:
     """ADR-636 point 5, migration `0072_operation_actor_typed`: whether the turn was typed is stamped with the operation
     at its receipt; a commit of a typed turn checked only after the next delivered prompt's turn began (a held one is
-    checked again later) still names nobody on its own."""
+    checked again later) still names the task owner, not the writer."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -259,7 +262,7 @@ def test_an_operation_of_a_typed_turn_keeps_that_turn_when_it_is_checked_in_a_la
         op = await r.ok.op(op_id)
         assert (op.state, op.actor_id) == ("succeeded", BOB), op.answer
         assert op.result is not None
-        assert double_commit(github, op.result["commit_sha"]).message == "Change."  # bob is not named
+        assert double_commit(github, op.result["commit_sha"]).message == OWNER_TRAILER  # bob is not named
 
     run10(store_dsn, github, tmp_path, body)
 

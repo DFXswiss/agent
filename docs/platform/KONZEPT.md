@@ -1748,7 +1748,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   anweisende Person – jetzt nur die eigene Workgroup) und **ersetzt den GitHub-Satz von [A15](#a-15)** („GitHub-Aktionen
   laufen nur mit Identitäten, die der Anweisende nutzen darf“); die Folgen einer Anweisung gehören dem Menschen nur
   noch im Audit („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des
-  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-484 und ADR-544.
+  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-113 Abschnitte 1
+  und 3, ADR-484, ADR-544 und ADR-681 Abschnitte 3 und 4.
   Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
   [E-46](#e-46) (nichts vom Terminal wird gespeichert).
 - **Umsetzung:** gebaut – [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md).
