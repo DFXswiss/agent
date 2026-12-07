@@ -3,7 +3,8 @@
 // stored lower case), the protected branch patterns (no default since ADR-079: GitHub's own branch protection
 // applies) and the PR draft default (true). They are a `settings.workgroup` event of
 // the workgroup scope, written by users with `wg:write`; the newest verified one wins by its signed header (`ts`,
-// then the event ID), never by the hub's `scope_seq`, as the runner decides (ADR-039).
+// then the event ID), never by the hub's `scope_seq`, as the runner decides (ADR-039). As the runner does, an event
+// signed more than `FUTURE_S` (120) seconds after the hub received it counts nowhere here (`signedInTime`).
 //
 // - merge criteria and separate duties (KOR-51, ADR-094 sections 5 and 6): optional, off by default; the body carries
 //   `merge_criteria` only when one criterion is set and `separate_duties` only when it is on, so a workgroup that sets
@@ -19,7 +20,8 @@
 //   instead); `orderOf` its signed order, which decides "newer" everywhere, also for the form.
 // - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
 //   millisecond after the latest signed event of the scope, also one under an epoch this user holds no key of
-//   (`locked`; so it wins also when this browser's clock is behind the one that wrote it),
+//   (`locked`; so it wins also when this browser's clock is behind the one that wrote it; `time_skew` when that event
+//   is `FUTURE_S` seconds or more ahead of this browser's clock),
 //   and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
 //   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
 //   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
@@ -33,7 +35,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import { memoize } from '../store/selectors';
-import type { ScopeEvents } from '../store/slices/events';
+import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 
@@ -274,10 +276,29 @@ const orderKey = (ts: string, id: string): string => `${ts} ${id}`;
 export const orderOf = (current: Current): string =>
   current.status === 'none' ? '' : orderKey(current.ts, current.id);
 
+/** Seconds a settings event may be signed after the hub received it (the runner's `FUTURE_S`, module comment). */
+export const FUTURE_S = 120;
+
+/** True when the signed `ts` is at most `FUTURE_S` seconds after `receivedAt`, the time the hub received the event;
+ *  an event without one is this browser's own, read back right after the save; a time that does not parse is not in
+ *  time. */
+export function signedInTime(ts: unknown, receivedAt: string | null): boolean {
+  if (receivedAt === null) return true;
+  try {
+    return parseTime(ts) <= parseTime(receivedAt) + FUTURE_S * 1000;
+  } catch {
+    return false;
+  }
+}
+
+/** A checked `settings.workgroup` entry signed in time (`signedInTime`). */
+const counts = (entry: EventEntry): boolean =>
+  entry.header!.kind === KIND && signedInTime(entry.header!.ts, entry.receivedAt);
+
 const currentOf = memoize((scope: ScopeEvents): Current => {
   let newest: Current = NONE;
   for (const entry of scope.entries.values()) {
-    if (entry.status !== 'verified' || entry.header!.kind !== KIND) continue;
+    if (entry.status !== 'verified' || !counts(entry)) continue;
     const ts = entry.header!.ts as string;
     const id = entry.header!.id as string;
     if (orderKey(ts, id) <= orderOf(newest)) continue;
@@ -303,7 +324,7 @@ export const selectCurrent =
 const newestTsOf = memoize((scope: ScopeEvents): string | null => {
   let newest: string | null = null;
   for (const entry of scope.entries.values()) {
-    if ((entry.status !== 'verified' && entry.status !== 'locked') || entry.header!.kind !== KIND) continue;
+    if ((entry.status !== 'verified' && entry.status !== 'locked') || !counts(entry)) continue;
     const ts = entry.header!.ts as string;
     if (newest === null || ts > newest) newest = ts;
   }
@@ -354,7 +375,10 @@ export async function saveSettings(
   const key = entry.keys.get(epochKey(WG, input.wg, epoch)) ?? refuse('epoch_stale');
   const scope = store.getState().events[input.wg];
   const newest = scope === undefined ? null : newestTsOf(scope);
-  const now = newest === null ? context.now() : Math.max(context.now(), parseTime(newest) + 1);
+  const clock = context.now();
+  const latest = newest === null ? null : parseTime(newest);
+  if (latest !== null && latest >= clock + FUTURE_S * 1000) refuse('time_skew');
+  const now = latest === null ? clock : Math.max(clock, latest + 1);
   const id = uuid7(now);
   const ts = formatTime(now);
   const header = newHeader({

@@ -12,6 +12,7 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import {
   checkBody,
   DEFAULTS,
+  FUTURE_S,
   mergeValues,
   parseSettings,
   REPO_RE,
@@ -19,6 +20,7 @@ import {
   saveSettings,
   selectCurrent,
   settingsOf,
+  signedInTime,
   toInput,
 } from '../../../src/core/wg-settings/settings';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -225,14 +227,14 @@ describe('saveSettings', () => {
     const shown = () => orderOf(selectCurrent(t.wg)(t.store.getState()));
     await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown() });
     expect(signed(0)).toBe(formatTime(t.clock.now));
-    const ahead = formatTime(t.clock.now + 3_600_000);
+    const ahead = formatTime(t.clock.now + 60_000);
     putEvents(t.store, t.wg, [entry(t, 6, { junk: true }, 'verified', 'settings.workgroup', ahead)]);
     await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown() });
     expect(signed(1)).toBe(formatTime(parseTime(ahead) + 1));
     // an event this user cannot open (`locked`) still has a checked signed time; unverifiable events and other kinds
     // do not count
-    const locked = formatTime(t.clock.now + 7_200_000);
-    const beyond = formatTime(t.clock.now + 10_800_000);
+    const locked = formatTime(t.clock.now + 90_000);
+    const beyond = formatTime(t.clock.now + 100_000);
     putEvents(t.store, t.wg, [
       entry(t, 20, null, 'locked', 'settings.workgroup', locked),
       entry(t, 21, VALID, 'verified', 'settings.workgroup', before),
@@ -241,6 +243,44 @@ describe('saveSettings', () => {
     ]);
     await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown() });
     expect(signed(2)).toBe(formatTime(parseTime(locked) + 1));
+  });
+
+  it('leaves out an event signed more than two minutes after the hub received it', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 9 }] };
+    });
+    const received = formatTime(t.clock.now - 60_000);
+    const shownTs = formatTime(t.clock.now - 120_000);
+    putEvents(t.store, t.wg, [
+      { ...entry(t, 1, VALID, 'verified', 'settings.workgroup', shownTs), receivedAt: received },
+      {
+        ...entry(t, 2, { ...VALID, repositories: [] }, 'verified', 'settings.workgroup', '9999-12-31T23:59:59.999Z'),
+        receivedAt: received,
+      },
+      { ...entry(t, 3, null, 'locked', 'settings.workgroup', '9999-12-31T23:59:59.999Z'), receivedAt: received },
+    ]);
+    const current = selectCurrent(t.wg)(t.store.getState());
+    expect(current).toMatchObject({ seq: 1, ts: shownTs, settings: VALID });
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: orderOf(current) });
+    const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { ts: string } } }[] })
+      .events[0]!.event.header.ts;
+    expect(sent).toBe(formatTime(t.clock.now));
+    expect(signedInTime('2026-11-21T12:22:00.000Z', '2026-11-21T12:20:00.000Z')).toBe(true);
+    expect(signedInTime('2026-11-21T12:22:00.001Z', '2026-11-21T12:20:00.000Z')).toBe(false);
+    expect(signedInTime('2026-11-21T12:00:00.000Z', 'yesterday')).toBe(false);
+  });
+
+  it('refuses a save after an event two minutes or more ahead of this clock', async () => {
+    const t = await taskWorld();
+    const ahead = formatTime(t.clock.now + FUTURE_S * 1000);
+    putEvents(t.store, t.wg, [{ ...entry(t, 1, VALID, 'verified', 'settings.workgroup', ahead), receivedAt: ahead }]);
+    const base = orderOf(selectCurrent(t.wg)(t.store.getState()));
+    await expect(saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base })).rejects.toMatchObject({
+      code: 'time_skew',
+    });
+    expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 
   it('refuses readers, invalid bodies, missing keys, blocked and unknown orgs, and anonymous users', async () => {

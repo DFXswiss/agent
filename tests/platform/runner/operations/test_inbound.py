@@ -283,6 +283,31 @@ def test_settings_events_signed_at_the_same_time_are_ordered_by_event_id(rig: Ri
     run(rig, body)
 
 
+def test_a_settings_event_signed_ahead_of_its_receipt_is_refused_and_audited(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", STRICT)
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        env.world.add_event(WG, 1, kept, received_at="2026-11-21T12:20:00.000Z")
+        env.world.add_event(WG, 2, ahead, received_at="2026-11-21T12:21:00.000Z")
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(kept["header"]["id"], 1)]
+        (audit,) = await env.audits()
+        assert audit["detail"] == {"source": "setting", "code": "time_skew"}
+
+    run(rig, body)
+
+
+def test_the_signed_time_may_be_up_to_two_minutes_after_the_receipt() -> None:
+    received = "2026-11-21T12:20:00.000Z"
+    assert settings.signed_in_time("2026-11-21T12:22:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:22:00.001Z", received)
+    assert settings.signed_in_time("2026-11-21T12:00:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:00:00.000Z", "yesterday")
+
+
 def test_invalid_settings_events_are_refused_and_audited(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)

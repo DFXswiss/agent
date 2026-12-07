@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_platform import eventio, wgsettings
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -129,7 +130,7 @@ def test_the_signed_time_decides_the_newest_settings(tool: Tool, hub: HubFake, a
     """The newest event by its signed header (`ts`, then the ID) wins, never by its scope position; a change is signed
     after the newest one shown, also when this device's clock is behind it."""
     wg = default_wg(hub, account)
-    ahead = now_ms_text(timedelta(hours=1))
+    ahead = now_ms_text(timedelta(minutes=1))
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/ahead"]}, ts=ahead)
     position = len(hub.events[wg])
     earlier = {**wgsettings.DEFAULTS, "repositories": ["acme/earlier"]}
@@ -142,7 +143,7 @@ def test_the_signed_time_decides_the_newest_settings(tool: Tool, hub: HubFake, a
     assert signed == format_time(parse_time(ahead) + timedelta(milliseconds=1))
     assert tool.run("repos", "list", "--wg", wg)[1]["repositories"] == ["acme/ahead", "acme/new"]
     # the same signed time: the greater event ID wins
-    same = now_ms_text(timedelta(hours=2))
+    same = now_ms_text(timedelta(minutes=1, seconds=40))
     low, high = sorted([uuid7(), uuid7()])
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/high"]}, ts=same, event_id=high)
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/low"]}, ts=same, event_id=low)
@@ -157,7 +158,7 @@ def test_a_change_is_signed_after_an_event_this_user_cannot_open(
     wg = default_wg(hub, account)
     shown_ts = now_ms_text(-timedelta(hours=1))
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/shown"]}, ts=shown_ts)
-    ahead = now_ms_text(timedelta(hours=1))
+    ahead = now_ms_text(timedelta(minutes=1))
     hidden = own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/hidden"]}, ts=ahead)
     real = eventio.open_all
 
@@ -170,7 +171,7 @@ def test_a_change_is_signed_after_an_event_this_user_cannot_open(
     shown = tool.run("wg", "settings", "--wg", wg)[1]
     assert (shown["settings"]["repositories"], shown["ts"], shown["newest_ts"]) == (["acme/shown"], shown_ts, ahead)
     changed = tool.run("repos", "allow", "--wg", wg, "--repo", "acme/new")[1]
-    assert changed["repositories"] == ["acme/new", "acme/shown"]
+    assert changed["repositories"] == ["acme/shown", "acme/new"]
     signed = hub.events[wg][-1]["event"]["header"]["ts"]
     assert signed == format_time(parse_time(ahead) + timedelta(milliseconds=1))
 
@@ -179,8 +180,33 @@ def test_a_new_settings_event_is_signed_now_or_after_the_newest() -> None:
     before = parse_time(format_time(datetime.now(UTC)))  # header times hold milliseconds
     for newest in (None, format_time(before - timedelta(hours=1))):
         assert before <= parse_time(wgsettings.signed_after(newest)) <= datetime.now(UTC)
-    ahead = format_time(before + timedelta(hours=1))
+    ahead = format_time(before + timedelta(minutes=1))
     assert wgsettings.signed_after(ahead) == format_time(parse_time(ahead) + timedelta(milliseconds=1))
+
+
+def test_no_settings_event_is_signed_after_one_two_minutes_or_more_ahead_of_the_clock() -> None:
+    for newest in (now_ms_text(timedelta(seconds=wgsettings.FUTURE_S + 1)), "9999-12-31T23:59:59.999Z"):
+        with pytest.raises(PlatformError) as refused:
+            wgsettings.signed_after(newest)
+        assert (refused.value.code, refused.value.fields) == ("hub_refused", {"hub_error": "time_skew"})
+
+
+def test_a_settings_event_signed_ahead_of_its_receipt_is_left_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """An event signed more than two minutes after the hub received it counts nowhere: neither as the shown settings
+    nor as the time a change is signed after (module docstring)."""
+    wg = default_wg(hub, account)
+    shown_ts = now_ms_text(-timedelta(hours=1))
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/shown"]}, ts=shown_ts)
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": []}, ts="9999-12-31T23:59:59.999Z")
+    shown = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (shown["settings"]["repositories"], shown["ts"], shown["newest_ts"]) == (["acme/shown"], shown_ts, shown_ts)
+    assert shown["unverified"] == 1
+    changed = tool.run("repos", "allow", "--wg", wg, "--repo", "acme/new")[1]
+    assert changed["repositories"] == ["acme/shown", "acme/new"]
+    assert tool.run("repos", "list", "--wg", wg)[1]["repositories"] == ["acme/shown", "acme/new"]
+    assert wgsettings.signed_in_time("2026-11-21T12:22:00.000Z", "2026-11-21T12:20:00.000Z")
+    assert not wgsettings.signed_in_time("2026-11-21T12:22:00.001Z", "2026-11-21T12:20:00.000Z")
+    assert not wgsettings.signed_in_time("2026-11-21T12:00:00.000Z", None)
 
 
 def test_settings_need_write_access(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
