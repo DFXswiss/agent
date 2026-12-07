@@ -10,16 +10,18 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_runner.github import snapshot
-from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
+from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, Ended, WorkVms
 
@@ -27,6 +29,8 @@ from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, World, session
 
 OTHER = "0193000a-0000-7000-8000-0000000000a7"
 """A second main session of the task (a restarted session whose predecessor still runs a job)."""
+OPERATION = "0193000a-0000-7000-8000-0000000000f1"
+"""The operation that opens a platform browser."""
 
 
 @pytest.fixture
@@ -226,6 +230,45 @@ def test_the_idle_pressure_and_sweep_passes_change_nothing_while_the_volume_is_a
 
     assert world.run(body) == ([], 0, 0)
     assert states(world) == {"task": "running"}
+
+
+def test_the_browser_idle_pass_and_its_sweep_change_nothing_while_the_volume_is_away(world: World) -> None:
+    """The idle pass of the platform browser sessions deletes their VMs through `WorkVms.delete`: with the volume away
+    the row would be marked deleted while the disk stays. An idle browser session and an orphan browser VM wait for
+    the volume and go once it is back."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, str], list[str]]:
+        browsers = Browsers(workvms=vms)
+        operation: Any = SimpleNamespace(id=OPERATION)
+        await browsers.open(
+            OperationContext(
+                context=None,
+                operation=operation,
+                session=session(),
+                params={"idle_seconds": 60},
+                data={},
+                attempt=1,
+                env="env",
+            )
+        )
+        world.now = START + timedelta(days=1)  # idle long enough
+        world.volume = False
+        idle = await browsers.idle_pass()
+        with psycopg.connect(world.dsn, autocommit=True) as conn:  # its VM is an orphan now
+            conn.execute(
+                "UPDATE runner.browser_session SET state = 'closed', closed_at = %s, close_reason = 'browser_idle'",
+                (world.now,),
+            )
+        orphan = await browsers.sweep()
+        kept = states(world)
+        world.volume = True
+        return idle, orphan, kept, await browsers.sweep()
+
+    idle, orphan, kept, swept = world.run(body)
+    assert (idle, orphan) == ([], [])
+    assert kept == {"browser": "running"}
+    assert len(swept) == 1  # with the volume back the orphan goes
+    assert states(world) == {"browser": "deleted"}
 
 
 def test_the_start_reconciliation_waits_for_the_volume(world: World) -> None:

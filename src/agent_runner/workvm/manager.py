@@ -701,7 +701,8 @@ class WorkVms:
     async def _volume_away(self) -> bool:
         """The volume of the slot homes is not in place on a device with slots: Lima finds no slot home, a listing is
         empty, a job list fails and a deletion counts as done - the passes that would stop or delete VMs on that
-        (`slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`) change nothing meanwhile."""
+        (`slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, and the browser's `Browsers.idle_pass` and
+        `Browsers.sweep`) change nothing meanwhile."""
         return bool(self.deps.settings.slots) and not await self.deps.volume_ok()
 
     async def volume_pass(self) -> bool:

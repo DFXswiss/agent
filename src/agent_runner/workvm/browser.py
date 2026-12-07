@@ -683,7 +683,11 @@ class Browsers:
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`)."""
+        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`). Nothing while the volume
+        of the slot homes is away (`WorkVms._volume_away`): a deletion would count as done and mark the VM deleted
+        while its disk stays; the next round closes them."""
+        if await self.workvms._volume_away():
+            return []
         now = self.now()
         closed = await self._close_all(
             "browser_idle",
@@ -715,7 +719,10 @@ class Browsers:
 
     async def sweep(self) -> list[str]:
         """Delete live browser VMs that no open browser session refers to (left by a race with a teardown) unless
-        their session is starting one now; returns their IDs."""
+        their session is starting one now; returns their IDs. Nothing while the volume of the slot homes is away
+        (`WorkVms._volume_away`)."""
+        if await self.workvms._volume_away():
+            return []
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []
         for vm in await vm_records.live(self.db, "starting", "running", "stopping", "stopped"):

@@ -323,7 +323,8 @@ state file while it waits and asks systemd once, for its answer.
   `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
   `agent-runner-workvm-volume` fires after 2 minutes. No pass that stops or deletes VMs changes anything meanwhile -
   the slot pass, the start reconciliation (`slot_pass_held` / `reconcile_held cause=volume_not_in_place`), the idle
-  pass, the pressure pass and the sweep: without the slot homes every VM would look gone, a job list fails and a
+  pass, the idle pass of the platform browser sessions with its sweep of browser VMs, the pressure pass and the sweep:
+  without the slot homes every VM would look gone, a job list fails and a
   deletion counts as done. One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed
   mount is logged once per absence, and a start waits up to 90 s for it before it answers
   `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`). `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this

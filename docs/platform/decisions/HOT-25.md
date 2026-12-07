@@ -68,8 +68,8 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      replaces "no new sudo right" above for these two commands and goes beyond E-25 by the owner's order. The daemon
      looks every round (`volume_pass`), mounts back, alerts (`runner.alert workvm_volume`, the gauge
      `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away no pass
-     stops or deletes VMs - the slot pass, the start reconciliation, the idle pass, the pressure pass and the sweep
-     (Lima lists no instance, a job list fails and a deletion counts as done then) - and a start waits up to 90 s for
+     stops or deletes VMs - the slot pass, the start reconciliation, the idle pass, the idle pass of the platform
+     browser sessions with its sweep of browser VMs, the pressure pass and the sweep (Lima lists no instance, a job list fails and a deletion counts as done then) - and a start waits up to 90 s for
      it, a tool call not (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 

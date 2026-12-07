@@ -292,6 +292,28 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_beyond_the_count_whose_step_fails_stays_left_over(world: World) -> None:
+    """HOT-59: the leftover of a slot beyond the daemon's count whose step fails (here its deletion) stays in `left`,
+    the step is logged as failed, and the reconciliation is not done; the VM of the slot it has is taken up."""
+
+    async def body(vms: WorkVms) -> tuple[list[int], bool]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(vm: Any, **kwargs: Any) -> bool:
+            raise RuntimeError("down")
+
+        fewer.delete = broken  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return [vm.slot for vm in fewer.left or ()], fewer.reconciled
+
+    left, reconciled = world.run(body)
+    assert (left, reconciled) == ([1], False)
+    assert any(line.startswith("runner.workvm step_failed step=reconcile workvm_id=") for line in world.logs)
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_reconcile_lists_a_slot_once_for_all_its_vms(world: World) -> None:
     """A stopped VM and a running one share the only slot: Lima is asked for that slot once, both are taken up."""
     world.settings = replace(world.settings, slots=1)
