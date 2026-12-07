@@ -8,8 +8,8 @@
 //   other order sorts the loaded rows, with "Load all" (the bounded scan of ADR-086, with the count of loaded tasks).
 // - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); GitHub
 //   organisation and repository are the dashboard's GitHub filters (one control each, the dashboard hides its own while
-//   the column is shown); the title (a filter of its own, next to the dashboard's search), labels and custom fields
-//   filter the opened values in the browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a
+//   the column is shown); the title's header is the dashboard's search (the search field above is hidden while the
+//   column is shown); labels and custom fields filter the opened values in the browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a
 //   text, options (labels and long option lists through the `Picker`, 20 at a time with a search), a range or
 //   yes / no / empty.
 // - Inline edit of a cell where the user may write the task: status, urgency, person (a member of the row's
