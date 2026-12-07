@@ -730,8 +730,9 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > the epochs of the platform key above once the central family covers them, and refuses such a device the credential
 > reads and notices of this section. From step P1 the hub can route the device requests and operations that need a
 > credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`, `github.pull_status`, the GitHub
-> operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 they go only there. This
-> section describes the state built today.
+> operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 those of sessions on platform
+> devices go only there (devices of an organization: ADR-538 §6, D-538-1). This section describes the state built
+> today.
 
 ## 5. Browser live channel
 
@@ -1172,7 +1173,7 @@ acting user it is rejected at once and uses nobody's connection, HOT-14); the MC
 with `github_not_connected` ("The person who gave this instruction did not connect GitHub within 15 minutes."). At most 3 held operations
 per session (more are rejected at once) and at most one `waiting` event per session per 60 s. `github.request_connection` lets a session ask for the connection without another type: held
 while the acting user is not connected and the device may receive that connection (a `cred` reader of the user, or a
-certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once. Target of ADR-538 (rule E-58): from step P4 these operations run on a central executor only (§4.16 note).
+certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once. Target of ADR-538 (rule E-58): from step P4 these operations of sessions on platform devices run on a central executor only (§4.16 note).
 
 Held for access (KOR-65, rule E-29, ADR-077): a repository-level pre-check that GitHub refuses for access - `404`, or
 a `403` for an organisation's OAuth App restriction, its ban of classic tokens or SAML single sign-on - is held the

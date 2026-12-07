@@ -98,13 +98,16 @@ request, `adr/README.md`.)
 - No provider credential ever reaches a runner device or a VM. A grant that leaks gives model access for one session
   until it ends, metered to that session.
 - **Devices of an organization** (a customer's own hardware): their sessions' model traffic would pass DFX's central
-  relay. That is open decision D-538-1 (section 9); until it is taken they use the same relay.
+  relay. That is open decision D-538-1 (section 9); until it is taken they keep today's model provisioning, as part of
+  the recorded exception of section 6, and the central relay opens no credential of an organization only because one
+  of its own devices runs a session.
 
 ### 4. Operations and device requests with credentials
 
 - The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-  `github.pull_status`) to a central executor. Registration, rights and dedupe at the hub do not change.
+  `github.pull_status`) to a central executor - for sessions on platform devices; devices of an organization are the
+  recorded exception of section 6 until D-538-1. Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*`, task
   operations). Where a GitHub operation touches a workspace, the runner only carries ciphertext between the central
   executor and the guest: `github.checkout` – the central executor fetches the archive and seals it to the guest's key
@@ -215,7 +218,8 @@ request, `adr/README.md`.)
   exception until open decision D-538-1 is taken: the rule E-58 covers them as well, but how a customer's credentials
   reach central work without handing that customer's keys to DFX's central executor (section 4a) is the owner's
   decision. Until then they keep the `cred` wraps they receive with the consent of ADR-060, the credential functions
-  they run today and the host programs these need; the deletions, refused settings and removals below and the failure
+  they run today (their model provisioning, section 3, and the operations and device requests of section 4 for their
+  own sessions) and the host programs these need; the deletions, refused settings and removals below and the failure
   of `hardware_only` apply to platform devices only, and on a device of an organization `hardware_only` keeps warning.
   The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
@@ -246,7 +250,8 @@ path is removed only after every running session moved over by itself.
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so.
-4. **P3 central model relay**: new sessions and every renewal of a running session's provisioning get a relay grant
+4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
+   section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.

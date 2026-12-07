@@ -1736,10 +1736,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-58](../KONZEPT.md#e-58)): a runner device holds
-> no provider credential; the gateway's upstream becomes the central model relay, and selection, quota measurement,
-> renewal and the operator pool run in the central executor. This section describes the state built today until the
-> packages P2–P6 of ADR-538 change it (open deviation in [KONZEPT part D](../KONZEPT.md#d-offen)).
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-58](../KONZEPT.md#e-58)): a runner device of
+> the platform holds no provider credential; the gateway's upstream becomes the central model relay, and selection,
+> quota measurement, renewal and the operator pool run in the central executor. Devices of an organization keep
+> today's model provisioning until open decision D-538-1 (ADR-538 §3, §6). This section describes the state built
+> today until the packages P2–P6 of ADR-538 change it (open deviation in [KONZEPT part D](../KONZEPT.md#d-offen)).
 
 ### 10.1 Selection
 
