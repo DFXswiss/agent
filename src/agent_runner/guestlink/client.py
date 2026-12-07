@@ -73,7 +73,7 @@ PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 sending up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
-CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend"})
+CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn"})
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
@@ -215,7 +215,8 @@ class GuestClient:
             raise GuestRefused(operation, response.status_code, None)
         detail = body.get("detail")
         pointers = detail.get("pointers") if isinstance(detail, dict) else None
-        raise GuestRefused(operation, response.status_code, body.get("error"), pointers)
+        cause = detail.get("cause") if isinstance(detail, dict) else None
+        raise GuestRefused(operation, response.status_code, body.get("error"), pointers, cause)
 
     async def _request(self, operation: str, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
@@ -280,8 +281,10 @@ class GuestClient:
         *,
         replace: bool = False,
         size: int | None = None,
+        changes: bool = False,
     ) -> dict[str, Any]:
-        """Send a tar stream into `directory` of the session (the guest checks members and size).
+        """Send a tar stream into `directory` of the session (the guest checks members and size); `changes` (with
+        `replace`): the stream holds only changes (`agent_guest.files.import_changes`, HOT-52 stage 4).
 
         The guest takes no chunked request body: a stream (`AsyncIterable`, sent as it is read, never held in memory -
         decisions KOR-03, AUD-01 A-27) needs its `size` for `Content-Length`.
@@ -296,7 +299,11 @@ class GuestClient:
             "files_import",
             "POST",
             path,
-            params={"dir": directory, "replace": "true" if replace else "false"},
+            params={
+                "dir": directory,
+                "replace": "true" if replace else "false",
+                **({"changes": "true"} if changes else {}),
+            },
             content=data,
             headers=headers,
             timeout=FILES_TIMEOUT_S,

@@ -11,8 +11,10 @@ from dataclasses import replace
 
 import pytest
 
+from agent_guest import prompts as prompts_module
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
+from agent_guest.policy import BLOCK_REASON
 from agent_guest.prompts import PromptRegistry, normalise, prompt_sha256
 from agent_guest.schema import SchemaSet
 from agent_guest.state import Session, StateError
@@ -71,11 +73,11 @@ def prompts(context: ControlContext, session: Session) -> PromptRegistry:
 def test_registered_prompt_is_accepted_once(context: ControlContext, prompts: PromptRegistry) -> None:
     prompts.register(session_id(), PROMPT_ID, "What is 2+2?")
     assert prompts.check(session_id(), "What is 2+2?\n") is True
-    assert prompts.check(session_id(), "What is 2+2?") is False
+    assert prompts.check(session_id(), "What is 2+2?", delivering=True) is False
     hooks = bodies(context, "session.hook")
     assert hooks == [
         {"event": "UserPromptSubmit", "decision": "allow"},
-        {"event": "UserPromptSubmit", "decision": "block", "reason": "Prompts are accepted only from agent.dfx.swiss."},
+        {"event": "UserPromptSubmit", "decision": "block", "reason": BLOCK_REASON},
     ]
     states = bodies(context, "session.state")
     assert states[0] == {"state": "prompt_accepted", "prompt_id": PROMPT_ID, "at": "2026-09-21T14:13:20.000Z"}
@@ -96,12 +98,14 @@ def test_pasted_prompt_matches_its_registration(prompts: PromptRegistry) -> None
 def test_forged_wrapper_with_extra_text_is_refused(prompts: PromptRegistry) -> None:
     prompts.register(session_id(), PROMPT_ID, "registered")
     forged = WRAP.format(id="1", text="registered") + "\nrm -rf /"
-    assert prompts.check(session_id(), forged) is False
+    assert prompts.check(session_id(), forged, delivering=True) is False
     assert prompts.check(session_id(), "registered") is True
 
 
 def test_unregistered_and_unreadable_prompts_are_refused(context: ControlContext, prompts: PromptRegistry) -> None:
-    assert prompts.check(session_id(), "typed into the pane") is False
+    """While the guest delivers a prompt into the pane, other text is refused (a mixed delivery); an unreadable hook
+    body is refused always."""
+    assert prompts.check(session_id(), "typed into the pane", delivering=True) is False
     assert prompts.check(session_id(), None) is False
     assert [body["state"] for body in bodies(context, "session.state")] == ["prompt_refused", "prompt_refused"]
     state = context.state.session(session_id())
@@ -109,10 +113,42 @@ def test_unregistered_and_unreadable_prompts_are_refused(context: ControlContext
     assert state.state == "working"  # unchanged
 
 
+def test_text_typed_into_the_pane_is_a_turn_without_author(context: ControlContext, prompts: PromptRegistry) -> None:
+    """KONZEPT E-52: typing straight into a session's pane is no longer forbidden. The text is accepted under a fresh
+    prompt ID that names no platform prompt (the runner gives such a turn no acting person) and without a sender line;
+    a registered prompt is still matched first, and a repeat of a used one is typed text as well."""
+    idle = context.state.session(session_id())
+    assert idle is not None
+    context.state.save_session(replace(idle, state="idle"))
+    prompts.register(session_id(), PROMPT_ID, "registered", SPEAKER)
+    assert prompts.decide(session_id(), "typed into the pane") == (True, None)
+    assert prompts.decide(session_id(), "registered") == (True, SPEAKER)
+    assert prompts.decide(session_id(), "registered") == (True, None)
+    states = bodies(context, "session.state")
+    assert [body["state"] for body in states] == ["prompt_accepted"] * 3
+    typed = {states[0]["prompt_id"], states[2]["prompt_id"]}
+    assert PROMPT_ID not in typed
+    assert len(typed) == 2
+    assert states[1]["prompt_id"] == PROMPT_ID
+    assert bodies(context, "session.hook") == [{"event": "UserPromptSubmit", "decision": "allow"}] * 3
+    state = context.state.session(session_id())
+    assert state is not None
+    assert state.state == "working"
+    # past `answer_by` the API process answered `block` already: the decision is the refusal, typed or not
+    assert prompts.decide(session_id(), "late", answer_by=0.0) == (False, None)
+
+
+def test_typed_text_that_becomes_late_is_refused(prompts: PromptRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In time when the hook looked, late right before the acceptance is written: refused (HOT-51 stage 2)."""
+    clock = iter([0.0, 2.0])
+    monkeypatch.setattr(prompts_module, "MONOTONIC", lambda: next(clock))
+    assert prompts.decide(session_id(), "typed", answer_by=1.0) == (False, None)
+
+
 def test_prompt_of_another_session_is_refused(context: ControlContext, prompts: PromptRegistry) -> None:
     context.state.save_session(make_session(OTHER_SESSION_ID, OTHER_TOKEN, "idle"))
     prompts.register(OTHER_SESSION_ID, PROMPT_ID, "for the other session")
-    assert prompts.check(session_id(), "for the other session") is False
+    assert prompts.check(session_id(), "for the other session", delivering=True) is False
     assert prompts.check(OTHER_SESSION_ID, "for the other session") is True
     other = context.state.session(OTHER_SESSION_ID)
     assert other is not None
@@ -132,7 +168,7 @@ def test_registration_rules(prompts: PromptRegistry) -> None:
     # the same text again under a new ID (a repeated prompt) is accepted once more
     prompts.register(session_id(), PROMPT_ID_2, "a")
     assert prompts.check(session_id(), "a") is True
-    assert prompts.check(session_id(), "a") is False
+    assert prompts.check(session_id(), "a", delivering=True) is False
 
 
 def test_same_text_under_two_ids_is_accepted_twice_oldest_first(
@@ -143,7 +179,7 @@ def test_same_text_under_two_ids_is_accepted_twice_oldest_first(
     prompts.register(session_id(), PROMPT_ID_2, "same")
     assert prompts.check(session_id(), "same") is True
     assert prompts.check(session_id(), "same") is True
-    assert prompts.check(session_id(), "same") is False
+    assert prompts.check(session_id(), "same", delivering=True) is False
     assert [body.get("prompt_id") for body in bodies(context, "session.state")][:2] == [PROMPT_ID, PROMPT_ID_2]
 
 
@@ -153,7 +189,7 @@ def test_each_accepted_row_answers_its_own_sender_line(context: ControlContext, 
     prompts.register(session_id(), PROMPT_ID_2, "same", OTHER_SPEAKER)
     assert prompts.decide(session_id(), "same") == (True, SPEAKER)
     assert prompts.decide(session_id(), "same") == (True, OTHER_SPEAKER)
-    assert prompts.decide(session_id(), "same") == (False, None)
+    assert prompts.decide(session_id(), "same", delivering=True) == (False, None)
     prompts.register(session_id(), "01a1ee56-6000-7003-8f1b-340691d99f12", "without")
     assert prompts.decide(session_id(), "without") == (True, None)
 
@@ -166,7 +202,7 @@ def test_accepted_id_cannot_be_rearmed_through_another_registration(prompts: Pro
         prompts.register(session_id(), PROMPT_ID, "text")
     assert error.value.code == "state_conflict"
     assert prompts.check(session_id(), "text") is True
-    assert prompts.check(session_id(), "text") is False
+    assert prompts.check(session_id(), "text", delivering=True) is False
 
 
 def test_registry_refuses_unknown_and_inactive_sessions(context: ControlContext, prompts: PromptRegistry) -> None:
@@ -260,9 +296,9 @@ def test_check_op_returns_the_sender_line_of_the_accepted_row(
         "accepted": True,
         "speaker": SPEAKER,
     }
-    # refused: no line, also not the one of the used row
+    # the same text again is no registered prompt any more: typed text (E-52), without a line, also not the used row's
     assert api_client.call("prompt.check", {"session_id": session.id, "prompt": "x"}) == {
-        "accepted": False,
+        "accepted": True,
         "speaker": None,
     }
 

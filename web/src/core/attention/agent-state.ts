@@ -4,8 +4,9 @@
 // the agent's state).
 //
 // - `working` "Agent is working" only while a session really works: the record's phase `working` while the main
-//   session is not known or works, `operation` (the platform executes an action of the agent) and `subagents`
-//   (helpers work);
+//   session is not known or works, `operation` (the platform executes an action of the agent), `subagents`
+//   (helpers work) and `github_wait` (an action waits for the GitHub account's quota and the platform goes on with it
+//   by itself; the card names the time next to the word, HOT-52);
 // - `result` "Result ready – waiting for you": the agent ended its turn (`done/idle`, a main session that is idle or
 //   ended);
 // - `question` "Question for you": every record of `needs_decision` (a question, an approval or another decision)
@@ -57,7 +58,7 @@ export interface AgentStateInput {
 }
 
 /** The phases of `working` in which a session works whatever the main session's own state is. */
-const BUSY: ReadonlySet<string> = new Set(['operation', 'subagents']);
+const BUSY: ReadonlySet<string> = new Set(['operation', 'subagents', 'github_wait']);
 /** The phases of `working` before the agent works. */
 const BEFORE: ReadonlySet<string> = new Set(['queued', 'starting']);
 
@@ -115,7 +116,10 @@ export function overviewHint(
 
 type Hint = (row: Pick<TaskRow, 'state'>) => Pick<AttentionRow, 'category' | 'reason'>;
 
-/** What a list filtered by a situation (HOT-53, `?situation=`) knows of a row's record. */
+/**
+ * What a list filtered by a situation (HOT-53, `?situation=`) knows of a row's record. The situation `working` has the
+ * name of the overview `working` and comes through the same parameter, so `overviewHint` answers it before this table.
+ */
 const SITUATION_HINT: Readonly<Record<string, Hint>> = {
   answer: () => ({ category: 'needs_decision', reason: 'question' }),
   person: () => ({ category: 'needs_decision', reason: 'assigned' }),
@@ -125,7 +129,6 @@ const SITUATION_HINT: Readonly<Record<string, Hint>> = {
   paused: () => ({ category: 'blocked', reason: 'quota_wait' }),
   result: () => ({ category: 'done', reason: 'idle' }),
   todo: () => ({ category: 'done', reason: 'unstarted' }),
-  working: (row) => ({ category: 'working', reason: WORKING_PHASE[row.state] ?? '' }),
 };
 
 /** The phase of `working` a task row tells by itself (the start before the agent works). */

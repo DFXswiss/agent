@@ -30,7 +30,8 @@ R = "real"
 A = "ARRAY"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
-    "schema_version": [("version", INT), ("name", T), ("checksum", T), ("applied_at", TS)],
+    # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
+    "schema_version": [("version", BI), ("name", T), ("checksum", T), ("applied_at", TS)],
     # 2.1
     "principal": [("id", U), ("kind", T), ("created_at", TS), ("disabled_at", TS)],
     "user_identity": [
@@ -54,7 +55,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
-    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0075)
+    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0081_hosted_orchestrator_tasks)
     "hosted_orchestrator_task": [("task_id", U), ("user_id", U), ("created_at", TS), ("number", INT)],
     "passkey": [
         ("credential_id", B),
@@ -371,6 +372,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
         ("local_control", T),  # migration 0065: a control kept for that call
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
+        ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
+        ("github_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -538,6 +541,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
+    # the public part of a company record that holds a GitHub App (ADR-681, migration 0079_github_app)
+    "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -698,6 +703,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the workgroup of a personal rules record as its owner's client tells it (migration
+    # 0075_personal_rules_per_workgroup, ADR-478 section 3)
+    "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
     "push_subscription": [
@@ -1196,7 +1204,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
-        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0070
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0080_agents_alongside
+        ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1230,6 +1239,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
+        ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
         # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
@@ -1238,6 +1248,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("mailbox_use", "USING gin (wgs)"),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
+        ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
@@ -1354,6 +1365,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "vnc.open",
                 "mac.restore",
                 "process.profile",
+                "terminal.attach",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),

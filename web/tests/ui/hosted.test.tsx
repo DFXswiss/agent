@@ -5,7 +5,7 @@
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Hosted, HostedEnv, Progress, Started } from '../../src/core/agents/hosted';
+import type { Hosted, HostedEnv, HostedStatus, Progress, Started } from '../../src/core/agents/hosted';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -37,6 +37,15 @@ const SECOND = '01a22cd6-b129-7aaa-b1b6-1149bfc846bc';
 const NEW = '01a22cd6-b129-7bbb-b1b6-1149bfc846bc';
 const SESSION = '01a22cdd-9c7d-774b-b550-7da7c7bb9bee';
 const T = Date.parse('2026-11-30T12:00:00.000Z');
+const RUNNING: HostedStatus = {
+  phase: 'running',
+  step: null,
+  since: T,
+  reason: null,
+  until: null,
+  resumable: false,
+  promptWaiting: false,
+};
 
 function hosted(t: TaskWorld, task: string, overrides: Partial<Hosted> = {}): Hosted {
   return {
@@ -48,6 +57,7 @@ function hosted(t: TaskWorld, task: string, overrides: Partial<Hosted> = {}): Ho
     createdAt: T,
     session: { sessionId: SESSION, state: 'working', deviceId: t.devices[0]!.id },
     agent: { agentId: SESSION, state: 'active', lastUsedAt: T + 60_000 },
+    status: RUNNING,
     ...overrides,
   };
 }
@@ -69,7 +79,7 @@ function starts(step: Parameters<Progress>[0], task: string) {
   let report: Progress = () => undefined;
   mocks.startHosted.mockImplementationOnce(async (_env: HostedEnv, _target: string | null, progress: Progress) => {
     report = progress;
-    progress(step, task);
+    progress(step, task, null);
     return pending.promise;
   });
   return { ...pending, report: (...args: Parameters<Progress>) => report(...args) };
@@ -189,7 +199,7 @@ describe('OrchestratorScreen', () => {
     expect(env.prompt).toContain('You are my orchestrator');
     expect(env.live?.()).toBe(true);
     await env.sleep(0);
-    expect(await screen.findByTestId('hosted.step')).toHaveTextContent('The session is starting');
+    expect(await screen.findByTestId('hosted.step')).toHaveTextContent("Following the orchestrator's session");
     await act(async () => run.resolve({ orgId: t.org, taskId: NEW, sessionId: SESSION }));
     expect(await screen.findByTestId('task.page')).toBeInTheDocument();
   });
@@ -223,7 +233,7 @@ describe('OrchestratorScreen', () => {
     view.unmount();
     const env = mocks.startHosted.mock.calls[0]![0] as HostedEnv;
     expect(env.live?.()).toBe(false);
-    resolved.report('session', NEW);
+    resolved.report('session', NEW, null);
     await act(async () => resolved.resolve({ orgId: 'o', taskId: NEW, sessionId: SESSION }));
     const again = await mount();
     const rejected = starts('create', NEW);

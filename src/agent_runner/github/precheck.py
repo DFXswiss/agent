@@ -11,10 +11,12 @@ identity's token:
   executor (`allowed`) and whether it restricts at all (`restricted`; false without a list: then every repository is
   allowed, KOR-30).
 - `verified_connection(request)` (`github.request_connection`, KOR-25): the acting user's **own** connection (the
-  primary record, `ops.actor_client`): `GET /user` with its token, so a revoked token is not answered with its login:
-  `401` -> `github_not_connected` (the runner holds the operation and the acting user is asked to connect again), an
-  account other than the record's `user_id` -> `identity_unavailable`, any other failure -> `upstream_error`. Its data
-  names that record (`github_identity`) and the acting user.
+  primary record, `ops.actor_client`): `GET /user` with its token, so a revoked token is not answered with its login: no
+  record -> `github_not_connected` (held) while the connection may still reach this device, else `identity_unavailable`
+  at once (`identity.waiting_helps`, `identity.NOT_READER`); `401` -> `github_not_connected` (the runner holds the
+  operation and the acting user is asked to connect again), an account other than the record's `user_id` ->
+  `identity_unavailable`, any other failure -> `upstream_error`. Its data names that record (`github_identity`) and the
+  acting user.
 - `repo_access(request)` (every type with `repo`): additionally `GET /repos/{repo}` with the resolved identity's
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
@@ -55,7 +57,11 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
         async with ops.actor_client(request.context, request.operation) as client:
             answer = await client.request("GET", "/user")
     except ops.NotConnected:
-        raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
+        # held only while the connection may still reach this device (`identity.waiting_helps`)
+        user = request.operation.actor_id
+        if user is None or await identity.waiting_helps(request.context, user):
+            raise identity.not_connected() from None
+        raise identity.not_reader() from None
     except GitHubError as error:
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None

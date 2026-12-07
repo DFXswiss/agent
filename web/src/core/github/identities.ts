@@ -10,30 +10,16 @@
 //   exactly what `contracts/credentials/github.json` allows. Only the login, display name, source, scopes, the GitHub
 //   account ID, whether the record holds a signing key, the connection time and whether the token is one the platform
 //   minted leave this module – never the token or the key seed. A record that does not verify is kept as
-//   `unverifiable` with its code. Company records stay `company` (organization, times; the login only when this
-//   browser stored the record in this sign-in, `knownLogins`); `companyProblem` checks each one as the devices do
-//   (ADR-432 section 5: header, an author that is an active admin of the organization or an active agent of one that
-//   no verified log revokes, and the author signature) and keeps the code of a record that fails as `problem`
-//   (`author_revoked` for an agent revoked explicitly), so the screen names the reason and the one step that repairs
-//   it and no task is offered the account. The result goes to the `githubIdentities` slice; the
-//   single connection of before (`connection.ts`) stays the primary record.
+//   `unverifiable` with its code. Company records stay `company` (organization, times); one whose newest version a
+//   revoked agent wrote (ADR-082 section 9.14: a new pairing superseded the admin's agent) is marked `revokedAuthor`:
+//   the devices refuse it, so it is offered to no task, and the organization's GitHub screen says "not verifiable".
+//   The browser writes no company record: a company account is a GitHub App the agent tool stores (ADR-681). A company record that holds a GitHub App carries the App's ID and slug from the hub's metadata (`app`,
+//   ADR-681) and is named by its bot login `<slug>[bot]` (`botLogin`). The result goes to the `githubIdentities` slice;
+//   the single connection of before (`connection.ts`) stays the primary record.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
 //   `PUT /v1/tasks/{task}/github-identity` (the task row in the store follows); `outdatedDevices` reads the devices of a
 //   `409 peer_outdated` (`detail.devices`, when the hub names them).
-// - `storeCompanyIdentity`: the final answer of a company account's `github.connect` carries the credential body for
-//   the requesting admin (`companyBody`). The admin's client writes it to the record being reconnected (same ID,
-//   version + 1) or to a new UUIDv7 (version 1), under a fresh key of a new epoch of the organization's `cred` scope:
-//   the epoch after the newest one the hub lists for the organization's records, the key wrapped (and the wrap
-//   signed) for every reader device – the active devices of the organization assigned to one of its workgroups, keys
-//   from the verified log, decertified platform devices left out – the body sealed under it (header owner = the
-//   organization, author = the admin), all in one `PUT /v1/github-identities/{id}` with `key {epoch, wraps}`. The key
-//   is dropped afterwards: the admin cannot read the record back. One retry after `version_conflict` or `epoch_stale`
-//   (another admin wrote meanwhile) with a fresh list. The hub answers an epoch that is not the scope's next one with
-//   `409 version_conflict` and `detail.expected` = the epoch it expects (after the record with the newest epoch was
-//   deleted the scope's epoch is higher than any listed record's); a version conflict of the record answers the same
-//   code. So when the record's version is unchanged in the fresh list, the retry takes `detail.expected` as the epoch
-//   (never lower than the listed one; as the agent tool, `agent_platform.identities`).
 // - `rewrapOwnIdentities` (job `github-rewrap`, and after a `CK` rotation): own non-primary records whose epoch is
 //   older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the user). Records the browser
 //   cannot open are left alone; a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
@@ -42,31 +28,30 @@
 // - `usableIdentities` / `identityName`: the identities a task may choose (own accounts and the company accounts of
 //   its organization enabled for its workgroup; only own accounts in a private organization, ADR-113) and the name of
 //   an identity for the Operations tab.
-import { uuid7 } from '../encoding/ids';
-import { b64uDecode } from '../encoding/b64u';
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { Secret } from '../crypto/secret';
 import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
-import { buildWraps } from '../log/catchup';
-import { excludedFor } from '../log/platform';
-import { ORG, type OrgState, USER } from '../log/state';
-import { compareSlots, CRED, credReaders, revokedAgents } from '../log/wraps';
+import { ORG, USER } from '../log/state';
+import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
-import { verifiedPlatform } from '../org/batch';
 import { isRecord } from '../registry';
 import { type GithubBody, isGithubBody, type Source } from '../requests/bodies';
-import { RequestError, type RequestView, type RequestsContext } from '../requests/client';
-import { noteCompanyLogin, setGithubIdentities } from '../store/slices/githubIdentities';
-import { orgEntry } from '../store/slices/orgs';
+import { RequestError, type RequestsContext } from '../requests/client';
+import { setGithubIdentities } from '../store/slices/githubIdentities';
 import { putTasks } from '../store/slices/tasks';
-import { authorKey, isRevocable, KIND } from './connection';
+import { authorKey, isRevocable, KIND, verifiedStates } from './connection';
 
 export type OwnerKind = 'user' | 'org';
 export type DefaultScope = 'org' | 'wg';
+
+/** The public part of the GitHub App a company record holds (`github_app`, ADR-681). */
+export interface GithubApp {
+  readonly appId: number;
+  readonly slug: string;
+}
 
 /** What the hub lists of an identity (`github_identity_meta`). */
 export interface IdentityMeta {
@@ -78,6 +63,8 @@ export interface IdentityMeta {
   readonly epoch: number;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The GitHub App a company record holds (ADR-681); null without one or from a hub before. */
+  readonly app: GithubApp | null;
 }
 
 /** What may be shown of an opened own identity (never the token or the key seed). */
@@ -96,9 +83,9 @@ export interface IdentityAccount {
 }
 
 export type VerifiedIdentity = IdentityMeta & { readonly status: 'verified'; readonly account: IdentityAccount };
-/** A company account: metadata only (no browser can open it, KM-35); `problem` is the code of a record the devices
- * would refuse (`companyProblem`), absent while it verifies or cannot be checked here. */
-export type CompanyIdentity = IdentityMeta & { readonly status: 'company'; readonly problem?: string };
+/** A company account: metadata only (no browser can open it, KM-35). `revokedAuthor`: its newest version was written
+ *  by a revoked agent, so the devices refuse it ("not verifiable", ADR-082 section 9.14) until it is connected again. */
+export type CompanyIdentity = IdentityMeta & { readonly status: 'company'; readonly revokedAuthor?: true };
 
 export type GithubIdentity =
   VerifiedIdentity | CompanyIdentity | (IdentityMeta & { readonly status: 'unverifiable'; readonly code: string });
@@ -133,6 +120,19 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown, min: number): value is number =>
   Number.isSafeInteger(value) && (value as number) >= min;
 
+/** The slug of a GitHub App (`contracts/api/objects.json` `github_app`). */
+const SLUG = /^[a-z0-9][a-z0-9-]{0,33}$/;
+
+/** `app` of `github_identity_meta`: null, missing (a hub before ADR-681) or `{app_id, slug}`. */
+const isApp = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    isCount(value.app_id, 1) &&
+    isText(value.slug) &&
+    SLUG.test(value.slug));
+
 const isMeta = (value: unknown): boolean =>
   isRecord(value) &&
   isText(value.id) &&
@@ -142,7 +142,15 @@ const isMeta = (value: unknown): boolean =>
   isCount(value.version, 1) &&
   isCount(value.epoch, 1) &&
   isText(value.created_at) &&
-  isText(value.updated_at);
+  isText(value.updated_at) &&
+  isApp(value.app);
+
+/** The checked `app` of a listed identity (`isApp`). */
+const appOf = (value: unknown): GithubApp | null =>
+  isRecord(value) ? { appId: value.app_id as number, slug: value.slug as string } : null;
+
+/** The bot user a GitHub App acts as (ADR-681): `<slug>[bot]`. */
+export const botLogin = (app: GithubApp): string => `${app.slug}[bot]`;
 
 const isDefault = (value: unknown): boolean =>
   isRecord(value) &&
@@ -177,6 +185,7 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
       epoch: item.epoch as number,
       createdAt: item.created_at as string,
       updatedAt: item.updated_at as string,
+      app: appOf(item.app),
     })),
     defaults: (body.defaults as Record<string, unknown>[]).map((item) => ({
       scope: item.scope as DefaultScope,
@@ -256,42 +265,22 @@ export function accountOf(body: GithubBody): IdentityAccount {
 const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
-/** The author code of `author_revoked` (ADR-432 section 5): the agent that wrote the record was revoked. */
-export const AUTHOR_REVOKED = 'author_revoked';
-
 /**
- * Why the company record `meta` would be refused by the organization's devices (module comment), null when it verifies
- * or cannot be checked in this browser (the organization's log is not verified here, or the hub refuses the read).
+ * Whether the newest version of the company record `id` was written by a revoked agent (superseded by a new pairing or
+ * removed by its user, `revokedAgents` over the verified, unblocked logs; ADR-082 section 9.14): the devices refuse it
+ * (`agent_runner/credentials/identities`) and nobody but a device can open it to re-sign it. False when the record
+ * cannot be read.
  */
-export async function companyProblem(context: RequestsContext, meta: IdentityMeta): Promise<string | null> {
-  const orgs = context.store.getState().orgs.byId;
-  const entry = orgs[meta.ownerId];
-  if (entry === undefined || entry.log === null || entry.blocked !== null) return null;
+async function companyAuthorRevoked(context: RequestsContext, id: string): Promise<boolean> {
   let answer: unknown;
   try {
-    answer = await fetchIdentity(context, meta.id);
+    answer = await fetchIdentity(context, id);
   } catch {
-    return null;
+    return false;
   }
-  if (answer === null) return null;
   const record = isRecord(answer) ? answer.record : null;
-  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : null;
-  if (header === null || header.id !== meta.id || header.owner !== meta.ownerId || header.kind !== KIND)
-    return 'header_invalid';
-  const author = String(header.author);
-  const states = Object.values(orgs).flatMap((found) =>
-    found.log === null || found.blocked !== null ? [] : [found.log.state],
-  );
-  if (revokedAgents(states).has(author)) return AUTHOR_REVOKED;
-  const state = entry.log.state;
-  const principal = state.isAdmin(author) ? state.principals.get(author) : undefined;
-  if (principal === undefined) return 'wrap_unauthorized';
-  try {
-    await verifyCredential(record, b64uDecode(principal.sig));
-  } catch (error) {
-    return openCode(error);
-  }
-  return null;
+  const author = isRecord(record) && isRecord(record.header) ? record.header.author : null;
+  return typeof author === 'string' && revokedAgents(verifiedStates(context.store)).has(author);
 }
 
 /** Loads, verifies and stores every identity of the user (module comment). */
@@ -305,8 +294,8 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
   const identities: GithubIdentity[] = [];
   for (const meta of list.identities) {
     if (meta.ownerKind === ORG) {
-      const problem = await companyProblem(context, meta);
-      identities.push(problem === null ? { ...meta, status: 'company' } : { ...meta, status: 'company', problem });
+      const revoked = await companyAuthorRevoked(context, meta.id);
+      identities.push({ ...meta, status: 'company', ...(revoked && { revokedAuthor: true as const }) });
       continue;
     }
     const answer = await fetchIdentity(context, meta.id);
@@ -381,14 +370,7 @@ export function outdatedDevices(error: unknown): readonly string[] | null {
   return Array.isArray(devices) && devices.length > 0 && devices.every(isText) ? devices : null;
 }
 
-// --- company accounts ---
-
-/** The credential body of the final answer of a company account's `github.connect`, or null. */
-export function companyBody(view: RequestView): GithubBody | null {
-  const last = view.responses.filter((item) => item.status === 'verified').at(-1);
-  const body = last?.body;
-  return body?.step === 'done' && body.body !== undefined ? body.body : null;
-}
+// --- writing own records ---
 
 /** `PUT /v1/github-identities/{id}`; checks the stored version. */
 async function putIdentity(
@@ -404,109 +386,8 @@ async function putIdentity(
   return expected + 1;
 }
 
-/** The devices that read the company records of `org` (module comment), sorted; keys from the verified log. */
-export function companyReaders(context: RequestsContext, state: OrgState): string[] {
-  const excluded = excludedFor(verifiedPlatform(context.store), state);
-  return [...credReaders([state], state.org, excluded)].sort();
-}
-
-/** Codes of a concurrent write (another browser, device or admin wrote in between). */
+/** Codes of a concurrent write (another browser or device wrote in between). */
 const CONCURRENT: ReadonlySet<string> = new Set(['version_conflict', 'epoch_stale']);
-
-/** The highest epoch the contracts allow (`common.json` `epoch`). */
-const MAX_EPOCH = 2 ** 31 - 1;
-
-/** A concurrent write of a company record: the version that was sent and the hub's `detail.expected`. */
-class Conflict extends Error {
-  constructor(
-    readonly version: number,
-    readonly expected: number | null,
-    readonly error: HubError,
-  ) {
-    super('conflict');
-  }
-}
-
-/** `detail.expected` of a conflict when it is an epoch, else null. */
-function expectedEpoch(error: HubError): number | null {
-  const value = isRecord(error.detail) ? error.detail.expected : undefined;
-  return Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_EPOCH
-    ? (value as number)
-    : null;
-}
-
-async function storeCompanyOnce(
-  context: RequestsContext,
-  org: string,
-  body: GithubBody,
-  reconnect: string | null,
-  previous: Conflict | null,
-): Promise<{ readonly id: string; readonly version: number }> {
-  const { userId, identity } = context.store.getState().me;
-  const log = orgEntry(context.store.getState().orgs, org).log;
-  if (userId === null || identity === null) refuse('unauthorized');
-  if (log === null || !log.state.isAdmin(userId)) refuse('forbidden');
-  const readers = companyReaders(context, log.state);
-  if (readers.length === 0) refuse('no_device_available');
-  const list = await listIdentities(context);
-  const records = list.identities.filter((item) => item.ownerKind === ORG && item.ownerId === org);
-  const known = reconnect === null ? undefined : records.find((item) => item.id === reconnect);
-  if (reconnect !== null && known === undefined) refuse('not_found');
-  const id = known?.id ?? uuid7(context.now());
-  const expected = known?.version ?? 0;
-  let epoch = Math.max(0, ...records.map((item) => item.epoch)) + 1;
-  // the version was right: the hub named the epoch it expects (module comment)
-  if (previous?.version === expected && previous.expected !== null) epoch = Math.max(epoch, previous.expected);
-  const key = Secret.random(32);
-  const slots = readers.map((recipient) => ({ scope: CRED, scope_id: org, epoch, recipient })).sort(compareSlots);
-  const wraps = await buildWraps(identity, slots, () => key, [log.state]);
-  const record = await sealRecord({
-    id,
-    owner: org,
-    kind: KIND,
-    version: expected + 1,
-    epoch,
-    author: userId,
-    ts: formatTime(context.now()),
-    key,
-    body,
-    signer: identity.sig.privateKey,
-  });
-  try {
-    return { id, version: await putIdentity(context, id, { owner_id: org, record, key: { epoch, wraps } }, expected) };
-  } catch (error) {
-    if (error instanceof HubError && CONCURRENT.has(error.code))
-      throw new Conflict(expected, expectedEpoch(error), error);
-    throw error;
-  }
-}
-
-/**
- * Seals and stores the body of a company account for `org` (module comment) into the record `reconnect` or a new one;
- * returns the record ID and version and keeps the login for this sign-in (`knownLogins`).
- */
-export async function storeCompanyIdentity(
-  context: RequestsContext,
-  org: string,
-  body: GithubBody,
-  reconnect: string | null = null,
-): Promise<{ readonly id: string; readonly version: number }> {
-  if (!isGithubBody(body)) refuse('params_invalid');
-  const generation = context.store.generation;
-  let stored: { readonly id: string; readonly version: number };
-  try {
-    stored = await storeCompanyOnce(context, org, body, reconnect, null);
-  } catch (error) {
-    if (!(error instanceof Conflict)) throw error;
-    try {
-      stored = await storeCompanyOnce(context, org, body, reconnect, error);
-    } catch (again) {
-      throw again instanceof Conflict ? again.error : again;
-    }
-  }
-  if (context.store.generation === generation) noteCompanyLogin(context.store, stored.id, body.login);
-  return stored;
-}
 
 // --- re-sealing under the newest own key ---
 
@@ -595,7 +476,7 @@ export function usableIdentities(
       (item): item is CompanyIdentity =>
         !scope.private &&
         item.status === 'company' &&
-        item.problem === undefined &&
+        item.revokedAuthor !== true &&
         item.ownerId === scope.org &&
         isEnabled(enablement, item.id, scope.wg),
     ),
@@ -629,15 +510,12 @@ export type IdentityName =
   | { readonly kind: 'company'; readonly org: string; readonly login: string | null }
   | { readonly kind: 'other' };
 
-/** The name of identity `id`: an own login, a company account of an organization (with the login this browser saw
- *  when it stored the record), or another account. */
-export function identityName(
-  identities: readonly GithubIdentity[],
-  knownLogins: Readonly<Record<string, string>>,
-  id: string,
-): IdentityName {
+/** The name of identity `id`: an own login, a company account of an organization (a GitHub App by its bot login,
+ *  ADR-681), or another account. */
+export function identityName(identities: readonly GithubIdentity[], id: string): IdentityName {
   const found = identities.find((item) => item.id === id);
   if (found?.status === 'verified') return { kind: 'login', login: found.account.login };
-  if (found?.status === 'company') return { kind: 'company', org: found.ownerId, login: knownLogins[id] ?? null };
+  if (found?.status === 'company')
+    return { kind: 'company', org: found.ownerId, login: found.app !== null ? botLogin(found.app) : null };
   return { kind: 'other' };
 }

@@ -23,14 +23,18 @@
   hub routes it once more. `via_agent` keeps the hub's report that the prompt came through its author's agent (the
   qualifier of the sender line, `speaker.py`); once set it stays. A row of an open state whose session ended
   (`stopped`, `failed`, or unknown locally) is moved to the session the hub routes it to next (a new main session of
-  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it.
+  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it. Every write of
+  the delivery to a row names the session it acts for (`set_state(..., session_id=...)`): a row the hub routed to
+  another session meanwhile - its session ended during a guest call or a long resume - is that session's from then
+  on, and the old one's late answer neither hands it over, sets it back nor ends it (2026-12-04).
   One exception to finality (ADR-087 sections 3.4 and 3.7): the interrupted instruction of a session lost with a
   failed device (or with this device's restart) is repeated to its successor. When the hub routes a prompt whose row
   is `accepted` for session L to a session S that the device state lists in `failovers` with `from_session` = L, the
   row moves to S as `pending` (`route(..., failover_from=L)`) and is delivered once more; once it belongs to S it is
   final again (a further routing to S changes nothing).
 - `adopt_delivered`: the hub's `delivered_prompt_event_ids` (after a store wipe the only memory of what was delivered)
-  make those rows `accepted` - inserted when unknown - so they are never delivered again.
+  make those rows `accepted` - inserted when unknown - so they are never delivered again; a row still `pending` was
+  never handed to a guest and stays (the hub took a turn of a platform notice for a delivered instruction before).
 - `withdraw` (ADR-083 section 3, `prompt_queue.withdrawn` of the device state): a row still `pending` becomes
   `withdrawn`; a prompt without a row yet is remembered in `runner.prompt_withdrawal`, and its routing records the row
   `withdrawn` at once; a row `registered` or later may already be at the guest and is delivered. Each withdrawal is
@@ -43,7 +47,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -185,6 +190,18 @@ async def earlier_unrouted(conn: AsyncConnection[Any], task_id: str, scope_seq: 
     return await cur.fetchone() is not None
 
 
+async def unrouted_recent(conn: AsyncConnection[Any], task_id: str, seconds: float) -> bool:
+    """Whether the task has a prompt stored in the last `seconds` that has no delivery row yet and was not withdrawn:
+    its routing (the hint, or the next reconcile) is still on its way, and the platform's notices give way to it."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.prompt_event e WHERE e.task_id = %s AND e.received_at > now() - make_interval(secs => %s)"
+        " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = e.event_id)"
+        " AND NOT " + _WITHDRAWN + " LIMIT 1",
+        (task_id, seconds),
+    )
+    return await cur.fetchone() is not None
+
+
 async def delivery(conn: AsyncConnection[Any], event_id: str, *, lock: bool = False) -> Delivery | None:
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
@@ -228,7 +245,8 @@ async def route(
 ) -> str:
     """Record that the hub routes `prompt` to `session_id`: the row's state afterwards (`pending` for a new row, one
     moved from an ended session, or an `accepted` row of `failover_from` - the lost session `session_id` continues,
-    module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else the existing state)."""
+    module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else the existing state), or
+    `elsewhere` when the row stays with another session."""
     await conn.execute(
         "INSERT INTO runner.prompt_delivery (event_id, session_id, task_id, scope_seq, state)"
         " VALUES (%s, %s, %s, %s, CASE WHEN EXISTS (SELECT 1 FROM runner.prompt_withdrawal w WHERE w.event_id = %s)"
@@ -255,6 +273,17 @@ async def route(
     return found.state if found.session_id == session_id else "elsewhere"
 
 
+async def last_accepted(conn: AsyncConnection[Any], session_id: str) -> datetime | None:
+    """When the session's guest last accepted a prompt (the start of its newest turn of a person,
+    `prompt_accepted`); None before the first one."""
+    cur = await conn.execute(
+        "SELECT max(updated_at) FROM runner.prompt_delivery WHERE session_id = %s AND state = 'accepted'",
+        (session_id,),
+    )
+    row = cast(tuple[datetime | None], await cur.fetchone())  # an aggregate: always one row
+    return row[0]
+
+
 async def set_state(
     conn: AsyncConnection[Any],
     event_id: str,
@@ -263,8 +292,11 @@ async def set_state(
     expected: Iterable[str] | None = None,
     channel: str | None = None,
     attempt: bool = False,
+    session_id: str | None = None,
 ) -> bool:
-    """Move a row to `state` (only from `expected` when given); True when a row changed."""
+    """Move a row to `state` (only from `expected` when given, only while it belongs to `session_id` when given: a row
+    the hub routed to another session meanwhile, `route`, is not that session's to hand over); True when a row
+    changed."""
     if state not in STATES:
         raise ValueError(f"unknown prompt delivery state: {state!r}")
     sql = "UPDATE runner.prompt_delivery SET state = %s, updated_at = now()"
@@ -279,19 +311,24 @@ async def set_state(
     if expected is not None:
         sql += " AND state = ANY(%s)"
         params.append(list(expected))
+    if session_id is not None:
+        sql += " AND session_id = %s"
+        params.append(session_id)
     cur = await conn.execute(sql, params)
     return cur.rowcount == 1
 
 
 async def adopt_delivered(conn: AsyncConnection[Any], delivered: Mapping[str, Iterable[str]]) -> int:
-    """Rows of the hub's delivered list become `accepted` (inserted when unknown); returns the number changed."""
+    """Rows of the hub's delivered list become `accepted` (inserted when unknown); returns the number changed. A row
+    `pending` stays: this device never handed that prompt to a guest (`registered` is written before every hand-over),
+    so it cannot have been delivered, whatever the hub counted - an instruction of a person is never dropped for it."""
     changed = 0
     for session_id, event_ids in sorted(delivered.items()):
         for event_id in event_ids:
             cur = await conn.execute(
                 "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'accepted')"
                 " ON CONFLICT (event_id) DO UPDATE SET state = 'accepted', updated_at = now()"
-                " WHERE runner.prompt_delivery.state <> 'accepted'",
+                " WHERE runner.prompt_delivery.state NOT IN ('accepted', 'pending')",
                 (event_id, session_id),
             )
             changed += cur.rowcount

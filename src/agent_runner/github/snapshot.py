@@ -15,9 +15,11 @@ Snapshot (`take`): **one** `files/export` of `repos/<owner>/<name>` (with the co
 section 3 B4) with `tarsafe.entries` (regular files only): the first member must be the manifest whose SHA-256 is the
 `X-Manifest-Sha256` header; every other member must be a file of the manifest with its size and SHA-256, each exactly
 once, and every manifest file must be present. Contents are stored by git blob SHA in `blobs/` - the only copy the
-commit uses later. Any deviation is `SnapshotInvalid`. A file's `mode` (git's `100644` or `100755`, HOT-62) is kept
-with it (`SnapFile.mode`); an older guest names none (`None`), and a manifest that names it for some files only is
-`SnapshotInvalid`. `Snapshot.modes` says whether the export named the modes.
+commit uses later; the blob SHA is the one of the repository's object format (`take(..., fmt)`: SHA-1 or SHA-256,
+`gitobj`), and `read_blob` checks a blob against the format its name has. Any deviation is `SnapshotInvalid`. A
+file's `mode` (git's `100644` or `100755`, HOT-62) is kept with it (`SnapFile.mode`); an older guest names none
+(`None`), and a manifest that names it for some files only is `SnapshotInvalid`. `Snapshot.modes` says whether the
+export named the modes.
 """
 
 from __future__ import annotations
@@ -176,16 +178,23 @@ def env_of(context: Any) -> Any:
 
 
 async def take(
-    guest: GuestClient, session_id: str, directory: str, paths: Sequence[str] | None, scratch: Path
+    guest: GuestClient,
+    session_id: str,
+    directory: str,
+    paths: Sequence[str] | None,
+    scratch: Path,
+    *,
+    fmt: str = gitobj.SHA1,
 ) -> Snapshot:
-    """One export of `directory` (or `paths` below it) into `scratch`, checked and stored by blob SHA."""
+    """One export of `directory` (or `paths` below it) into `scratch`, checked and stored by the blob SHA of the
+    repository's object format `fmt`."""
     target = scratch / "export.tar"
     async with bulkio.FileSink(target) as out:
         digest = await guest.export_files(session_id, directory, BoundedSink(out, MAX_EXPORT_BYTES).write, paths=paths)
     try:
-        return await bulkio.run(read_export, target, digest, scratch / "blobs")
+        return await bulkio.run(read_export, target, digest, scratch / "blobs", fmt)
     finally:
-        target.unlink()
+        await bulkio.run(target.unlink)  # the export may be large: never removed in the event loop's thread (HOT-52)
 
 
 def trim(scratch: Path, keep: set[str | None]) -> None:
@@ -237,11 +246,12 @@ def _file(item: object) -> tuple[str, int, str, str | None]:
     return path, size, sha, mode
 
 
-def _store(reader: IO[bytes], size: int, blobs: Path) -> tuple[str, str]:
-    """Copy one member into `blobs/`; its SHA-256 and git blob SHA."""
+def _store(reader: IO[bytes], size: int, blobs: Path, fmt: str = gitobj.SHA1) -> tuple[str, str]:
+    """Copy one member into `blobs/`; its SHA-256 and git blob SHA (object format `fmt`)."""
     temp = blobs / f".incoming-{os.getpid()}"
     sha256 = hashlib.sha256()
-    git = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+    git = gitobj.hasher(fmt)
+    git.update(f"blob {size}\0".encode("ascii"))
 
     with temp.open("wb") as out:
 
@@ -251,12 +261,12 @@ def _store(reader: IO[bytes], size: int, blobs: Path) -> tuple[str, str]:
             out.write(data)
 
         tarsafe.copy_exact(reader, size, write)
-    blob = git.hexdigest()
+    blob = str(git.hexdigest())
     temp.replace(blobs / blob)
     return sha256.hexdigest(), blob
 
 
-def read_export(path: Path, digest: str, blobs: Path) -> Snapshot:
+def read_export(path: Path, digest: str, blobs: Path, fmt: str = gitobj.SHA1) -> Snapshot:
     """Check the export at `path` against its manifest and store the contents (see the module docstring)."""
     blobs.mkdir(mode=0o700, exist_ok=True)
     limits = tarsafe.Limits(max_bytes=MAX_EXPORT_BYTES, max_entries=MAX_FILES + 1)
@@ -276,7 +286,7 @@ def read_export(path: Path, digest: str, blobs: Path) -> Snapshot:
                 want = expected.get(entry.path)
                 if want is None or entry.path in files or entry.size != want[0]:
                     raise SnapshotInvalid("member")
-                sha256, blob = _store(entry.reader, entry.size, blobs)
+                sha256, blob = _store(entry.reader, entry.size, blobs, fmt)
                 if sha256 != want[1]:
                     raise SnapshotInvalid("content")
                 files[entry.path] = SnapFile(entry.size, blob, want[2])
@@ -292,12 +302,14 @@ def blob_path(scratch: Path, blob: str) -> Path:
 
 
 def read_blob(scratch: Path, blob: str) -> bytes:
-    """The content of a stored blob; a missing or altered one is `SnapshotInvalid`."""
+    """The content of a stored blob (its format is the length of `blob`, `gitobj.object_format`); a missing or altered
+    one is `SnapshotInvalid`."""
     try:
+        fmt = gitobj.object_format(blob)
         data = blob_path(scratch, blob).read_bytes()
-    except FileNotFoundError:
+    except (ValueError, FileNotFoundError):
         raise SnapshotInvalid("blob missing") from None
-    if gitobj.blob_sha(data) != blob:
+    if gitobj.blob_sha(data, fmt) != blob:
         raise SnapshotInvalid("blob altered")
     return data
 

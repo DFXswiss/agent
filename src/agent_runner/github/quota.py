@@ -26,7 +26,9 @@ digest of the token, never the token, so an answer is only ever given to the tok
 
 **Notes** (`NOTE`): the pipeline sets a fresh `Note` around a pre-check and an executor; the client writes into it how
 long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`).
-The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`).
+The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`). A request that
+found GitHub unreachable or answering with a server error marks the note `transient` (`unavailable`): a pre-check that
+failed on it is held and checked again shortly instead of being rejected.
 """
 
 from __future__ import annotations
@@ -39,6 +41,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.github import gitobj
+
 RESERVE_SHARE = 0.2
 """Below this share of its limit a budget is `low` (alarm, background work waits)."""
 CACHE_BYTES = 256 * 1024 * 1024
@@ -47,8 +51,8 @@ SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
 OUTCOMES = ("counted", "not_modified", "cached")
 RESOURCES = ("core", "graphql", "search", "code_search")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-_IMMUTABLE_RE = re.compile(r"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/[0-9a-f]{40}$")
+SHA_RE = gitobj.OID_RE
+_IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 WORDS = frozenset(
     {
@@ -126,9 +130,12 @@ class Budget:
 @dataclass
 class Note:
     """How many seconds from the time it was noted a quota of the running step's account stays used up (`noted`; the
-    longest wait noted). Seconds, not a time: the pipeline's clock need not be the client's."""
+    longest wait noted). Seconds, not a time: the pipeline's clock need not be the client's. `transient`: a request
+    of the step found GitHub unreachable or answering with a server error (`unavailable`), which a later try may not
+    meet (after a quota's reset many waiting steps ask GitHub at once)."""
 
     seconds: float | None = None
+    transient: bool = False
 
 
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
@@ -141,6 +148,13 @@ def noted(seconds: float) -> None:
     note = NOTE.get()
     if note is not None:
         note.seconds = seconds if note.seconds is None else max(note.seconds, seconds)
+
+
+def unavailable() -> None:
+    """Mark the running step's note: GitHub did not answer a request properly (`Note.transient`)."""
+    note = NOTE.get()
+    if note is not None:
+        note.transient = True
 
 
 @dataclass

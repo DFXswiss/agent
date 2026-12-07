@@ -1,13 +1,13 @@
 # ADR-432: Any number of orchestrators per person
 
-Status: Accepted (2026-12-02, decision of the owner, [E-52](../KONZEPT.md#e-52)). Supersedes
+Status: Accepted (2026-12-02, decision of the owner, [E-58](../KONZEPT.md#e-58)). Supersedes
 [ADR-082](082-agent-own-identity.md) §3 ("Exactly one, also in the logs") and, where they say that a new agent replaces
 the previous one, ADR-082 §1 (L5 "the user has no active agent"), §2 (the replacement in the confirmation batches) and
 §4 (the replacement by a new pairing as a revocation), [ADR-056](056-delegated-agent-access.md) §4a (one main
 orchestrator, `agent_one_per_user`) and [ADR-320](320-hosted-orchestrator.md) §1 ("Exactly one per user"; built in a
 second step, §7).
 
-- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-52](../KONZEPT.md#e-52)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: A person has any number of orchestrators at once (local agents on one or more computers and orchestrators on the platform, in any mix); a new one is added next to the others (`alongside` in the membership log) and replaces nobody; an agent ends only by an explicit revocation, so records an agent wrote for the person or the organization stay valid
 
@@ -46,6 +46,14 @@ until the person paired again and connected each account anew. The next pairing 
   of a user are the user, each active agent that is not revoked and the entitled devices; `rotation.losers` names all
   agents of the subject. The R of a removed agent does not shrink because other agents of its user stay: it held the
   keys itself.
+- **Explicit confirmation** (`trust {subject}`, ADR-082 §9.1 as amended): any active agent of the user (or the user)
+  may confirm the user's membership; the user's `anchors` keep every signer once, in the order of its first `trust`
+  (the projection carries them as `anchors`), and after the user's own confirmation nothing changes any more. An org
+  that a revoked agent joined for the user consents again while **any** signer of `anchors` is the user or an agent
+  that is not revoked (`wraps.anchored`): revoking one confirming agent leaves the confirmation of another one
+  standing, a later `trust` of a revoked agent withdraws nothing, and an active agent that did not confirm anchors
+  nothing. `unconfirmed` lists an org once no such signer is left. Both rollout gates stay apart: `log.trust` for a
+  batch with `trust`, `log.agents_alongside` for one with an agent added `alongside`.
 - Implemented in the reference `agent_hub.log` (copied to `agent_runner.crypto.log` by `copy_tool.py`) and in
   `web/src/core/log`; the shared vectors `contracts/vectors/log.json` carry the log `alongside` (several agents of one
   user, the revocation of one of them, the old form still replacing) with its heads, projections, revoked agents and
@@ -53,8 +61,8 @@ until the person paired again and connected each account anew. The next pairing 
 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
-  the unique index `agent_one_per_user` is dropped (migration `0074_agents_alongside`). `replaces` is no longer
-  written.
+  the unique index `agent_one_per_user` is dropped and the index `agent_user_gen` on `(user_id, gen)` becomes unique
+  (migration `0080_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
   log while the hub keeps them active is refused.
@@ -108,7 +116,7 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
 §1-§6, which end the outages; built as follows:
 
 - **Hub.** `hub.hosted_orchestrator_task` has one row per task (primary key `task_id`, an index on `user_id`;
-  migration `0075_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
+  migration `0081_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
   number that no open hosted orchestrator of the user holds (a closed one's number is free again; each existing row is
   copied with the number 1). The migration is additive: the table of 0053 (`hub.hosted_orchestrator`, one row per
   user) stays and the hub keeps it naming the user's newest hosted orchestrator, so the previous hub code runs on the
@@ -185,6 +193,9 @@ carry both forms and the negatives (`alongside_current_cert_*`, `alongside_self_
 - Existing agents, logs and records stay as they are; nothing is migrated in the logs. The first `alongside` entry of
   an organization needs every active device of it on a runner that announces `log.agents_alongside`
   (`409 peer_outdated` names the others).
+- An agent tool of an earlier release refuses a log that holds an `alongside` entry (`header_invalid`), and the hub
+  refuses its agent entries without `alongside` (`409 client_outdated`), until it is updated to this release, as with
+  the entries of ADR-079 and ADR-471.
 - The open draft "Records of a replaced agent stay usable after re-pairing" loses its cause: its re-sign of the
   records of a *replaced* agent and its refusal of a silent re-pairing (`already_paired`) are no longer needed; its
   stricter readers and "unverifiable is never usable" remain useful on their own.

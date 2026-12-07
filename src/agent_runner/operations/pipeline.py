@@ -10,11 +10,13 @@
    user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the receipt -
    never the task owner as such), the task's commits, then the formal checks (`checks.check`), the type enabled on
    this device (an executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's
-   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`; every `github.*`
-   pre-check first resolves the identity the operation acts with, `github.identity`) and the attribution
-   (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"` skips them:
-   its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting user
-   (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
+   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except
+   `github.app.NotInstalled` - the company account's GitHub App is not installed on the repository, ADR-681 - which is
+   `repo_not_accessible` with the next step to install it, `ops.not_installed`, held like every access refusal;
+   every `github.*` pre-check first resolves the identity the operation acts with, `github.identity`) and the
+   attribution (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"`
+   skips them: its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting
+   user (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
    `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
@@ -46,7 +48,15 @@
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
    failure: until `QUOTA_HOLD_S` after the request, checked again once the quota's reset has passed (no request to
    GitHub before), then it goes on by itself. Nobody is asked to do anything, so there is no `waiting` event and no
-   `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`.
+   `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request
+   found GitHub unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held
+   the same way with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
+   **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
+   reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
+   (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
+   the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
+   `_report_wait`), whose overview shows `working/github_wait` with that time. `github_waiting()` tells the branch
+   keeper to leave GitHub to these steps.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -63,7 +73,8 @@
    `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. A retryable failure while the
    GitHub account's quota is used up (noted by the client, HOT-52) waits until the quota's reset and runs again,
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
-   once; an executor that raises anything else is `upstream_error`. An operation found `executing` when the pipeline
+   once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
+   with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice.
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
@@ -81,7 +92,15 @@
    (`guest_features.older_answer`: no `fork`, `repo_read_only` named `repo_not_accessible` with the same message).
    If the MCP call had already returned `pending` (19 s or more since the request reached the runner; the guest waits
    20 s), the `operation.finished` notifier (RUN-14, `extensions.finished_notifier`) is
-   called for a final answer; without a notifier it is logged.
+   called for a final answer; without a notifier it is logged. An answer whose guest is gone for good is not tried at
+   all and ends at once (`answer_undeliverable operation_id= vm_id= reason=`): the VM is not running (`vm_stopped`,
+   `vm_stopping`, `vm_deleted`, ...; its agents ended with it), the session ended (`session_ended`) or moved to
+   another VM (`session_moved`) - no agent waits for it there any more. A running VM whose guest stays unreachable
+   ends the answer after `ANSWER_GIVE_UP_S` of failed rounds (`answer_abandoned operation_id= vm_id=
+   reason=guest_unreachable seconds=`) instead of every scan for `ANSWER_WINDOW_S` (the loop of 2026-12-04), and at
+   once when that time would fall beyond the last scan of `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which
+   no scan comes back to the answer. Both
+   count as answered; a late final answer still gets its `operation.finished` notice.
 
 `answer(operation_id)` and `wait_answer(operation_id, seconds)` give the current MCP outcome of an operation for
 `get_operation` (RUN-08).
@@ -102,8 +121,11 @@ from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, quota, reach
+from agent_runner.github import app as github_app
+from agent_runner.github import identity, ops, quota, reach
+from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.model import policy
 from agent_runner.operations import checks, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -148,8 +170,9 @@ def _connection_of(op: Operation) -> dict[str, str]:
 
 
 ATTRIBUTE = "operation_pipeline"
-TASK_COMMIT_TYPES = frozenset({"github.push", "github.rebase"})
-"""Types whose formal checks need the commits the task created (`records.task_commits`)."""
+TASK_COMMIT_TYPES = {"github.push": "commit_sha", "github.rebase": "expected_sha"}
+"""Types whose formal checks need the commits the task created (`results.own_commits`), with the parameter naming the
+commit the check looks up."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -161,6 +184,9 @@ DUPLICATE_POLL_S = 1.0
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
 ANSWER_WINDOW_S = 900.0
+ANSWER_GIVE_UP_S = 120.0
+"""How long an answer is tried against a running VM whose guest does not answer before it is abandoned (`_deliver`):
+long enough for a short hang of the guest's control process, short of the loop of `ANSWER_WINDOW_S`."""
 ACCEPTED_EXPIRY_S = 1740.0
 """The hub expires an operation 30 min in `accepted` without `executing` (03 §12); acceptance is never earlier than
 the request, so an operation whose request is older than this (with a minute of margin) is not executed any more."""
@@ -182,6 +208,26 @@ QUOTA_MIN_WAIT_S = 10.0
 """The shortest wait of an executor for the quota (a reset GitHub named in the past never makes a busy loop)."""
 QUOTA_MESSAGE = "The GitHub account's request quota is used up; the operation waits for its reset."
 QUOTA_TIMEOUT = "The GitHub account's request quota stayed used up for two hours."
+UNAVAILABLE_REASON = "github_unavailable"
+UNAVAILABLE_RECHECK_S = 30.0
+"""An operation whose pre-check found GitHub unreachable or failing is checked again after this long (HOT-52)."""
+UNAVAILABLE_MESSAGE = "GitHub did not answer properly; the operation waits and is checked again."
+UNAVAILABLE_TIMEOUT = "GitHub did not answer properly within 15 minutes."
+TRANSIENT_CODES = frozenset({"upstream_error"})
+"""Codes of a failed pre-check that a GitHub failure of the moment may have caused (`quota.Note.transient`)."""
+GITHUB_WAITS = frozenset({QUOTA_REASON, UNAVAILABLE_REASON})
+"""Waiting reasons nobody is asked to act on: no `waiting` event, no `HOLD_MAX`; the operation goes on by itself."""
+WAITING_TEXTS = {
+    QUOTA_REASON: "Waiting for GitHub quota: the GitHub account's request quota is used up. The platform continues"
+    " this operation by itself at {time} UTC. GitHub is not broken: do not request the operation again; read its"
+    " result with get_operation or wait for the notice that it finished.",
+    UNAVAILABLE_REASON: "Waiting for GitHub: GitHub did not answer properly. The platform checks again at {time} UTC"
+    " and continues this operation by itself. Do not request it again; read its result with get_operation or wait"
+    " for the notice that it finished.",
+}
+"""The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
+GITHUB_WAIT_API = 3
+"""`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
     "github_connection": "The person who gave this instruction did not connect GitHub within 15 minutes.",
     "github_access": "The person who gave this instruction did not give the GitHub connection access to the"
@@ -210,6 +256,33 @@ Refresh = Callable[[], Awaitable[object]]
 
 async def _no_refresh() -> None:
     return None
+
+
+PRECHECK_FAILED = "A pre-check of the operation failed"
+
+
+def _detail(exc: BaseException) -> str:
+    """` kind=<kind> status=<n>` of a GitHub failure for the log line, else nothing."""
+    if not isinstance(exc, GitHubError):
+        return ""
+    return f" kind={exc.kind}" + ("" if exc.status is None else f" status={exc.status}")
+
+
+def precheck_message(exc: BaseException) -> str:
+    """The answer to a pre-check that failed with anything but `CheckFailed` (HOT-52): what failed, from the
+    platform's own closed vocabulary - a GitHub answer's kind and HTTP status, else the error's class - so the agent
+    can tell a GitHub refusal from a failure of the platform and request the operation again (never GitHub's or a
+    session's text)."""
+    if isinstance(exc, GitHubError):
+        status = "" if exc.status is None else f", HTTP {exc.status}"
+        return (
+            f"{PRECHECK_FAILED}: GitHub answered {exc.kind}{status} to a request of the check. Request the operation"
+            " again; if it fails the same way, report it."
+        )
+    return (
+        f"{PRECHECK_FAILED} on the platform ({type(exc).__name__}). Request the operation again; if it fails the same"
+        " way, report it."
+    )
 
 
 def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
@@ -245,8 +318,14 @@ class Pipeline:
         self.prechecks = dict(prechecks or {})
         self._access_checked: dict[str, float] = {}
         """Monotonic time of the last check of each operation held for repository access (`_access_wait`)."""
-        self._quota_until: dict[str, float] = {}
-        """Wall-clock time until which the quota of each operation held for GitHub's quota is used up (HOT-52)."""
+        self._quota_until: dict[str, tuple[str, float, str]] = {}
+        """Operation ID -> (reason, wall-clock time it goes on, session ID) of each operation that waits for GitHub
+        (HOT-52): held for GitHub's quota or for GitHub that did not answer, or an executor waiting for the quota."""
+        self._told: set[str] = set()
+        """Operations whose MCP call got the `pending` answer with `waiting` (`_tell_waiting`): the final answer comes
+        with `operation.finished`."""
+        self._reported: dict[str, float] = {}
+        """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
         self.refresh = refresh
         self.sleep = sleep
@@ -257,6 +336,8 @@ class Pipeline:
         """Operations whose `operation.finished` notifier ran in this daemon (at most once each)."""
         self.picked: dict[str, tuple[float, float]] = {}
         """operation ID -> (pipeline clock when picked up, seconds since the request at that time)."""
+        self.unanswered: dict[str, float] = {}
+        """operation ID -> pipeline clock of its first delivery round that failed (`_deliver`, `ANSWER_GIVE_UP_S`)."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -382,7 +463,13 @@ class Pipeline:
         async with store_session(env.db) as conn:
             current = await workgroup_settings.load(conn, env.storage_key, op.wg_id)
             connected = await identity.available(conn, op, session)
-            commits = await records.task_commits(conn, op.task_id) if op.type in TASK_COMMIT_TYPES else set()
+        field = TASK_COMMIT_TYPES.get(op.type)
+        needed = None if field is None else op.params.get(field)
+        commits: set[str] = set()
+        if isinstance(needed, str):  # the commit the formal check looks up (a rebase without `expected_sha`: none)
+            commits = await results.own_commits(
+                env.context, env.db, op.task_id, wg_id=op.wg_id, storage_key=env.storage_key, needed=needed
+            )
         request = checks.CheckRequest(
             op_type=op.type,
             params=op.params,
@@ -403,9 +490,11 @@ class Pipeline:
                 found = await precheck(PrecheckRequest(env.context, op, session, current, params))
             except CheckFailed:
                 raise
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                raise ops.not_installed(env.context, missing) from None
             except Exception as exc:
-                self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}")
-                raise CheckFailed("upstream_error", message="A pre-check of the operation failed.") from None
+                self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}{_detail(exc)}")
+                raise CheckFailed("upstream_error", message=precheck_message(exc)) from None
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)
@@ -419,6 +508,9 @@ class Pipeline:
         session = await self._session(op)
         if error is None and session is None:
             error = CheckFailed("not_found", message="The session is not known on this device.").error()
+            # its session is gone: it waits for GitHub no more (`github_waiting`), and the hub learns the session's wait
+            if self._quota_until.pop(op.id, None) is not None or op.session_id in self._reported:
+                await self._report_wait(op.session_id)
         if error is None:
             assert session is not None
             version = await self._github_version(op)
@@ -444,29 +536,52 @@ class Pipeline:
                 assert step is not None
                 error = {"code": "repo_not_accessible", "message": reach.message(step, str(op.params.get("repo")))}
             elif self._quota_wait(op):
-                error = {"code": "upstream_error", "message": QUOTA_MESSAGE}
+                error = {"code": "upstream_error", "message": self._wait_message(op.id)}
             else:
-                self._quota_until.pop(op.id, None)
-                note = quota.Note()
-                tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
-                try:
-                    checked = await self._check(op, session)
-                except CheckFailed as failed:
-                    error, step = failed.error(), failed.next_step
-                    if note.seconds is not None:
-                        self._quota_until[op.id] = self.env.wall() + note.seconds
-                        error = {"code": "upstream_error", "message": QUOTA_MESSAGE}
-                finally:
-                    quota.NOTE.reset(tokens[0])
-                    quota.CALLER.reset(tokens[1])
-                self._access_checked[op.id] = self.env.clock()
+                checked, error, step = await self._noted_check(op, session)
             held = await self._hold(op, session, error, version, step)
             if held is None:
+                if op.id in self._quota_until:
+                    await self._report_wait(op.session_id)
+                    await self._tell_waiting(op)
                 return None
             self._access_checked.pop(op.id, None)
-            self._quota_until.pop(op.id, None)
+            if self._quota_until.pop(op.id, None) is not None or op.session_id in self._reported:
+                await self._report_wait(op.session_id)
             op, error = held
         return op, error, checked
+
+    async def _noted_check(
+        self, op: Operation, session: LocalSession
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+        """`_check` with a fresh quota note: the checked parameters, the error and the next step. A failure while
+        GitHub's quota is used up, or after GitHub did not answer properly, marks the operation as waiting for GitHub
+        (`_quota_until`, HOT-52)."""
+        self._quota_until.pop(op.id, None)
+        checked: dict[str, Any] = {}
+        error: dict[str, Any] | None = None
+        step: dict[str, Any] | None = None
+        note = quota.Note()
+        tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
+        try:
+            checked = await self._check(op, session)
+        except CheckFailed as failed:
+            error, step = failed.error(), failed.next_step
+            if note.seconds is not None:
+                resume = self.env.wall() + note.seconds + QUOTA_MARGIN_S
+                self._quota_until[op.id] = (QUOTA_REASON, resume, op.session_id)
+                error = {"code": "upstream_error", "message": QUOTA_MESSAGE}
+            elif note.transient and error.get("code") in TRANSIENT_CODES:
+                # GitHub failed for a moment (after a quota's reset every waiting step asks at once): held and checked
+                # again, never rejected for it (HOT-52)
+                resume = self.env.wall() + UNAVAILABLE_RECHECK_S
+                self._quota_until[op.id] = (UNAVAILABLE_REASON, resume, op.session_id)
+                error = {"code": "upstream_error", "message": UNAVAILABLE_MESSAGE}
+        finally:
+            quota.NOTE.reset(tokens[0])
+            quota.CALLER.reset(tokens[1])
+        self._access_checked[op.id] = self.env.clock()
+        return checked, error, step
 
     # -- held operations (KOR-25) --------------------------------------------------------------------------------
 
@@ -485,17 +600,23 @@ class Pipeline:
         return last is not None and self.env.clock() - last < ACCESS_RECHECK_S
 
     def _quota_wait(self, op: Operation) -> bool:
-        """Whether an operation held for GitHub's quota keeps waiting without a new check: the quota's reset (with
-        `QUOTA_MARGIN_S`) has not passed yet."""
-        until = self._quota_until.get(op.id)
-        held = op.held and op.held_reason == QUOTA_REASON
-        return held and until is not None and self.env.wall() < until + QUOTA_MARGIN_S
+        """Whether an operation held for GitHub keeps waiting without a new check: the quota's reset (with
+        `QUOTA_MARGIN_S`) or the next check of GitHub that did not answer (`UNAVAILABLE_RECHECK_S`) has not come yet."""
+        found = self._quota_until.get(op.id)
+        held = op.held and op.held_reason in GITHUB_WAITS
+        return held and found is not None and found[0] == op.held_reason and self.env.wall() < found[1]
+
+    def _wait_message(self, operation_id: str) -> str:
+        found = self._quota_until.get(operation_id)
+        return UNAVAILABLE_MESSAGE if found is not None and found[0] == UNAVAILABLE_REASON else QUOTA_MESSAGE
 
     def _hold_reason(self, op: Operation, error: dict[str, Any] | None) -> str | None:
-        """The waiting reason of a failed check: GitHub's quota when the client noted it, else the reason of the
-        error's code for an operation with an acting user (`HOLD_CODES`); None: not held."""
-        if error is not None and op.id in self._quota_until:
-            return QUOTA_REASON
+        """The waiting reason of a failed check: GitHub's quota when the client noted it, GitHub that did not answer
+        (`github_unavailable`), else the reason of the error's code for an operation with an acting user
+        (`HOLD_CODES`); None: not held."""
+        found = self._quota_until.get(op.id)
+        if error is not None and found is not None:
+            return found[0]
         if acting.needs(op.type) is None or op.actor_id is None:
             return None
         return HOLD_CODES.get(str((error or {}).get("code")))
@@ -522,7 +643,13 @@ class Pipeline:
             reason = None  # an access refusal without a next step is never held (none is built without one)
         if reason is not None and op.held_until is not None and now >= op.held_until:
             assert error is not None
-            text = QUOTA_TIMEOUT if reason == QUOTA_REASON else TIMEOUT_MESSAGES[reason]
+            text = (
+                QUOTA_TIMEOUT
+                if reason == QUOTA_REASON
+                else UNAVAILABLE_TIMEOUT
+                if reason == UNAVAILABLE_REASON
+                else TIMEOUT_MESSAGES[reason]
+            )
             if reason == "github_access" and error.get("message"):
                 text = f"{text} {error['message']}"[:1024]
             error = {"code": error["code"], "message": text}
@@ -559,7 +686,7 @@ class Pipeline:
         elif op.held_credential != version:
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, held_credential=version)
-        if reason != QUOTA_REASON:  # nobody is asked to do anything for GitHub's quota
+        if reason not in GITHUB_WAITS:  # nobody is asked to do anything for GitHub's quota or a GitHub failure
             await self._waiting(op.id, session, reason, now)
         return None
 
@@ -591,7 +718,7 @@ class Pipeline:
                 HOLD_LATE
                 if until <= now
                 else HOLD_FULL
-                if reason != QUOTA_REASON and await records.held_count(conn, session.id) >= HOLD_MAX
+                if reason not in GITHUB_WAITS and await records.held_count(conn, session.id) >= HOLD_MAX
                 else None
             )
             if refused is not None:
@@ -636,6 +763,86 @@ class Pipeline:
             await session_event(conn, self.env.outbox, session, kind="session.status", body=body, ts=self.env.at())
             await records.update(conn, op.id, held_notified_at=now)
         self.line(f"waiting operation_id={op.id} reason={reason}")
+
+    # -- waiting for GitHub (HOT-52) -----------------------------------------------------------------------------
+
+    def github_waiting(self) -> bool:
+        """Some operation waits for GitHub (its quota or an answer): background work (the branch keeper) waits too,
+        so the steps a person waits for get GitHub first after the wait."""
+        return bool(self._quota_until)
+
+    def waiting_of(self, op: Operation) -> dict[str, Any] | None:
+        """`waiting` of a `pending` answer: why the operation waits for GitHub and when it goes on by itself (the
+        platform's sentence only); None when it does not wait for GitHub."""
+        found = self._quota_until.get(op.id)
+        if found is None or op.state not in ("received", "executing"):
+            return None
+        reason, resume, _session = found
+        until = max(resume, self.env.wall())
+        clock = datetime.fromtimestamp(until, UTC).strftime("%H:%M:%S")
+        return {
+            "reason": reason,
+            "until": session_records.time_text(until),
+            "message": WAITING_TEXTS[reason].format(time=clock),
+        }
+
+    async def _tell_waiting(self, op: Operation) -> None:
+        """Answer the session's MCP call at once with `pending` and `waiting` (a guest that knows `waiting`, a call
+        that is still open): the agent learns why the operation waits and when it goes on instead of a bare
+        `pending` after 20 s. The final answer then comes with `operation.finished` (`_deliver`)."""
+        if op.id in self._told or self.elapsed(op) >= PENDING_AFTER_S:
+            return
+        waiting = self.waiting_of(op)
+        row = await vm_records.get(self.env.db, op.vm_id)
+        if waiting is None or row is None:
+            return
+        if not await guest_features.current_guest(self.env.db, op.vm_id, guest_features.WAITING):
+            return
+        self._told.add(op.id)
+        answer = {"operation_id": op.id, "status": "pending", "waiting": waiting}
+        try:
+            async with await self.env.client(row) as client:
+                await client.answer_pending(op.pending_id, {"status": "ok", "result": answer})
+        except GuestError as exc:
+            self.line(f"waiting_answer_failed operation_id={op.id} error={exc.code}")
+            return
+        self.line(f"waiting_answered operation_id={op.id} reason={waiting['reason']}")
+
+    async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
+        """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only
+        inform, so a failure of the store or the guest in them is logged and never ends the operation (review 2 of
+        HOT-52)."""
+        try:
+            await self._report_wait(op.session_id)
+            if tell:
+                await self._tell_waiting(op)
+        except (psycopg.Error, GuestError) as exc:
+            self.line(f"wait_report_failed operation_id={op.id} error={type(exc).__name__}")
+
+    async def _report_wait(self, session_id: str) -> None:
+        """The outbox item `session_wait` with `cause: github_quota` when the earliest end of the GitHub quota waits
+        of the session's operations changed (`null` when none waits any more), towards a hub that takes it
+        (`GITHUB_WAIT_API`): the task's overview shows "waiting for GitHub quota" with the time it goes on."""
+        if self.env.context is None or not policy.api(self.env.desired, GITHUB_WAIT_API):
+            return
+        ends = [end for reason, end, sid in self._quota_until.values() if sid == session_id and reason == QUOTA_REASON]
+        until = min(ends) if ends else None
+        if self._reported.get(session_id) == until or (until is None and session_id not in self._reported):
+            return
+        body = {
+            "session_id": session_id,
+            "wait_until": None if until is None else session_records.time_text(until),
+            "dfx_choice": False,
+            "cause": QUOTA_REASON,
+            "at": self.env.at(),
+        }
+        async with self.env.transaction() as conn:
+            await self.env.outbox.enqueue(conn, "session_wait", body)
+        if until is None:
+            self._reported.pop(session_id, None)
+        else:
+            self._reported[session_id] = until
+        self.line(f"github_wait session_id={session_id} until={body['wait_until']}")
 
     # -- registration --------------------------------------------------------------------------------------------
 
@@ -847,6 +1054,9 @@ class Pipeline:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
                 failure = failed
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                message = ops.not_installed(self.env.context, missing).message
+                return None, OperationFailed("repo_not_accessible", message=message)
             except Exception as exc:
                 self.line(f"executor_failed operation_id={op.id} error={type(exc).__name__}")
                 return None, OperationFailed("upstream_error")
@@ -865,7 +1075,13 @@ class Pipeline:
                 quota_waited += wait
                 attempt -= 1
                 self.line(f"quota_wait operation_id={op.id} seconds={int(wait)}")
-                await self.sleep(wait)
+                self._quota_until[op.id] = (QUOTA_REASON, self.env.wall() + wait, op.session_id)
+                try:
+                    await self._inform_wait(op, tell=True)
+                    await self.sleep(wait)
+                finally:
+                    self._quota_until.pop(op.id, None)
+                await self._inform_wait(op, tell=False)
                 continue
             retry_after = failure.retry_after or 0.0
             if attempt > len(RETRY_DELAYS) or retry_after > RETRY_AFTER_MAX_S:
@@ -988,13 +1204,16 @@ class Pipeline:
     async def _deliver(self, op: Operation) -> None:
         assert op.answer is not None
         row = await vm_records.get(self.env.db, op.vm_id)
-        delivered = row is None
+        gone = None if row is None else await self._gone(op, row)
+        delivered = row is None or gone is not None
         if row is None:
             self.line(f"answer_unroutable operation_id={op.id} vm_id={op.vm_id}")
+        elif gone is not None:
+            self.line(f"answer_undeliverable operation_id={op.id} vm_id={op.vm_id} reason={gone}")
         sent = op.answer
-        if row is not None:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
+        if not delivered:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
             sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
-        for attempt in range(0 if row is None else ANSWER_ATTEMPTS):
+        for attempt in range(0 if delivered else ANSWER_ATTEMPTS):
             assert row is not None
             try:
                 async with await self.env.client(row) as client:
@@ -1009,13 +1228,42 @@ class Pipeline:
                     await self.sleep(ANSWER_BACKOFF_S * 2**attempt)
                 continue
             break
+        if not delivered:
+            first = self.unanswered.setdefault(op.id, self.env.clock())
+            waited = self.env.clock() - first
+            # also when the scan would no longer come back to it (`ANSWER_WINDOW_S`, less the `PERIOD_S` until the next
+            # scan): nothing is left behind
+            deadline = self.elapsed(op) + ANSWER_GIVE_UP_S - waited
+            if waited >= ANSWER_GIVE_UP_S or deadline >= ANSWER_WINDOW_S - PERIOD_S:
+                self.line(
+                    f"answer_abandoned operation_id={op.id} vm_id={op.vm_id} reason=guest_unreachable"
+                    f" seconds={int(waited)}"
+                )
+                delivered = True
         if delivered:
+            self.unanswered.pop(op.id, None)
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, answered_at=self.now())
-        late = op.answer.get("status") != "pending" and self.elapsed(op) >= PENDING_AFTER_S
-        if delivered and late and op.local_error is None and op.id not in self.finished:
-            self.finished.add(op.id)
-            await self._notify(op)
+        # an MCP call answered `pending` with `waiting` before (`_tell_waiting`) learns the end like a late one
+        told = op.id in self._told
+        late = op.answer.get("status") != "pending" and (self.elapsed(op) >= PENDING_AFTER_S or told)
+        if delivered and late:
+            self._told.discard(op.id)  # kept until the end was delivered: a later delivery still sends the notice
+            if op.local_error is None and op.id not in self.finished:
+                self.finished.add(op.id)
+                await self._notify(op)
+
+    async def _gone(self, op: Operation, row: vm_records.VmRow) -> str | None:
+        """Why no agent on the VM `row` can take the answer of `op` any more (module docstring, step 7), None while one
+        may: the VM does not run, the session ended or runs on another VM now."""
+        if row.state != "running":
+            return f"vm_{row.state}"
+        session = await self._session(op)
+        if session is None or session.state in session_records.FINAL:
+            return "session_ended"
+        if session.vm_id != op.vm_id:
+            return "session_moved"
+        return None
 
     async def _notify(self, op: Operation) -> None:
         if self.notify is None:
@@ -1039,7 +1287,11 @@ class Pipeline:
             if op.answer is not None and op.answer.get("status") != "pending":
                 return op.answer
             if op.duplicate_of is None:
-                return {"operation_id": op.id, "status": "pending"}
+                pending: dict[str, Any] = {"operation_id": op.id, "status": "pending"}
+                waiting = self.waiting_of(op)
+                if waiting is not None:
+                    pending["waiting"] = waiting  # HOT-52: why and until when (a guest before `WAITING` loses it)
+                return pending
             outcome = await self._original(conn, op)
         return self.duplicate_answer(op, outcome)
 

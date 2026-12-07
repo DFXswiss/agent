@@ -2,11 +2,13 @@
 // `agent_platform/subscriptions.py` `subscriptions list`), measured centrally – nothing runs on the user's computer:
 //
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
-//   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`) and opened here like every own
+//   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`; again only when its listed
+//   version changed, `keptAnswers`) and opened here like every own
 //   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
-//   shows its reading (`unverifiable` with the code).
+//   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need – it is
+//   never usable, in no count and never asks for a login (ADR-082 section 9.14; `unverifiable`).
 // - For the holder of the platform role `operator` only: the operator subscriptions that platform devices still read
 //   from token files (KOR-50, ADR-081 section 6), from `GET /v1/orgs/{org}/quotas` of the organizations the verified
 //   platform log grants them, once per label (the newest read wins); an organization whose answer fails is left out.
@@ -52,6 +54,7 @@ import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
+import { logsIncomplete } from '../store/slices/orgs';
 
 export const KIND = 'claude_subscription';
 export const OPERATOR_ROLE = 'operator';
@@ -309,29 +312,44 @@ const unreadableNeed = (reading: Reading): Need => ({
 });
 
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
-  // never "not readable" (2026-12-01): what is needed (the hub's need also of a record that does not open here), else
-  // whether it is logged in
-  const found =
-    item.need ?? (opened?.token === true && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
-  const status: Status =
-    found !== null
-      ? needStatus(found)
-      : opened === null
-        ? 'unverifiable'
-        : !opened.token
-          ? 'not_logged_in'
-          : 'logged_in';
+  // a record that does not open here is "not verifiable" and nothing else (ADR-082 section 9.14): never usable, never
+  // counted, no login asked for – the hub's state and need come from plaintext no one signed for this owner
+  if (opened === null) {
+    return {
+      key: item.id,
+      provider: 'claude',
+      source: 'record',
+      primary: item.primary,
+      name: null,
+      note: null,
+      email: null,
+      status: 'unverifiable',
+      code,
+      use: null,
+      state: null,
+      reading: item.reading,
+      usage: null,
+      fableUsage: null,
+      fableWindows: null,
+      changedAt: item.updatedAt,
+      need: null,
+      mailbox: false,
+    };
+  }
+  // never "not readable" (2026-12-01): what is needed, else whether it is logged in
+  const found = item.need ?? (opened.token && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
+  const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
   return {
     key: item.id,
     provider: 'claude',
     source: 'record',
     primary: item.primary,
-    name: opened?.name ?? null,
-    note: opened?.note ?? null,
-    email: opened?.email ?? null,
+    name: opened.name,
+    note: opened.note,
+    email: opened.email,
     status,
     code,
-    use: item.primary ? 'own' : (opened?.use ?? (opened === null ? null : { pool: false, orgs: [] })),
+    use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
     state: null,
     reading: item.reading,
     usage: item.usage,
@@ -339,9 +357,45 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     fableWindows: null,
     changedAt: item.updatedAt,
     need: found,
-    mailbox: opened?.mailbox ?? false,
+    mailbox: opened.mailbox,
   };
 }
+
+/** A record the browser could not load now - the hub refused or did not answer, the own keys could not be read, or an
+ *  author the logs do not know while a log is missing: no verdict on the record, so it is not "not verifiable" (only a
+ *  record that does not verify is, ADR-082 section 9.14), and its reading and the hub's need stay; but what the hub says
+ *  about its use (`usage`) is no signed word of the owner, so it counts as usable nowhere until it opens. */
+function unloadedRow(item: Listed, code: string): SubscriptionRow {
+  return {
+    key: item.id,
+    provider: 'claude',
+    source: 'record',
+    primary: item.primary,
+    name: null,
+    note: null,
+    email: null,
+    status: item.need !== null ? needStatus(item.need) : 'measured',
+    code,
+    use: item.primary ? 'own' : null,
+    state: null,
+    reading: item.reading,
+    usage: null,
+    fableUsage: null,
+    fableWindows: null,
+    changedAt: item.updatedAt,
+    need: item.need,
+    mailbox: false,
+  };
+}
+
+/** A record that does not verify (ADR-082 section 9.14): shown as "not verifiable" with its reason, never usable, in
+ *  no count of the provider and never offered to a session (the runner refuses it before it caches it). */
+export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
+
+/** A record the browser could not load now (`unloadedRow`): no verdict, and what the hub says about its use counts
+ *  nowhere - on the page and in the history of "net free" (`history.ts`). */
+export const unloaded = (row: SubscriptionRow): boolean =>
+  row.source === 'record' && row.status !== 'unverifiable' && row.code !== null;
 
 /**
  * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable
@@ -441,30 +495,97 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
 
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
+/**
+ * The answers of `GET /v1/subscriptions/{id}` kept per store, by record ID (2026-12-04: up to 200 subscriptions per
+ * user). The list is read again every minute; a record whose listed `version` is the version of its kept answer is
+ * opened from that answer - verified and opened again like a fetched one - so a reload asks the hub only for the
+ * records that changed, not once per subscription (the hub allows a browser session 600 requests a minute). A record
+ * no longer listed is forgotten.
+ */
+const keptAnswers = new WeakMap<object, Map<string, unknown>>();
+
+/** The version in the header of a kept answer, undefined for a malformed one. */
+const answerVersion = (answer: unknown): unknown =>
+  isRecord(answer) && isRecord(answer.record) && isRecord(answer.record.header)
+    ? answer.record.header.version
+    : undefined;
+
+/** The listed `version` of every record of a checked list (`listedItems`), by ID. */
+function listedVersions(body: unknown): Map<string, unknown> {
+  const items = (body as { readonly subscriptions: readonly unknown[] }).subscriptions;
+  return new Map(
+    items.flatMap((item) => (isRecord(item) && typeof item.id === 'string' ? [[item.id, item.version]] : [])),
+  );
+}
+
+/** The record `item` as the hub answers it: the kept answer while its version is the listed one, else fetched (and
+ *  kept); `not_found` and every refusal are thrown. */
+async function recordAnswer(
+  context: RequestsContext,
+  kept: Map<string, unknown>,
+  item: Listed,
+  version: unknown,
+): Promise<unknown> {
+  const known = kept.get(item.id);
+  if (known !== undefined && typeof version === 'number' && answerVersion(known) === version) return known;
+  kept.delete(item.id);
+  const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
+  kept.set(item.id, answer);
+  return answer;
+}
+
 /** Every subscription of the user (module comment): the records first (primary, then by name), then the operator's. */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
-  const listed = listedItems(await context.client.request('GET', '/v1/me/subscriptions'));
+  const body = await context.client.request('GET', '/v1/me/subscriptions');
+  const listed = listedItems(body);
+  const versions = listedVersions(body);
+  const kept = keptAnswers.get(context.store) ?? new Map<string, unknown>();
+  keptAnswers.set(context.store, kept);
+  for (const id of [...kept.keys()]) if (!versions.has(id)) kept.delete(id);
   const { userId, identity, profile } = context.store.getState().me;
   const rows: SubscriptionRow[] = [];
   if (listed.length > 0) {
     // the devices that log a subscription in write its record: their keys come from the verified logs
     for (const org of meOrgs(profile).map((item) => item.org_id))
       if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
-    // without the own keys every record shows its reading as "cannot be opened" (epoch_stale), never nothing
+    // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
+    // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
+    // otherwise no verdict now
+    const logsMissing = logsIncomplete(
+      context.store.getState().orgs,
+      meOrgs(profile).map((item) => item.org_id),
+    );
+    // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
+    let keysLoaded = true;
     const keys =
       userId === null || identity === null
         ? []
         : await listOwnKeys(context, userId, identity).then(
             (found) => found.opening,
-            () => [],
+            () => {
+              keysLoaded = false;
+              return [];
+            },
           );
     for (const item of listed) {
+      let answer: unknown;
       try {
-        const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
-        rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
+        answer = await recordAnswer(context, kept, item, versions.get(item.id));
       } catch (error) {
         if (error instanceof HubError && error.code === 'not_found') continue;
-        rows.push(recordRow(item, null, requestErrorCode(error)));
+        rows.push(unloadedRow(item, requestErrorCode(error)));
+        continue;
+      }
+      try {
+        rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
+      } catch (error) {
+        const code = requestErrorCode(error);
+        // the record itself does not verify - unless only the session, the own keys or the logs were missing
+        const missing =
+          code === 'unauthorized' ||
+          (code === 'epoch_stale' && !keysLoaded) ||
+          (code === 'author_not_writer' && logsMissing);
+        rows.push(missing ? unloadedRow(item, code) : recordRow(item, null, code));
       }
     }
   }
@@ -662,9 +783,10 @@ export interface Headline {
   readonly measuredAt: number;
 }
 
-/** Why a subscription is not counted in a headline: it belongs to the other category, it has no reading yet, its
- *  reading cannot be read, or it has no figure (no counted window, no state of the hub). */
-export type LeftOut = 'category' | 'unmeasured' | 'unreadable' | 'no-figure';
+/** Why a subscription is not counted in a headline: it belongs to the other category, it does not verify (ADR-082
+ *  section 9.14: never usable), it has no reading yet, its reading cannot be read, or it has no figure (no counted
+ *  window, no state of the hub). */
+export type LeftOut = 'category' | 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
 
 /** One subscription in the mean of a headline: its figure, or why it is left out. */
 export type HeadlinePart =
@@ -679,6 +801,7 @@ export type HeadlinePart =
 export function headlineParts(rows: readonly SubscriptionRow[], now: number, view = false): HeadlinePart[] {
   return rows.map((row): HeadlinePart => {
     if (viewOnly(row) !== view) return { row, left: 'category' };
+    if (unverifiable(row)) return { row, left: 'unverifiable' };
     if (row.reading === null) return { row, left: 'unmeasured' };
     if (row.reading.unreadable) return { row, left: 'unreadable' };
     const found = accountFree(row, now);
@@ -710,10 +833,13 @@ export interface Totals {
   readonly headlineAt: number | null;
   /** Every subscription it holds, the ones only to look at included, in the order shown. */
   readonly rows: readonly SubscriptionRow[];
-  /** How many of its subscriptions count – every one but those only to look at (`viewOnly`). */
+  /** How many of its subscriptions count – every one but those only to look at (`viewOnly`) and those that do not
+   *  verify (`unverifiable`). */
   readonly counted: number;
   /** How many of its subscriptions are only to look at (`viewOnly`): shown, never counted. */
   readonly viewOnly: number;
+  /** How many of its subscriptions do not verify (`unverifiable`): shown as "not verifiable", never counted. */
+  readonly unverifiable: number;
   /** How many of its counted accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
   readonly usable: number;
   /** Unix ms of the next release: the earliest future release among its exhausted accounts; null when none waits for
@@ -729,7 +855,8 @@ export interface ProviderGroup extends Totals {
 /** The totals of `members`; `view`: the headline is the mean of the ones only to look at (the category "View only"),
  *  else of every other one. "Usable now", the unreadable ones and the next release never count one only to look at. */
 function totals(members: readonly SubscriptionRow[], now: number, view: boolean): Totals {
-  const counted = members.filter((row) => !viewOnly(row));
+  // one that does not verify has no hub state either: it is in no headline, no "usable now" and no release
+  const counted = members.filter((row) => !viewOnly(row) && !unverifiable(row));
   const headline = headlineOf(members, now, view);
   const releases = counted.flatMap((row) =>
     row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
@@ -743,7 +870,8 @@ function totals(members: readonly SubscriptionRow[], now: number, view: boolean)
     asking: members.filter((row) => asksOwner(row.status)).length,
     rows: members,
     counted: counted.length,
-    viewOnly: members.length - counted.length,
+    viewOnly: members.filter(viewOnly).length,
+    unverifiable: members.filter(unverifiable).length,
     usable: counted.filter((row) => row.usage?.state === 'usable').length,
     nextRelease: releases.length === 0 ? null : Math.min(...releases),
   };

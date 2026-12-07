@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agent_hub.credentials import eligibility
 from agent_hub.crypto import platformkey as crypto
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.keys import ed25519_seed
@@ -79,7 +80,6 @@ def test_the_operator_stores_an_epoch_and_its_wraps(desk: Desk, two: tuple[Actor
 def test_the_operator_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, _ = two
     head = len(desk.fleet.platform.entries) - 1
-    assert post_root(desk, {"certificate": certificate(desk, 2)}).json()["error"] == "params_invalid"
     assert post_root(desk, {"certificate": certificate(desk, 1, seq=head + 1)}).json()["error"] == "params_invalid"
     other = Ed25519PrivateKey.generate()
     assert post_root(desk, {"certificate": certificate(desk, 1, root=other)}).status_code == 401
@@ -90,10 +90,18 @@ def test_the_operator_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
     assert post_root(desk, {"wraps": [key_wrap(desk.scene.device, 1)]}).json()["error"] == "wrap_unauthorized"
     assert post_root(desk, {"wraps": [key_wrap(first, 1, other)]}).status_code == 401
     assert desk.hub.root.get("/v1/platform/key").json()["wraps"] == []
+    # the epoch follows the decertifications of the log, so an epoch may leave a gap; never one below the newest
+    assert post_root(desk, {"certificate": certificate(desk, 3)}).json() == {"stored": 0, "ignored": 0}
+    assert post_root(desk, {"certificate": certificate(desk, 2)}).json()["error"] == "params_invalid"
+    view = desk.hub.root.get("/v1/platform/key").json()
+    assert [item["cert"]["epoch"] for item in view["keys"]] == [1, 3]
 
 
 def test_a_platform_device_reads_and_wraps(desk: Desk, two: tuple[Actor, Actor], monkeypatch: Any) -> None:
     first, second = two
+    # before the first epoch nobody misses anything
+    empty = desk.client(first).get("/v1/device/platform-key").json()
+    assert (empty["keys"], empty["wraps"], empty["missing"]) == ([], [], [])
     post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1)]})
     view = desk.client(first).get("/v1/device/platform-key").json()
     assert view["missing"] == [second.id]
@@ -124,6 +132,13 @@ def test_a_platform_device_reads_and_wraps(desk: Desk, two: tuple[Actor, Actor],
     assert len(rest["cred_wraps"]) == 1
     assert rest["next_after"] is None
     assert rest["cred_wraps"][0]["user_id"] != page["cred_wraps"][0]["user_id"]
+    # key wraps alone: only their recipient is told
+    third, _ = desk.fleet.platform_device()
+    alone = {"key_wraps": [key_wrap(third, 1, second.identity.sig)]}
+    assert desk.client(second).post("/v1/device/platform-key/wraps", json=alone).json() == {"stored": 1, "ignored": 0}
+    assert [item["wrapped_by"] for item in desk.client(third).get("/v1/device/platform-key").json()["wraps"]] == [
+        second.id
+    ]
 
 
 def test_a_device_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -187,10 +202,16 @@ def test_a_platform_device_reads_the_records_of_the_users_it_serves(desk: Desk, 
         assert store.platform_holders(connection, writer.id) == set()
     body = {"cred_wraps": [cred_wrap(desk, first, writer)]}
     assert desk.client(first).post("/v1/device/platform-key/wraps", json=body).status_code == 200
+    root = root_private_key().public_key().public_bytes_raw()
     with desk.hub.pool.connection() as connection:
         assert {str(found) for found in store.platform_holders(connection, writer.id)} == {first.id}
         assert not store.readable_for_platform(connection, second.id, writer.id)
         assert not store.readable_for_platform(connection, desk.scene.device.id, writer.id)
+        # the notices of a user's records reach the sharing platform device; an organization's keep to its devices
+        assert first.id in {str(found) for found in eligibility.holder_ids(connection, writer.id, root)}
+        org = eligibility.holder_ids(connection, desk.scene.org, root)
+        assert org == eligibility.org_device_ids(connection, desk.scene.org, root)
+        assert first.id not in {str(found) for found in org}
 
 
 def test_a_row_of_a_decertified_wrapper_is_replaced(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -209,10 +230,28 @@ def test_a_row_of_a_decertified_wrapper_is_replaced(desk: Desk, two: tuple[Actor
 
 
 def test_a_wrap_needs_a_platform_device_as_sender(desk: Desk) -> None:
+    root = root_private_key().public_key().public_bytes_raw()
     with desk.hub.pool.connection() as connection, pytest.raises(Exception, match="forbidden"):
         store.put_device(
-            connection, device=desk.uuid(desk.scene.device), key_wraps=[], cred_wraps=[], now=desk.hub.clock()
+            connection,
+            device=desk.uuid(desk.scene.device),
+            key_wraps=[],
+            cred_wraps=[],
+            now=desk.hub.clock(),
+            root_key=root,
         )
+
+
+def test_a_decertified_device_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    """A decertified platform device is refused already by the device authentication; an organization's device by the
+    gate `certified_seq` (ADR-471, `test_a_platform_device_reads_and_wraps`, `test_a_device_is_refused`)."""
+    first, _second = two
+    post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1)]})
+    desk.fleet.platform.post({"type": "device_decertify", "device": first.id})
+    read = desk.client(first).get("/v1/device/platform-key")
+    assert (read.status_code, read.json()) == (401, {"error": "key_revoked"})
+    posted = desk.client(first).post("/v1/device/platform-key/wraps", json={"cred_wraps": []})
+    assert (posted.status_code, posted.json()) == (401, {"error": "key_revoked"})
 
 
 def test_the_certificate_and_wraps_open(desk: Desk) -> None:

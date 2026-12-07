@@ -71,8 +71,9 @@ Small decisions of the delivery package (05-runner.md §5.4, §5.5, §6.1 steps 
     this package.
     A second interrupt within 2 s is answered `{}` without a key: two quick `Escape` presses open Claude Code's rewind
     dialog, which would hide the input box.
-12. `suspend` only from `idle` (`suspended` again answers `{}`; every other state `409 state_conflict`, matching the
-    transitions of `session-states.json`): GST-02's `stop(…, "suspended")` stops the unit and closes the window and
+12. `suspend` only from `idle` (since ADR-544 also from `prompt_delivering`, a session waiting in its terminal;
+    `suspended` again answers `{}`; every other state `409 state_conflict`, matching the transitions of
+    `session-states.json`): GST-02's `stop(…, "suspended")` stops the unit and closes the window and
     keeps directories, user and transcript. A prompt queued while the session is suspended waits for the resume at
     most 120 s (no. 7); the runner resumes before it posts the prompt (RUN-05).
     Resume is GST-02's `POST /v1/sessions` with `resume_claude_session_id` (`--resume`); the new start emits

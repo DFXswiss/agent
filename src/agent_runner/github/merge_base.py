@@ -52,8 +52,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import hashlib
 import io
+import json
 import os
 import tarfile
 import time
@@ -163,17 +163,25 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
-async def tree_files(github: GitHubClient, repo: str, commit: str) -> Files:
-    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing)."""
+async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
+    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
+    repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
+    or entry ID of another format - from separate answers of GitHub - is an invalid answer (`upstream_error`)."""
+    if fmt is None:
+        fmt = gitobj.object_format(commit)
+    elif gitobj.object_format(commit) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     if listing.get("truncated") is True:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
     items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None])
+        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
     except ValueError:
         raise ops.invalid() from None
 
@@ -204,13 +212,14 @@ def workspace_view(files: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     }
 
 
-async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapshot.Snapshot | None:
-    """One export of the repository directory into `scratch` (None when the directory does not exist)."""
+async def _export(request: PrecheckRequest, repo: str, scratch: Path, fmt: str) -> snapshot.Snapshot | None:
+    """One export of the repository directory into `scratch` with blob SHAs of the object format `fmt` (None when the
+    directory does not exist)."""
     context = request.context
     try:
         guest = await snapshot.guest_for(snapshot.env_of(context), request.session)
         async with guest:
-            return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
+            return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch, fmt=fmt)
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     except GuestRefused as error:
@@ -225,7 +234,9 @@ async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapsho
         raise CheckFailed("upstream_error", message="The workspace export was not valid.") from None
 
 
-async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+async def _exported(
+    request: PrecheckRequest, repo: str, fmt: str
+) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """`(path -> blob, skipped paths, path -> mode)` of the repository directory in the workspace (empty when it does
     not exist); skipped are links, special and unreadable files and protected names the session created there. The
     exported contents stay in the operation's scratch directory (`blobs/`): the executor takes the head's files from
@@ -234,7 +245,7 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
     await bulkio.run(snapshot.sweep, context)
     scratch = await bulkio.run(snapshot.fresh, context, op_id)
     try:
-        snap = await _export(request, repo, scratch)
+        snap = await _export(request, repo, scratch, fmt)
     except BaseException:
         await bulkio.run(snapshot.remove, context, op_id)
         raise
@@ -243,7 +254,41 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
         return {}, [], {}
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
     skipped = [str(item["path"]) for item in snap.skipped] + sorted(set(snap.files) - set(files))
-    return files, skipped, {path: snap.files[path].mode for path in files}
+    modes = {path: snap.files[path].mode for path in files}
+    await bulkio.run(save_workspace, scratch, files, modes)
+    return files, skipped, modes
+
+
+WORKSPACE = "workspace.json"
+"""The pre-check's export as `path -> blob` in the scratch directory: the executor imports only what the merge
+changes against it (HOT-52 stage 4)."""
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """What the pre-check's export found: `path -> blob` and the paths whose mode is `100755` (HOT-62)."""
+
+    files: dict[str, str]
+    executable: frozenset[str]
+
+
+def save_workspace(scratch: Path, files: Mapping[str, str], modes: Mapping[str, str | None]) -> None:
+    executable = sorted(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE)
+    data = {"files": dict(files), "executable": executable}
+    (scratch / WORKSPACE).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+
+
+def load_workspace(scratch: Path) -> Workspace | None:
+    try:
+        data = json.loads((scratch / WORKSPACE).read_text(encoding="utf-8"))
+        files, executable = data["files"], data["executable"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+        return None
+    if not isinstance(executable, list) or not all(isinstance(path, str) for path in executable):
+        return None
+    return Workspace(files, frozenset(executable))
 
 
 async def _contains(github: GitHubClient, repo: str, head: str, commit: str) -> bool:
@@ -268,7 +313,7 @@ async def _pushed(github: GitHubClient, repo: str, head: str, known: merge_prep.
 
 async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pull: Mapping[str, str]) -> None:
     """The workspace protection (module docstring, step 3)."""
-    files, skipped, modes = await _exported(request, repo)
+    files, skipped, modes = await _exported(request, repo, gitobj.object_format(pull["head_sha"]))
     if skipped:
         raise _dirty(sorted(skipped))
     if not files:
@@ -301,7 +346,7 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        await access.repository(github, repo, write=True)
+        info = await access.repository(github, repo, write=True)
         pull = await _pull(github, repo, number)
         if protected(pull["head_ref"], request.settings.protected_branches):
             raise CheckFailed("branch_protected", message="The head branch of the pull request is protected.")
@@ -315,7 +360,10 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     modes = await checkout.keeps_modes(request)
+    # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
+    public = info.get("private") is False
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date, "modes": modes}
+    data["public"] = public
     return PrecheckResult(data=data)
 
 
@@ -324,10 +372,12 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
 
 @dataclass
 class Store:
-    """Contents by blob SHA in `<scratch>/blobs` (each written once, always checked against its SHA)."""
+    """Contents by blob SHA in `<scratch>/blobs` (each written once, always checked against its SHA); `fmt` is the
+    repository's object format (`gitobj`), the format of every SHA the store computes."""
 
     root: Path
     known: set[str] = field(default_factory=set)
+    fmt: str = gitobj.SHA1
 
     def __post_init__(self) -> None:
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -338,7 +388,7 @@ class Store:
         return self.root / sha
 
     def put(self, data: bytes) -> str:
-        sha = gitobj.blob_sha(data)
+        sha = gitobj.blob_sha(data, self.fmt)
         if sha not in self.known:
             self.path(sha).write_bytes(data)
             self.known.add(sha)
@@ -359,7 +409,7 @@ def _take(store: Store, plain: Path, wanted: set[str]) -> None:
                 continue
             temporary = store.root / ".incoming"
             with temporary.open("wb") as out:
-                sha = _copy(entry.reader, entry.size, out)
+                sha = _copy(entry.reader, entry.size, out, store.fmt)
             if sha in wanted and sha not in store.known:
                 os.replace(temporary, store.path(sha))
                 store.known.add(sha)
@@ -367,15 +417,16 @@ def _take(store: Store, plain: Path, wanted: set[str]) -> None:
                 temporary.unlink()
 
 
-def _copy(reader: Any, size: int, out: Any) -> str:
-    digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+def _copy(reader: Any, size: int, out: Any, fmt: str = gitobj.SHA1) -> str:
+    digest = gitobj.hasher(fmt)
+    digest.update(f"blob {size}\0".encode("ascii"))
 
     def write(chunk: bytes) -> None:
         digest.update(chunk)
         out.write(chunk)
 
     tarsafe.copy_exact(reader, size, write)
-    return digest.hexdigest()
+    return str(digest.hexdigest())
 
 
 async def _archive(context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
@@ -392,7 +443,7 @@ async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
         )
     except binascii.Error:
         content = None
-    if content is None or gitobj.blob_sha(content) != sha:
+    if content is None or not ops.SHA_RE.fullmatch(sha) or gitobj.blob_sha(content, gitobj.object_format(sha)) != sha:
         raise ops.invalid()
     return content
 
@@ -447,6 +498,68 @@ def _needed(plan: merge3.Plan, o: Files, a: Files, b: Files) -> set[str]:
         if path in o:
             wanted.add(o[path][1])
     return wanted
+
+
+def write_changes(
+    target: Path,
+    files: Mapping[str, str],
+    before: Workspace,
+    store: Store,
+    executable: frozenset[str] = frozenset(),
+) -> int:
+    """The tar of `files/import?changes=true` (`agent_guest.files.import_changes`): the list of what the workspace
+    holds now (`before`) for every path the merge writes or deletes, then the written files - a changed content or a
+    changed execute bit (HOT-62), the `executable` ones `0700`; their number."""
+    written = sorted(
+        path
+        for path, sha in files.items()
+        if before.files.get(path) != sha or (path in executable) != (path in before.executable)
+    )
+    deleted = sorted(set(before.files) - set(files))
+    expect = {path: before.files.get(path) for path in [*written, *deleted]}
+    listing = json.dumps({"expect": expect, "delete": deleted}, sort_keys=True).encode("utf-8")
+    with target.open("wb") as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
+        out.addfile(tarsafe.member_info(CHANGES, "file", len(listing)), io.BytesIO(listing))
+        for path in written:
+            data = store.read(files[path])
+            info = tarsafe.member_info(path, "file", len(data), executable=path in executable)
+            out.addfile(info, io.BytesIO(data))
+    return len(written)
+
+
+CHANGES = ".agent-import-changes.json"
+"""The first member of an import of changes (`agent_guest.files.CHANGES`)."""
+
+
+async def import_merged(
+    ctx: OperationContext,
+    repo: str,
+    scratch: Path,
+    files: Mapping[str, str],
+    store: Store,
+    *,
+    executable: frozenset[str] = frozenset(),
+) -> dict[str, int]:
+    """The merged workspace files into the workspace (HOT-52 stage 4): only what differs from the pre-check's export
+    when there was one - the files the base brought, not the whole tree again - else, or when the guest does not
+    take it (an older guest, a workspace changed since the pre-check at a path the merge names), the whole tree. The
+    counts are the tree's. Unlike the whole tree, an import of changes leaves what the merge does not name as the
+    session has it (ADR-414 section 4)."""
+    target = checkout.directory(repo)
+    before = await bulkio.run(load_workspace, scratch)
+    if before is not None:
+        packed = scratch / "changes.tar"
+        await bulkio.run(write_changes, packed, files, before, store, executable)
+        try:
+            await checkout.import_tar(ctx, target, packed, changes=True)
+        except checkout.ChangesRefused:
+            pass
+        else:
+            total = await bulkio.run(lambda: sum(store.size(sha) for sha in files.values()))
+            return {"files": len(files), "bytes": total}
+    packed = scratch / "import.tar"
+    await bulkio.run(write_import, packed, files, store, executable)  # the guest's import limits apply
+    return await checkout.import_tar(ctx, target, packed)
 
 
 def write_import(
@@ -575,7 +688,8 @@ async def _upload_hidden(
     known = {sha for tree in trees for _, sha in tree.values()}
     for path, (_, sha) in sorted(result.items()):
         if tarsafe.protected(path) and sha not in known:
-            body = {"content": base64.b64encode(store.read(sha)).decode("ascii"), "encoding": "base64"}
+            content = await bulkio.run(store.read, sha)
+            body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
             answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=body)
             if ops.obj(answer.data).get("sha") != sha:
                 raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
@@ -613,42 +727,44 @@ class Merged:
 
 @dataclass
 class Computed:
-    """The merge before its import: the head's and the base's trees, the outcome, the workspace files and the plain
-    tar to import."""
+    """The merge before its import: the head's and the base's trees, the outcome, the workspace files, the scratch
+    directory with the pre-check's export (`import_merged`), the blob store and the files with the execute bit."""
 
     a: Files
     b: Files
     outcome: Outcome
     files: dict[str, str]
-    packed: Path
+    scratch: Path
+    store: Store
+    executable: frozenset[str]
 
 
 async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Computed:
-    """Trees, contents, line merges and the tar to import (module docstring), with phase lines; within the limit."""
+    """Trees, contents and line merges (module docstring), with phase lines; within the limit. The tar to import is
+    written after it (`import_merged`)."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
-    o = await tree_files(github, repo, data["merge_base_sha"])
-    a = await tree_files(github, repo, data["head_sha"])
-    b = await tree_files(github, repo, data["base_sha"])
+    fmt = gitobj.object_format(data["head_sha"])
+    o = await tree_files(github, repo, data["merge_base_sha"], fmt)
+    a = await tree_files(github, repo, data["head_sha"], fmt)
+    b = await tree_files(github, repo, data["base_sha"], fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     progress.phase("trees", files=len(a), content=len(plan.content))
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
     # the pre-check's export, when there was one
     await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
-    store = await bulkio.run(Store, scratch / "blobs")
-    wanted = _needed(plan, o, a, b)
+    store = await bulkio.run(Store, scratch / "blobs", set(), gitobj.object_format(data["head_sha"]))
+    wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
     source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)
     labels = merge3.Labels(data["head_ref"], data["base_ref"])
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
-    packed = scratch / "import.tar"
-    await bulkio.run(write_import, packed, files, store, executables(outcome.result))  # the guest's import limits apply
     await _upload_hidden(github, repo, outcome.result, (a, b), store)
     progress.phase("merged", conflicts=len(outcome.conflicts))
-    return Computed(a, b, outcome, files, packed)
+    return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 
 
 async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Merged:
@@ -662,7 +778,7 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
         except TimeoutError:
             progress.phase("timed_out")
             raise OperationFailed("timeout", message=TIMED_OUT) from None
-        imported = await checkout.import_tar(ctx, checkout.directory(repo), found.packed)
+        imported = await import_merged(ctx, repo, found.scratch, found.files, found.store, executable=found.executable)
         progress.phase("imported", files=imported["files"])
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code

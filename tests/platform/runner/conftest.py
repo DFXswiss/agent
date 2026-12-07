@@ -29,6 +29,7 @@ from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
 from agent_runner.sync import outbox as runner_outbox
+from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
 from tests.platform.contracts.audit_rows import audit_refusal
 
@@ -241,3 +242,13 @@ def env_for() -> Callable[..., dict[str, str]]:
 @pytest.fixture
 def root_key() -> str:
     return ROOT_KEY
+
+
+@pytest.fixture(autouse=True)
+def _no_terminal_left_attached() -> Iterator[None]:
+    """`agent_runner.terminal.attached` is process state: every test starts and ends without an attached terminal."""
+    attached.COUNTS.clear()
+    attached.SEEN.clear()
+    yield
+    attached.COUNTS.clear()
+    attached.SEEN.clear()

@@ -30,11 +30,18 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
+  (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
+  turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
+  `OLDER_SHA256` (`upstream_error`) that it accepts, instead of an answer it refuses (the tool call would time out).
 - A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
   (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
   answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
-  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. `answer_for(db, vm_id, answer)` applies
-  every older form the guest of the VM needs.
+  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
+  `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
+  answers such a guest's call early with it. A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a
+  company account's GitHub App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an
+  identity out of the list. `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
 from __future__ import annotations
@@ -70,6 +77,11 @@ INSTRUCTION_WAITING = (0, 32, 0)
 """The first guest version that tells a working main session that an instruction waits (`agent_guest.waiting`), waits
 a moment after an interrupt before it types a held prompt and drops, without a refusal, a held prompt whose session a
 pause suspended: only such a guest gets the next prompt of a working session at once (`prompts.deliver`, 2026-12-02)."""
+
+
+def without_waiting(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer without `waiting`, for a guest before `WAITING` (module docstring)."""
+    return {key: value for key, value in answer.items() if key != "waiting"}
 
 
 def older_code(code: Any) -> Any:
@@ -113,14 +125,21 @@ def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
-    `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`)."""
+    `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
+    `WAITING`, `without_sha256` before `SHA256`, `without_app_logins` before `APP_LOGINS`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
+    if not await current_guest(db_or_conn, vm_id, WAITING):
+        out = without_waiting(out)
     if not await current_guest(db_or_conn, vm_id, VERIFICATION):
         out = without_verification(out)
+    if not await current_guest(db_or_conn, vm_id, SHA256):
+        out = without_sha256(out)
+    if not await current_guest(db_or_conn, vm_id, APP_LOGINS):
+        out = without_app_logins(out)
     return out
 
 
@@ -144,6 +163,81 @@ Feature = tuple[int, int, int] | Change
 VERIFICATION = Change("FIX-03")
 """The guest change that knows GitHub's verification in the results of `github.push` (`commits`) and `github.rebase`
 (`written`), and `github.list_commits` (FIX-03)."""
+
+WAITING = Change("HOT-52-waiting")
+"""The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
+END_TURN = Change("CHECKPOINT-CAUSE")
+"""The guest change that knows the control action `end_turn` and names the cause of a failed export
+(`contexts.checkpoint`)."""
+
+SHA256 = Change("SHA256-REPOS")
+"""The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
+operation parameters and results, and in the expected blobs of an import of changes."""
+
+APP_LOGINS = Change("ADR-681")
+"""The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
+`github.list_identities` (`contracts/changes/ADR-681.md`)."""
+BOT_SUFFIX = "[bot]"
+
+
+def without_app_logins(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `APP_LOGINS` accepts: `github.list_identities` without the
+    identities whose login is a bot's (a company account's GitHub App, ADR-681); `current` keeps its ID (an ID the old
+    contract accepts), every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    listed = result.get("identities") if isinstance(result, dict) else None
+    if isinstance(result, dict) and isinstance(listed, list):
+        kept = [
+            item for item in listed if not (isinstance(item, dict) and str(item.get("login", "")).endswith(BOT_SUFFIX))
+        ]
+        out["result"] = {**result, "identities": kept}
+    return out
+
+
+SHA_FIELDS = frozenset(
+    {
+        "base_sha",
+        "commit_id",
+        "commit_sha",
+        "expected_sha",
+        "head",
+        "head_sha",
+        "merge_base_sha",
+        "merge_parent",
+        "new_sha",
+        "old_sha",
+        "parent_sha",
+        "sha",
+        "tree_sha",
+    }
+)
+"""The properties of the operation contracts whose value is `contracts/ops/objects.json#/$defs/sha`."""
+OLDER_SHA256 = (
+    "The answer of this operation names object IDs of a SHA-256 repository, which the guest of this session's VM"
+    " does not know (an older golden); the operation ran on the platform as it is recorded there. A new session gets"
+    " a guest that knows them."
+)
+_LONG_ID = re.compile(r"[0-9a-f]{64}")
+
+
+def _names_long_id(value: Any, field: str | None = None) -> bool:
+    """Whether `value` holds a 64-digit object ID in one of `SHA_FIELDS`, at any depth."""
+    if isinstance(value, Mapping):
+        return any(_names_long_id(item, str(key)) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_names_long_id(item, field) for item in value)
+    return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
+
+
+def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `SHA256` accepts (module docstring): one whose result names a
+    64-digit object ID becomes a failed answer with `OLDER_SHA256`; every other answer stays as it is."""
+    if not _names_long_id(answer.get("result")):
+        return dict(answer)
+    error = {"code": "upstream_error", "message": OLDER_SHA256}
+    return {"operation_id": answer.get("operation_id"), "status": "failed", "error": error}
+
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (

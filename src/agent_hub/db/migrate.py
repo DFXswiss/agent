@@ -3,16 +3,16 @@
 Pattern of `agent_core.record.migrate`: only the owner role migrates; the run drops any role and search path a
 setting gave at login, refuses a superuser, a role that does not own the database and the writer role, waits at most
 LOCK_TIMEOUT_MS for the advisory lock MIGRATE_LOCK and applies every pending file of `migrations/` in one
-transaction. It prints exactly one line - `applied <version>`, `unchanged <version>` or `failed <step>` - and never a
-value of the configuration or the text of a database error (the connection strings are secrets).
+transaction. It prints exactly one line - `applied <n>`, `unchanged <n>` (`n` is the number of migration files) or
+`failed <step>` - and never a value of the configuration or the text of a database error (the connection strings are
+secrets). The files are numbered `0001`... or carry an ID (ADR-504, `agent_hub.db.migration_files`); the applied
+versions are a set, and `hub.schema_version.version` is widened to `bigint` by the run itself. `agent-hub migrate
+--plan` (`run_plan`) only reads: the applied and the pending migrations, late ones marked (ADR-504 section 9).
 """
 
 from __future__ import annotations
 
-import hashlib
-import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from importlib import resources
 from importlib.resources.abc import Traversable
 from typing import Any, LiteralString, cast
@@ -27,6 +27,17 @@ from agent_core.record.connection import (
     libpq_supported,
     read_connection_string,
 )
+from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
+
+__all__ = [
+    "Migration",
+    "MigrationChecksumMismatch",
+    "MigrationFileError",
+    "load_migrations",
+    "pending",
+    "run_migrate",
+    "run_plan",
+]
 
 OWNER_VARIABLE = "AGENT_HUB_OWNER_DATABASE"
 WRITER_VARIABLE = "AGENT_HUB_DATABASE"
@@ -36,7 +47,7 @@ LOCK_TIMEOUT_MS = 60000
 STEP_CONFIG = "config"
 """The connection strings are missing or malformed, name the same role or different databases, or libpq < 16."""
 STEP_FILES = "files"
-"""The migration files of the package are not a gapless series 0001, 0002, ... of well-named files."""
+"""A migration file breaks a rule of `agent_hub.db.migration_files` (name, encoding, duplicate, gap, requires)."""
 STEP_OWNER = "owner"
 """The login role is a superuser, is not the role of the connection string or does not own the database."""
 STEP_LOCK = "lock"
@@ -47,8 +58,6 @@ STEP_MIGRATE = "migrate"
 """A statement of a pending migration failed, the writer role is missing, or the connection broke."""
 
 ERROR_CHECKSUM_MISMATCH = "migration_checksum_mismatch"
-
-FILE_RE = re.compile(r"(?P<version>[0-9]{4})_(?P<name>[a-z0-9_]{1,64})\.sql")
 
 # The first statements of every run (see agent_core.record.migrate.SESSION_STATEMENTS): act as the login role
 # and resolve names only in pg_catalog, with pg_temp last.
@@ -66,9 +75,13 @@ WHERE r.rolname OPERATOR(pg_catalog.=) %s
 
 _WRITER_EXISTS = "SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) %s"
 
-
-class MigrationFileError(Exception):
-    """The migration directory breaks the naming or numbering rule."""
+# The type of `hub.schema_version.version`; no row while the table does not exist.
+_VERSION_TYPE = """
+SELECT pg_catalog.format_type(a.atttypid, a.atttypmod)
+FROM pg_catalog.pg_attribute a
+WHERE a.attrelid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('hub.schema_version')
+  AND a.attname OPERATOR(pg_catalog.=) 'version' AND NOT a.attisdropped
+"""
 
 
 class MigrationChecksumMismatch(Exception):
@@ -81,14 +94,8 @@ class _MissingWriter(Exception):
     """The writer role does not exist."""
 
 
-@dataclass(frozen=True)
-class Migration:
-    """One migration file: `NNNN_<name>.sql`, its text and the SHA-256 of its bytes."""
-
-    version: int
-    name: str
-    text: str
-    checksum: str
+Migration = MigrationFile
+"""One migration file (`agent_hub.db.migration_files`): version, name, text, checksum and requirements."""
 
 
 def default_directory() -> Traversable:
@@ -97,27 +104,8 @@ def default_directory() -> Traversable:
 
 
 def load_migrations(directory: Traversable | None = None) -> list[Migration]:
-    """Every `*.sql` file of the directory, ordered; they must be numbered 0001, 0002, ... without a gap."""
-    source = default_directory() if directory is None else directory
-    migrations: list[Migration] = []
-    for entry in sorted(source.iterdir(), key=lambda item: item.name):
-        if not entry.name.endswith(".sql"):
-            continue
-        match = FILE_RE.fullmatch(entry.name)
-        if match is None:
-            raise MigrationFileError("a migration file breaks the name rule NNNN_<name>.sql")
-        raw = entry.read_bytes()
-        migrations.append(
-            Migration(
-                version=int(match["version"]),
-                name=match["name"],
-                text=raw.decode("utf-8"),
-                checksum=hashlib.sha256(raw).hexdigest(),
-            )
-        )
-    if [migration.version for migration in migrations] != list(range(1, len(migrations) + 1)):
-        raise MigrationFileError("the migration files are not numbered 0001, 0002, ... without a gap")
-    return migrations
+    """Every `*.sql` file of the directory in version order, after the rules of `agent_hub.db.migration_files`."""
+    return load(default_directory() if directory is None else directory)
 
 
 def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
@@ -126,18 +114,25 @@ def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
 
 
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
-    """The migrations not yet applied; MigrationChecksumMismatch when an applied row has no identical file.
+    """The migrations not yet applied, in version order; MigrationChecksumMismatch when the database disagrees.
 
-    `applied` holds (version, name, checksum) rows of `hub.schema_version`. Forward-only: the applied versions
-    must be exactly 1..k for some k and match the first k files byte for byte.
+    `applied` holds (version, name, checksum) rows of `hub.schema_version`. Every row must have a file with the same
+    version, name and checksum (ADR-504 section 3: a set of applied versions instead of a prefix). A pending numbered
+    migration must be newer than every applied version: the numbered series stays a prefix. A pending ID may be older
+    than an applied one (a late migration); it is applied like any other.
     """
-    rows = sorted(applied)
-    if len(rows) > len(migrations):
-        raise MigrationChecksumMismatch()
-    for row, migration in zip(rows, migrations, strict=False):
-        if row != (migration.version, migration.name, migration.checksum):
+    known = {migration.version: migration for migration in migrations}
+    done: set[int] = set()
+    for version, name, checksum in applied:
+        migration = known.get(version)
+        if migration is None or (migration.name, migration.checksum) != (name, checksum):
             raise MigrationChecksumMismatch()
-    return migrations[len(rows) :]
+        done.add(version)
+    todo = [migration for migration in migrations if migration.version not in done]
+    newest = max(done, default=0)
+    if any(not migration.is_id and migration.version < newest for migration in todo):
+        raise MigrationChecksumMismatch()
+    return todo
 
 
 def _failed(step: str) -> tuple[str, int]:
@@ -187,6 +182,43 @@ def run_migrate(
     return _run(owner, writer.role, migrations, lock_timeout_ms)
 
 
+def run_plan(
+    environ: Mapping[str, str], *, directory: Traversable | None = None, listing: bool = False
+) -> tuple[list[str], int]:
+    """`agent-hub migrate --plan` (ADR-504 section 9): read-only, as the owner, the applied and the pending migrations,
+    without applying one, so a release can compare sets instead of counts. The first line is `plan <applied>
+    <pending>`; with `listing` each pending version follows on its own line as the file spells it, a late one (below
+    the newest applied version) followed by ` late`. The steps and their refusals are those of `run_migrate` (`config`,
+    `files`, `owner`, `checksum`: an applied version the files do not have, or one whose name or checksum differ); the
+    run takes no lock and changes nothing, not even the type of `schema_version.version`."""
+    try:
+        owner, _writer = _config(environ)
+        migrations = _files(directory)
+    except _StepFailed as failure:
+        return [_failed(failure.step)[0]], 1
+    step = STEP_OWNER
+    try:
+        with owner.connect(autocommit=True) as connection:
+            for statement in SESSION_STATEMENTS:
+                connection.execute(statement)
+            check = _one(connection, _OWNER_CHECK, (owner.role,))
+            if not check[0] or check[1] or not check[2]:
+                return [_failed(STEP_OWNER)[0]], 1
+            step = STEP_CHECKSUM
+            with connection.transaction():
+                connection.execute("SET TRANSACTION READ ONLY")
+                applied = _applied(connection)
+                todo = pending(migrations, applied)
+    except Exception:
+        # Never the exception itself: a database message can carry a value.
+        return [_failed(step)[0]], 1
+    newest = max((version for version, _name, _checksum in applied), default=0)
+    lines = [f"plan {len(applied)} {len(todo)}"]
+    if listing:
+        lines.extend(f"{version_text(item.version)}{' late' if item.version < newest else ''}" for item in todo)
+    return lines, 0
+
+
 def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock_timeout_ms: int) -> tuple[str, int]:
     step = STEP_OWNER
     try:
@@ -205,17 +237,23 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                 connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (MIGRATE_LOCK,))
                 step = STEP_CHECKSUM
                 todo = pending(migrations, _applied(connection))
+                step = STEP_MIGRATE
+                # ADR-504 section 3: `version` holds IDs of 14 digits. An existing table is widened first, also when
+                # nothing is pending; a fresh one (created by `0001_hub`) before the first ID migration or at the end.
+                widen_version_column(connection)
                 if not todo:
                     return f"unchanged {len(migrations)}", 0
-                step = STEP_MIGRATE
                 _check_writer_exists(connection, writer)
                 for migration in todo:
+                    if migration.is_id:
+                        widen_version_column(connection)
                     connection.execute(compose(migration, owner.database, writer))
                     connection.execute(
                         "INSERT INTO hub.schema_version (version, name, checksum, applied_at)"
                         " VALUES (%s, %s, %s, pg_catalog.now())",
                         (migration.version, migration.name, migration.checksum),
                     )
+                widen_version_column(connection)
                 return f"applied {len(migrations)}", 0
     except Exception as error:
         # Never the exception itself: a database message can carry a value.
@@ -229,6 +267,19 @@ def _applied(connection: psycopg.Connection[Any]) -> list[tuple[int, str, str]]:
         return []
     rows = connection.execute("SELECT version, name, checksum FROM hub.schema_version").fetchall()
     return [(int(row[0]), str(row[1]), str(row[2])) for row in rows]
+
+
+def widen_version_column(connection: psycopg.Connection[Any]) -> bool:
+    """Make `hub.schema_version.version` a `bigint` when it is still an `integer`; True when it changed it.
+
+    A step of the loader, not a migration (ADR-504 section 3): an ID migration would sort after IDs created earlier,
+    and a numbered one would make release A ship a migration. Nothing happens while the table does not exist.
+    """
+    row = connection.execute(_VERSION_TYPE).fetchone()
+    if row is None or row[0] != "integer":
+        return False
+    connection.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE pg_catalog.int8")
+    return True
 
 
 def _check_writer_exists(connection: psycopg.Connection[Any], writer: str) -> None:

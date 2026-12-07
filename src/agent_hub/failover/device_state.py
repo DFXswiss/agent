@@ -4,10 +4,12 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
 - `failover_seconds`: `AGENT_HUB_DEVICE_FAILOVER_SECONDS`, after which the hub moves the sessions of a device that
   stays away (information for the runner and its operators).
 - `failovers`: for every live main session of the device that the hub created as the successor of a session on a
-  failed device (`session.failover_of`), oldest first: `{session_id, from_session, cancelled_runs}` -
-  `cancelled_runs` counts the test runs of the lost session the hub ended with `device_failed`. The runner does not
-  wait for a final checkpoint of `from_session` (it will not come) and says in the session notice that the session
-  continues after a device failure. Old runners ignore the fields.
+  failed device, or as its attempt after a failure of its own that repeats an interrupted instruction (ADR-371, also
+  through a chain of attempts that delivered nothing, `agent_hub.sessions.recovery`) - `session.failover_of` -, oldest
+  first: `{session_id, from_session, cancelled_runs}` - `cancelled_runs` counts the test runs of the lost session the
+  hub ended with `device_failed`. The runner hands the instruction `from_session` accepted over once more; when
+  `from_session` is the session it continues, it does not wait for a final checkpoint of it (it will not come) and
+  says in the session notice that the session continues after a device failure. Old runners ignore the fields.
 """
 
 from __future__ import annotations

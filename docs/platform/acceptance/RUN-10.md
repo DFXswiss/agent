@@ -1,7 +1,7 @@
 # RUN-10 acceptance evidence (GitHub executors II: checkout, commit, push; guest file import and export)
 
 ## Unit and integration tests (`make platform-ci`)
-- `tests/platform/runner/github/test_gitobj.py`: blob and tree SHA-1s against values of the git binary - empty file,
+- `tests/platform/runner/github/test_gitobj.py`: blob and tree SHA-1s (and SHA-256 IDs of a SHA-256 repository) against values of the git binary - empty file,
   text, binary data, executable, nested trees, the tree sort order (`a-b` before `a/`), deletions down to the empty
   tree, links and submodules as leaf entries, conflicts, recursive tree listings of the Git Data API.
 - `tests/platform/runner/github/test_tarsafe.py` (ATK-40 at unit level): symbolic and hard links, character and block

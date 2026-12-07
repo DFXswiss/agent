@@ -24,13 +24,16 @@ makes by hand; what is new here:
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
   user's credential key. Stopped and failed still revoke.
 - **`view`** (`GET /v1/me/orchestrator`): every hosted orchestrator of the user whose task is not closed, newest first
-  (at most `LISTED`; a longer list adds `truncated: true`), each with its number, its task, its newest main session
-  and that session's newest orchestrator agent, for the menu entry "Orchestrator"; `orchestrator` names the newest of
-  them for clients before ADR-432 section 7.
+  (at most `LISTED`; a longer list adds `truncated: true`), each with its number, its task, its newest main session,
+  that session's newest orchestrator agent and its **`status`** (ADR-320 section 1a): the phase the hub computes from
+  these rows - the page and the agent tool show it as it is and derive nothing themselves, so a suspended session is
+  never shown as starting (2026-12-04: the page said "Orchestrator wird gestartet" for two days while the session was
+  paused for model quota). `orchestrator` names the newest of them for clients before ADR-432 section 7.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -41,6 +44,7 @@ from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
 
 Connection = psycopg.Connection[Any]
 
@@ -65,17 +69,26 @@ _ROLLOUT = (
 
 _INSERT = "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)"
 
-_VIEW = (
-    "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, s.id, s.state, s.device_id,"
-    " a.id, a.state, a.expires_at, a.last_used_at"
-    f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
-    " LEFT JOIN LATERAL (SELECT id, state, device_id FROM hub.session WHERE task_id = t.id AND depth = 0"
-    " ORDER BY created_at DESC, id DESC LIMIT 1) s ON true"
-    " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
-    " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
-    " WHERE h.user_id = %s AND t.state <> 'closed'"
-    " ORDER BY h.created_at DESC, h.task_id DESC LIMIT %s"
-)
+
+def _view_sql() -> str:
+    """The rows of `view`: each hosted orchestrator with its task, the task's newest main session (with what `status`
+    judges) and that session's newest orchestrator agent."""
+    # the watchdog's "since" imports the session transitions, which import this module
+    from agent_hub.failover.watchdog import SINCE_SQL  # noqa: PLC0415
+
+    return (
+        "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
+        " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
+        " a.id, a.state, a.expires_at, a.last_used_at"
+        f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+        " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
+        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted FROM hub.session s"
+        " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
+        " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
+        " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
+        " WHERE h.user_id = %s AND t.state <> 'closed'"
+        " ORDER BY h.created_at DESC, h.task_id DESC LIMIT %s"
+    )
 
 
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
@@ -149,9 +162,134 @@ def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     return is_hosted_session(connection, session_id)
 
 
-def _entry(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    (task_id, org_id, wg_id, task_state, created_at, number, session_id, session_state, device_id) = row[:9]
-    agent_id, agent_state, expires_at, last_used_at = row[9:]
+STARTING = frozenset(
+    {"requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "resuming"}
+)
+"""The states of a main session on its way to run (the start chain and a resume)."""
+ENDED = frozenset({"stopped", "failed"})
+CREDIT = frozenset({"credit_exhausted", "budget_exceeded"})
+"""Pause reasons only new credit ends: a prompt would wait as well (`billing.pause`), so no resume is offered."""
+QUOTA = "model_quota_exhausted"
+
+
+@dataclass(frozen=True)
+class Status:
+    """What the page "Orchestrator" and the agent tool show (`status` of `view`, ADR-320 section 1a): the phase, the
+    step of a start, since when, the reason, when a pause ends by itself and whether a prompt resumes it now."""
+
+    phase: str
+    since: datetime
+    step: str | None = None
+    reason: str | None = None
+    until: datetime | None = None
+    resumable: bool = False
+    prompt_waiting: bool = False
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "phase": self.phase,
+            "step": self.step,
+            "since": format_time(self.since),
+            "reason": self.reason,
+            "until": None if self.until is None else format_time(self.until),
+            "resumable": self.resumable,
+            "prompt_waiting": self.prompt_waiting,
+        }
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The rows `status` judges: the task and its newest main session (None without one)."""
+
+    task_state: str
+    task_reason: str | None
+    task_since: datetime
+    session_state: str | None = None
+    session_reason: str | None = None
+    session_since: datetime | None = None
+    wait_until: datetime | None = None
+    agent_state: str | None = None
+    interrupted: bool = False
+    """The session's device failed and the platform continues it there or on another device (ADR-087)."""
+    prompt_waiting: bool = False
+    """A prompt of the task waits undelivered for the session (`sessions.prompts.holders`)."""
+
+
+def status(facts: Facts, now: datetime) -> Status:
+    """The state of the hosted orchestrator (module docstring, ADR-320 section 1a), computed here and never in a client:
+
+    - `closed`: its task is closed; the page sets up a new one;
+    - `ended`: no main session, or it `stopped`/`failed` (`reason`: its failure reason); a prompt starts a new one;
+    - `stopping`: the session is being stopped; nothing to do until it ended;
+    - `waiting`: the session's device failed (`reason` `device_failed`); the platform continues it by itself;
+    - `starting`: a session on its way (`step`: the session state; `reason`: the task's waiting reason while it is
+      scheduled, e.g. `capacity_exhausted`);
+    - `paused`: the session is suspended (`reason`: the pause reason, null for an idle suspend; `until`: when a quota
+      pause ends by itself);
+    - `connecting`: the session runs and its agent is not active yet (the page approves it in the background);
+    - `running`: the session runs and its agent is active.
+
+    `resumable`: a prompt of the user continues it now - always an ended one (its prompt starts a new main session; a
+    stopped session's undelivered prompts move to it, a failed one keeps them for "Retry", `sessions.prompts`, and
+    neither is delivered by itself), and a paused one unless only new credit ends the pause (`CREDIT`),
+    the quota is still used up (`until` ahead) or **a prompt already waits for it** (`prompt_waiting`, reported for a
+    session that has not ended: the page never sends a second one). A quota pause whose `until` has passed, or that the
+    runner reported ended (`wait_until` cleared, the reason stays until the next transition), is resumable: the runner
+    ends the pause at that time and then delivers the waiting prompt - an idle session paused for quota stays suspended
+    until its next prompt (`agent_runner.model.fallback`), so that prompt is what continues it."""
+    session = facts.session_state
+    if facts.task_state == "closed":
+        return Status("closed", facts.task_since)
+    if session is None:
+        return Status("ended", facts.task_since, resumable=True)
+    since = facts.session_since or facts.task_since
+    if session in ENDED:
+        # a prompt an ended session holds is never delivered by itself (a failed one keeps it for "Retry", a stopped one
+        # hands it to the main session the next follow-up starts): the page's prompt starts that new main session
+        return Status("ended", since, reason=facts.session_reason, resumable=True)
+    if facts.interrupted:
+        return Status("waiting", since, reason=DEVICE_FAILED, prompt_waiting=facts.prompt_waiting)
+    return _live(facts, session, since, now)
+
+
+def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
+    """`status` of a session that has not ended and is not interrupted."""
+    waiting = facts.prompt_waiting
+    if session == "stopping":
+        return Status("stopping", since, prompt_waiting=waiting)
+    if session in STARTING:
+        scheduled = facts.task_reason if facts.task_state == "scheduling" else None
+        return Status("starting", since, step=session, reason=scheduled, prompt_waiting=waiting)
+    if session == "suspended":
+        reason = facts.session_reason
+        until = facts.wait_until if reason == QUOTA else None
+        ahead = until is not None and until > now
+        resumable = reason not in CREDIT and not ahead and not waiting
+        return Status("paused", since, reason=reason, until=until, resumable=resumable, prompt_waiting=waiting)
+    return Status("running" if facts.agent_state == "active" else "connecting", since, prompt_waiting=waiting)
+
+
+def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict[str, Any]:
+    """One hosted orchestrator of `view` (a row of `_view_sql`) with its computed `status`; `waiting`: the main
+    sessions a prompt waits for undelivered."""
+    (task_id, org_id, wg_id, task_state, created_at, number, task_reason, task_since) = row[:8]
+    (session_id, session_state, device_id, session_reason, wait_until, session_since, interrupted) = row[8:15]
+    agent_id, agent_state, expires_at, last_used_at = row[15:]
+    agent = None if agent_id is None else store.public_state(agent_state, expires_at, now)
+    facts = Facts(task_state, task_reason, task_since)
+    if session_id is not None:
+        facts = Facts(
+            task_state,
+            task_reason,
+            task_since,
+            session_state=session_state,
+            session_reason=session_reason,
+            session_since=session_since,
+            wait_until=wait_until,
+            agent_state=agent,
+            interrupted=bool(interrupted),
+            prompt_waiting=str(session_id) in waiting,
+        )
     return {
         "task_id": str(task_id),
         "number": number,
@@ -170,21 +308,35 @@ def _entry(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
         if agent_id is None
         else {
             "agent_id": str(agent_id),
-            "state": store.public_state(agent_state, expires_at, now),
+            "state": agent,
             "last_used_at": None if last_used_at is None else format_time(last_used_at),
         },
+        "status": status(facts, now).as_json(),
     }
+
+
+def _waiting(connection: Connection, task_ids: list[UUID]) -> frozenset[str]:
+    """The main sessions of the tasks a prompt waits for undelivered (`sessions.prompts.holders`)."""
+    if not task_ids:
+        return frozenset()
+    # the prompt routing imports the session transitions, which import this module
+    from agent_hub.sessions import prompts  # noqa: PLC0415
+
+    held = prompts.holders(prompts.routing(connection, task_ids))
+    return frozenset(item.session_id for _prompt, item in held.values())
 
 
 def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/orchestrator`: `orchestrators`, the user's hosted orchestrators whose task is not closed, newest
     first (at most `LISTED`, `truncated: true` when there are more), each with its number, its task, the task's newest
-    main session and that session's newest orchestrator agent (`state` as the agent list shows it, `last_used_at`);
-    `orchestrator` the first of them or null."""
-    rows = connection.execute(_VIEW, (user, LISTED + 1)).fetchall()
+    main session, that session's newest orchestrator agent (`state` as the agent list shows it, `last_used_at`) and
+    the computed `status`; `orchestrator` the first of them or null."""
+    rows = connection.execute(_view_sql(), (user, LISTED + 1)).fetchall()
     if any(row[5] is None for row in rows):
         # a row of the rollout (`hosted_rows`): the number it gets at the user's next creation
         rows = [row if row[5] is not None else (*row[:5], _free(connection, user), *row[6:]) for row in rows]
-    found = [_entry(row, now) for row in rows[:LISTED]]
+    listed = rows[:LISTED]
+    waiting = _waiting(connection, [row[0] for row in listed])
+    found = [_entry(row, now, waiting) for row in listed]
     cut = {"truncated": True} if len(rows) > LISTED else {}
     return {"orchestrator": found[0] if found else None, "orchestrators": found, **cut}

@@ -16,6 +16,7 @@ from .coordinator_common import (
     repository_push_permission,
 )
 from .store import StoreError
+from . import object_ids
 
 RESULT_MARKER_PREFIX = "<!-- agent-conflicts:result:v1:"
 MERGEABLE_ATTEMPTS = 4
@@ -132,7 +133,7 @@ def _validate_pull(data: Any, label: str) -> dict[str, Any]:
             raise ConflictTransientError(f"{label} {field} is unreadable")
         if (
             field.endswith(".sha")
-            and re.fullmatch(r"[0-9a-fA-F]{40}", value) is None
+            and object_ids.FULL_ANY_CASE_RE.fullmatch(value) is None
         ):
             raise ConflictTransientError(f"{label} {field} is unreadable")
         if field.endswith(".ref") and not value:
@@ -278,7 +279,7 @@ def read_remote_head(runner: Runner, head_repo: str, head_ref: str) -> str:
         raise ConflictTransientError("publication branch lookup did not return an object")
     obj = data.get("object")
     sha = obj.get("sha") if isinstance(obj, dict) else None
-    if not isinstance(sha, str) or re.fullmatch(r"[0-9a-fA-F]{40}", sha) is None:
+    if not isinstance(sha, str) or object_ids.FULL_ANY_CASE_RE.fullmatch(sha) is None:
         raise ConflictTransientError("publication branch head is unreadable")
     return sha.lower()
 

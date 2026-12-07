@@ -26,6 +26,9 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   bucket's start): per resource its quantity in the price's unit, the priced amount and the quantity no price was in
   force for (left out of the total, shown "without a price"). `held_ms` is the VM time the sessions bore. A comparison
   value at market prices - never money spent, never the charges.
+- **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the Claude subscriptions that
+  served it with their figures, the one in use now and the tokens no subscription holds
+  (`agent_hub.subscriptions.sessions`).
 
 The breakdown is newest first (sessions by creation, work VMs by their last bucket), at most `ROWS_MAX` rows of each
 list (`truncated: true` when one was cut); the summary always covers everything.
@@ -49,7 +52,9 @@ from agent_hub.monitoring.rollup import (
     SAMPLE_SECONDS,
     egress_deltas,
     egress_price,
+    ran,
 )
+from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
 ROWS_MAX = 1000
@@ -60,7 +65,7 @@ _SUMMED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
 _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 
 _SESSIONS = (
-    "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
+    "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.model_access,"
     f" {', '.join(f'coalesce(u.{name}, 0)' for name in AI)}, coalesce(u.cost_micro_usd, 0), u.cost_basis,"
     " (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id)"
     " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = %s"
@@ -91,8 +96,9 @@ _FIGURES_OF_TASK = (
 commits meanwhile is either wholly in the totals or wholly in the live part (never in neither)."""
 _NEWEST = (
     f"{_ENTITIES} SELECT max(m.ts) FROM ents JOIN hub.metric_sample m ON m.entity_kind = ents.entity_kind"
-    " AND m.entity_id = ents.entity_id"
+    f" AND m.entity_id = ents.entity_id AND {ran('m')}"
 )
+"""The newest sample of the task's entities that counts (`ran`: a stopped work VM's sample is no measurement)."""
 
 
 def live_egress(owners: str, owner: str, where: str) -> str:
@@ -352,9 +358,11 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
     total_ai = dict.fromkeys(AI, 0)
     value = charged = runtime = 0
     bases: set[str] = set()
+    accesses: dict[UUID, served.Of] = {}
     for row in connection.execute(_SESSIONS, (task,)).fetchall():
-        session_id, parent, depth, state, model, created, ended = row[:7]
-        ai = _ai(row[7 : 7 + len(AI)])
+        session_id, parent, depth, state, model, created, ended, access = row[:8]
+        ai = _ai(row[8 : 8 + len(AI)])
+        accesses[session_id] = (access, ai["tokens"], ended is not None)
         cost, basis, paid = int(row[-3]), row[-2], int(row[-1])
         ms = int(((ended or now) - created) / timedelta(milliseconds=1))
         figures = own.get(session_id)
@@ -383,6 +391,10 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
                 "equivalent": reserved_of.get(session_id, Reserved()).json(cost),
             }
         )
+    shown = sessions[:ROWS_MAX]
+    found = served.served(connection, {UUID(row["session_id"]): accesses[UUID(row["session_id"])] for row in shown})
+    for row in shown:
+        row["subscriptions"] = found[UUID(row["session_id"])]
     every: dict[str, Any] | None = None
     for _session, figures in entities.values():
         every = combine(every, figures)
@@ -406,7 +418,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
             "equivalent": reserved_total.json(value),
         },
         "models": _models(connection, task, ai_total, value),
-        "sessions": sessions[:ROWS_MAX],
+        "sessions": shown,
         "workvms": [_workvm_json(*item) for item in workvms[:ROWS_MAX]],
     }
     if len(sessions) > ROWS_MAX or len(workvms) > ROWS_MAX:

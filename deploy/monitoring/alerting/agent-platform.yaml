@@ -147,6 +147,16 @@
 # value of a VM says nothing about this. The runner log line
 # runner.alert vm_memory names the VM, its light and the alarms.
 #
+# agent-runner-vm-disk-low (critical, 5m). The root file system inside a
+# workgroup VM has had less than VM_DISK_FREE_MIN_MIB free for 5 minutes:
+# agent_runner_vm_disk_low == 1 (ADR-539). The VM takes no new session and no
+# resume that may go elsewhere meanwhile (placement passes it over as disk);
+# its guest removes ended sessions whose final state the host holds, oldest
+# first, from 15 minutes after that state reached the host. A VM that stays low
+# holds live or not yet saved data: look at it (runbook vm-disk-full.md). The
+# runner log line runner.alert vm_disk_low names the VM and its free and total
+# MiB.
+#
 # agent-runner-workvm-boundary (critical, 0m). The network boundary of the work
 # VMs does not hold (HOT-57): agent_runner_workvm_boundary_ok is 0 - the watcher
 # does not run (no fresh state) or the loaded anchor does not match. The runner
@@ -175,6 +185,13 @@
 # about 20 minutes after such a start, long before the limit. The runner log
 # line runner.alert threads_high names the count; a restart of the daemon
 # buys time, the cause is in the code.
+#
+# agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
+# account's request quota is left (agent_runner_github_rate_remaining over
+# agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
+# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# for the reset once it is used up. The panel "GitHub quota" of the devices
+# dashboard shows which type of work used it.
 
 apiVersion: 1
 
@@ -1227,6 +1244,62 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-runner-vm-disk-low
+        title: Agent VM short of disk inside
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The disk inside a workgroup VM has been below its minimum for 5 minutes
+          description: >-
+            agent_runner_vm_disk_low is 1: the root file system inside a
+            workgroup VM has less free than VM_DISK_FREE_MIN_MIB (ADR-539). The
+            VM takes no new session and no resume that may go elsewhere; its
+            guest removes ended sessions whose final state the host holds,
+            oldest first, so what stays is live or not yet saved. The runner
+            log line runner.alert vm_disk_low names the VM; runbook
+            vm-disk-full.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, vm, wg) (agent_runner_vm_disk_low)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-workvm-boundary
         title: Agent work VM boundary not loaded
         condition: C
@@ -1440,6 +1513,62 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2048] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-github-quota-low
+        title: GitHub quota below 20 %
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Less than 20 % of a GitHub account's request quota is left
+          description: >-
+            agent_runner_github_rate_remaining over agent_runner_github_rate_limit
+            is below 0.2 for an account (account:<GitHub account ID>) and a
+            resource (core, graphql). The branch keeper waits while it is low;
+            once the quota is used up, GitHub steps of sessions wait for its
+            reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
+            dashboard shows the requests by type of work and endpoint.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
+                and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.2] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

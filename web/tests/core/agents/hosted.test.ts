@@ -8,12 +8,15 @@ import {
   CLAIM_MS,
   closeHosted,
   type HostedEnv,
+  type HostedStatus,
   loadHosted,
   nextNumber,
   numberedTitle,
   parseHosted,
   privateOrg,
+  RESUME_MS,
   START_MS,
+  type Started,
   startHosted,
   type Step,
 } from '../../../src/core/agents/hosted';
@@ -78,8 +81,39 @@ const USED = '2026-11-30T12:05:00.000Z';
 
 type Answer = Record<string, unknown>;
 
-function entry(t: TaskWorld, session: Answer | null, agent: Answer | null = null, task = TASK, number = 2): Answer {
-  return { task_id: task, number, org_id: t.org, wg_id: t.wg, task_state: 'working', created_at: T, session, agent };
+/** The status the hub computes (`agent_hub.agents.hosted.status`) for the answer's session and agent. */
+function statusOf(session: Answer | null, agent: Answer | null, taskState: string): Answer {
+  const base = { step: null, since: T, reason: null, until: null, resumable: false, prompt_waiting: false };
+  if (taskState === 'closed') return { ...base, phase: 'closed' };
+  const state = session?.state as string | undefined;
+  if (state === undefined || state === 'stopped' || state === 'failed')
+    return { ...base, phase: 'ended', resumable: true };
+  if (state === 'working' || state === 'idle')
+    return { ...base, phase: agent?.state === 'active' ? 'running' : 'connecting' };
+  if (state === 'suspended') return { ...base, phase: 'paused', resumable: true };
+  return { ...base, phase: 'starting', step: state };
+}
+
+function entry(
+  t: TaskWorld,
+  session: Answer | null,
+  agent: Answer | null = null,
+  task = TASK,
+  number = 2,
+  taskState = 'working',
+  status: Answer = statusOf(session, agent, taskState),
+): Answer {
+  return {
+    task_id: task,
+    number,
+    org_id: t.org,
+    wg_id: t.wg,
+    task_state: taskState,
+    created_at: T,
+    session,
+    agent,
+    status,
+  };
 }
 
 /** The answer of `GET /v1/me/orchestrator` with `entries` (newest first). */
@@ -88,12 +122,28 @@ function listed(...entries: Answer[]): Answer {
 }
 
 /** The answer with the orchestrator of `TASK` in this state, next to another one. */
-function hosted(t: TaskWorld, session: Answer | null, agent: Answer | null = null): Answer {
-  return listed(entry(t, running('working'), ACTIVE, OTHER, 1), entry(t, session, agent));
+function hosted(
+  t: TaskWorld,
+  session: Answer | null,
+  agent: Answer | null = null,
+  taskState = 'working',
+  status: Answer = statusOf(session, agent, taskState),
+): Answer {
+  return listed(entry(t, running('working'), ACTIVE, OTHER, 1), entry(t, session, agent, TASK, 2, taskState, status));
 }
 
 const running = (state = 'idle'): Answer => ({ session_id: SESSION, state, device_id: null });
 const ACTIVE = { agent_id: PAIRING, state: 'active', last_used_at: USED };
+const UNTIL = '2026-11-30T13:00:00.000Z';
+const QUOTA = {
+  phase: 'paused',
+  step: null,
+  since: T,
+  reason: 'model_quota_exhausted',
+  until: UNTIL,
+  resumable: false,
+  prompt_waiting: false,
+};
 
 interface Scene {
   readonly t: TaskWorld;
@@ -116,6 +166,7 @@ async function scene(options: { private?: boolean } = {}): Promise<Scene> {
       t.clock.now += ms;
     },
     prompt: 'You are my orchestrator.',
+    resume: 'Continue.',
     title: 'Orchestrator',
     label: 'My hosted orchestrator',
   };
@@ -164,7 +215,23 @@ describe('parseHosted', () => {
     ).entries;
     expect(full?.session).toEqual({ sessionId: SESSION, state: 'idle', deviceId: 'd' });
     expect(full?.agent).toEqual({ agentId: PAIRING, state: 'confirmed', lastUsedAt: null });
+    expect(full?.status).toEqual({
+      phase: 'connecting',
+      step: null,
+      since: Date.parse(T),
+      reason: null,
+      until: null,
+      resumable: false,
+      promptWaiting: false,
+    });
+    const [, paused] = parseHosted(hosted(t, running('suspended'), ACTIVE, 'idle', QUOTA)).entries;
+    expect(paused?.status).toMatchObject({
+      phase: 'paused',
+      reason: 'model_quota_exhausted',
+      until: Date.parse(UNTIL),
+    });
     const base = entry(t, null);
+    const status = base.status as Answer;
     for (const bad of [
       null,
       {},
@@ -178,9 +245,18 @@ describe('parseHosted', () => {
       { orchestrators: [{ ...base, session: 'x' }] },
       { orchestrators: [{ ...base, agent: 'x' }] },
       { orchestrators: [{ ...base, agent: { ...ACTIVE, last_used_at: 3 } }] },
+      { orchestrators: [{ ...base, status: undefined }] },
+      { orchestrators: [{ ...base, status: { ...status, phase: 'sleeping' } }] },
+      { orchestrators: [{ ...base, status: { ...status, resumable: 'yes' } }] },
+      { orchestrators: [{ ...base, status: { ...status, prompt_waiting: undefined } }] },
+      { orchestrators: [{ ...base, status: { ...status, step: 4 } }] },
     ]) {
       expect(() => parseHosted(bad)).toThrow('header_invalid');
     }
+    // a malformed time is refused by the time parser, as `created_at` is
+    expect(() => parseHosted({ orchestrators: [{ ...base, status: { ...status, until: 'soon' } }] })).toThrow(
+      'header_invalid',
+    );
   });
 
   it('loads through the client and finds only the private organization', async () => {
@@ -235,14 +311,11 @@ describe('startHosted', () => {
     );
     agentsSay(s.t, 'confirmed', 'active');
     const steps: [Step, string | null][] = [];
-    const started = await startHosted(s.env, null, (step, task) => steps.push([step, task]));
+    const started = (await startHosted(s.env, null, (step, task) => steps.push([step, task]))) as Started;
     expect(started.sessionId).toBe(SESSION);
-    expect(steps).toEqual([
-      ['create', null],
-      ['session', TASK],
-      ['pairing', TASK],
-      ['ready', TASK],
-    ]);
+    expect(steps[0]).toEqual(['create', null]);
+    expect([...new Set(steps.slice(1).map(([step]) => step))]).toEqual(['session', 'resume', 'pairing', 'ready']);
+    expect(steps.slice(1).every(([, task]) => task === TASK)).toBe(true);
     expect(mocks.prepareTask).toHaveBeenCalledWith(s.t.context, {
       org: s.t.org,
       wg: s.t.wg,
@@ -281,6 +354,65 @@ describe('startHosted', () => {
     expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
   });
 
+  it('holds a pause that cannot go on now, without a prompt, and reports the status with each step', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running('suspended'), ACTIVE, 'idle', QUOTA));
+    const seen: [Step, HostedStatus | null][] = [];
+    const outcome = await startHosted(s.env, TASK, (step, _task, status) => seen.push([step, status]));
+    expect(outcome).toEqual({
+      held: {
+        phase: 'paused',
+        step: null,
+        since: Date.parse(T),
+        reason: 'model_quota_exhausted',
+        until: Date.parse(UNTIL),
+        resumable: false,
+        promptWaiting: false,
+      },
+      resumed: false,
+    });
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+    expect(seen.map(([step, status]) => [step, status?.phase ?? null])).toEqual([
+      ['find', null],
+      ['session', 'paused'],
+    ]);
+  });
+
+  it('never sends a second prompt to a paused orchestrator a prompt already waits for', async () => {
+    const waits = { ...QUOTA, until: null, resumable: false, prompt_waiting: true };
+    const paused = await scene();
+    paused.answers.push(hosted(paused.t, running('suspended'), ACTIVE, 'idle', waits));
+    expect(await startHosted(paused.env, TASK)).toMatchObject({ held: { promptWaiting: true }, resumed: false });
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('continues a resumable pause with the resume prompt once and opens it when it runs', async () => {
+    const s = await scene();
+    s.answers.push(
+      hosted(s.t, running('suspended'), ACTIVE, 'idle'),
+      hosted(s.t, running('suspended'), ACTIVE, 'idle'),
+      hosted(s.t, running('resuming'), ACTIVE),
+      hosted(s.t, running('working'), ACTIVE),
+    );
+    const started = (await startHosted(s.env, TASK)) as Started;
+    expect(started.sessionId).toBe(SESSION);
+    expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
+    expect(mocks.prepareFollowUp.mock.calls[0]![2]).toBe('Continue.');
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+  });
+
+  it('holds a pause that stays after the resume prompt, and fails when the task is closed meanwhile', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running('suspended'), ACTIVE, 'idle'));
+    const outcome = await startHosted(s.env, TASK);
+    expect(outcome).toMatchObject({ held: { phase: 'paused', resumable: true }, resumed: true });
+    expect(s.t.clock.now - RESUME_MS).toBeGreaterThanOrEqual(0);
+    expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
+    const closed = await scene();
+    closed.answers.push(hosted(closed.t, running('suspended'), ACTIVE, 'idle'), hosted(closed.t, null, null, 'closed'));
+    await expect(startHosted(closed.env, TASK)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
   it('refuses without an unlocked identity, without a private organization and when nothing comes', async () => {
     const s = await scene();
     s.answers.push(listed());
@@ -298,10 +430,13 @@ describe('startHosted', () => {
     await expect(startHosted(closed.env, TASK)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('gives up waiting for the session after START_MS, when the page left or when it disappears', async () => {
+  it('hands a start longer than START_MS to the live view, and stops when the page left or it disappears', async () => {
     const slow = await scene();
-    slow.answers.push(hosted(slow.t, running('starting')));
-    await expect(startHosted(slow.env, TASK)).rejects.toMatchObject({ code: 'unavailable' });
+    slow.answers.push(hosted(slow.t, running('vm_assigning')));
+    expect(await startHosted(slow.env, TASK)).toMatchObject({
+      held: { phase: 'starting', step: 'vm_assigning' },
+      resumed: false,
+    });
     expect(slow.t.clock.now - START_MS).toBeGreaterThanOrEqual(0);
     const left = await scene();
     left.answers.push(hosted(left.t, running('starting')));

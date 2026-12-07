@@ -15,6 +15,15 @@
       "agent_id": "01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee",
       "state": "active",
       "last_used_at": "2026-11-30T12:05:00.000Z"
+    },
+    "status": {
+      "phase": "running",
+      "step": null,
+      "since": "2026-11-30T12:01:00.000Z",
+      "reason": null,
+      "until": null,
+      "resumable": false,
+      "prompt_waiting": false
     }
   },
   "orchestrators": [
@@ -34,6 +43,15 @@
         "agent_id": "01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee",
         "state": "active",
         "last_used_at": "2026-11-30T12:05:00.000Z"
+      },
+      "status": {
+        "phase": "running",
+        "step": null,
+        "since": "2026-11-30T12:01:00.000Z",
+        "reason": null,
+        "until": null,
+        "resumable": false,
+        "prompt_waiting": false
       }
     },
     {
@@ -52,6 +70,15 @@
         "agent_id": "01a22cdd-9c7d-7bbb-b550-7da7c7bb9bee",
         "state": "confirmed",
         "last_used_at": null
+      },
+      "status": {
+        "phase": "connecting",
+        "step": null,
+        "since": "2026-11-30T12:01:00.000Z",
+        "reason": null,
+        "until": null,
+        "resumable": false,
+        "prompt_waiting": false
       }
     }
   ]

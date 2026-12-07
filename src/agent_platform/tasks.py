@@ -43,8 +43,9 @@ both. Older hubs send neither field, and a malformed value counts as missing.
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
 whether the hub received it from the author's agent (`via_agent`), holding session and device, state (`waiting`,
-`waiting_for_device`, `withdrawing`) - and the task's withdrawals with their outcome (`withdrawn`, `withdrawing`,
-`too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
+`waiting_for_device`, `withdrawing`) and `undelivered` (null, or `{since, reason, text}` for a prompt the hub marks as
+still not delivered after its fixed period, with the reason as a sentence) - and the task's withdrawals with their
+outcome (`withdrawn`, `withdrawing`, `too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
 (`POST /v1/tasks/{task}/prompts/{event}/withdraw`): `withdrawn` at once, or `withdrawing` until the session's device
 decides; a device that cannot decide yet is `peer_outdated`.
 
@@ -199,7 +200,7 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
 def task_create(
     account: Account,
     wg: str,
-    text: str,
+    text: str | None,
     device: str | None = None,
     vm: str | None = None,
     *,
@@ -214,21 +215,29 @@ def task_create(
     `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
-    a second, newly sealed creation under a known ID (`id_conflict`)."""
+    a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
+    a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
+    task and it is no analysis (`invalid_argument` otherwise)."""
     org = find_org(account, _id(wg))
-    prompt = _prompt(text)
-    fixed = derive_title(prompt) if title is None else title
+    prompt = None if text is None else _prompt(text)
+    if prompt is not None:
+        fixed = derive_title(prompt) if title is None else title
+    elif title is None or analysis is not None:
+        raise PlatformError("invalid_argument")
+    else:
+        fixed = title
     placement = _placement(device, vm)
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
     assigned = ensure_device(account, org, wg) if placement is None else None
     task = uuid7() if task is None else _id(task)
-    events = [
-        _seal(account, (org, wg, task), "task.meta", {"title": fixed}),
-        _seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}),
-    ]
+    events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
+    if prompt is not None:
+        events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
     body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
+    if prompt is None:
+        body["start"] = True
     if placement is not None:
         body["placement"] = placement
     if analysis is not None:
@@ -391,8 +400,29 @@ WITHDRAWAL_FIELDS = ("event_id", "state", "requested_at")
 WITHDRAW_STATES = ("withdrawn", "withdrawing")
 
 
+UNDELIVERED_TEXT = {
+    "device_offline": "the session's device is offline",
+    "session_held": "the session holds its instructions on purpose (a model-quota wait or a credit or budget stop)",
+    "session_working": "another turn of the session is still running",
+    "session_paused": "the session is paused and has not been resumed",
+    "session_starting": "the session is still starting",
+    "not_taken": "the session waits for input, but its device has not delivered the instruction",
+    "session_ending": "the session is stopping; the next session of the task takes the instruction",
+}
+
+
 def _objects(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def undelivered(value: object) -> dict[str, str] | None:
+    """The `undelivered` mark of a queued prompt with its reason as a sentence; None when absent or malformed."""
+    if not isinstance(value, dict):
+        return None
+    since, reason = value.get("since"), value.get("reason")
+    if not isinstance(since, str) or reason not in UNDELIVERED_TEXT:
+        return None
+    return {"since": since, "reason": reason, "text": f"Not delivered since {since}: {UNDELIVERED_TEXT[reason]}."}
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
@@ -401,7 +431,11 @@ def task_queue(account: Account, task: str) -> dict[str, Any]:
     if not isinstance(answer.get("prompts"), list):
         raise PlatformError("hub_refused", reason="response_invalid")
     prompts = [
-        {"position": position, **{key: row.get(key) for key in QUEUE_FIELDS}}
+        {
+            "position": position,
+            **{key: row.get(key) for key in QUEUE_FIELDS},
+            "undelivered": undelivered(row.get("undelivered")),
+        }
         for position, row in enumerate(_objects(answer["prompts"]), start=1)
     ]
     withdrawals = [{key: row.get(key) for key in WITHDRAWAL_FIELDS} for row in _objects(answer.get("withdrawals"))]

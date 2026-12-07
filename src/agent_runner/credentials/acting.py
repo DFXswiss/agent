@@ -39,6 +39,16 @@ keeps it so).
   when they are handed over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user,
   and a GitHub operation the person had asked for was refused with `NO_ACTOR`. Every prompt the runner writes itself
   goes through `continuation` (a structural test keeps it so).
+- **Still acting** (ADR-070, ADR-089): the person a continuation or background GitHub work of the platform acts for
+  (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
+  turn, so it is checked again when it is used: `still_acting` keeps that person only while the verified log of the
+  session's organization gives them `wg:write` on the session's workgroup, or they are a support person while the
+  workgroup is released to support with `write` (ADR-096); otherwise the platform acts for nobody - the continuation
+  is stored without a person and the branch keeper and the moved-target check use no personal connection. A repeated
+  hand-over of a continuation the guest has not accepted yet stores the person of its own check (`continuation`). Every
+  caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so), in the
+  transaction that stores it, and names the checked person in `session.continued`: rights, credentials and audit name
+  the same person.
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
@@ -48,7 +58,10 @@ keeps it so).
   user or record); `opened(context, operation, kind)`: its decrypted body for one use - `CredentialUnavailable
   ("no_actor")` without an acting user, so nothing is ever opened for an operation whose acting user is unknown, and
   `CredentialUnavailable("shared")` for a copy of the operator's GitHub token held by anybody but the operator's user
-  (`github.operator.foreign_copy`; stored while several users could be approved).
+  (`github.operator.foreign_copy`; stored while several users could be approved), and `CredentialUnavailable
+  ("app_form")` for a `github` body in the App form (ADR-681 section 1: a person's own record never holds a GitHub
+  App, such a record does not open for an operation). A body without `token` (the App form of a company record) is
+  never a foreign copy.
 
 GitHub identities (KOR-47, ADR-078): the acting user may hold several own `github` records beside the primary one,
 and a task may act with a company record of its organization (`github.identity` decides which one, with the acting
@@ -59,7 +72,8 @@ as well:
   use. A personal record (`owner_kind` `user`) opens only when its owner is the acting user (and is no foreign copy of
   the operator's token); a company record (`org`) is no personal connection - whether the acting user may use it is
   decided by `github.identity.usable` from the verified membership log - and opens for any operation with an acting
-  user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared` or the opening's own reason) otherwise.
+  user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared`, `app_form` for a personal record in the App form,
+  or the opening's own reason) otherwise.
 - `primary_record_id(conn, operation)`: the record ID of the acting user's cached primary record (None without one).
 - `attribution(context, user)`: `(GitHub account ID, login)` of a person's own primary `github` record, for naming
   that person as a co-author of a commit (`Co-authored-by`). This is **attribution, not use of the connection**: only
@@ -84,7 +98,8 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
-from agent_runner.github import operator
+from agent_runner.github import app, operator
+from agent_runner.orgs.book import book_for
 from agent_runner.sync.http import HubRefusal
 
 PERSONAL_KINDS = frozenset({"github"})
@@ -99,7 +114,9 @@ NO_ACTOR = (
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry", "branch"})
+CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
+"""The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
+(`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`)."""
 
 
 class Acting(Protocol):
@@ -152,19 +169,24 @@ async def continuation(
     conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, actor_id: str | None, cause: str
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
-    (module docstring); a repeated hand-over of the same prompt keeps the first row."""
+    (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
+    guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
+    dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
+    not keep, and it names the person `session.continued` names."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (prompt_id) DO NOTHING",
+        " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id"
+        " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause),
     )
 
 
 def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | None, cause: str) -> dict[str, Any]:
     """The outbox audit row `session.continued` of a continuation handed to the guest: the person taken over
-    (`triggered_by`, null when the interrupted turn had none) and the continuation prompt's ID (`continuation_id`; a
+    (`triggered_by`: the person `still_acting` kept, null when the interrupted turn had none or that person no longer
+    writes in the session's workgroup) and the continuation prompt's ID (`continuation_id`; a
     detail key never names a prompt, `agent_hub.audit.chain` refuses such keys, HOT-41)."""
     return {
         "action": CONTINUED,
@@ -201,6 +223,28 @@ async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
     cursor = await conn.execute(f"SELECT {TURN_ACTOR}::text", (session_id,))
     found = await cursor.fetchone()
     return None if found is None else found[0]
+
+
+async def still_acting(context: Any, conn: AsyncConnection[Any], session_id: str, person: str | None) -> str | None:
+    """`person` while that person may still act in the session's workgroup, else None (module docstring, "Still
+    acting"): `wg:write` in the verified log of the session's organization, or a support person of the verified
+    platform log while the workgroup is released to support with `write` (ADR-096)."""
+    if person is None:
+        return None
+    cursor = await conn.execute("SELECT org_id::text, wg_id::text FROM runner.session WHERE id = %s", (session_id,))
+    found = await cursor.fetchone()
+    if found is None:
+        return None
+    org_id, wg_id = found
+    book = book_for(context)
+    await book.ensure_loaded(conn)  # a check before the daemon's first load reads the stored copies, never none
+    log = book.log(org_id)
+    if log is None:
+        return None
+    state = log.state
+    if state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id):
+        return person
+    return None
 
 
 async def instruction_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
@@ -257,6 +301,8 @@ async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[di
     if operation.actor_id is None:
         raise cache.CredentialUnavailable("no_actor")
     async with cache.opened(context, operation.actor_id, kind) as body:
+        if kind == "github" and app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if operator.foreign_copy(context, operation.actor_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
@@ -272,6 +318,8 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
     if record.owner_kind == identities.USER and record.owner != operation.actor_id:
         raise cache.CredentialUnavailable("not_actor")
     async with identities.opened(context, record) as body:
+        if record.owner_kind == identities.USER and app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if record.owner_kind == identities.USER and operator.foreign_copy(context, record.owner, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body

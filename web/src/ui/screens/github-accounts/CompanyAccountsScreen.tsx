@@ -1,33 +1,31 @@
-// Company GitHub accounts of an organization (ADR-078 sections 1 and 3, key model KM-35, route `/o/:org/github`): the
-// organization's accounts by metadata – "Company account of <org> · connected <date>", the login only where this
-// browser stored the record – since no browser can open them (they are sealed to the organization's devices), and
-// which one is the organization's default. Admins connect a company account (`github.connect` with `org_id` to a
-// device of the organization; the final answer's body is sealed and stored by `storeCompanyIdentity`), reconnect one
-// (same record, version + 1), remove one (confirmation, `DELETE /v1/github-identities/{id}`), set or clear the
-// organization's default (`PUT /v1/github-defaults/org/{org}`; `409 peer_outdated` names the devices to update) and
-// choose the workgroups each account is enabled for (ADR-113, `PUT /v1/github-identities/{id}/workgroups`; only there
-// can a task choose it, a workgroup make it its default and the organization's default act). Members see the list
-// and the enabled workgroups without controls. In a private organization the screen says that every GitHub action
-// uses the person's own account and offers no company account. A record the organization's devices would refuse
-// (`problem`, ADR-432 section 5) says so at once with its reason and the one step that repairs it ("Reconnect"). An organization whose log is not verified yet shows
-// "being checked".
+// Company GitHub accounts of an organization (ADR-078 sections 1 and 3, ADR-681, key model KM-35, route
+// `/o/:org/github`): the organization's accounts by metadata – a GitHub App as "GitHub App <slug>[bot] of <org> ·
+// connected <date>", any other company record as "Company account of <org> · connected <date>" – since no browser can
+// open them (they are sealed to the organization's devices), and which one is the organization's default. A company
+// account is a GitHub App of the organization's GitHub organization; a person's token is none (ADR-681). The browser
+// cannot register one: admins see how (the agent-tool command `agent-platform github connect --org <org> --app-id <id>
+// --private-key <file>` and the setup guide), and for each App the command that gives it a new key (`--identity`).
+// Admins remove an account (confirmation, `DELETE /v1/github-identities/{id}`), set or clear the organization's
+// default (`PUT /v1/github-defaults/org/{org}`; `409 peer_outdated` names the devices to update) and choose the
+// workgroups each account is enabled for (ADR-113, `PUT /v1/github-identities/{id}/workgroups`; only there can a task
+// choose it, a workgroup make it its default and the organization's default act). Members see the list and the enabled
+// workgroups without controls. In a private organization the screen says that every GitHub action uses the person's
+// own account and offers no company account. An organization whose log is not verified yet shows "being checked". An
+// account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable": the devices refuse
+// it until an admin connects it again with the agent tool, and it is not offered as the default (one that is the
+// default can still be cleared).
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  AUTHOR_REVOKED,
   type CompanyIdentity,
-  companyBody,
   enabledWorkgroups,
   removeIdentity,
   setEnablement,
   setGithubDefault,
-  storeCompanyIdentity,
 } from '../../../core/github/identities';
-import { RequestError, type RequestView } from '../../../core/requests/client';
 import { useI18n } from '../../i18n';
 import { Dialog } from '../members/Dialog';
 import { useAppEnv } from '../../shell/context';
-import { ConnectPanel } from '../../settings/sections/github/ConnectPanel';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
 import { useReason } from '../../settings/sections/github/reason';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -35,10 +33,15 @@ import { ChangeFailed } from './Outdated';
 import '../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
+/** The setup guide of a GitHub App as company account (ADR-681), on GitHub. */
+export const SETUP_GUIDE = 'https://github.com/DFXswiss/agent/blob/develop/docs/github-app-company-identity.md';
+
+/** The agent-tool command that gives the App of the company record `id` a new key (`file`: the key file's placeholder
+ *  in the active language). */
+export const appKeyCommand = (org: string, appId: number, id: string, file: string): string =>
+  `agent-platform github connect --org ${org} --app-id ${appId} --private-key ${file} --identity ${id}`;
 
 type Open =
-  | { readonly kind: 'add' }
-  | { readonly kind: 'reconnect'; readonly id: string }
   | { readonly kind: 'remove'; readonly identity: CompanyIdentity }
   | { readonly kind: 'workgroups'; readonly id: string; readonly chosen: readonly string[] }
   | null;
@@ -62,7 +65,7 @@ export function CompanyAccountsScreen() {
   const { state: log, userId } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
   const { state, error, reload } = useIdentities();
-  const text = useIdentityText(state.knownLogins, directory.orgName);
+  const text = useIdentityText(directory.orgName);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
@@ -101,11 +104,6 @@ export function CompanyAccountsScreen() {
       setBusy(false);
     }
   };
-  const complete = (reconnect: string | null) => async (view: RequestView) => {
-    const body = companyBody(view);
-    if (body === null) throw new RequestError('params_invalid');
-    await storeCompanyIdentity(app.tasks, org, body, reconnect);
-  };
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="company-github.screen">
       <h1 className="text-xl font-semibold">
@@ -113,7 +111,6 @@ export function CompanyAccountsScreen() {
         {directory.orgName !== null && <span className="block text-base font-normal">{directory.orgName}</span>}
       </h1>
       <p className="text-sm text-gray-700">{t('identities.company.intro')}</p>
-      <p className="text-sm text-gray-700">{t('identities.company.signing-hint')}</p>
       {error !== null && (
         <div className="flex flex-col gap-2">
           <p role="alert" data-testid="company-github.load-failed">
@@ -156,11 +153,10 @@ export function CompanyAccountsScreen() {
                     </span>
                   )}
                 </div>
-                {identity.problem !== undefined && (
-                  <p role="alert" className="text-sm text-red-800" data-testid="company-github.problem">
-                    {identity.problem === AUTHOR_REVOKED
-                      ? t('identities.company.problem.author_revoked')
-                      : t('identities.company.problem', { code: identity.problem })}
+                {/* a revoked agent wrote it: the devices refuse it until it is connected again (ADR-082 §9.14) */}
+                {identity.revokedAuthor === true && (
+                  <p className="text-sm font-semibold text-red-800" data-testid="company-github.unverifiable">
+                    {t('identities.company.unverifiable')}
                   </p>
                 )}
                 <p className="text-sm" data-testid="company-github.workgroups">
@@ -186,25 +182,20 @@ export function CompanyAccountsScreen() {
                     >
                       {t('identities.company.workgroups.edit')}
                     </button>
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      disabled={busy}
-                      onClick={() =>
-                        void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
-                      }
-                      data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
-                    >
-                      {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
-                    </button>
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
-                      data-testid="company-github.reconnect"
-                    >
-                      {t('identities.reconnect')}
-                    </button>
+                    {/* one that is not verifiable is never made the default; one that is the default can be cleared */}
+                    {(isDefault || identity.revokedAuthor !== true) && (
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
+                        }
+                        data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
+                      >
+                        {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={BUTTON}
@@ -213,6 +204,16 @@ export function CompanyAccountsScreen() {
                     >
                       {t('identities.remove')}
                     </button>
+                  </div>
+                )}
+                {/* a GitHub App gets a new key through the agent tool, never through a browser (ADR-681) */}
+                {admin && identity.app !== null && (
+                  <div className="flex flex-col gap-1 text-sm text-gray-700" data-testid="company-github.app-key">
+                    <p>{t('identities.company.app.key')}</p>
+                    {/* the command names the IDs the agent tool needs; it is no message of the catalog (rule E-19) */}
+                    <code className="break-all rounded bg-gray-100 p-2" data-testid="company-github.app-key.command">
+                      {appKeyCommand(org, identity.app.appId, identity.id, t('identities.company.app.key.file'))}
+                    </code>
                   </div>
                 )}
                 {open?.kind === 'workgroups' && open.id === identity.id && (
@@ -259,16 +260,6 @@ export function CompanyAccountsScreen() {
                     </div>
                   </fieldset>
                 )}
-                {open?.kind === 'reconnect' && open.id === identity.id && (
-                  <ConnectPanel
-                    title={t('identities.reconnect.title', { label: text(identity) })}
-                    options={{ orgId: org }}
-                    complete={complete(identity.id)}
-                    onConnected={done}
-                    onClose={() => setOpen(null)}
-                    testId="company-github.reconnect-panel"
-                  />
-                )}
               </li>
             );
           })}
@@ -277,26 +268,27 @@ export function CompanyAccountsScreen() {
       {failed !== null && open?.kind !== 'remove' && (
         <ChangeFailed org={org} error={failed} testId="company-github.failed" />
       )}
-      {admin &&
-        (open?.kind === 'add' ? (
-          <ConnectPanel
-            title={t('identities.company.add')}
-            options={{ orgId: org }}
-            complete={complete(null)}
-            onConnected={done}
-            onClose={() => setOpen(null)}
-            testId="company-github.add-panel"
-          />
-        ) : (
-          <button
-            type="button"
-            className={`${BUTTON} self-start`}
-            onClick={() => setOpen({ kind: 'add' })}
-            data-testid="company-github.add"
+      {admin && (
+        <section
+          className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+          data-testid="company-github.register"
+        >
+          <h2 className="font-semibold">{t('identities.company.register.title')}</h2>
+          <p className="text-sm">{t('identities.company.register.intro')}</p>
+          <code className="break-all rounded bg-gray-100 p-2 text-sm" data-testid="company-github.register.command">
+            {t('identities.company.register.command', { org })}
+          </code>
+          <a
+            className="self-start text-blue-800 underline"
+            href={SETUP_GUIDE}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="company-github.register.guide"
           >
-            {t('identities.company.add')}
-          </button>
-        ))}
+            {t('identities.company.register.guide')}
+          </a>
+        </section>
+      )}
       {open?.kind === 'remove' && (
         <Dialog
           title={t('identities.remove.title', { label: text(open.identity) })}

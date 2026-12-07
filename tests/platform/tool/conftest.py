@@ -236,8 +236,8 @@ def browser_confirms(hub: HubFake, user: User, link: dict[str, str]) -> dict[str
     return {"p": link["p"], "r": b64u_encode(secret), "k": hub.root_text, "u": user.id}
 
 
-def pair_user(tool: Tool, hub: HubFake, user: User) -> dict[str, Any]:
-    run, link = start_pair(tool, hub)
+def pair_user(tool: Tool, hub: HubFake, user: User, *extra: str) -> dict[str, Any]:
+    run, link = start_pair(tool, hub, *extra)
     status, headers = post_form(int(link["c"]), browser_confirms(hub, user, link))
     assert status == 303
     assert headers["Location"] == f"{hub.origin}/settings?agent=connected"

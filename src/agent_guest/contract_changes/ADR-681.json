@@ -1,0 +1,6 @@
+{
+  "summary": "A company GitHub account may be the organization's GitHub App, so github.list_identities lists such an identity with its bot login <slug>[bot] (ADR-681).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_list_identities"
+  ]
+}

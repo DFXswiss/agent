@@ -17,7 +17,7 @@ import re
 from typing import Any
 
 from agent_runner.credentials import acting
-from agent_runner.github import operator, ops
+from agent_runner.github import app, operator, ops
 from agent_runner.github.client import GitHubError, settings_for
 
 ATTRIBUTE = "operator_github_account"
@@ -38,7 +38,7 @@ async def operator_account_id(context: Any) -> int | None:
     if context.identity.device.kind != "platform" or path is None:
         return None
     try:
-        token = operator.read_token(path, operator.state_for(context), lambda text: _line(context, text))
+        token = await operator.token(path, operator.state_for(context), lambda text: _line(context, text))
         async with settings_for(context).client(token, None) as client:
             del token
             answer = await client.request("GET", "/user")
@@ -51,8 +51,12 @@ async def operator_account_id(context: Any) -> int | None:
 
 
 def login_of(body: dict[str, Any]) -> tuple[int, str] | None:
+    """`(account ID, login)` of a record's body: a user login, or the bot login `<slug>[bot]` of a body in the App form
+    (ADR-681 section 1; `app.app_of` checks that it is the App's slug); None otherwise."""
     login, user_id = body.get("login"), body.get("user_id")
-    if not isinstance(login, str) or not LOGIN_RE.fullmatch(login):
+    if not isinstance(login, str):
+        return None
+    if not LOGIN_RE.fullmatch(login) and (not app.BOT_RE.fullmatch(login) or app.app_of(body) is None):
         return None
     if not isinstance(user_id, int) or isinstance(user_id, bool) or not 1 <= user_id <= ops.MAX_GITHUB_ID:
         return None

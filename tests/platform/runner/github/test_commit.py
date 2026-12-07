@@ -331,10 +331,11 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         r.guest.export_override = lambda write: "0" * 64
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         r.guest.export_override = None
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         github.faults({"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         hidden = await r.run(sid, "github.commit", {**params, "repo": "octo-org/hidden"})
         assert (hidden.state, hidden.held_reason) == ("received", "github_access")  # KOR-65: held with a next step
         delattr(r.ok.env.context, PIPELINE_ATTRIBUTE)
@@ -654,6 +655,28 @@ def test_read_export_needs_the_manifest_first(tmp_path: Path) -> None:
         read(tmp_path, b"", "0" * 64)
     with pytest.raises(SnapshotInvalid):
         snapshot.read_blob(tmp_path, "e" * 40)
+
+
+def test_blobs_of_a_sha256_repository_are_stored_and_read_by_their_sha256_id(tmp_path: Path) -> None:
+    data = b"A"
+    manifest = {"files": [entry("a", data)], "skipped": []}
+    raw = json.dumps(manifest).encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as out:
+        for name, content in ((snapshot.MANIFEST, raw), ("a", data)):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            out.addfile(info, io.BytesIO(content))
+    export = tmp_path / "export.tar"
+    export.write_bytes(buffer.getvalue())
+    found = snapshot.read_export(export, hashlib.sha256(raw).hexdigest(), tmp_path / "blobs", gitobj.SHA256)
+    blob = gitobj.blob_sha(data, gitobj.SHA256)
+    assert found.files["a"].blob == blob
+    assert snapshot.read_blob(tmp_path, blob) == data
+    (tmp_path / "blobs" / blob).write_bytes(b"B")
+    for name in (blob, blob[:63], "../" + blob[3:]):  # altered, and names that are no object ID
+        with pytest.raises(SnapshotInvalid):
+            snapshot.read_blob(tmp_path, name)
 
 
 # -- modes (HOT-62) --------------------------------------------------------------------------------------------------

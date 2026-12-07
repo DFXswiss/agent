@@ -3264,7 +3264,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, ADR-070). continuation_id is the ID of the continuation prompt, never its text (HOT-41: no detail key names a prompt). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, or when that person no longer writes in the session's workgroup at the time the continuation is stored, ADR-070). continuation_id is the ID of the continuation prompt, never its text (HOT-41: no detail key names a prompt). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "cause": {
@@ -4071,7 +4071,7 @@
     },
     "body_session_wait": {
       "type": "object",
-      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on",
+      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4088,6 +4088,14 @@
         },
         "dfx_choice": {
           "type": "boolean"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "model_quota",
+            "github_quota"
+          ],
+          "description": "what the session waits for; absent: model_quota"
         },
         "at": {
           "$ref": "../common.json#/$defs/time"

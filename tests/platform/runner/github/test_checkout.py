@@ -66,6 +66,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert r.ok.hub.requests[0]["dedupe"] is not None
         assert op.checked is not None
         assert op.checked["data"]["commit_sha"] == sha
+        assert op.checked["data"]["public"] is False  # private: its tests stay in the work VMs (ADR-552)
         assert op.checked["data"]["identity_owner"] == op.checked["data"]["acting_user"]  # the owner's own record
         root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
         assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
@@ -137,7 +138,8 @@ def test_checkout_precheck_refusals(store_dsn: str, start_github: Any, tmp_path:
         }
         github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502})
         failing = await r.run(sid, "github.checkout", {"repo": REPO})
-        assert refused(failing) == "upstream_error"
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
+        assert refused(await r.ok.gave_up(failing)) == "upstream_error"
         assert r.guest.imports == []
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, "octo-org/hidden"))

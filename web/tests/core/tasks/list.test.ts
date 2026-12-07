@@ -318,6 +318,25 @@ describe('directory and titles', () => {
     expect(selectOwner(t.org, t.wg, 't1')(t.store.getState())).toBe(bot.id);
     putEvents(t.store, t.org, [entry(t.org, 1, { kind: 'org.profile' }, { name: 'Acme' })]);
     expect([...selectDirectory(t.org)(t.store.getState()).agents]).toEqual([[bot.id, t.me.id]]);
+    // an agent with its own identity writes its person's name (`ref` = its user, `acting`): it is the person's own
+    // name; a profile of another author for the person stays ignored; the newest own profile wins (ADR-082)
+    putEvents(t.store, t.org, [
+      entry(t.org, 2, { kind: 'member.profile', ref: t.me.id, author: bot.id }, { display_name: 'Ada Lovelace' }),
+      entry(t.org, 3, { kind: 'member.profile', ref: bot.id, author: bot.id }, { display_name: 'Not a person' }),
+      entry(t.org, 4, { kind: 'member.profile', ref: t.me.id, author: 'u-other' }, { display_name: 'Forged' }),
+    ]);
+    const named = selectDirectory(t.org)(t.store.getState());
+    expect(named.members.get(t.me.id)).toBe('Ada Lovelace');
+    expect(named.sources.get(t.me.id)).toEqual({ source: 'own', by: null });
+    putEvents(t.store, t.org, [
+      entry(t.org, 5, { kind: 'member.profile', ref: t.me.id, author: t.me.id }, { display_name: 'Ada' }),
+    ]);
+    expect(selectDirectory(t.org)(t.store.getState()).members.get(t.me.id)).toBe('Ada');
+    expect(selectDirectory(t.org)(t.store.getState()).ownNames.get(t.me.id)).toBe('Ada');
+    putEvents(t.store, t.org, [
+      entry(t.org, 6, { kind: 'member.profile', ref: t.me.id, author: bot.id }, { display_name: 'Ada L.' }),
+    ]);
+    expect(selectDirectory(t.org)(t.store.getState()).members.get(t.me.id)).toBe('Ada L.');
   });
 
   it('pulls the titles of a list once per workgroup, newest pages first, bounded per call and never per row', async () => {

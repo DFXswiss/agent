@@ -448,9 +448,9 @@ def register(tree: Tree) -> None:
         group,
         "settings",
         _platform_settings,
-        "the platform's switches, the organizations using the operator's subscriptions and your platform roles",
+        "the platform's switches, the organizations using the shared pool of DFX and your platform roles",
         example="agent-platform platform settings",
-        words="plattform schalter freigaben einstellungen rollen betreiber abos switches policies roles operator",
+        words="plattform schalter freigaben einstellungen rollen gemeinsamer pool abos switches policies roles pool",
         trim="first",
     )
     tree.command(

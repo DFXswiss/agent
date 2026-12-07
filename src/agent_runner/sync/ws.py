@@ -5,7 +5,12 @@ only; the upgrade response and the frames are not response-signed, so nothing re
 through a signed HTTP fetch by the hint handlers.
 
 - After every (re)connect: the `reconcile` connect hooks, then an outbox push (`Pusher.drain`), then the `pull`
-  connect hooks (`sync.extensions`), then hints are dispatched in arrival order (`sync.hints`).
+  connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
+  a task of their own, while the socket is read on (2026-12-03: handlers that waited for a busy store held the reading
+  for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
+  was replaced by one `reconcile`). At most `HINT_BUFFER` hints wait; beyond, they are replaced by one `reconcile`
+  (`OVERFLOW_HINT`, `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are
+  dropped: the reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
@@ -59,17 +64,21 @@ FEATURES = (
     "log.platform_join",
     "log.policy",
     "log.support",
+    "log.trust",
     "log.agents_alongside",
     "vm.choice",
     "github.ways",
     "github.identities",
     "github.enablement",
+    "github.app",
     "prompt.withdraw",
     "subscriptions",
     "agent.profiles",
     "platform.analysis",
     "subscriptions.parallel",
     "vnc",
+    "terminal",
+    "terminal.files",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -85,7 +94,13 @@ logins of different subscriptions side by side (slot), the record's own mailbox,
 `vnc` - `vnc.open` and the root field `vnc` of `claude.login` with its response `needs_human` (ADR-106), so clients
 send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
 enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
-the organization announced it."""
+the organization announced it; `github.app` - a company record in the GitHub App form acts through installation tokens
+the runner mints (ADR-681), so the hub stores the App form for an organization only while every active device of the
+organization announced it; `terminal` - `terminal.attach`, the person's terminal on a session's tmux pane over
+SSH (ADR-544), so the agent tool's window asks only such a device and says otherwise that the device is too old;
+`terminal.files` - the follow-up `{session, files}` of `terminal.attach` that puts files dragged or pasted into the
+window into the session's workspace (ADR-544 section "Files into the window"), so the window filters a dragged path or
+a pasted image only for such a device and passes every key on unchanged otherwise."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -129,6 +144,11 @@ EMPTY_CAPACITY = {
 }
 
 
+HINT_BUFFER = 256
+"""Hints that may wait for their handler, as many as the hub's buffer for the socket (`agent_hub.stream.ws`)."""
+OVERFLOW_HINT = '{"type":"reconcile"}'
+"""What stands for the hints that waited beyond `HINT_BUFFER`: the device pulls its whole state, as after the hub's
+own overflow."""
 MAX_LIST_ITEMS = 1000
 """Items per list of one heartbeat frame (`contracts/ws/device/heartbeat.json`, the hub's `stream.ws`)."""
 SPLIT_LISTS = ("sessions", "vms")
@@ -296,8 +316,25 @@ class WsClient:
 
     async def _receive(self, socket: Socket) -> None:
         await self.on_connect()
-        async for message in socket:
-            await dispatch(self.handlers, self.context, message, self.log)
+        pending: asyncio.Queue[str | bytes] = asyncio.Queue()
+        worker = asyncio.ensure_future(self._dispatch_all(pending))
+        try:
+            async for message in socket:
+                # the socket is read on while a handler waits; what waits beyond `HINT_BUFFER` becomes one `reconcile`
+                if pending.qsize() >= HINT_BUFFER:
+                    while not pending.empty():
+                        pending.get_nowait()
+                    pending.put_nowait(OVERFLOW_HINT)
+                    self.line(f"hints_overflow buffer={HINT_BUFFER}")
+                pending.put_nowait(message)
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:
+        """The hints of the socket one after the other, in arrival order (`_receive`)."""
+        while True:
+            await dispatch(self.handlers, self.context, await pending.get(), self.log)
 
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True

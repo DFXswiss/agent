@@ -1,6 +1,7 @@
 // One mailbox with its actions (KOR-74, ADR-099 section 9): name, the mark of the primary one (the mailbox of the
 // automatic login), address, purpose and the workgroups it is released to; change, release, check and delete (asked
-// once). A record that does not open can only be deleted. The password is never shown.
+// once). A record that does not open is "not verifiable" with its code and the error catalog's text of it (ADR-082
+// section 9.14: never used) and can only be deleted. The password is never shown.
 import { useState } from 'react';
 import { type Mailbox, removeMailbox } from '../../../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -42,7 +43,7 @@ export function MailboxCard({
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const reason = useReason();
   const [open, setOpen] = useState<Open>('none');
   const [failure, setFailure] = useState<string | null>(null);
@@ -88,7 +89,8 @@ export function MailboxCard({
         </>
       ) : (
         <p role="alert" data-testid="mbcard.unverifiable" data-code={item.code}>
-          {t('mailbox.unverifiable', { reason: reason(String(item.code)) })}
+          {t('mailbox.unverifiable', { reason: reason(String(item.code)) })} {error(String(item.code)).body}{' '}
+          {error(String(item.code)).action}
         </p>
       )}
       {open === 'none' && (

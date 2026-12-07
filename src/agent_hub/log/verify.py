@@ -44,10 +44,16 @@ valid under the user's signing key in the state before the entry. The generation
 An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
 active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
 admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
-(`rotation.self_owed`). When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that
-agent is owed by the user (`OrgState.agent_owed`): the user or any of its active agents may `rotate` those scopes
-without the admin or write right; a `rotate` clears the scope from `agent_owed` and from `pending`. The R of a removed
-agent does not shrink because other agents of its user stay: it held the keys itself.
+(`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or any of its active agents,
+`acting(by) == subject`) confirms its membership in this org explicitly; the entry's signer joins the user's `anchors`
+(each signer once, in the order of their first `trust`), except that the user's own confirmation already covers
+everything (a later `trust` by an agent, e.g. a superseded one still active in this log, changes nothing);
+`log_rights` for anybody else, or a subject that is no active user member. Nothing else anchors. With several agents
+(ADR-432) the confirmation of each signer counts on its own: the revocation of one of them withdraws only its own.
+When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
+(`OrgState.agent_owed`): the user or any of its active agents may `rotate` those scopes without the admin or write
+right; a `rotate` clears the scope from `agent_owed` and from `pending`. The R of a removed agent does not shrink
+because other agents of its user stay: it held the keys itself.
 
 Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the workgroup
 (`OrgState.can_release`, an agent with its user's rights), the workgroup writable and the access different from the
@@ -554,6 +560,23 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     )
 
 
+def _trust(state: OrgState, body: Body) -> OrgState:
+    """`trust {subject}`: the user, or one of its active agents acting for it, confirms the user's membership in this
+    org (ADR-082 section 9.1 as amended); the signer joins the user's `anchors`. The user's own confirmation covers
+    everything, so nothing changes after it: an agent that is still active here although it is superseded elsewhere
+    cannot add to it. With several agents (ADR-432) each signer's confirmation counts on its own, so revoking one of
+    them later does not withdraw the confirmation of another. The clients write it only after the person confirmed the
+    org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
+    by, subject = cast(str, body["by"]), cast(str, body["subject"])
+    member = state.member(subject)
+    _rights(member is not None and member.kind == USER and state.acting(by) == subject)
+    anchors = cast(Principal, member).anchors
+    if subject in anchors or by in anchors:
+        return state
+    confirmed = replace(cast(Principal, member), anchors=(*anchors, by))
+    return replace(state, principals={**state.principals, subject: confirmed})
+
+
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
 _ADMIN_ONLY: dict[str, Transition] = {
     "invite": lambda state, body, seq, _c: _invite(state, body, seq),
@@ -574,6 +597,7 @@ _OTHERS: dict[str, Transition] = {
     "rotate": lambda state, body, _s, _c: _rotate(state, body),
     "support_grant": lambda state, body, seq, _c: _support_grant(state, body, seq),
     "support_revoke": lambda state, body, _s, _c: _support_revoke(state, body),
+    "trust": lambda state, body, _s, _c: _trust(state, body),
 }
 
 

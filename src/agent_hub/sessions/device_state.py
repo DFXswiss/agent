@@ -3,8 +3,7 @@
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
-  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first - except the
-  local sessions of the first version (ADR-308; since its second revision a local session has no device) -, with the
+  stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
@@ -27,6 +26,9 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+- per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
+  a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
+  hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
@@ -44,8 +46,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.contexts import start_failures
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions import prompts
+from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
 
@@ -61,8 +64,18 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
     return str(row[0]) if row is not None and row[1] else None
 
 
+def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`interrupt_at` of each session with an interrupt that has not taken effect (module docstring)."""
+    found = controls.pending_interrupts(
+        request.connection, [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
+    )
+    for item in sessions:
+        if item["session_id"] in found:
+            item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The four fields for the device of `request` (module docstring)."""
+    """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
         " COALESCE(u.model_access, 'auto'), u.model_id,"
@@ -73,7 +86,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
-        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed') AND NOT s.local_session"
+        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
         (request.device_id,),
     ).fetchall()
@@ -116,6 +129,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             elif refused is not None:
                 item["context_refused"] = {"object_id": refused}
         sessions.append(item)
+    _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []

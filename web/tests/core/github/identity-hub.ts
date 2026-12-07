@@ -18,9 +18,6 @@ export const BODY = {
 export const OWN = '0190f000-0000-7000-8000-0000000000e1';
 export const SECOND = '0190f000-0000-7000-8000-0000000000e2';
 export const COMPANY = '0190f000-0000-7000-8000-0000000000e3';
-/** The record of `company` unless a test gives one: sealed on first read by the user, an admin of the organization,
- * so it verifies as the devices check it (`companyProblem`, ADR-432 section 5). */
-export const ADMIN_SEALED = Symbol('admin-sealed');
 
 export interface Stored {
   owner_id: string;
@@ -29,6 +26,8 @@ export interface Stored {
   record: unknown;
   version: number;
   epoch: number;
+  /** `app` of the metadata (ADR-681): the GitHub App a company record holds; null or left out without one. */
+  app?: { app_id: number; slug: string } | null;
 }
 
 /** The identity part of the hub (03-api.md section 4.8), in memory, behind the world's fake client. */
@@ -72,18 +71,24 @@ export class IdentityHub {
         epoch: item.epoch,
         created_at: TS,
         updated_at: TS,
+        app: item.app ?? null,
       })),
       defaults: this.defaults,
       ...(this.enablement !== undefined && { enablement: this.enablement }),
     };
   }
 
-  async handle(method: string, id: string, body: Record<string, unknown>) {
+  handle(method: string, id: string, body: Record<string, unknown>) {
     const found = this.records.get(id);
     if (method === 'GET') {
       if (found === undefined) throw new HubError('not_found', 404);
-      if (found.record === ADMIN_SEALED) found.record = await sealed(this.t, { id, owner: found.owner_id });
-      return { owner_id: found.owner_id, owner_kind: found.owner_kind, primary: found.primary, record: found.record };
+      return {
+        owner_id: found.owner_id,
+        owner_kind: found.owner_kind,
+        primary: found.primary,
+        record: found.record,
+        app: found.app ?? null,
+      };
     }
     this.puts.push({ id, body });
     const failure = this.failPut.shift();
@@ -157,7 +162,7 @@ export function company(hub: IdentityHub, id: string, extra: Partial<Stored> = {
     owner_id: hub.t.org,
     owner_kind: 'org',
     primary: false,
-    record: ADMIN_SEALED,
+    record: { header: {} },
     version: 1,
     epoch: 1,
     ...extra,

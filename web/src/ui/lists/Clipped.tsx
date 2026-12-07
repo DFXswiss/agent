@@ -2,6 +2,7 @@
 // "Show more" adds as many, and "Download" saves the full text as a file created in the browser from the decrypted
 // value (a `blob:` URL opened by a download link: a download is no fetch and no navigation of the page, so the CSP of
 // 06-web.md section 10.2 does not restrict it). Nothing of the text is sent anywhere.
+import '../../core/i18n/lazy/lists';
 import { useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { clip, CLIP_CHARS } from '../../core/lists/text';
