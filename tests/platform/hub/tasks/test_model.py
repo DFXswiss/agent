@@ -1,4 +1,4 @@
-"""U-HUB-tasks (KONZEPT E-59, ADR-641 sections 1 and 2): the model of a task. `POST /v1/tasks` takes `model_id` (also
+"""U-HUB-tasks (KONZEPT E-61, ADR-641 sections 1 and 2): the model of a task. `POST /v1/tasks` takes `model_id` (also
 for a captured task and for a start without a first prompt), `PUT /v1/tasks/{task}/model` chooses or clears it, the
 task row and the `task` frame carry it, and the device state names it as the required model of every session of the
 task (`model_id_pref` with `model_required`), the owner's default otherwise."""

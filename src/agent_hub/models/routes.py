@@ -7,7 +7,7 @@
   receive the consent as `model_consent` with the sessions and resume them. Answer `{task_id, model_consent: true}`.
 - `GET /v1/orgs/{org}/quotas` (`org:member`, read resource `org.quotas`): `agent_hub.models.quotas.org_quotas` with
   the verified platform log (ADR-079) and the hub's online window.
-- `PUT /v1/tasks/{task}/model` (`task:write`, the task's owner only, KONZEPT E-59, ADR-641 section 1): `{model_id}`
+- `PUT /v1/tasks/{task}/model` (`task:write`, the task's owner only, KONZEPT E-61, ADR-641 section 1): `{model_id}`
   chooses the task's model or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer
   `{}`.
 - `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4):
