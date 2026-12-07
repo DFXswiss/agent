@@ -434,7 +434,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
     ],
-    # ADR-608, migration 0083_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    # ADR-608, migration 0084_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
         ("wg_id", U),
         ("epoch", INT),
@@ -670,6 +670,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
+    "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -1296,7 +1298,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
-        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0083_pr_watch
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0084_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
