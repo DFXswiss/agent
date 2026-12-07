@@ -64,7 +64,8 @@ IDLE = (
     " || (github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'cancelled'"
     " || github.event.workflow_run.conclusion == 'skipped'"
     " || (github.event.workflow_run.event == 'push'"
-    " && github.event.workflow_run.head_branch == github.event.repository.default_branch)))"
+    " && github.event.workflow_run.head_branch == github.event.repository.default_branch"
+    " && !github.event.workflow_run.pull_requests[0])))"
 )
 
 
