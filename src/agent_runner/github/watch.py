@@ -18,15 +18,16 @@ differently on the same tip was never told.
    the task: the link says the task works on it).
 1a. **Pull requests a task continues** without a link of its own (the link belongs to the task that opened it, or
    there is none): every pull request a task on this device brought its base into with `github.merge_base` (any of
-   its sessions) is watched while the task's newest main session is live (`local_links`, at most `LOCAL_MAX`), the same
-   way, with a tag under the
-   workgroup's newest epoch - told to that live session only, by the watch itself in every live state (it is never
+   its sessions on this device: `LOCAL` reads this device's operation journal) is watched while the task's newest
+   main session is live (`local_links`, at most `LOCAL_MAX`), the same way, with a tag under the workgroup's newest
+   epoch - told to that live session only, by the watch itself in every live state (it is never
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
    task has none); a failed session of such a task is not started again for it.
 2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`) for the
    person of the session's last turn while that person still writes in the workgroup (`acting.still_acting`), else for
-   the task's owner while the owner does (`_reader`; neither: `actor_gone`, no connection is used), scoped to the
+   the person sealed into a notice the hub relays for the link while that person does (`_reader`; never the task's
+   owner as such, HOT-14; neither: `actor_gone`, no connection is used), scoped to the
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and of its base tip: `merged` or `closed` when it ended,
    `conflict` when GitHub reports that it no longer merges (`mergeable` false or `mergeable_state` `dirty`),
@@ -511,15 +512,16 @@ async def _actor(env: SessionEnv, session_id: str) -> str | None:
         return await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
 
 
-async def _reader(env: SessionEnv, session: LocalSession) -> str | None:
+async def _reader(env: SessionEnv, session: LocalSession, relay_actor: str | None = None) -> str | None:
     """The person whose GitHub identity reads the pull request (step 2): the person of the last turn (`_actor`), else
-    the task's owner while the owner still writes in the workgroup - a session without an acting person (one the hub
-    started for a notice without a person) is watched too; None when neither may act."""
+    the person sealed into a notice the hub relays for the link (the person a session the hub started acts for) while
+    that person still writes in the workgroup; None when neither may act. Never the task's owner as such: a personal
+    connection is used only for the person a turn acts for (HOT-14, ADR-070)."""
     found = await _actor(env, session.id)
-    if found is not None:
+    if found is not None or relay_actor is None:
         return found
     async with env.transaction() as conn:
-        return await acting.still_acting(env.context, conn, session.id, session.owner_id)
+        return await acting.still_acting(env.context, conn, session.id, relay_actor)
 
 
 def _text(item: keeper.Candidate, base_ref: str, branch: str, paths: list[str]) -> str:
@@ -685,7 +687,9 @@ async def _deliver(
         _line(env, f"told session_id={session.id} state={session.state}")
 
 
-async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, Any] | None:
+async def _scope(
+    env: SessionEnv, link: Link, relay_actor: str | None = None
+) -> tuple[LocalSession, Any, Any, Any] | None:
     """The link's session, the operation scoped to its repository, the identity's data and the workgroup's settings
     (step 2); None for a session this device does not hold or a repository outside the workgroup's list;
     `Skip("actor_gone")` when nobody may act in the session's workgroup (no connection is used)."""
@@ -693,7 +697,7 @@ async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, A
         session = await records.get(conn, link.session_id)
     if session is None:
         return None
-    reader = await _reader(env, session)
+    reader = await _reader(env, session, relay_actor)
     if reader is None:
         raise keeper.Skip("actor_gone")
     operation, data, settings = await keeper._client_data(env, session, reader)
@@ -712,7 +716,7 @@ def _ended(pull: dict[str, Any]) -> Found | None:
 async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None) -> Found | None:
     """Steps 2 to 4 for one link; None when nothing could be read this round."""
     env: SessionEnv = deliverer.env
-    scope = await _scope(env, link)
+    scope = await _scope(env, link, relay_actor)
     if scope is None:
         return None
     session, scoped, data, settings = scope

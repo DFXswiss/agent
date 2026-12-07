@@ -31,7 +31,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   `stop`), not a failure a person must change (only where HOT-51 itself would start an attempt, `_may_restart`, and
   not once it gave up on the task), not a session this watch started itself (at most one start in a row, no loop),
   and never a closed task. The session's first transition
-  `requested` carries the reason `WAKE_REASON` and acts for nobody (`triggered_by` NULL); the device it is placed on
+  `requested` carries the reason `WAKE_REASON` and acts for nobody (`triggered_by` NULL); like HOT-51's attempt it
+  takes over the prompts its predecessor did not deliver, and HOT-51's count of attempts goes on across it
+  (`prompts.RETRY_REASONS`: the watch and HOT-51 never restart a task in turn without end); the report takes the prompt
+  lock of such a task before any other lock (the lock order of the tasks area), so a person's follow-up written at the
+  same moment is received after the new session; the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
@@ -68,7 +72,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover
+from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -76,8 +80,9 @@ from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.conflict"
-WAKE_REASON = "platform_branch"
-"""The reason of the first transition of a main session the hub starts for a conflict notice (module docstring)."""
+WAKE_REASON = prompts.BRANCH_REASON
+"""The reason of the first transition of a main session the hub starts for a conflict notice (module docstring); one
+of `prompts.RETRY_REASONS`, so the session takes over the prompts its predecessor did not deliver."""
 ASSIGNED_MAX = 500
 """The links one read assigns at most, the least recently reported first (`polled_at`, never reported before all): a
 device with more watches the rest in its next reads, as its reports - also `checking` ones - move the reported ones to
@@ -297,11 +302,20 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
 
 
 def _start(connection: Connection, task: TaskRow, *, now: datetime, online_seconds: int, effects: Effects) -> str:
+    """A new main session of the task for the notice, created at least one tick after the task's newest main session
+    (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
+    locks were taken)."""
+    from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
+
+    newest = connection.execute(
+        "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
+    ).fetchone()
+    at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
     decision = load.decide(
-        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection, task.wg_id, at, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
     )
-    created = UUID(uuid7(int(now.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
-    create_main_session(connection, task, created, decision, now, actor=HUB, effects=effects, reason=WAKE_REASON)
+    created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
+    create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=WAKE_REASON)
     return "started"
 
 
@@ -409,6 +423,24 @@ def _one(
     return answer, events
 
 
+def _lock_prompts(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> None:
+    """The prompt lock of every task the report may start a main session for (an item with a notice of a task whose
+    newest main session ended), taken before any other lock of the transaction and in the order of the task IDs: the
+    lock order of the tasks area (`agent_hub.tasks.service._prompt_time`: prompt lock, audit lock, task row), so a
+    person's follow-up of that task waits for the start and is received after the new session (never before it)."""
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
+
+    tasks = {
+        scope.task_id
+        for item in items
+        if item.notice is not None
+        and (scope := _watched(connection, view, device, item)) is not None
+        and scope.session_state in ENDING
+    }
+    for task_id in sorted(tasks, key=str):
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+
+
 def report(
     connection: Connection,
     view: DeviceView,
@@ -422,6 +454,7 @@ def report(
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`; a report that only confirms or refreshes
     a state is the device's metadata and audits nothing (`unchanged`)."""
+    _lock_prompts(connection, view, device, items)
     answers: list[dict[str, Any]] = []
     audited = False
     for item in items:

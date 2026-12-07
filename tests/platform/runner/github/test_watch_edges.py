@@ -145,8 +145,8 @@ def test_the_person_acted_for_is_checked_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Defect 2 of review 1 (and conformity 3/5): a person who no longer writes in the workgroup is never read for
-    and never acted for - the notice's turn acts for nobody -; a session without an acting person is read for with the
-    task owner's identity while the owner writes in the workgroup."""
+    and never acted for - the notice's turn acts for nobody -; then the person sealed into a notice the hub relays for
+    the link reads while that person writes in the workgroup, never the task's owner as such (HOT-14)."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -178,14 +178,18 @@ def test_the_person_acted_for_is_checked_again(
         async with r.ok.env.pool.connection() as conn:
             session = await records.get(conn, sid)
         assert session is not None
-        owner = session.owner_id or "01930005-0000-7000-8000-0000000000ee"
+        # the turn's person no longer writes: the person sealed into a relayed notice reads (defect 2 of round 9),
+        # never the task's owner as such (HOT-14: the owner writes, the owner is not the person of a turn)
+        owner = "01930005-0000-7000-8000-0000000000ee"
         session = dataclasses.replace(session, owner_id=owner)
+        relay = "01930005-0000-7000-8000-0000000000ab"
 
-        async def only_owner(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
-            return person if person == owner else None
+        async def only_relay(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
+            return person if person in (relay, owner) else None
 
-        monkeypatch.setattr(acting, "still_acting", only_owner)
-        assert await watch._reader(r.ok.kit.session_env, session) == owner  # nobody's turn: the owner reads
+        monkeypatch.setattr(acting, "still_acting", only_relay)
+        assert await watch._reader(r.ok.kit.session_env, session) is None
+        assert await watch._reader(r.ok.kit.session_env, session, relay) == relay
         monkeypatch.setattr(acting, "still_acting", real)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

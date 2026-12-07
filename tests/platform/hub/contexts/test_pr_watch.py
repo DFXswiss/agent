@@ -8,12 +8,12 @@ watched it, only for a live session, and `pr list` read every state live through
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_hub.crypto import context
-from agent_hub.sessions import recovery
+from agent_hub.sessions import prompts, recovery
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -157,9 +157,10 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     assert (shown["state"], shown["conflict_since"]) == ("conflict", since)
     assert shown["told_at"] is not None
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
-    # a new conflict is not told yet; a clean state ends it
+    # a new conflict is not told yet and keeps the start of the unbroken conflict; a clean state ends it
     assert report(checkpoints, item(key=NEWER)) == (200, {"items": [answer()]})
-    assert links(checkpoints)[0]["watch"]["told_at"] is None
+    shown = links(checkpoints)[0]["watch"]
+    assert (shown["conflict_since"], shown["told_at"]) == (since, None)
     assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
     shown = links(checkpoints)[0]["watch"]
     assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("clean", None, None)
@@ -211,6 +212,10 @@ def test_a_failed_task_gets_a_new_session_for_its_conflict(checkpoints: Checkpoi
     )
     assert [(row[1], row[2]) for row in rows] == [(None, "platform_branch")]
     started = rows[0][0]
+    # round 9: like HOT-51's attempt, the new session takes over the prompts the failed one did not deliver, and
+    # HOT-51's count of attempts goes on across it (no restart loop of the watch and HOT-51 in turn)
+    with desk.hub.pool.connection() as connection:
+        assert [main.retry for main in prompts.main_sessions(connection, [task])[task]] == [False, True]
     # the device the new session is placed on gets the notice once the session lives there
     desk.execute(
         "UPDATE hub.session SET device_id = %s, state = 'prompt_delivering' WHERE id = %s",
@@ -369,6 +374,45 @@ def test_a_start_is_decided_again_under_the_task_lock(checkpoints: Checkpoints) 
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
 
 
+def test_a_start_keeps_the_lock_order_and_the_order_of_a_follow_up(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 9: the report takes the prompt lock of a task it may start a session for before any
+    other lock (the lock order of `tasks.service.add_prompt`), and the new session comes at least one tick after the
+    task's newest main session - also when the clock was read before the locks."""
+    from datetime import timedelta  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    failed(checkpoints, session, "guest_unreachable")
+    created = desk.rows("SELECT created_at FROM hub.session WHERE id = %s", session)[0][0]
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        answer = watch.report(
+            connection,
+            cast(Any, view),
+            UUID(str(checkpoints.outbox.device.id)),
+            [entry],
+            now=created - timedelta(seconds=5),
+            online_seconds=60,
+            effects=Effects(),
+        )
+        held = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = %s"
+            " AND pid = pg_backend_pid()",
+            (PROMPT_LOCK,),
+        ).fetchone()
+    assert answer["items"][0]["wake"] == "started"
+    assert held == (1,)
+    started = desk.rows("SELECT created_at FROM hub.session WHERE task_id = %s AND id <> %s", task, session)
+    assert started[0][0] > created
+
+
 def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints: Checkpoints) -> None:
     """Conformity 4 and defect 5 of review 1, defect 1 of round 8: `checking` keeps a stored conflict, its start and
     its notice; a notice is handed out while the link is in a conflict - also a newer one (the device then takes only
@@ -400,11 +444,12 @@ def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints
 
 
 def test_malformed_reports_are_refused(checkpoints: Checkpoints) -> None:
-    scene(checkpoints)
+    _task, session = scene(checkpoints)
     cases = [
         (item(key=None), "/items/0/conflict_key"),
         (item("clean", conflict_key=KEY), "/items/0/conflict_key"),
         (item("clean", notice=NOTICE), "/items/0/state"),
+        (item("clean", told_session_id=session), "/items/0/state"),
     ]
     for body, pointer in cases:
         found = report(checkpoints, body, extensions=NOT_CONTRACT)

@@ -203,3 +203,11 @@ between every two pull requests that changed guest contracts, because each picke
 `CONTRACTS_DIGEST` and `--bump` are gone; each change is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`scripts/guest_version.py --record`), the version is derived from these files, the check compares a pull request with
 its base, and a later gate names the change.
+
+## Amendment (2026-12-04, ADR-608)
+
+§3, first bullet: the keeper no longer looks only at the open pull requests its tasks opened. Its candidates are also
+every linked pull request of an open task the hub assigns to the device of the task's newest main session, whatever
+opened it (`github.watch.extra`), and a conflict of one is told to that session in any state: held for the next step
+of a turn, handed over by the watch for a working session the keeper never tells, relayed through the hub for a
+session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)).

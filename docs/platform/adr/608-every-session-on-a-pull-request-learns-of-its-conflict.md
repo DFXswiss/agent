@@ -1,6 +1,6 @@
 # ADR-608: Every session working on a pull request learns of its merge conflict
 
-Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) ("Which pull requests") and
+Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3, the pull requests the keeper looks at) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
@@ -50,7 +50,8 @@ request is no longer assigned; the least recently reported links come first (`po
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task brought its base into with
-`github.merge_base` (any of its sessions; the platform instruction "fix merge conflicts" does that first) while the
+`github.merge_base` (any of its sessions on this device - the device reads its own operation journal; a task that moved from another
+device is found again once one of its sessions here runs `github.merge_base`; the platform instruction "fix merge conflicts" does that first) while the
 task's newest main session is live, and tells that live session (`local_links`). The hub keeps no state and no notice for such a pull request, so a failed session of
 that task is not started again for it; the task that holds the link is told as above.
 
@@ -58,8 +59,10 @@ that task is not started again for it; the task that holds the link is told as a
 
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
 unchanged, under the keeper's quota rules of HOT-52) and its base tip, with the identity of the person of the
-session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the task's owner
-while the owner does - also a session without an acting person is watched; neither: nothing is read. A company App
+session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the person sealed
+into a notice the hub relays for the link while that person does (a session the hub started acts for nobody until
+that notice) - never the task's owner as such, because a personal connection is used only for the person a turn acts
+for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. A company App
 identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
 nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ - gets a
@@ -116,7 +119,12 @@ prompt wait for a person) and only while HOT-51 has not given up on the task (`r
 stays `failed` for a person's "Retry"), not when the closing of the task ended that session (also when the task was
 reopened since without a session, by a change of its status, ADR-108), and not when that session was itself started
 for a notice (no restart loop),
-starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
+starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch` - one of the hub's attempts
+(`prompts.RETRY_REASONS`): like HOT-51's attempt it takes over the prompts its predecessor did not deliver, and
+HOT-51's count of attempts goes on across it, so the watch and HOT-51 never restart a task in turn without end - in the
+lock order of a follow-up (the task's prompt lock first, then the audit lock and the task row) and at least one tick
+after the task's newest main session, so a person who writes into the task at that moment has the prompt received by
+the new session. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn, else for the person sealed into it
 (re-checked) - the hub never chooses who a session acts for. The device hands it over in the round of its link and
@@ -136,7 +144,8 @@ is told by the watch.
 
 ### 5. Visibility
 
-`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link.
+`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link
+(`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys).
 `agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
 recent settled state (a kept `checking` is always read fresh) or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.

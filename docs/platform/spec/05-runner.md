@@ -2353,7 +2353,7 @@ until the turn ends and tells the agent at its next tool answer (#498); for a `f
 is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
 the open task where ADR-608 §3 allows it. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
 device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again. A pull request
-a task ran `github.merge_base` on (any of its sessions) without a link of its own is watched for its live newest main
+a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
 session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a

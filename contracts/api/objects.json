@@ -3323,7 +3323,7 @@
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     },
     "pr_watch": {
-      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the current conflict exists and when a session of the task was told of it; null before the first report",
+      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; null before the first report",
       "anyOf": [
         {
           "type": "object",
