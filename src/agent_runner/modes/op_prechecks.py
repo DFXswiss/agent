@@ -1,7 +1,8 @@
 """Pre-check of `task.mode` (`<area>/op_prechecks.py:PRECHECKS`, ADR-041; ADR-098 section 3).
 
 Switching a mode on needs the quote of the person's instruction: `quote.instructed` with the operation's acting user
-(`Operation.actor_id`, the verified author of the turn, which also travels to the hub as `triggered_by`); anything
+(`Operation.actor_id`, the verified author of the turn, which also travels to the hub as `triggered_by`) and the
+operation's own stamp of a typed turn (`Operation.actor_typed`, set at its receipt; ADR-636); anything
 else is refused locally with `mode_not_instructed` and the sentence of ADR-098 (registered `rejected`, never
 executed). Switching off needs no quote: every mode fails safe when it stops. The hub decides the rest bindingly at the
 device route (the mode is offered, the chooser holds `wg:write`, the needs are on).
@@ -27,7 +28,12 @@ async def mode_check(request: PrecheckRequest) -> PrecheckResult:
     storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
     async with store_session(request.context.pool) as conn:
         found = await quote.instructed(
-            conn, storage_key, request.session, request.operation.actor_id, str(params.get("quote", ""))
+            conn,
+            storage_key,
+            request.session,
+            request.operation.actor_id,
+            str(params.get("quote", "")),
+            typed=request.operation.actor_typed,
         )
     if not found:
         raise CheckFailed("mode_not_instructed", message=NOT_INSTRUCTED)

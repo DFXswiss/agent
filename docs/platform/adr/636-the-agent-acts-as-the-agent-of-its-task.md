@@ -92,8 +92,10 @@ Decision for [E-61](../KONZEPT.md#e-61). (Numbered after its pull request, `adr/
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
    words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
    instruction of the turn, and typed text is stored nowhere (E-46). `prompt_accepted` marks such a turn
-   (`runner.session.turn_typed`, runner migration `0072_session_turn_typed`; set for the open turn until `idle`) and
-   `modes.quote.instructed` refuses it `mode_not_instructed`.
+   (`runner.session.turn_typed`, runner migration `0072_session_turn_typed`; set for the open turn until `idle`), its
+   operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
+   refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
+   which a later turn may have changed before the pre-check runs.
 6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "GitHub and other personal actions of
    this turn act as this person" but "You act as the agent of this task: its operations use the task's access,
    whoever instructs it". `RULES.md` says the same ("Who instructs you") and describes the read scope of point 3.
@@ -178,7 +180,7 @@ Decision for [E-61](../KONZEPT.md#e-61). (Numbered after its pull request, `adr/
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
 | a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0073_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
-| a typed turn cannot switch a mode on (`turn_typed`, migration `0072_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
+| a typed turn cannot switch a mode on (`turn_typed`, migration `0072_session_turn_typed`; the operation's `actor_typed` decides, also when the pre-check runs in a later turn) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
 Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so a

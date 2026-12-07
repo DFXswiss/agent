@@ -586,7 +586,7 @@ async def merge_commit(
     message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     parents = [pull.head_sha, pull.base_sha]
     created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
-    if signer.seed is None:  # a company account's App: the acting person as co-author (`commit.full_message`)
+    if signer.seed is None:  # a company account's App: the task owner as co-author (`commit.full_message`)
         created["message"] = commit.full_message(message, signer.co_authors)
     else:
         person = signing.Person(signer.name, signer.email, int(client.wall()))
