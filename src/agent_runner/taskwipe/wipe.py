@@ -43,8 +43,12 @@ after the device first saw the task closed counts as a failed attempt (`held_<ga
    that is deleted took the session with its disk.
 3. Every entry directly below each root (`<home>/tmp/`, the per-operation scratch, and `<home>/contexts/`, the
    checkpoint cache) whose name holds one of the IDs (`remove_files`), counted (paths, bytes) before it is removed and
-   checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. This runs in the bulk-file
-   pool (`bulkio.run`), never on the event loop.
+   checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. Then the repository caches
+   only this task used (`_drop_cached`): each kept GitHub archive (`<home>/github-archives/<name>.tar`) and each blob
+   of the encrypted blob store (`<contexts>/blobs`) that `runner.github_archive_use` or `runner.context_blob_use`
+   names for the task and for no other task of the device; the blobs under the store's exclusive lock (a checkpoint
+   or restore that holds its shared lock holds the attempt: `blobs`). Their usage rows go in step 4. This runs in the
+   bulk-file pool (`bulkio.run`), never on the event loop.
 4. In one transaction: every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
    columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to)
    holds one of the IDs (`delete_rows`; the table list is read from the catalog, so a table added later is covered
@@ -67,16 +71,18 @@ task_wipe_failed task_id=… attempts=… reason=…`, the device counter `agent
 
 **What stays** (ADR-735 section 4): the outbox items already written (sealed; the retention task deletes each an hour
 after the hub acknowledged it), events held for a newer key epoch (`outbox_held`: never touched, they still have to
-reach the hub; the same retention once pushed), the content-addressed blob store and git trees shared by every task of
-a repository (`contexts.gitpart`, `contexts.gittree`, bounded by their own retention), the GitHub archives
-(`<home>/github-archives`, `github.archives`: one kept tarball per token, repository and commit, shared by every task
-that reads that commit with that token and trimmed least recently used at 8 GiB - no record says which task used one),
-the daemon log (IDs and codes only, rotated) and the rows of open tasks that refer to the closed one (step 4).
+reach the hub; the same retention once pushed), the GitHub archives and blobs another task of the device also used
+(step 3; an archive taken by a caller without a task is not recorded and goes with the
+first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and codes only,
+rotated) and the rows of open tasks that refer to the closed one (step 4). The runner's PostgreSQL keeps deleted rows
+as dead row versions in its data files until the space is reused (normal autovacuum; no `VACUUM FULL`): a limit of the
+storage engine, not overwritten at once.
 """
 
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 import re
 import shutil
@@ -85,12 +91,13 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio
+from agent_runner.contexts import gitpart
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
 
@@ -181,6 +188,8 @@ GATES: tuple[tuple[str, str], ...] = (
 GUEST_GATE = "guest"
 """The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
 (stopped, an older guest, or the guest asks to be asked again; `taskwipe.guest`)."""
+BLOB_GATE = "blobs"
+"""A checkpoint or restore holds the blob store's shared lock: the blobs only the task used go in a later attempt."""
 
 
 class WipeFailed(Exception):
@@ -500,6 +509,44 @@ def remove_files(roots: Sequence[Path], ids: frozenset[str]) -> tuple[int, int]:
     return paths, size
 
 
+def blob_lock(root: Path) -> IO[bytes] | None:
+    """The blob store's exclusive lock (`gitpart.Blobs.in_use`: no checkpoint or restore reads or writes it while it
+    is held); None when there is no store; `_Held(BLOB_GATE)` while one holds the shared lock. Runs in the bulk-file
+    pool."""
+    if not root.is_dir():
+        return None
+    handle = (root / gitpart.LOCK).open("a+b")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise _Held(BLOB_GATE) from None
+    return handle
+
+
+def remove_cached(archives: Path, blobs: Path, names: Iterable[str], shas: Iterable[str]) -> tuple[int, int]:
+    """Remove the kept GitHub archives `names` and the blobs `shas` (module docstring, step 3); (paths, bytes)
+    removed. The names and SHAs are hex digests (checked by the store). Runs in the bulk-file pool."""
+    paths = size = 0
+    for path in [archives / f"{name}.tar" for name in names] + [blobs / sha[:2] / sha for sha in shas]:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        os.unlink(path)
+        paths += 1
+        size += info.st_size
+    return paths, size
+
+
+def _only_task(table: str, column: str) -> sql.Composed:
+    """The values of `column` of `table` the task used and no other task (`%(task)s`)."""
+    return sql.SQL(
+        "SELECT u.{c} FROM runner.{t} u WHERE u.task_id = %(task)s AND NOT EXISTS"
+        " (SELECT 1 FROM runner.{t} o WHERE o.{c} = u.{c} AND o.task_id <> u.task_id)"
+    ).format(t=sql.Identifier(table), c=sql.Identifier(column))
+
+
 def files_naming(roots: Sequence[Path], ids: frozenset[str]) -> list[str]:
     """The entries directly below `roots` whose name holds one of `ids` (the check after `remove_files`)."""
     return [entry.path for root in roots for entry in _entries(root) if _named(entry.name, ids)]
@@ -543,6 +590,8 @@ class Wiper:
         pool: Any,
         enqueue: Enqueue,
         roots: Sequence[Path],
+        archives: Path,
+        blobs: Path,
         purge: Purge,
         wall: Callable[[], float],
         log: Any,
@@ -551,6 +600,10 @@ class Wiper:
         self.pool = pool
         self.enqueue = enqueue
         self.roots = tuple(roots)
+        self.archives = archives
+        """`<home>/github-archives` (`github.archives.root`)."""
+        self.blobs = blobs
+        """`<contexts>/blobs` (`contexts.env.ContextEnv.blobs`)."""
         self.purge = purge
         self.wall = wall
         self.log = log
@@ -669,6 +722,8 @@ class Wiper:
         paths, size = await bulkio.run(remove_files, self.roots, ids.all)
         if await bulkio.run(files_naming, self.roots, ids.all):
             raise WipeFailed("files_left")
+        cached, cached_size = await self._drop_cached(task_id)
+        paths, size = paths + cached, size + cached_size
         async with self.pool.connection() as conn, conn.transaction():
             cursor = await conn.execute("SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,))
             if await cursor.fetchone() is None:
@@ -695,6 +750,22 @@ class Wiper:
             f"runner.task_wipe done task_id={task_id} rows={rows} entries={paths} bytes={size} guest={guest}"
             f" guest_left={guest_left} attempts={row.attempts + 1}"
         )
+
+    async def _drop_cached(self, task_id: str) -> tuple[int, int]:
+        """Remove the GitHub archives and blobs only the task used (module docstring, step 3); (paths, bytes). The
+        blob store's exclusive lock is held from before the usage is read until the blobs went: a checkpoint records
+        its blobs before it takes the shared lock, so it either is counted or puts its blobs again. Without a store
+        no blob is removed (one made meanwhile is another task's)."""
+        lock = await bulkio.run(blob_lock, self.blobs)
+        try:
+            async with self.pool.connection() as conn:
+                params = {"task": task_id}
+                names = await _texts(conn, _only_task("github_archive_use", "name"), params)
+                shas = await _texts(conn, _only_task("context_blob_use", "sha"), params) if lock else set()
+            return await bulkio.run(remove_cached, self.archives, self.blobs, sorted(names), sorted(shas))
+        finally:
+            if lock is not None:
+                lock.close()
 
     async def _wait(self, row: Row, gate: str) -> None:
         async with self.pool.connection() as conn, conn.transaction():

@@ -263,6 +263,8 @@ class Checkpointer:
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
                 bases = await gittree.bases(conn, sid)
+                if bases:  # before the reduction: the wipe of another task keeps these blobs (ADR-735 section 4)
+                    await gittree.record_blobs(conn, session.task_id, bases)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
             sealed_tar, reduction = tar, None

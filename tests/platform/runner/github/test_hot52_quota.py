@@ -651,7 +651,7 @@ def test_the_keeper_merges_many_base_files_from_the_kept_archive(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def empty_archive(*args: Any) -> Path:
+async def empty_archive(*args: Any, task_id: Any = None) -> Path:
     """An archive without any content (stands in for `merge_base._archive`)."""
     path = Path(args[-1]) / "empty.tar"
     with tarfile.open(path, "w"):

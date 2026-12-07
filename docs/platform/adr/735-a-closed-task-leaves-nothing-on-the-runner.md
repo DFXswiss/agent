@@ -73,7 +73,14 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    (§3) it is a loud failure `held_guest`, retried like any other.
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
-   gone after; never through a symbolic link. In the bulk-file pool, never on the event loop.
+   gone after; never through a symbolic link. Then the repository caches only this task used: each kept GitHub
+   archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
+   `runner.github_archive_use` or `runner.context_blob_use` (migration `0075_task_wipe`) names for this task and for
+   no other task of the device. `github.archives.plain` records the task before it takes an archive (a wipe that
+   removes it meanwhile leaves the hard link in the operation's scratch); a checkpoint records every blob of its bases
+   before its reduction. The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
+   or restore holding the shared lock holds the attempt (`blobs`), and a checkpoint that records after the read
+   stores its blobs again. The usage rows go in step 4. In the bulk-file pool, never on the event loop.
 4. In one transaction: every row of every table of the schema `runner` (but `task_wipe`, `schema_version` and
    `outbox_held`) one of whose owner columns holds one of the IDs (`wipe.OWNER_COLUMNS`: the row's own `id`, and
    `task_id`, `dedicated_task_id`, `session_id`, `session_key`, `operation_id`, `object_id`, `event_id`,
@@ -129,12 +136,13 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
   items held for a newer key epoch (`outbox_held`: never touched by the wipe, even where a column names an event of
   the task - the hub has not received them yet; they leave the same way once pushed). They are the device's channel
   to the hub.
-- The GitHub archives (`<home>/github-archives`, `github.archives`, HOT-52): one kept plain tar per token, repository
-  and commit, named by a digest of the three, shared by every task that reads that commit with that token and trimmed
-  least recently used at 8 GiB. No record says which task used an archive, and the commit's content is what GitHub
-  serves that token anyway; removing an archive at a close would only cost the next task a download.
-- The content-addressed blob store and git trees (`contexts.gitpart`, `contexts.gittree`): shared by every task of a
-  repository, keyed by content, encrypted under the storage key and bounded by their own retention.
+- The GitHub archives (`<home>/github-archives`, HOT-52) and the blobs of the blob store (`contexts.gitpart`) another
+  task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
+  not recorded and goes with the first wipe of a task that used it (the next use downloads it again). The git trees
+  (`contexts.gittree`) are rows of the task's sessions and go in step 4.
+- Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files
+  until the space is reused (normal autovacuum, no `VACUUM FULL`); they are not overwritten at once. The guest
+  journal (SQLite) zeroes them instead (`secure_delete`, the WAL emptied after a purge).
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
 - Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
 - Nothing the hub does not hold: a checkpoint or log the hub refused holds the wipe (§1) instead of being deleted.

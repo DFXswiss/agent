@@ -221,7 +221,7 @@ async def _fetch_and_import(
 ) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
     """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
     executable paths, the stats."""
-    found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
+    found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar", task_id=ctx.session.task_id)
     imported = await import_tar(ctx, directory(repo), found.path)
     # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
     files = await bulkio.run(listed, found.path, gitobj.object_format(sha))

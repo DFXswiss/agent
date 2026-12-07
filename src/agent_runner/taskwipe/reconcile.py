@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from agent_runner.github import archives
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions.service import service_for
@@ -54,6 +56,8 @@ def wiper_for(run: Run) -> Wiper:
         pool=context.pool,
         enqueue=run.sync.enqueue,
         roots=(context.config.tmp_dir, context.config.contexts_dir),
+        archives=archives.root(context),
+        blobs=Path(context.config.contexts_dir) / "blobs",  # `ContextEnv.blobs`
         purge=purge,
         wall=run.sync.wall,
         log=context.log,

@@ -1995,14 +1995,18 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   on an older guest or whose guest answers `503` (journal records not acknowledged yet) is `guest_left`, and the wipe
   waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
-  never through a link, in the bulk-file pool; in one transaction every row of every table of the schema `runner` but
+  never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
+  blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
+  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
   `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
   events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
   a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
-  like the inbox and keeps it only in memory, `queries.refetch`; a range the hub still has more of after 1000 pages
-  refuses the read `unavailable`; a digest of each prompt of the task the device withdrew,
+  like the inbox and keeps it only in memory, `queries.refetch`; the title and agent name are asked for by the
+  position the mark keeps, one request each; a range the hub still has more of after 1000 pages refuses the read
+  `unavailable`; only the events up to the mark are deleted, a later one stays for a later round; a digest of each prompt of the task the device withdrew,
   `runner.read_refetch_withdrawn`, keeps it out of the refetched chat), the record of `task_wipe` with it, and the outbox item
   `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
   `attempts`) is written.
@@ -2012,9 +2016,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `agent_runner_device_task_wipe_failures_total` (rule `agent-runner-task-wipe-failed`, 08-monitoring.md §5); the
   first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
 - What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
-  pushed, the shared blob store and git trees (keyed by content), the GitHub archives (one per token, repository and
-  commit, shared and trimmed least recently used), the daemon log (IDs and codes) and the rows of open tasks that refer
-  to the closed one (ADR-735 §4).
+  pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
+  that refer to the closed one, and the deleted rows as dead row versions in PostgreSQL's data files until the space is
+  reused (normal autovacuum; ADR-735 §4).
 
 ## 7. Terminal recording (ADR-016)
 
