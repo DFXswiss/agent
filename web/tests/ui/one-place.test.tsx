@@ -191,6 +191,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
   ],
   '/subscriptions/usage': ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
   '/subscriptions/manage': [
@@ -213,7 +214,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
-    return statSync(full).isDirectory() ? sources(full) : /\.tsx$/.test(name) ? [full] : [];
+    return statSync(full).isDirectory() ? sources(full) : /\.tsx?$/.test(name) ? [full] : [];
   });
 }
 
@@ -228,7 +229,12 @@ const code = (text: string): string =>
 /** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
+  notificationTarget: 'src/core/notifications/text.ts',
 };
+
+/** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section
+ *  5): they name every place, so the link check skips them. */
+const NAVIGATION = /(\/screens\/[^/]+\/routes\.tsx|\/nav\.ts|\/settings\/pages\.ts)$/;
 
 /** The body of the exported function `name` in the module at `path` (to the first line that closes it). */
 const helperBody = (name: string, path: string): string =>
@@ -321,7 +327,7 @@ describe('every view in one place', () => {
   it('links to the one place of a view only from the listed places', () => {
     const found: Record<string, string[]> = {};
     for (const file of FILES) {
-      if (/\/screens\/[^/]+\/routes\.tsx$/.test(file.path)) continue;
+      if (NAVIGATION.test(file.path)) continue;
       for (const match of file.links.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
         const literal = match[2]!.replace(/\$\{[^}]*\}/g, ':p');
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
