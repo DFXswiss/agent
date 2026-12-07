@@ -53,8 +53,11 @@ async function opened(t: TaskWorld, sealed: unknown): Promise<Record<string, unk
   return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
 }
 
-/** Ada's org: task A in topic "Security" with the label and the phase "Analyse", task B without them. */
-async function world(more = false) {
+/**
+ * Ada's org: task A in topic "Security" with the label and the phase "Analyse", task B without them; with `more` a
+ * further page of the list, answered only once `hold` resolves (when given).
+ */
+async function world(more = false, hold?: Promise<void>) {
   const t = await taskWorld();
   t.store.update('me', (me) => ({
     ...me,
@@ -128,14 +131,17 @@ async function world(more = false) {
     ),
     event(t, t.wg, { kind: 'task.fields', task: C }, { values: {}, labels: [] }),
   ]);
-  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
-    tasks: target.includes(`topic=${TOPIC}`)
-      ? [rowA, rowB, rowC]
-      : target.includes('before=')
-        ? []
-        : [rowA, rowB, rowC, rowD],
-    next_before: more && !target.includes('before=') ? 'c1' : null,
-  }));
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, async (_body, target) => {
+    if (target.includes('before=') && hold !== undefined) await hold;
+    return {
+      tasks: target.includes(`topic=${TOPIC}`)
+        ? [rowA, rowB, rowC]
+        : target.includes('before=')
+          ? []
+          : [rowA, rowB, rowC, rowD],
+      next_before: more && !target.includes('before=') ? 'c1' : null,
+    };
+  });
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
     by_status: { todo: 1, inProgress: 0, completed: 1 },
     by_urgency: { low: 0, normal: 1, high: 1, urgent: 0 },
@@ -290,17 +296,25 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
   });
 
   it('loads more below the groups of the list', async () => {
-    const t = await world(true);
+    // the next page answers only when the test lets it: the button meanwhile says so and takes no second click
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const t = await world(true, held);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(4));
     fireEvent.click(screen.getByTestId('tasks.group.topic'));
     const more = await screen.findByTestId('tasks.more');
+    expect(more).toHaveTextContent('Load more');
+    expect(more).toBeEnabled();
     fireEvent.click(more);
-    await waitFor(() =>
-      expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('before=c1'))).toBe(
-        true,
-      ),
-    );
+    await waitFor(() => expect(screen.getByTestId('tasks.more')).toHaveTextContent('Loading…'));
+    expect(screen.getByTestId('tasks.more')).toBeDisabled();
+    expect(
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes('before=c1')),
+    ).toHaveLength(1);
+    await act(async () => release());
     await waitFor(() => expect(screen.queryByTestId('tasks.more')).toBeNull());
   });
 

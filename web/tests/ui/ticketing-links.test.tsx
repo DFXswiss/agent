@@ -223,18 +223,31 @@ describe('the links of a task', () => {
     const fifth = taskRow(t, { task_id: FIFTH, number: 41 }) as TaskRow;
     meta(t, 12, FIFTH, { title: 'Gamma report' });
     const other = taskRow(t, { task_id: OTHER, number: 12 }) as TaskRow;
-    // three pages of the workgroup's list: the number 40 and the title "Gamma" are on the second one
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
-      target.includes('before=c2')
-        ? { tasks: [], next_before: null }
-        : target.includes('before=c1')
-          ? { tasks: [fourth, fifth], next_before: 'c2' }
-          : { tasks: [own, other], next_before: 'c1' },
-    );
+    // three pages of the workgroup's list: the number 40 and the title "Gamma" are on the second one, held until the
+    // test lets it answer
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, async (_body, target) => {
+      if (target.includes('before=c2')) return { tasks: [], next_before: null };
+      if (target.includes('before=c1')) {
+        await held;
+        return { tasks: [fourth, fifth], next_before: 'c2' };
+      }
+      return { tasks: [own, other], next_before: 'c1' };
+    });
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
     show(t, own);
     fireEvent.click(await screen.findByTestId('task.links.open'));
     fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '#40' } });
+    // while the further page is read: "searching", never "no match"
+    expect(await screen.findByTestId('task.links.searching')).toHaveTextContent(
+      'Searching the tasks of your workgroups …',
+    );
+    expect(screen.getByTestId('task.links.candidates')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('task.links.no-match')).toBeNull();
+    await act(async () => release());
     await waitFor(() =>
       expect(screen.getAllByTestId('task.links.candidate').map((node) => node.getAttribute('data-task'))).toEqual([
         FOURTH,
