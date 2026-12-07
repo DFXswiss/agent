@@ -317,7 +317,7 @@ export default function UPlotChart(props: ChartProps) {
         pointer.current = true;
       }}
       onFocus={() => {
-        if (!pointer.current) show(chosen.current ?? built.current!.data[0].length - 1);
+        if (!pointer.current) show(built.current!.data[0].length - 1);
         pointer.current = false;
       }}
       onBlur={() => {

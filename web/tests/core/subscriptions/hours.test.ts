@@ -32,7 +32,10 @@ afterEach(() => {
 });
 
 /** A fixed offset of `minutes` east of UTC (as `getTimezoneOffset` counts it: the negative). */
-const east = (minutes: number): ZoneOffset => () => -minutes;
+const east =
+  (minutes: number): ZoneOffset =>
+  () =>
+    -minutes;
 
 describe('the span of the bars', () => {
   it('begins at the hour of the viewer that holds now minus the range and ends now', () => {

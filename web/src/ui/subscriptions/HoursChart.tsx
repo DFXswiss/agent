@@ -4,8 +4,8 @@
 // viewer's clock, an hour without use an empty slot. The chart of the monitoring screens (`Chart`: uPlot with tooltip
 // and keyboard on wide screens, a sparkline on a phone, the data table with the newest `TABLE_ROWS` hours and their
 // exact values), its axes named; loading, failure with reload and the empty state as the course shows them. Read when
-// shown, when the range changes and every `REFRESH_MS`. A person without a subscription of their own sees no course,
-// but may have used other people's: then the chart stands alone with the range switch of its own.
+// shown, when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but
+// may have used other people's: then the chart stands alone with the range switch of its own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
@@ -57,7 +57,7 @@ function useHours(range: HistoryRange) {
   return { read: found !== null && found.range === range.id ? found : null, error, reload };
 }
 
-/** The chart. `onRange`: the page shows no course of "net free" (no subscription of its own), so the chart has the
+/** The chart. `onRange`: the page shows no course of "net free" (it lists no subscription), so the chart has the
  *  range switch itself; absent, it follows the switch of the course above it. */
 export function HoursChart({
   range,

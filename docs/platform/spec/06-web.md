@@ -514,8 +514,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
   keyboard). Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
   shows them. Read when shown, when the range changes and every minute; only the user
-  reads it. A person without a subscription of their own has no course: the chart is shown alone, with the range
-  switch of its own, and counts that person's use of other people's subscriptions.
+  reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
+  use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+  person's use of other people's subscriptions.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login

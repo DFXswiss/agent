@@ -120,8 +120,8 @@ export function SubscriptionsScreen() {
         <FreeChart rows={rows} fable={fable} now={now} rangeId={rangeId} onRange={setRangeId} />
       )}
       {rows !== null && (
-        // below it the token use per hour over the same range (SUB-HOURS); without an own subscription (no course)
-        // the use of other people's, with the range switch of its own
+        // below it the token use per hour over the same range (SUB-HOURS); when the page lists no subscription (no
+        // course) the use of other people's, with the range switch of its own
         <HoursChart range={historyRange(rangeId)} onRange={rows.length > 0 ? undefined : setRangeId} />
       )}
       {shown !== null && shown.length > 0 && (
