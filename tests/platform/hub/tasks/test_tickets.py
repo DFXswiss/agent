@@ -21,7 +21,7 @@ from agent_hub.log.events import kind_rule
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
-from agent_hub.tasks import links, requests
+from agent_hub.tasks import links, requests, service
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -397,6 +397,16 @@ def test_deleting_a_link(desk: Desk) -> None:
     third = _link(admin, first, elsewhere, "relates").json()["link"]["link_id"]
     allowed = reader.browser.delete(f"/v1/tasks/{first}/links/{third}")
     assert (allowed.status_code, allowed.json()) == (200, {"link_id": third})
+
+
+def test_the_imported_check_reads_the_audit_rows_of_one_task_by_index(desk: Desk) -> None:
+    """`_was_imported` runs on every repetition of `POST /v1/tasks`: the index `audit_task` serves it, never a scan of
+    the whole audit (sequential scans off, so the plan shows whether the index can be used at all)."""
+    task = _capture(desk)
+    with desk.hub.pool.connection() as connection:
+        connection.execute("SET LOCAL enable_seqscan = off")
+        plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + service.IMPORTED_QUERY, (task,)))
+    assert "audit_task" in plan, plan
 
 
 def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:

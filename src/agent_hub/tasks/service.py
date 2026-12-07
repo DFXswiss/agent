@@ -164,12 +164,13 @@ class Given:
     """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
 
 
+IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
+"""Served by the index `audit_task (task_id, seq DESC)`: only the audit rows of the one task are read."""
+
+
 def _was_imported(connection: Connection, task_id: UUID) -> bool:
     """The task was created by a bulk import: its audit row `task.create` says `imported` (ADR-455 section 7)."""
-    found = connection.execute(
-        "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1",
-        (task_id,),
-    ).fetchone()
+    found = connection.execute(IMPORTED_QUERY, (task_id,)).fetchone()
     return found is not None
 
 
