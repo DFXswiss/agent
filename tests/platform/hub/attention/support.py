@@ -131,16 +131,19 @@ class Situation:
 
     # --- rows written directly (read suites) ---
 
-    def insert_task(self, wg: str, owner: str, *, state: str = "working", at: datetime | None = None) -> str:
+    def insert_task(
+        self, wg: str, owner: str, *, state: str = "working", at: datetime | None = None, org: str | None = None
+    ) -> str:
         """A task with its main session in the state that gives the task `state` (every task that is not captured
-        has one, ADR-107)."""
+        has one, ADR-107); `org`: the org of `wg` when it is not the desk's."""
         task = new_id()
         now = at or self.hub.clock()
+        org = org or self.desk.org
         self.desk.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
             " closed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             task,
-            self.desk.org,
+            org,
             wg,
             owner,
             state,
@@ -155,7 +158,7 @@ class Situation:
             " VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s)",
             new_id(),
             task,
-            self.desk.org,
+            org,
             wg,
             owner,
             None if session_state == "requested" else self.scene.device.id,
@@ -164,13 +167,15 @@ class Situation:
         )
         return task
 
-    def insert_record(self, task: str, wg: str, owner: str, kind: tuple[str, str], since: datetime) -> None:
+    def insert_record(
+        self, task: str, wg: str, owner: str, kind: tuple[str, str], since: datetime, *, org: str | None = None
+    ) -> None:
         category, reason = kind
         self.desk.execute(
             "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
             " subagents_total, subagents_active, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 0, 0, %s)",
             task,
-            self.desk.org,
+            org or self.desk.org,
             wg,
             owner,
             category,

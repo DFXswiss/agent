@@ -271,6 +271,21 @@ def test_issue_blocker_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert fake.pr_comments == []
 
 
+def test_a_posted_blocker_names_no_driver_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, worker, fake = prepare(tmp_path, monkeypatch)
+    task = seed_issue_task(store, worker, TID, phase="tests")
+    message = "implementer = driver-a is refused; unknown phase pr_gates_driver-c"
+    lines = publish_blocker(store, worker, task, fake, message)
+    assert lines[0] == f"blocked: {message}"
+    # The stored activity keeps the text; what reaches GitHub names no driver id.
+    assert comment_posts(store)[0]["payload"]["body"].startswith(f"Blocked: {message}")
+    assert fake.comments[0]["body"].startswith(
+        "Blocked: implementer = <driver> is refused; unknown phase pr_gates_<driver>"
+    )
+
+
 def test_order_blocker_without_draft_is_local_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

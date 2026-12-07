@@ -456,7 +456,9 @@ def test_saved_view_filters(real: RealHub) -> None:
         assert _error(ada, "task", "view", "save", "--org", org, *argv) == ("invalid_argument", reason), argv
     wg_view = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "WG", "--wg", wg, "--status", "todo")
     assert wg_view["filters"] == {"workgroups": [wg], "status": "todo"}
-    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")["rows"]) == 3
+    applied_wg = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")
+    # the counters of exactly the view's workgroup, counted by the hub as the web client asks them (rule E-58)
+    assert (len(applied_wg["rows"]), applied_wg["counts"]["total"]) == (3, 3)
     fields = run_ok(
         ada.tool,
         "task",
