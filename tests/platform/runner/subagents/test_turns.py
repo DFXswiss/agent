@@ -540,9 +540,11 @@ def test_a_child_held_by_a_credit_or_model_pause_is_not_woken(rig: Rig, monkeypa
 
 
 def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A wake whose guest cannot be reached now (`RETRY`) puts the child back to `suspended`: only a window drives a
-    wake, so a child left `resuming` after the window closed would wait for the hub's watchdog to end it. The next
-    window wakes it as any suspended child; a `RETRY` that left the row in another state changes nothing."""
+    """A wake that must be tried again (`RETRY`) before its request went to the guest (`Resumer.unsent`) puts the child
+    back to `suspended`: only a window drives a wake, so a child left `resuming` after the window closed would wait for
+    the hub's watchdog to end it. A `RETRY` after the request went out keeps `resuming` - the guest may have taken it
+    and started the agent with only its answer lost, and its ready report makes the child `idle`. The next window
+    wakes it as any suspended child; a `RETRY` that left the row in another state changes nothing."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -554,20 +556,31 @@ def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, mo
         await found.tick()
         assert (await found.stored(child)).state == "suspended"
         turns_of = found.controller.turns
-        found.guest.fail["create_session"] = GuestUnreachable("x")
+        # nothing reached the guest: back to `suspended`
+        found.guest.fail["health"] = GuestUnreachable("x")
         assert await turns_of.wake_child(child) == RETRY
+        assert child in turns_of.resumer.unsent
         stored = await found.stored(child)
         assert (stored.state, stored.resume_reason) == ("suspended", None)
         moves = [state for state, _reason in await found.ops.kit.transitions(child)]
         assert moves[-2:] == ["resuming", "suspended"]
+        del found.guest.fail["health"]
+        # the create went out and only its answer is missing: the child stays `resuming` for the guest's ready report
+        found.guest.fail["create_session"] = GuestUnreachable("x")
+        assert await turns_of.wake_child(child) == RETRY
+        assert child not in turns_of.resumer.unsent
+        stored = await found.stored(child)
+        assert (stored.state, stored.resume_reason) == ("resuming", TERMINAL_WAKE)
         del found.guest.fail["create_session"]
-        assert await turns_of.wake_child(child) == RESUMED
-        assert (await found.stored(child)).resume_reason == TERMINAL_WAKE
-        # a retry that did not move the row (it is not `resuming`) leaves it as it is
+        await found.state(child, "agent_starting")
+        await found.state(child, "prompt_delivering")
+        assert (await found.stored(child)).state == "idle"
+        # a retry noted as unsent that did not move the row (it is not `resuming`) leaves it as it is
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (child,))
 
-        async def retry(_session: Any, _amend: Any = None, _reason: Any = None) -> str:
+        async def retry(session: Any, _amend: Any = None, _reason: Any = None) -> str:
+            turns_of.resumer.unsent.add(session.id)
             return RETRY
 
         monkeypatch.setattr(turns_of.resumer, "resume", retry)

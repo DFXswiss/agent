@@ -204,9 +204,11 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    resumes it without an instruction, under the child's lock and the task's resume lock and with the child's limits
    and harness line (`Turns.wake_child`), exactly as its next instruction would - except while the organization's
    credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`). A wake that
-   must be tried again (`retry`: the guest or the store cannot be reached now) puts the child back to `suspended`:
-   only a window drives a wake, and a child left `resuming` after the window closed would wait for the hub's watchdog
-   to end it (a child has no checkpoint); the next window or instruction resumes it as any suspended child.
+   must be tried again (`retry`) before its request went to the guest (`Resumer.unsent`: the guest or the store
+   cannot be reached now) puts the child back to `suspended`: only a window drives a wake, and a child left `resuming`
+   after the window closed would wait for the hub's watchdog to end it (a child has no checkpoint); the next window or
+   instruction resumes it as any suspended child. A `retry` after the request went out keeps `resuming`: the guest may
+   have taken it with only its answer lost, and its agent's ready report then makes the child `idle`.
    **Found while building this, for every woken session:** a resumed session never enters the start chain again, so
    the guest's `prompt_delivering` of its resumed agent was no transition and a session woken for a window stayed
    `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the

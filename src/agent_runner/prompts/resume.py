@@ -136,18 +136,27 @@ class Resumer:
         self.env = env
         self.starter = Starter(env)
         self.attempts: dict[str, int] = {}
+        self.unsent: set[str] = set()
+        """Sessions whose last resume answered `retry` before its request went to a guest: no guest session was
+        created or changed by it (`Turns.wake_child` may put such a child back to `suspended`)."""
 
     async def resume(self, session: LocalSession, amend: Amend | None = None, reason: str | None = None) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
         `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal). It runs in its turn of the daemon's
-        queue of starts and resumes (`sessions.gate`, HOT-42)."""
+        queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request never went out is noted in
+        `unsent`; one whose request went out may have reached the guest with only its answer lost."""
         async with self.env.turn("resume", session.id):
             made: list[str] = []
             try:
-                return await self._resume_once(session, amend, made, reason)
+                outcome = await self._resume_once(session, amend, made, reason)
             except PoolTimeout:
-                return await self._store_busy(session.id, made)
+                outcome = await self._store_busy(session.id, made)
+            if outcome == RETRY and not made:
+                self.unsent.add(session.id)
+            else:
+                self.unsent.discard(session.id)
+            return outcome
 
     async def _store_busy(self, sid: str, made: list[str]) -> str:
         """The store gave no connection in time. A guest session the attempt already created (`made`: its VM) is

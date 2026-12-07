@@ -508,10 +508,12 @@ class Turns:
         without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
-        session, `Deliverer.wake_session`). A wake that must be tried again (`RETRY`: the guest or the store not
-        reachable now) puts the child back to `suspended`: nothing but a window drives a wake, and a child left
-        `resuming` after the window closed would wait for the hub's watchdog to end it; the next window or instruction
-        resumes it as any suspended child."""
+        session, `Deliverer.wake_session`). A wake that must be tried again (`RETRY`) before its request went to the
+        guest (`Resumer.unsent`: the guest or the store not reachable now) puts the child back to `suspended`: nothing
+        but a window drives a wake, and a child left `resuming` after the window closed would wait for the hub's
+        watchdog to end it; the next window or instruction resumes it as any suspended child. A `RETRY` after the
+        request went out keeps `resuming`: the guest may have taken it with only its answer lost, and its agent's ready
+        report then makes the child `idle` (`sessions.journal`)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
@@ -519,7 +521,7 @@ class Turns:
                 return None
             async with self.lock(TASK_LOCK + child.task_id):
                 outcome = await self.resumer.resume(child, self.c.resume_request, TERMINAL_WAKE)
-            if outcome == RETRY:
+            if outcome == RETRY and child_id in self.resumer.unsent:
                 async with self.env.transaction() as conn:
                     current = await records.get(conn, child_id)
                     if current is not None and current.state == "resuming":
