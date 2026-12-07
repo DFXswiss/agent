@@ -1405,7 +1405,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
-        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration 0088) too
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
+        # `0088_cloudflare_pages_credential`) too
         (
             "credential_notice",
             "kind",
