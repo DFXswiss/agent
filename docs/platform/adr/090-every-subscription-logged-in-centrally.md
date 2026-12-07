@@ -25,7 +25,8 @@ Status: Accepted (2026-11-25)
 
 ### 1. A subscription is a `claude_subscription` record (stage a)
 - A **subscription** is one `claude_subscription` credential record of a user, named by its record ID. A user may
-  hold up to `MAX_SUBSCRIPTIONS` (40, the size of the reported list of KOR-68) of them; the owner is always a user (no
+  hold up to `MAX_SUBSCRIPTIONS` (200 since 2026-12-04 at the operator's request; 40 before, the size of the reported
+  list of KOR-68) of them, the primary one included; the owner is always a user (no
   company subscriptions). The hub sees what it sees of every record (ID, owner, kind, version, epoch, times) plus the
   primary mark – never a token, an address, a name or a note.
 - **The primary record stays as it is.** Every user's existing record is primary (migration), the endpoints from

@@ -1635,6 +1635,17 @@ null only for such a session resolved before the label was stored. Deltas of dif
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
+  operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
+  a session that finds its own pull request again -, pushed,
+  rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
+  most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
+  after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
+  an operation of the same task that names that head and waits up to two days for one; only then another task's
+  operation counts, the one nearest in time to the push. A failing
+  hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
+  hour; the waits and the failed attempts are counted apart, each pacing its own backoff
+  (`runner.context_pr_involvement` keeps the state of each operation).
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
@@ -2071,8 +2082,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
 (`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
-side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 40 slots per user and kind, a
-further root is `busy`).
+side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
+`MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
 
 ### 11.2 `claude.login` – setup-token relay (default)
 
@@ -2285,9 +2296,17 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`). With `org_id` (only accepted by the hub from an admin of that
-organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
-stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the
-credential body, which the admin's client seals under the org key, signs and stores. On a platform device with
+organization; the device checks the admin role in the verified log again) only the operator's organization is
+served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request
+`{step:"failed", code:"flow_unavailable"}` right after these checks, before any call to GitHub – no device code, no
+token checked, no signing key, nothing remembered for revocation (ADR-681) – and the agent tool reports that as
+`github_app_refused`, reason `token_company`. For the operator's organization the device stores nothing: the final
+answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the credential body. The
+agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078 section 7, below), sealed
+under the org key and signed; it refuses any other token an older device still answers (`github_app_refused`, reason
+`token_company`, nothing stored), and the browser stores none. The company account of a team organization is its
+GitHub App (ADR-681, `agent-platform github connect --app-id`); a person's token stored as a company record does not
+act (`github.identity.valid_body`). On a platform device with
 `OPERATOR_GITHUB_ORG` (requires `OPERATOR_GITHUB_TOKEN_FILE`; platform devices only, `config_invalid` otherwise) an
 admin's `github.connect` for that organization takes the operator's token (`source:"operator"`) instead of the device
 flow; copies for the users of `OPERATOR_GITHUB_USERS` are stored with `source:"operator"` too, and every change of that
@@ -2469,10 +2488,55 @@ Pipeline for every `request_operation`:
    enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
-   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
+   `identity_forbidden`, a record without key `identity_unavailable`; a GitHub App record holds no key and GitHub signs
+   its commit, below) and names the acting human first as
    `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
    operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
+   **GitHub App as company account (ADR-681).** A company record may hold a GitHub App instead of a token
+   (`contracts/credentials/github.json`, App form: `source:"app"`, `login` `<slug>[bot]`, `app {app_id, client_id?,
+   slug, private_key, installations}`); a person's record in that form never opens (`credentials.acting`,
+   `app_form`). The runner mints the tokens itself (`agent_runner.github.app`; the JWT code is shared with the CI
+   controller of spec 16): the App JWT (RS256, `iss` the client ID, else the App ID; 60 s back, 9 minutes ahead), the
+   installation of the operation's repository from the record's `installations` by owner login, else `GET
+   /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
+   permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
+   permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
+   included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
+   (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
+   write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate); `github.create_pull_request` and
+   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
+   `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
+   number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
+   review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
+   `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
+   writes); `github.list_issues`/`get_issue` `issues` read;
+   `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
+   `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
+   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
+   upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
+   `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
+   new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
+   `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
+   installation grants. A read of
+   another repository than the operation's, and a background read of several repositories, opens one client per
+   repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
+   drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
+   keeper merges with an App without author, committer and signature (GitHub signs); a keeper merge that needs
+   `workflows` the installation does not grant writes nothing and ends `behind` with the path `.github/workflows/`; its
+   notice gives that reason (an admin grants the App Workflows read and write, or the task merges the base itself with
+   an identity that may). A retried
+   `github.rebase` of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message),
+   and an App not installed on the upstream reads the upstream's tip with the operation's own token. The scope (type and `repo`) comes from the operation each client is opened for (`ops.client_of`,
+   `app.scope_of`); every client of the record uses the rate gate `installation:<id>`, the JWT requests `app:<app_id>`.
+   A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
+   (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an
+   executor. The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
+   version. An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
+   `contents: write`, and the pre-check data's `signing` is `"github"`. The runner announces the feature `github.app`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
@@ -2487,16 +2551,18 @@ Pipeline for every `request_operation`:
 
 | Type | Steps |
 |---|---|
-| `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054) |
+| `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054); a company account's GitHub App (ADR-681) lists `GET /installation/repositories` (paginated) of every installation (the record's `installations` and `GET /app/installations`), each with its own read token, a repository once |
 | `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle` |
 | `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository; `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
 | `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48), `/files` (paginated), `/issues/{n}/comments` |
-| `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs` |
-| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
-| `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48) |
+| `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`; with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2) |
+| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
+| `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`; MCP status `duplicate`) → else `POST /repos/{r}/pulls` |
+| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
+| `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup) |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
 | `github.list_issues` | `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header) |
 | `github.get_issue` | `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`) |

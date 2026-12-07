@@ -259,6 +259,8 @@ class FakeAPI:
         # Comment reads after this one no longer inject a declaration.
         self.satisfy_review_until_read: int | None = None
         self.include_second_review = True
+        # Creation time of the injected first-run (Review 1) comment.
+        self.first_review_at = "2026-09-05T06:00:00Z"
         self.review_threads: list[dict[str, Any]] = []
         self.files: dict[tuple[str, str], bytes] = {}
         self.tree_paths: dict[str, list[str]] = {
@@ -532,8 +534,11 @@ class FakeAPI:
                 chunk = list(chunk)
                 chunk.append({
                     "id": 9_000_000_000,
-                    "created_at": "2099-01-01T00:00:00Z",
-                    "updated_at": "2099-01-01T00:00:00Z",
+                    # Before the reports of `_report_comment` (recorded
+                    # 2026-09-05T12:00:00Z): their run started after this
+                    # defect-free Review 1 comment of the head (ADR-655).
+                    "created_at": self.first_review_at,
+                    "updated_at": self.first_review_at,
                     "user": {"id": AUTHOR_ID, "login": "author", "type": "User"},
                     "body": (
                         "EN:\n"
@@ -735,6 +740,88 @@ def _install_guard_workflow(fake: FakeAPI, *, changed: bool = True) -> None:
             ]
         )
     ).encode()
+
+
+class A38ReportReviewOrderTests(unittest.TestCase):
+    """ADR-655: a local CI report counts only when its run started after the defect-free Review 1 comment."""
+
+    def reason(self, review_at: str, *, duration_s: float = 1.0) -> str | None:
+        return a38_guard.report_review_order_reason(_report_comment(duration_s=duration_s), review_at)
+
+    def test_without_a_review_1_comment_the_report_is_refused(self) -> None:
+        self.assertEqual(self.reason(""), a38_guard.REVIEW1_MISSING)
+        self.assertEqual(self.reason("not a time"), a38_guard.REVIEW1_MISSING)
+
+    def test_the_latest_possible_start_decides(self) -> None:
+        # recorded 12:00:00 (whole seconds), longest job 1 s: started by 12:00:00 at the latest
+        self.assertIsNone(self.reason("2026-09-05T11:00:00Z"))
+        self.assertIsNone(self.reason("2026-09-05T12:00:00Z"))  # the same second is no proof of an earlier start
+        self.assertEqual(self.reason("2026-09-05T12:00:01Z"), a38_guard.REVIEW1_LATER)
+        # a run that ended after the comment but started before it
+        self.assertEqual(self.reason("2026-09-05T11:30:00Z", duration_s=3600.0), a38_guard.REVIEW1_LATER)
+        self.assertIsNone(self.reason("2026-09-05T11:00:01Z", duration_s=3600.0))
+        self.assertEqual(self.reason("2026-09-05T11:00:02Z", duration_s=3600.0), a38_guard.REVIEW1_LATER)
+
+    def test_the_longest_job_bounds_the_start(self) -> None:
+        from dataclasses import replace
+
+        parsed = a38_guard.parse_comment(_report_comment())
+        job = parsed.runs[0]
+        two = replace(parsed, runs=(replace(job, duration_s=10.0), replace(job, id="b", duration_s=500.0)))
+        with mock.patch.object(a38_guard, "parse_comment", return_value=two):
+            self.assertIsNone(a38_guard.report_review_order_reason("body", "2026-09-05T11:51:41Z"))
+            self.assertEqual(
+                a38_guard.report_review_order_reason("body", "2026-09-05T11:51:42Z"), a38_guard.REVIEW1_LATER
+            )
+
+    def test_a_body_that_does_not_parse_is_left_to_the_report_gate(self) -> None:
+        self.assertIsNone(
+            a38_guard.report_review_order_reason(f"{LOCAL_CI_BEGIN} x {LOCAL_CI_END}", "2026-09-05T11:00:00Z")
+        )
+
+    def test_an_unreadable_time_or_duration_fails_closed(self) -> None:
+        from dataclasses import replace
+
+        parsed = a38_guard.parse_comment(_report_comment())
+        cases = [
+            replace(parsed, recorded_at="yesterday"),
+            replace(parsed, runs=(replace(parsed.runs[0], duration_s=float("nan")),)),
+            replace(parsed, runs=(replace(parsed.runs[0], duration_s=-1.0),)),
+        ]
+        for report in cases:
+            with mock.patch.object(a38_guard, "parse_comment", return_value=report):
+                self.assertEqual(
+                    a38_guard.report_review_order_reason("body", "2026-09-05T00:00:00Z"), a38_guard.REVIEW1_LATER
+                )
+        without_runs = replace(parsed, runs=())
+        with mock.patch.object(a38_guard, "parse_comment", return_value=without_runs):
+            self.assertIsNone(a38_guard.report_review_order_reason("body", "2026-09-05T12:00:00Z"))
+
+    def test_assess_from_parts_refuses_an_otherwise_valid_report_with_the_reason(self) -> None:
+        with mock.patch.object(a38_guard, "_report_body_outcome", return_value=(True, "pass", [])):
+            snap = a38_guard.fetch_pull(FakeAPI().api(), REPO, 1)
+            parts = {
+                "pull": snap,
+                "policy": _policy(),
+                "policy_error": None,
+                "workflow_problems": [],
+                "author_comment": {"body": "report"},
+                "runtime_revision": "0" * 40,
+            }
+            accepted = a38_guard.assess_from_parts(**parts)
+            refused = a38_guard.assess_from_parts(**parts, report_order_reason=a38_guard.REVIEW1_LATER)
+            waived = a38_guard.assess_from_parts(
+                **parts, report_order_reason=a38_guard.REVIEW1_LATER, write_ready=True, write_ready_reason="x"
+            )
+            observed = a38_guard.assess_from_parts(
+                **{**parts, "policy": _policy(mode="observe")}, report_order_reason=a38_guard.REVIEW1_LATER
+            )
+        self.assertTrue(observed.ok)
+        self.assertTrue(accepted.ok)
+        self.assertFalse(refused.ok)
+        self.assertEqual(refused.reasons, [a38_guard.REVIEW1_LATER])
+        self.assertEqual(refused.report_status, "fail")
+        self.assertTrue(waived.ok)
 
 
 class A38GuardUnitTests(unittest.TestCase):
@@ -1553,6 +1640,61 @@ class A38GuardE2ETests(unittest.TestCase):
         result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
         self.assertFalse(result.hard_fail)
 
+    def test_github_app_company_commit_needs_a_human_coauthor(self) -> None:
+        """ADR-681: a listed App bot login is a company account; a bot is never the human."""
+        company = frozenset({"acme-agent[bot]"})
+        bot_email = "41898282+acme-agent[bot]@users.noreply.github.com"
+        human = "Co-authored-by: Human <1001+human@users.noreply.github.com>\n"
+        by_app = _clean_commit(
+            login="Acme-Agent[bot]",
+            author_name="acme-agent[bot]",
+            author_email=bot_email,
+            message=f"feat: ok\n\n{human}",
+        )
+        self.assertEqual(a38_guard.company_commit_reasons(by_app, PATTERNS, company), [])
+        missing = [f"commit {HEAD[:7]}: company account commit without a human co-author"]
+        for message in (
+            "feat: ok\n",
+            f"feat: ok\n\nCo-authored-by: acme-agent[bot] <{bot_email}>\n",
+            f"feat: ok\n\nCo-authored-by: Someone <{bot_email}>\n",
+            "feat: ok\n\nCo-authored-by: other-app[bot] <7+other-app[bot]@users.noreply.github.com>\n",
+            "feat: ok\n\nCo-authored-by: Other App <7+Other-App[bot]@users.noreply.github.com>\n",
+            "feat: ok\n\nCo-authored-by: dependabot[bot]\n",
+        ):
+            commit = _clean_commit(login="acme-agent[bot]", author_email=bot_email, message=message)
+            self.assertEqual(a38_guard.company_commit_reasons(commit, PATTERNS, company), missing, message)
+        mixed = f"feat: ok\n\nCo-authored-by: other-app[bot]\n{human}"
+        self.assertEqual(
+            a38_guard.company_commit_reasons(_clean_commit(login="acme-agent[bot]", message=mixed), PATTERNS, company),
+            [],
+        )
+        # A bot co-author never makes a commit of a listed person account pass either.
+        person_company = frozenset({"acme-bot"})
+        bot_only = "feat: ok\n\nCo-authored-by: other-app[bot] <7+other-app[bot]@users.noreply.github.com>\n"
+        self.assertEqual(
+            a38_guard.company_commit_reasons(_clean_commit(login="acme-bot", message=bot_only), PATTERNS, person_company),
+            missing,
+        )
+
+    def test_ready_github_app_company_commit_reads_the_bot_login_from_the_trusted_config(self) -> None:
+        fake = FakeAPI()
+        config = {**_pr_guard_config(enforce=["develop"]), "company_accounts": ["Acme-Agent[bot]"]}
+        fake.set_pr_guard_config(config)
+        bot_email = "41898282+acme-agent[bot]@users.noreply.github.com"
+        fake.commits = [_clean_commit(login="acme-agent[bot]", author_email=bot_email, message="feat: ok\n")]
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(result.hard_fail)
+        self.assertIn(f"commit {HEAD[:7]}: company account commit without a human co-author", result.reasons)
+        fake.commits = [
+            _clean_commit(
+                login="acme-agent[bot]",
+                author_email=bot_email,
+                message="feat: ok\n\nCo-authored-by: Human <1001+human@users.noreply.github.com>\n",
+            )
+        ]
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertFalse(result.hard_fail)
+
     def test_ready_ai_commit_trailer_posts_failure_status(self) -> None:
         fake = FakeAPI()
         fake.commits = [_clean_commit(message=AI_COMMIT_MESSAGE)]
@@ -2312,6 +2454,51 @@ class A38GuardE2ETests(unittest.TestCase):
         self.assertEqual(result.state_for_status, "success")
         contexts = [s["context"] for s in fake.statuses]
         self.assertIn(status_context_enforce("develop"), contexts)
+
+    def test_a_report_whose_run_started_before_review_1_is_no_evidence(self) -> None:
+        """ADR-655: the full suite runs only after the defect-free Review 1 comment of the head."""
+        fake = FakeAPI()
+        # The run ended 2026-09-05T12:00:00Z after 500 s: it started by 11:51:41, before the comment.
+        fake.first_review_at = "2026-09-05T11:55:00Z"
+        fake.add_author_report(
+            _report_comment(duration_s=500.0), updated_at="2026-09-05T12:00:00Z", cid=24
+        )
+        result = assess_pull(fake.api(), REPO, 1)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.reasons[0], a38_guard.REVIEW1_LATER)
+        self.assertEqual(result.report_status, "fail")
+        self.assertFalse(result.report_gate_ok)
+        # The same report from a run that started after the comment counts.
+        fake.first_review_at = "2026-09-05T11:51:00Z"
+        self.assertTrue(assess_pull(fake.api(), REPO, 1).ok)
+        # Observe does not check the order, like the review gate it depends on (no reason, a pass).
+        fake.first_review_at = "2026-09-05T11:55:00Z"
+        fake.files[(BASE, ".github/a38.json")] = json.dumps(_policy(mode="observe")).encode()
+        self.assertTrue(assess_pull(fake.api(), REPO, 1).ok)
+
+    def test_a_report_without_a_review_1_comment_of_the_head_is_no_evidence(self) -> None:
+        fake = FakeAPI()
+        fake.satisfy_review = False
+        fake.add_author_report(_report_comment(), updated_at="2026-09-05T12:00:00Z", cid=25)
+        result = assess_pull(fake.api(), REPO, 1)
+        self.assertFalse(result.ok)
+        self.assertIn(a38_guard.REVIEW1_MISSING, result.reasons)
+        self.assertFalse(result.report_gate_ok)
+
+    def test_a_report_waiver_still_applies_before_review_1(self) -> None:
+        """A write collaborator needs no report, so the order of an early report does not matter."""
+        fake = FakeAPI()
+        fake.first_review_at = "2026-09-05T11:55:00Z"
+        fake.permissions["author"] = {
+            "permission": "write",
+            "user": {"id": AUTHOR_ID, "login": "author", "type": "User"},
+        }
+        fake.add_author_report(
+            _report_comment(duration_s=500.0), updated_at="2026-09-05T12:00:00Z", cid=26
+        )
+        result = assess_pull(fake.api(), REPO, 1)
+        self.assertTrue(result.ok, result.reasons)
+        self.assertEqual(result.status, "pass")
 
     def test_stale_sha_fails(self) -> None:
         fake = FakeAPI()

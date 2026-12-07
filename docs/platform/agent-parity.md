@@ -73,7 +73,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
 | subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
-| subscriptions-preview | screens/subscriptions, the switch "Preview next 7 days" of the chart at the top (on by default: how each line recovers over the next 7 days if nothing more is used – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
+| subscriptions-preview | screens/subscriptions, the switch "Preview as long as the range" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free within 7 days; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason: it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
 | settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
 | subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
 | subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
@@ -99,7 +99,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | github-token | settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65) | `github connect --token --device --wait`, `github connect --from-gh` (this computer's GitHub CLI login, KOR-65) | done |
 | github-disconnect | settings/github | `github disconnect` | done |
 | github-accounts | settings/github (further own accounts, ADR-078: list, make primary, reconnect, remove, an own signing key) | `github accounts`, `github primary --identity`, `github remove --identity`, `github connect --identity --signing-key` | done |
-| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list, connect, reconnect and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113) | `github accounts`, `github connect --org --identity --device --wait`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none` | done |
+| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113; a company account is the organization's GitHub App, shown with its kind and slug - the browser registers none and connects no token, it names the agent-tool command and the setup guide, ADR-681) | `github accounts`, `github connect --org --app-id --private-key --client-id --installation --identity`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none` | done |
 | github-wg-default | screens/wg-settings (the workgroup's default GitHub identity, ADR-078 section 3) | `github default set --wg --identity --none` | done |
 | github-rewrap | jobs (github-rewrap: further own accounts re-sealed under the newest credential key) | `github rewrap`, `credentials rotate` | done |
 | passkey-list | settings/passkeys | `passkey list` | done |
@@ -202,6 +202,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
 | pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state read fresh by a device) | `pr list --wg\|--task\|--org --no-status --wait`, `pr show --wg --no-status --wait` | done |
+| pr-involved | screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650) | `pr show --wg --no-status` (its field involved) | done |
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |
@@ -257,8 +258,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/agent-pairings/{pairing}` | agents-pair |
 | `POST /v1/agent-pairings/{pairing}/orchestrator-handover` | session-orchestrator |
 | `GET /v1/config` | connect-agent, settings-model |
-| `POST /v1/device-requests` | github-connect, github-token, github-accounts, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
-| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | github-company-accounts, github-wg-default |
 | `GET /v1/github-identities/{identity}` | github-accounts, github-rewrap, operations-identity |
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
@@ -284,7 +285,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect |
 | `GET /v1/me/github-identities` | github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap |
 | `GET /v1/me/invitees` | members-invitees |
-| `GET /v1/me/devices` | github-connect, github-token, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
+| `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
 | `GET /v1/me/quotas` | quotas |
 | `GET /v1/me/subscriptions` | subscriptions-list |
 | `GET /v1/me/subscriptions/usage` | subscriptions-usage |
@@ -395,6 +396,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
+| `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | pr-involved |
+| `POST /v1/workgroups/{wg}/pr-involvement` | pr-fix-conflicts |
 | `GET /v1/support/releases` | support-area, support-read-write |
 | `GET /v1/wraps` | task-view, credential-list, key-catch-up |
 | `POST /v1/wraps` | devices-assign, key-catch-up, org-join |
@@ -457,7 +460,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:human_only | `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) | outside |
 | next:vnc_target | `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay` | outside |
 | action:github-accounts | `github connect --from-gh`, `github connect --token` (a further own account through an existing token; the device page needs a person at GitHub) | outside |
-| action:github-company-accounts | `github connect --org --token` (a company account through an existing token, e.g. the operator's or a dedicated account's; the device page needs a person at GitHub) | outside |
+| action:github-company-accounts | `github connect --org --app-id --private-key --client-id --installation` (the company account of a team organization is its GitHub App: the admin's App ID and key file, no device page and no person at GitHub, ADR-681); a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused) | built |
 | next:not_paired | `register --own-account`, `recover --hub` | built |
 | next:agent_revoked | `recover --hub` | built |
 | next:pairing_timeout | `register --own-account` (no pairing at all) | built |

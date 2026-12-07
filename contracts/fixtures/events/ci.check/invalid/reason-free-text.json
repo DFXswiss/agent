@@ -1,0 +1,27 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "check": "unit",
+  "state": "error",
+  "reason": "the VM said: <b>no</b>",
+  "check_id": "ck-0123456789ab",
+  "job_id": "j-0123456789ab",
+  "queued_at": "2026-12-06T12:00:00.000Z",
+  "started_at": "2026-12-06T12:00:20.000Z",
+  "ended_at": "2026-12-06T12:02:25.000Z",
+  "duration_ms": 125000,
+  "exit_code": 0,
+  "summary": {
+    "passed": 3,
+    "failed": 0,
+    "skipped": null,
+    "errors": null
+  },
+  "log": {
+    "object_id": "0193001e-0000-7000-8000-00000000004c",
+    "bytes": 2048,
+    "stored_bytes": 2048,
+    "truncated": false
+  }
+}

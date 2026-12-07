@@ -14,7 +14,8 @@ nothing to work on, answered or exhausted - so a turn end is counted and answere
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
 is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A
 session whose last check is final, confirmed by a second check, and that started no turn since (`settled`,
-`TURN_START`) costs one query per tick: its drafts are not read again.
+`TURN_START`) costs one transaction of four reads per tick (the session, its row, its turn start and whether it is
+settled): its drafts are not read again.
 
 **Detection** - structured signals first, the session's text only as narrow as possible:
 
@@ -65,10 +66,11 @@ person or on another device.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime
@@ -80,7 +82,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, ops, pulls, quota
+from agent_runner.github import app, keeper, ops, pulls, quota
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations import records as op_records
@@ -547,16 +549,23 @@ def state_of(pull: dict[str, Any]) -> str:
     return CLEAN if pull.get("mergeable") is True else UNKNOWN
 
 
-async def conflicted(client: GitHubClient, items: Iterable[keeper.Candidate]) -> tuple[str, str]:
+async def conflicted(
+    client: GitHubClient | None,
+    items: Iterable[keeper.Candidate],
+    *,
+    client_of: Callable[[str], Awaitable[GitHubClient]] | None = None,
+) -> tuple[str, str]:
     """`(state, the pull requests without a conflict)` of the session's pull requests (item 4): `CONFLICT` when one
     conflicts; `UNKNOWN` when GitHub does not know one yet; `NONE` without an open one (a pull request GitHub refuses
     for good counts as none, `lasting`; a passing refusal is raised); `READY` when every open one is out of draft;
-    `CLEAN` otherwise, with their names."""
+    `CLEAN` otherwise, with their names. Each pull request is read with `client`, or with the client of its repository
+    (`client_of`: a company account's App reads with a token of exactly that repository, ADR-681 section 2)."""
     clean: list[str] = []
     ready, unknown = True, False
     for item in items:
+        reader = cast(GitHubClient, client) if client_of is None else await client_of(item.repo)
         try:
-            pull = await pulls.read_pull(client, item.repo, item.number)
+            pull = await pulls.read_pull(reader, item.repo, item.number)
         except GitHubError as exc:
             if not lasting(exc):
                 raise
@@ -586,12 +595,24 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
     try:
         operation, data, settings = await keeper._client_data(env, session, actor)
         allowed = [item for item in items if settings.allows(item.repo)]
-        async with ops.identity_client(env.context, operation, data) as client:
-            if client.low():
-                return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
-            return await conflicted(client, allowed)
-    except (keeper.Skip, ops.NotConnected, GitHubError):
-        return UNKNOWN, ""
+        async with contextlib.AsyncExitStack() as stack:
+            opened: dict[str, GitHubClient] = {}
+
+            async def client_of(repo: str) -> GitHubClient:
+                """The client of one repository (`ops.on_repo` with a reading type: a company account's App reads with a
+                read-only token of exactly that repository, ADR-681 section 2 - never the keeper stand-in's push
+                scope, the check only reads)."""
+                if repo.lower() not in opened:
+                    scoped = ops.identity_client(env.context, ops.on_repo(operation, repo, ops.READ_PULLS), data)
+                    opened[repo.lower()] = await stack.enter_async_context(scoped)
+                return opened[repo.lower()]
+
+            for item in allowed:
+                if (await client_of(item.repo)).low():
+                    return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
+            return await conflicted(None, allowed, client_of=client_of)
+    except (keeper.Skip, ops.NotConnected, GitHubError, app.NotInstalled):
+        return UNKNOWN, ""  # a company account's App not installed on a repository: GitHub cannot say (ADR-681)
     finally:
         quota.CALLER.reset(caller)
 
