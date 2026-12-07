@@ -385,7 +385,9 @@ a device **has room for a task** when it is one of this scheduler's candidates f
 including the owner's credential key, credit; an organization's own devices only for its tasks; each candidate is
 tested, not only the best), its capacity warning is off and its `memory_free_mib` covers the task's work VMs at their
 sizes (the newest `mem_limit_bytes` samples) plus everything **booked** there: every open `release_requested` mark
-whose target it is, every main session a move created there without a VM yet, every child placed there whose start
+whose target it is, every main session a move created there without a VM yet - each with at least the task's need
+stored at the request (`session.release_need_mib`: its work VMs and its waiting starts, so the start that caused a cut
+stays booked after the device withdrew it) -, every child placed there whose start
 its device has not reported, every handed test run and CI check that has not started. The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice. With these terms the hub moves a task off a short device
@@ -458,7 +460,9 @@ the timeout - clears the mark and runs the same carry-over, extended: it creates
 carried list is not empty - the cut turn's prompt first (§4.6.5), then every undelivered prompt in event order -, also
 when the released session never delivered a prompt; it places it on the stored target after checking its room again,
 else on the next device with room, else through the scheduler; its first transition carries the reason
-`device_short`, `triggered_by` is the author of the first carried prompt, it is created after the end and after the
+`device_short` (that makes it no released session: only the release itself - an open mark, the answer `releasing` or
+`cutting`, the device's `stopping` or `stopped` with `device_short` - does, so a failed start, a later end or a
+follow-up after a normal end of the moved session is handled as any other), `triggered_by` is the author of the first carried prompt, it is created after the end and after the
 last carried prompt (so `resume_from` names the released session and the restore waits for its final checkpoint), and
 a placement on another device writes the audit row `task.moved {from_device, to_device, reason, cut}` (its session:
 the released one) and starts the cooldown. At most one next session per release; none on a closed task or after a
@@ -544,7 +548,9 @@ stays.
   device, which uploads none - waits for the final checkpoint of the cut session. Every place that reads
   `failover_of` reads `cut` with it (the task view: a move, not a device failure; the next attempts of §4.6.2 and
   §4.6.6 keep it). When the bound does not hold or the device answers `busy`, nothing is cut: the turn goes on, its
-  start waits as before, the task gets the mark `move_after_turn`, and as soon as its main session is `idle` the
+  start waits as before, the task gets the mark `move_after_turn` - after a `busy` the job asks no cut of that turn
+  again, so its prompts are not held back and its operations not refused once more -, and as soon as its main session
+  is `idle` the
   release of §4.6.3 is sent at once, without cooldown. A subagent's waiting turn is never cut; a child on another
   device that is listed in a state other than `idle`, `suspended` or final, has an instruction not yet accepted, or
   runs a job (`jobs` of its `session_transition`, §6.1), keeps its task between turns and from a cut.

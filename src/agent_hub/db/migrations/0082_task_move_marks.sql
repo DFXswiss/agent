@@ -8,6 +8,9 @@
 -- - `release_cut`: the request asks to cut a turn that waits for a work VM (section 6); `release_event_id`: the
 --   queue prompt that started that turn, delivered again to the next main session (with a cut and only then).
 -- - `release_outcome`: the device's answer (`session_release`): `releasing`, `cutting` or `busy`.
+-- - `release_need_mib`: the RAM the task needed at the request (its work VMs and its starts waiting in a VM start
+--   queue, `agent_hub.capacity.room.need_mib`); booked on the target while the mark is open and for the next session
+--   until it has a VM, also after the device withdrew the waiting start at a cut (section 6 step 3).
 -- On the next main session a move created (`agent_hub.sessions.prompts.carry_over`): `moved_from`, the released session
 -- (at most one next session per release); after a cut also the existing `failover_of` = the cut session.
 -- On the task: `moved_at`, the time of its newest move to another device (the cooldown of the job `capacity.rebalance`;
@@ -23,11 +26,12 @@ ALTER TABLE hub.session
   ADD COLUMN release_cut boolean NULL,
   ADD COLUMN release_event_id uuid NULL,
   ADD COLUMN release_outcome text NULL CHECK (release_outcome IN ('releasing', 'cutting', 'busy')),
+  ADD COLUMN release_need_mib integer NULL CHECK (release_need_mib >= 0),
   ADD COLUMN moved_from uuid NULL REFERENCES hub.session (id) ON DELETE SET NULL;
 ALTER TABLE hub.session ADD CONSTRAINT session_release_mark CHECK (
   (release_requested_at IS NULL AND release_closed_at IS NULL AND release_cut IS NULL
-    AND release_event_id IS NULL AND release_outcome IS NULL)
-  OR (release_requested_at IS NOT NULL AND release_cut IS NOT NULL
+    AND release_event_id IS NULL AND release_outcome IS NULL AND release_need_mib IS NULL)
+  OR (release_requested_at IS NOT NULL AND release_cut IS NOT NULL AND release_need_mib IS NOT NULL
     AND release_cut = (release_event_id IS NOT NULL)));
 CREATE UNIQUE INDEX session_moved_from ON hub.session (moved_from) WHERE moved_from IS NOT NULL;
 CREATE INDEX session_release_open ON hub.session (release_target)

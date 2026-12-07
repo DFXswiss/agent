@@ -234,7 +234,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
   local_seen_at:time local_control:code draft_missing_since:time@contexts
   release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
-  release_event_id:uuid release_outcome:code moved_from:uuid
+  release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time

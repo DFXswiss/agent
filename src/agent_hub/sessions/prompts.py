@@ -94,6 +94,16 @@ MOVE_REASON = "device_short"
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
+RELEASED_SQL = (
+    "((s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL)"
+    " OR s.release_outcome IN ('releasing', 'cutting') OR EXISTS (SELECT 1 FROM hub.session_transition x"
+    f" WHERE x.session_id = s.id AND x.state IN ('{STOPPING}', '{STOPPED}') AND x.reason = '{MOVE_REASON}'))"
+)
+"""SQL over `hub.session s`: a move released the session - only the release itself: its mark is open, its device
+answered `releasing` or `cutting` (also late, after the mark was cleared), or the device ended it for the move (a
+`stopping` or `stopped` transition with `device_short`). Never the first transition of a next session a move created
+(`requested` with `device_short`, `carry_over`) nor its `state_reason`: a later end of a moved session, a failed start
+of it or a follow-up after its normal end is no release."""
 MOVE_COOLDOWN = timedelta(minutes=30)
 """ADR-631 section 2: the job's cooldown between turns after a move (`agent_hub.capacity.marks.MOVE_COOLDOWN`), and
 how long the end of a released session that created no next session stays a pending move for the next follow-up
@@ -328,20 +338,20 @@ def record_cut(connection: Connection, session_id: UUID | str, prompt_event_id: 
 
 
 def released(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
-    """The move of an ended session, None when no move released it: it carried an open release mark, was `stopping`
-    with `device_short`, ended with `device_short`, or its device answered `releasing`/`cutting` (also late, after the
-    mark was cleared). An open mark is cleared now (ADR-631 section 3 step 4)."""
+    """The move of an ended session, None when no move released it (`RELEASED_SQL`: an open release mark, the device's
+    answer `releasing`/`cutting` - also late, after the mark was cleared -, or its `stopping`/`stopped` with
+    `device_short`; never the `device_short` of a next session's first transition). An open mark is cleared now
+    (ADR-631 section 3 step 4)."""
     row = cast(
         tuple[Any, ...],
         connection.execute(
             f"SELECT s.device_id, {HELD_FOR_MOVE}, s.release_target, s.release_outcome, s.release_event_id,"
-            " s.state_reason = %s OR EXISTS (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id"
-            " AND t.reason = %s) FROM hub.session s WHERE s.id = %s",
-            (MOVE_REASON, MOVE_REASON, session_id),
+            f" {RELEASED_SQL} FROM hub.session s WHERE s.id = %s",
+            (session_id,),
         ).fetchone(),
     )
-    device_id, marked, target, outcome, prompt, short = row
-    if not (marked or short or outcome in ("releasing", "cutting")):
+    device_id, marked, target, outcome, prompt, moved = row
+    if not moved:
         return None
     if marked:
         connection.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", (now, session_id))
@@ -354,17 +364,16 @@ def released(connection: Connection, session_id: UUID | str, now: datetime) -> R
 
 def pending_move(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
     """An ended main session a move released whose end created no next session (no prompt was waiting, ADR-631
-    section 4) and that ended within `MOVE_COOLDOWN` before `now`: the device it left and its stored target
-    (`release_target`, kept after the mark was cleared); None for every other session, and for one that ended earlier
-    (its follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new
-    main session like the end would have (`moved_to`)."""
+    section 4, `RELEASED_SQL`) and that ended within `MOVE_COOLDOWN` before `now`: the device it left and its stored
+    target (`release_target`, kept after the mark was cleared); None for every other session - also for a next session
+    a move created that ended normally, whatever its first transition's reason -, and for one that ended earlier (its
+    follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new main
+    session like the end would have (`moved_to`)."""
     row = connection.execute(
         "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
-        " AND s.ended_at > %s"
-        " AND (s.state_reason = %s OR s.release_outcome IN ('releasing', 'cutting') OR EXISTS (SELECT 1"
-        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.reason = %s))"
+        f" AND s.ended_at > %s AND {RELEASED_SQL}"
         " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id)",
-        (session_id, now - MOVE_COOLDOWN, MOVE_REASON, MOVE_REASON),
+        (session_id, now - MOVE_COOLDOWN),
     ).fetchone()
     if row is None:
         return None
@@ -373,18 +382,19 @@ def pending_move(connection: Connection, session_id: UUID | str, now: datetime) 
 
 def move_plan(connection: Connection, session_id: UUID | str | None, now: datetime) -> room.Plan | None:
     """Before the locks (ADR-631 section 1): the room of the task of main session `session_id` when a move may have
-    released it - it carries a release mark or a transition with `device_short` and has not ended, or ended within
-    `MOVE_COOLDOWN` -, for `moved_to` under the locks, which then only re-reads the bookings (`room.pick`); None for
-    every other session. Called by the device's end (`agent_hub.outbox.handlers_session`), the sweep, the watchdog and
-    the follow-up (`agent_hub.tasks.service.add_prompt`, `task_move_plan`)."""
+    released it - the hub asked it to release (`release_requested_at`; the device's end in the same push may not be
+    stored yet) or a release is recorded on it (`RELEASED_SQL`) - and it has not ended, or ended within
+    `MOVE_COOLDOWN`, for `moved_to` under the locks, which then only re-reads the bookings (`room.pick`); None for every
+    other session, also a next session a move created that was never asked itself (the `device_short` of its first
+    transition is no release). Called by the device's end (`agent_hub.outbox.handlers_session`), the sweep, the
+    watchdog and the follow-up (`agent_hub.tasks.service.add_prompt`, `task_move_plan`)."""
     if session_id is None:
         return None
     row = connection.execute(
         "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.device_id FROM hub.session s"
         " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND s.device_id IS NOT NULL"
-        " AND (s.ended_at IS NULL OR s.ended_at > %s) AND (s.release_requested_at IS NOT NULL OR EXISTS (SELECT 1"
-        " FROM hub.session_transition x WHERE x.session_id = s.id AND x.reason = %s))",
-        (session_id, now - MOVE_COOLDOWN, MOVE_REASON),
+        f" AND (s.ended_at IS NULL OR s.ended_at > %s) AND (s.release_requested_at IS NOT NULL OR {RELEASED_SQL})",
+        (session_id, now - MOVE_COOLDOWN),
     ).fetchone()
     if row is None:
         return None

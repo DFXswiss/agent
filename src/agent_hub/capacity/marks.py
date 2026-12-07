@@ -1,7 +1,8 @@
 """The release mark of a main session (ADR-631 sections 2, 3, 5 and 6).
 
 **The mark `release_requested`** (`request`): the hub time of the request, the target with room the hub chose, `cut`
-and - with a cut - the queue prompt to deliver again (`prompt_event_id`), on the session row; not a state, the session
+and - with a cut - the queue prompt to deliver again (`prompt_event_id`), and the task's need at the request
+(`release_need_mib`, booked on the target, `agent_hub.capacity.room`), on the session row; not a state, the session
 keeps its state. The mark is **open** until it is cleared: by the device's `busy`, by no answer within
 `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` (`expire`), or by the end of the session, which
 `agent_hub.sessions.prompts.carry_over` handles like every end (it creates the next session on the stored target). While
@@ -137,14 +138,17 @@ def request(
     session_id: UUID | str,
     device_id: UUID | str,
     task_id: UUID | str,
+    need_mib: int,
     prompt_event_id: str | None = None,
 ) -> None:
     """Set the mark with the target on the locked main session of the task on the device (module docstring; a cut
-    with `prompt_event_id`) and tell the device."""
+    with `prompt_event_id`) and tell the device. `need_mib` is the task's need the room was judged with
+    (`room.Plan.need_mib`): it stays booked on the target while the mark is open and for the next session until it
+    has a VM (`room.need_mib`), also after the device withdrew the waiting start at a cut."""
     connection.execute(
         "UPDATE hub.session SET release_requested_at = %s, release_closed_at = NULL, release_target = %s,"
-        " release_cut = %s, release_event_id = %s, release_outcome = NULL WHERE id = %s",
-        (now, target, prompt_event_id is not None, prompt_event_id, session_id),
+        " release_cut = %s, release_event_id = %s, release_outcome = NULL, release_need_mib = %s WHERE id = %s",
+        (now, target, prompt_event_id is not None, prompt_event_id, need_mib, session_id),
     )
     connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task_id,))
     effects.hint(device_id, RECONCILE_HINT, {})

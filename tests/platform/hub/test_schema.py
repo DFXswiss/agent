@@ -380,6 +380,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_cut", BOOL),
         ("release_event_id", U),
         ("release_outcome", T),
+        ("release_need_mib", INT),
         ("moved_from", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)

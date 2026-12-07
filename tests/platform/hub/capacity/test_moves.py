@@ -1618,9 +1618,10 @@ def test_a_ci_vm_sampled_by_another_device_counts_nothing(moves: Moves) -> None:
 
 def test_a_released_session_books_its_work_vms_until_the_next_session_has_one(moves: Moves) -> None:
     """The booked case (ADR-631 section 1): the next session a move created on `B` waits for its VM, maybe longer than
-    `FRESH_SAMPLE`; its task books the work VMs the released session held at the release request, however long ago,
-    and neither a VM torn down before the request nor the teardown samples after it change that. Once the next session
-    has a VM the booking and the released session's VMs count nothing."""
+    `FRESH_SAMPLE`; its task books the need stored at the release request (`release_need_mib`: the work VMs the
+    released session held then), however long ago, and neither a VM torn down before the request nor the teardown
+    samples after it change that. Once the next session has a VM the booking and the released session's VMs count
+    nothing."""
     task, session = moves.task()  # a work VM of 4096 MiB sampled now
     moves.desk.hub.clock.advance(1)
     _sample(moves, session, 2048, moves.now() - room.FRESH_SAMPLE - timedelta(seconds=1))  # torn down before
@@ -1698,6 +1699,7 @@ def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
                     session_id=session,
                     device_id=moves.short.id,
                     task_id=task,
+                    need_mib=plan.need_mib,
                 )
     assert (moves.mark(first_session).target, moves.mark(second_session).requested_at) == (moves.room.id, None)
 
@@ -1874,3 +1876,162 @@ def test_a_prompt_path_and_a_concurrent_transition_of_the_same_task_do_not_deadl
         thread.join(timeout=30)
     assert not any(thread.is_alive() for thread in threads)
     assert errors == []
+
+
+# --- the ends of a moved session, the stored need and a turn that waits for its move (Review 2) ---
+
+
+def _moved(moves: Moves) -> tuple[str, str, str]:
+    """A task moved from `S` to `B` by a prompt during the request: `(task, released session, next session)`; the next
+    session's first transition carries `device_short`."""
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    assert moves.mains(task)[1][1:] == ("requested", moves.room.id, session)
+    assert moves.desk.rows(
+        "SELECT reason FROM hub.session_transition WHERE session_id = %s ORDER BY seq LIMIT 1", successor
+    ) == [(marks.REASON,)]
+    return task, session, successor
+
+
+def _moved_rows(moves: Moves, task: str) -> int:
+    return len([row for row in audit_rows(moves.desk, "task.moved") if row[2] == task])
+
+
+def test_a_failed_start_of_a_moved_session_creates_no_next_session(moves: Moves) -> None:
+    """The next session of a move fails its start (`model_access_unavailable`, no attempt due): its first
+    transition's `device_short` is no release, so like an unmoved session's failed start it creates no session and
+    writes no `task.moved` - before, each failed start created the next one, without end."""
+    task, _session, successor = _moved(moves)
+    moves.desk.transition(successor, "failed", prompts.MODEL_RETRY_REASON, device=moves.room)
+    assert [row[1] for row in moves.mains(task)] == ["stopped", "failed"]
+    with moves.desk.hub.pool.connection() as connection:
+        assert prompts.released(connection, successor, moves.now()) is None
+        assert prompts.move_plan(connection, successor, moves.now()) is None
+    assert _moved_rows(moves, task) == 1
+
+
+def test_a_later_end_of_a_moved_session_with_a_waiting_prompt_is_no_move(moves: Moves) -> None:
+    """Three hours after the move, nothing short: the device stops the moved session while a prompt waits there. The
+    next session is placed by the scheduler as after every end (no `moved_from`) and no second `task.moved` is
+    written."""
+    task, _session, successor = _moved(moves)
+    moves.desk.walk(successor, "vm_assigning", "prompt_delivering", "working", "idle", device=moves.room)
+    moves.desk.hub.clock.advance(3 * 3600)
+    moves.desk.execute("DELETE FROM hub.device_vm_queue")
+    moves.desk.online(moves.short, ROOM)
+    moves.desk.online(moves.room, ROOM)
+    follow = moves.prompt(task)
+    assert follow in moves.pending(moves.room)
+    moves.desk.transition(successor, "stopped", device=moves.room)
+    found = moves.mains(task)
+    assert len(found) == 3
+    assert found[2][3] is None
+    assert [p.event_id for p in moves.routed(task)[found[2][0]].pending] == [follow]
+    assert _moved_rows(moves, task) == 1
+
+
+def test_a_follow_up_after_a_normal_end_of_a_moved_session_is_no_move(moves: Moves) -> None:
+    """The moved session ends normally with nothing waiting, and a follow-up comes within `MOVE_COOLDOWN`: it is no
+    pending move (`pending_move`), so the scheduler places the new main session (no `moved_from`) and no second
+    `task.moved` is written."""
+    task, _session, successor = _moved(moves)
+    moves.desk.walk(successor, "vm_assigning", "prompt_delivering", "working", "idle", device=moves.room)
+    moves.desk.transition(successor, "stopped", device=moves.room)
+    assert len(moves.mains(task)) == 2
+    moves.desk.hub.clock.advance(60)
+    with moves.desk.hub.pool.connection() as connection:
+        assert prompts.pending_move(connection, successor, moves.now()) is None
+        assert prompts.task_move_plan(connection, task, moves.now()) is None
+        assert prompts.move_plan(connection, None, moves.now()) is None
+    moves.prompt(task)
+    found = moves.mains(task)
+    assert len(found) == 3
+    assert found[2][3] is None
+    assert _moved_rows(moves, task) == 1
+
+
+def test_the_start_that_caused_a_cut_stays_booked_after_the_device_withdrew_it(moves: Moves) -> None:
+    """ADR-631 section 6 step 3: the task needs its work VM and its waiting start at the request (4096 + 4096 MiB),
+    stored on the mark (`release_need_mib`). The device withdraws the start at the cut: the open mark still books the
+    whole need on `B`, and so does the next session there until it has a VM."""
+    task, session, _prompt = _cut_scene(moves)
+    assert _need(moves, task) == 8192
+    assert moves.run() == 1
+    assert moves.desk.rows("SELECT release_need_mib FROM hub.session WHERE id = %s", session) == [(8192,)]
+    moves.queue(moves.short)  # the task's start is withdrawn: only another task's start waits
+    assert moves.mark(session).open
+    assert (_need(moves, task), _booked(moves, moves.room)) == (8192, 8192)
+    moves.answer(session, "cutting")
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
+    successor = moves.mains(task)[1][0]
+    assert moves.mains(task)[1][1:] == ("requested", moves.room.id, session)
+    assert (_need(moves, task), _booked(moves, moves.room), _booked(moves, moves.room, without=task)) == (8192, 8192, 0)
+    vm = moves.desk.vm(moves.room, "running")
+    moves.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, successor)
+    assert (_need(moves, task), _booked(moves, moves.room)) == (0, 0)
+
+
+def test_a_mark_cleared_without_a_move_books_nothing_more(moves: Moves) -> None:
+    """`busy` clears the mark: the stored need is booked no more, the task needs what it holds now."""
+    task, session, _prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.queue(moves.short)
+    moves.answer(session, "busy")
+    assert (_need(moves, task), _booked(moves, moves.room)) == (4096, 0)
+
+
+def test_a_turn_that_waits_for_its_move_is_not_asked_again(moves: Moves) -> None:
+    """After `busy` to a cut the task waits for its move after the turn (`move_after_turn`): the next rounds ask no cut
+    of that turn - its prompts are listed, its operations accepted, and the round asks the other tasks instead (it
+    does not count against `REBALANCE_PER_ROUND`). The end of the turn asks for the release."""
+    task, session, _prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.answer(session, "busy")
+    with moves.desk.hub.pool.connection() as connection:
+        assert rebalance.refused_cut(connection, task, session) is True
+    others = []
+    for _index in range(2):
+        moves.desk.hub.clock.advance(1)
+        others.append(moves.task()[1])
+    for _round in range(3):
+        moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+        moves.desk.online(moves.room, ROOM)
+        moves.make_short(task=task)
+        asked = moves.run()
+        assert not moves.mark(session).open
+        assert asked == (2 if _round == 0 else 0)
+    assert all(moves.mark(other).open for other in others)
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+    follow = moves.prompt(task)
+    assert follow in moves.pending(moves.short)
+    response = moves.ops.register(moves.ops.request(session, "github.get_issue"))
+    assert response.status_code == 200, response.text
+    moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE session_id = %s", session)
+    moves.idle(session)
+    assert moves.mark(session).open
+    assert moves.desk.rows("SELECT move_after_turn FROM hub.task WHERE id = %s", task) == [(None,)]
+
+
+def test_a_cut_refused_in_an_earlier_turn_does_not_keep_this_turn_from_a_cut(moves: Moves) -> None:
+    """The device answered `busy` to a cut of an earlier turn and the end of that turn found the task busy, so
+    `move_after_turn` is still set: the refusal belongs to that turn, and the waiting turn now is cut."""
+    task, session, _prompt = _cut_scene(moves)
+    earlier = moves.now() - timedelta(hours=1)
+    moves.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_closed_at = %s, release_target = %s,"
+        " release_cut = true, release_event_id = %s, release_outcome = 'busy', release_need_mib = 4096 WHERE id = %s",
+        earlier,
+        earlier,
+        moves.room.id,
+        new_id(),
+        session,
+    )
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", earlier, task)
+    with moves.desk.hub.pool.connection() as connection:
+        assert rebalance.refused_cut(connection, task, session) is False
+    assert moves.run() == 1
+    assert (moves.mark(session).open, moves.mark(session).cut) == (True, True)

@@ -7,8 +7,9 @@
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
   tested, in scheduler order), it is not over its bound, and its free RAM covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
-  within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue) plus everything already **booked** on
-  it (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
+  within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
+  least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
+  (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
   there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
   placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
 
@@ -132,32 +133,38 @@ while running (released, stopped for idleness, a test run's VM) stops counting o
 
 
 def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
-    """The RAM the task needs on a target (module docstring), in MiB rounded up: the task's work VMs at their sizes
-    (ADR-631 section 1) - of each work VM the newest `mem_limit_bytes` sample in the window `FRESH_SAMPLE`, counted
-    while that sample is live (`LIVE_VM`), and only a sample its session's own device took (`m.device_id =
-    s.device_id`): a CI VM of the task's pull request that a CI controller's device samples (`runner.workvm` scope
-    `ci`, `agent_hub.outbox.handlers_metrics.session_of_workvm`) never moves with the task. The VMs count for
-    - every session of the task that has not ended: the window ends now;
-    - the released session of a next session that has no VM yet (a booked move, the booking of a main session a move
-      created): the window ends at the release request (`release_requested_at`, the session's end without one), so
-      the booking keeps the VMs the task held when the hub asked for the release, however long the next session waits
-      for its VM, and neither VMs torn down before that nor the teardown samples after it change it. It ends when the
-      next session has a VM or has ended;
-    plus the `memory_mib` of every start of the task waiting in a fresh VM start queue (VM-QUEUE through
-    `agent_hub.monitoring.vm_queue.queues`; a stale queue - an old row of a device that no longer reports - counts
-    nothing, so it never keeps a task off a device with room)."""
+    """The RAM the task needs on a target (module docstring), in MiB rounded up: the larger of what it needs now and
+    what a move booked for it.
+
+    What it needs now: the work VMs of every session of the task that has not ended at their sizes (ADR-631 section 1)
+    - of each work VM the newest `mem_limit_bytes` sample in the window `FRESH_SAMPLE`, counted while that sample is
+    live (`LIVE_VM`), and only a sample its session's own device took (`m.device_id = s.device_id`): a CI VM of the
+    task's pull request that a CI controller's device samples (`runner.workvm` scope `ci`,
+    `agent_hub.outbox.handlers_metrics.session_of_workvm`) never moves with the task -, plus the `memory_mib` of every
+    start of the task waiting in a fresh VM start queue (VM-QUEUE through `agent_hub.monitoring.vm_queue.queues`; a
+    stale queue - an old row of a device that no longer reports - counts nothing, so it never keeps a task off a
+    device with room).
+
+    What a move booked: the need stored at the release request (`release_need_mib`, `agent_hub.capacity.marks.request`)
+    of a session of the task whose mark is open, or of the released session of a next session that has no VM yet and
+    has not ended (a main session a move created). So the start that caused a cut stays booked after the device
+    withdrew it from its queue (section 6 step 3), and the work VMs the task held at the request stay booked however
+    long the next session waits for its VM; neither VMs torn down nor the teardown samples change it. It ends when the
+    mark is cleared without a move, or when the next session has a VM or has ended."""
     vms = connection.execute(
-        "WITH s AS (SELECT s.id, s.device_id, CASE WHEN s.state IN ('stopped', 'failed')"
-        " THEN COALESCE(s.release_requested_at, s.ended_at) END AS window_end FROM hub.session s"
-        " WHERE s.task_id = %(task)s AND (s.state NOT IN ('stopped', 'failed')"
-        " OR s.id IN (SELECT n.moved_from FROM hub.session n WHERE n.task_id = %(task)s AND n.vm_id IS NULL"
-        " AND n.state NOT IN ('stopped', 'failed'))))"
-        " SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes, m.state"
-        " FROM hub.metric_sample m JOIN s ON s.id = m.session_id AND m.device_id = s.device_id"
-        " WHERE m.entity_kind = 'workvm' AND m.ts > COALESCE(s.window_end, %(now)s) - %(fresh)s"
-        " AND (s.window_end IS NULL OR m.ts <= s.window_end)"
-        " ORDER BY m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%(live)s)",
+        "SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes, m.state"
+        " FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id AND m.device_id = s.device_id"
+        " WHERE s.task_id = %(task)s AND s.state NOT IN ('stopped', 'failed') AND m.entity_kind = 'workvm'"
+        " AND m.ts > %(now)s - %(fresh)s ORDER BY m.entity_id, m.ts DESC) w"
+        " WHERE w.state IS NULL OR w.state = ANY(%(live)s)",
         {"task": task_id, "now": now, "fresh": FRESH_SAMPLE, "live": list(LIVE_VM)},
+    ).fetchone()
+    booked = connection.execute(
+        "SELECT COALESCE(max(s.release_need_mib), 0) FROM hub.session s WHERE s.task_id = %(task)s"
+        " AND ((s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL)"
+        " OR s.id IN (SELECT n.moved_from FROM hub.session n WHERE n.task_id = %(task)s AND n.vm_id IS NULL"
+        " AND n.state NOT IN ('stopped', 'failed')))",
+        {"task": task_id},
     ).fetchone()
     holding = connection.execute(
         "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q, jsonb_array_elements(q.entries) e"
@@ -171,14 +178,14 @@ def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
         for entry in queue["entries"]
         if str(entry.get("task_id")) == str(task_id)
     )
-    return -(-int(cast(tuple[int], vms)[0]) // MIB) + queued
+    return max(-(-int(cast(tuple[int], vms)[0]) // MIB) + queued, int(cast(tuple[int], booked)[0]))
 
 
 def booked_mib(connection: Connection, device_id: str, now: datetime, *, without: UUID | str | None = None) -> int:
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
-    it is and of every main session a move created there that has no VM yet (`need_mib`: the fresh samples of the
-    task's sessions that have not ended, and for such a next session the VMs its released session held at the release
-    request, however long ago); `without` leaves one task out (the task that is being placed)."""
+    it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
+    the release request, also after the device withdrew the start that caused a cut, however long ago); `without`
+    leaves one task out (the task that is being placed)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"

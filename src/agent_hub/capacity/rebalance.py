@@ -11,7 +11,9 @@
     its device or is busy (`marks.bound_to_device`, `marks.busy`);
   - a `working` one whose task has a work start waiting longer than `room.SLOW_QUEUE_SECONDS` in the device's queue,
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
-    otherwise its task gets the mark `move_after_turn`.
+    otherwise its task gets the mark `move_after_turn`. A turn whose cut the device refused (`busy`, which sets
+    `move_after_turn`) is not asked again (`refused_cut`): it moves after its end, and the round neither holds its
+    prompts nor refuses its operations nor counts it against `REBALANCE_PER_ROUND`.
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
   task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and only re-read
   the bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
@@ -111,9 +113,10 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
 
 def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
     """The prompt of a working main session's turn to cut (section 6), None when there is no waiting start of the
-    task or the bound does not hold - then the task gets `move_after_turn`."""
+    task, when the task waits for its move after this turn already (`refused_cut`), or when the bound does not hold -
+    then the task gets `move_after_turn`."""
     task_id, session_id = pair
-    if str(task_id) not in room.waiting_work(device.queue, now):
+    if str(task_id) not in room.waiting_work(device.queue, now) or refused_cut(connection, task_id, session_id):
         return None
     prompt = marks.cut_prompt(connection, task_id, session_id)
     if prompt is None:
@@ -121,6 +124,22 @@ def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], n
             "UPDATE hub.task SET move_after_turn = COALESCE(move_after_turn, %s) WHERE id = %s", (now, task_id)
         )
     return prompt
+
+
+def refused_cut(connection: Connection, task_id: UUID | str, session_id: UUID | str) -> bool:
+    """The device answered `busy` to a cut of the main session's current turn (a cut requested since the hub recorded
+    the turn's newest `working`) and the task waits for its move after that turn (`move_after_turn`, set by that
+    answer, `marks.settle`): the job does not ask for the cut again - each ask would hold the turn's prompts, refuse its
+    operations with 503 and use one of `REBALANCE_PER_ROUND`, and a new request would clear `move_after_turn`. A cut the
+    hub's pre-filter did not ask for is no refusal: the round tries the next one again."""
+    row = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND t.id = %s"
+        " AND t.move_after_turn IS NOT NULL AND s.release_cut AND s.release_outcome = 'busy'"
+        " AND s.release_requested_at >= (SELECT max(x.received_at) FROM hub.session_transition x"
+        " WHERE x.session_id = s.id AND x.state = 'working'))",
+        (session_id, task_id),
+    ).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def requested_lately(connection: Connection, device_id: str, now: datetime) -> int:
@@ -167,6 +186,7 @@ def consider(
         session_id=session_id,
         device_id=device.device_id,
         task_id=task_id,
+        need_mib=chosen.need_mib,
         prompt_event_id=prompt,
     )
     return True
@@ -259,6 +279,7 @@ def on_prompt(
         session_id=session.id,
         device_id=session.device_id,
         task_id=task.id,
+        need_mib=early.plan.need_mib,
     )
     return True
 
@@ -322,5 +343,6 @@ def after_turn(
         session_id=session.id,
         device_id=session.device_id,
         task_id=task.id,
+        need_mib=prepared.plan.need_mib,
     )
     return True
