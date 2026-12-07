@@ -272,8 +272,9 @@ def test_findings_that_went_away_and_came_back_are_told_again(
 def test_told_findings_are_forgotten_by_other_findings_and_a_late_fixed_notice(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review of the merged #510: a round with other findings and a late round that finds them fixed forget the told
-    ones too, so the same finding that comes back later is told again instead of being turned quiet."""
+    """Review of the merged #510: a round with other findings forgets the told ones, a late round that finds the
+    waiting ones fixed drops them without a word, and the same finding that comes back later is told again instead of
+    being turned quiet (the late forget of a note an older daemon kept: the next test)."""
     github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
@@ -302,6 +303,46 @@ def test_told_findings_are_forgotten_by_other_findings_and_a_late_fixed_notice(
         assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
         assert len(files.prompts) == 2
         assert "mine.sql" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_late_fixed_findings_notice_forgets_a_told_note_an_older_daemon_kept(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #694: a daemon from before this change forgot a told note only on a round without findings, so it
+    kept it while a notice with other findings waited. The late round that finds the findings fixed forgets it, so the
+    same finding that comes back is told again instead of being turned quiet."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told: mine.sql
+        [told] = await told_notes(r)
+        assert told
+        advance(github, "feature", {"db/other.sql": "CREATE TABLE other ();\n"})  # another finding
+        advance(github, "main", {"docs/later.md": "later\n"})
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending
+        monkeypatch.setattr(keeper, "notify", notify)
+        async with r.ok.env.pool.connection() as conn:  # the state an older daemon left: the told note still stored
+            await conn.execute("UPDATE runner.branch_keeper SET findings = %s WHERE notified_at IS NOT NULL", (told,))
+        assert await told_notes(r) == [told, None]
+        renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
+        advance(github, "feature", renamed)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the late notice finds them fixed: dropped
+        assert await told_notes(r) == [None, None]  # and the told note is forgotten
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
+        assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -335,7 +376,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         who = Signature("Octo", "octo@example.com", 1_800_000_000)
         merged = objects.put_commit(Commit(objects.build(both), (head_sha, base_sha), who, who, "Merge main.\n"))
         held.refs["refs/heads/feature"] = merged
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "mine.sql" in text
         async with r.ok.env.pool.connection() as conn:

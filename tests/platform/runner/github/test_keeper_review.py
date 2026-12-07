@@ -571,7 +571,10 @@ def test_notices_that_must_wait(
         assert await keeper.keep(deliverer, item(sid)) is None
         assert await rows(r) == [("conflict", False)]
         monkeypatch.undo()
-        assert await keeper.keep(deliverer, item(sid)) is None  # handed over now
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT  # handed over now: acted on
+        acted = [line for line in r.ok.lines if f"keeper acted session_id={sid} outcome=conflict" in line]
+        [line] = acted  # once, in the round that handed it over
+        assert "late=yes" in line
         assert await rows(r) == [("conflict", True)]
         assert len(files.prompts) == 1
 
