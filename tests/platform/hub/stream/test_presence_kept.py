@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import pull
 from agent_hub.failover import sweep, watchdog
@@ -27,6 +29,17 @@ from tests.platform.hub.stream.support import CAPACITY
 
 ONE = "hub-one"
 TWO = "hub-two"
+
+
+@pytest.fixture(autouse=True)
+def owned(hub: HubHarness, scene: Scene) -> None:
+    """The scene's org devices belong to the scene's org (the fixture inserts them with an unrelated owner,
+    `tests.platform.hub.stream.support.device_key`), so `presence.connect` accepts them."""
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device SET owner_org = %s WHERE id = ANY(%s::uuid[])",
+            (scene.org, [scene.device.id, scene.other_device.id]),
+        )
 
 
 def _do(hub: HubHarness, work: Any, *args: Any, **kwargs: Any) -> Any:
