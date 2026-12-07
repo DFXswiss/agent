@@ -173,7 +173,6 @@ SPEC_RULES = {
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
-    "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
@@ -452,7 +451,6 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-workvm-boundary",
         "agent-runner-github-quota-low",
         "agent-runner-task-wipe-failed",
-        "agent-runner-github-identity-foreign",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 
