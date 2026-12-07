@@ -31,6 +31,7 @@ ANNOUNCED = (
     "github.ways",
     "github.identities",
     "github.enablement",
+    "github.app",
     "prompt.withdraw",
     "subscriptions",
     "agent.profiles",
@@ -38,9 +39,11 @@ ANNOUNCED = (
     "subscriptions.parallel",
     "vnc",
     "terminal",
+    "terminal.files",
     "task.model",
 )
-"""What every device announces before its GitHub ways (`terminal`: ADR-544; `task.model`: ADR-641)."""
+"""What every device announces before its GitHub ways (`github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
+`task.model`: ADR-641)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:

@@ -74,7 +74,18 @@ from typing import Any
 from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
-from agent_runner.model import dfxkey, exhaustion, limits, operator, pauses, policy, provision, selection, uncounted
+from agent_runner.model import (
+    dfxkey,
+    exhaustion,
+    hosted,
+    limits,
+    operator,
+    pauses,
+    policy,
+    provision,
+    selection,
+    uncounted,
+)
 from agent_runner.model.limits import Limits
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
@@ -499,6 +510,17 @@ def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
     return isinstance(listed, list) and owner in listed
 
 
+async def _hosted_step(env: Any, desired: Desired, base: selection.Request, found: Walk, *, probe: bool) -> bool:
+    """The hosted orchestrator's whole walk: the pool of an organization of its owner, never the owner's own access
+    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session."""
+    pooled = await hosted.pool_org(env, desired)
+    if pooled is None:
+        return False
+    found.fitting.append(OPERATOR)
+    await _operator_step(env, replace(desired, org_id=pooled), base, found, probe=probe)
+    return True
+
+
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
@@ -514,6 +536,16 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
         device_kind=env.device_kind,
         owner_id=desired.owner_id,
     )
+    found = Walk()
+    if await _hosted_step(env, desired, base, found, probe=probe):
+        return found
+    return await _steps(env, desired, base, kinds, found, probe=probe)
+
+
+async def _steps(
+    env: Any, desired: Desired, base: selection.Request, kinds: tuple[str, ...], found: Walk, *, probe: bool
+) -> Walk:
+    """The walk over the steps of the preference (`walk`)."""
     settings = policy.settings(
         env.desired,
         desired.session_id,
@@ -521,7 +553,6 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
         owner_id=desired.owner_id,
         parent_id=desired.parent_session_id,
     )
-    found = Walk()
     own = pool_used_up = False
     for step in plan(kinds):
         fits = serves(env, desired, step)

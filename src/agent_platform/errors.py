@@ -148,6 +148,13 @@ NEXT: dict[str, str] = {
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
     ),
+    "github_app_refused": (
+        "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
+        "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "
+        "`--app-id` names another App than the key's; `owner_not_organization`: the App does not belong to a GitHub "
+        "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
+        "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
+    ),
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
@@ -261,6 +268,25 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
         "does not serve now: list it again later, and remove and add the record only when it stays so."
     ),
+    ("github_app_refused", "token_company"): (
+        "A token of a GitHub account is no company account (ADR-681), so nothing was stored: register the "
+        "organization's GitHub App instead - the same command with `--org <org_id> --app-id <app_id> --private-key "
+        "<file>` (the setup guide is docs/github-app-company-identity.md). Only the operator's account is still stored "
+        "through `--org` without `--app-id`."
+    ),
+    ("invalid_argument", "app_options"): (
+        "A GitHub App as company account takes `--org <org_id> --app-id <id> --private-key <file>`, optionally "
+        "`--client-id <id>`, `--installation <id>` (repeatable, at most 100) and `--identity <record>`, and none of "
+        "`--token`, `--from-gh`, `--app`, `--signing-key`, `--device` or `--request`; `--private-key`, `--client-id` "
+        "and `--installation` go only with `--app-id`."
+    ),
+    ("invalid_argument", "key_unreadable"): (
+        "The file of `--private-key` cannot be read on this computer; check its path and its permissions."
+    ),
+    ("invalid_argument", "key_invalid"): (
+        "The file of `--private-key` is no RSA private key in PEM (at most 8192 bytes): take the `.pem` file GitHub "
+        "gave for the App (the App's settings, Private keys)."
+    ),
     ("invalid_argument", "replace_reason"): (
         '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
         "`--message` the page shows the reason in front of the message, and both together must fit the 500 characters "
@@ -282,6 +308,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
+    ),
+    ("invalid_argument", "too_many_files"): (
+        "At most 10 files go with one prompt or one drop into the window of a task; send the others separately."
+    ),
+    ("invalid_argument", "size_exceeded"): (
+        "The file (`file`) is empty or larger than 32 MiB, the limit of an attachment; send a smaller one."
+    ),
+    ("invalid_argument", "file_unreadable"): (
+        "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
+    ),
+    ("device_request_failed", "timeout"): (
+        "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
+        "<task_id>` shows whether the session still runs)."
+    ),
+    ("device_request_failed", "upstream_error"): (
+        "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
+        "the file to a prompt instead (`agent-platform task prompt --task <task_id> --file <path>`)."
+    ),
+    ("device_request_failed", "upstream_unreachable"): (
+        "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
 }
 

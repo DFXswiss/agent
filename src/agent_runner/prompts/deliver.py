@@ -85,6 +85,9 @@
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
+- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a main session
+  (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of a prompt and imported
+  into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into the pane.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
   the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
   hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
@@ -105,6 +108,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_guest.sandbox import unit
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
@@ -812,25 +816,57 @@ class Deliverer:
         """The checked and opened files of a prompt (none for a prompt of text only; `attachments.py`)."""
         if not opened.attachments:
             return []
+        return await self._opened(session, opened.attachments)
+
+    async def _opened(
+        self, session: LocalSession, refs: Sequence[Mapping[str, Any]]
+    ) -> list[tuple[Mapping[str, Any], bytes]]:
+        """The files of `refs`, fetched, checked and opened with the keys of the session's workgroup."""
         if self.attachments is None:
             raise RunnerError(attachments.UNAVAILABLE)
-        epochs = sorted({cast(int, ref["epoch"]) for ref in opened.attachments})
+        epochs = sorted({cast(int, ref["epoch"]) for ref in refs})
         async with self.env.transaction() as conn:
             keys = {
                 epoch: await load_scope_key(conn, self.env.storage_key, "wg", session.wg_id, epoch) for epoch in epochs
             }
-        return await self.attachments.files(opened.attachments, keys)
+        return await self.attachments.files(refs, keys)
 
     async def _import(
         self, guest: Any, session: LocalSession, head: queue.Delivery, files: list[tuple[Mapping[str, Any], bytes]]
     ) -> None:
         """The files into `attachments/<event id>/` of the session's workspace (the guest's import, `replace`)."""
-        with attachments.archive(files) as tar:
-            size = os.fstat(tar.fileno()).st_size
-            await guest.import_files(
-                session.id, attachments.directory(head.event_id), attachments.stream(tar), replace=True, size=size
-            )
+        await self._import_into(guest, session.id, attachments.directory(head.event_id), files)
         self.line(f"attachments_imported session_id={session.id} event_id={head.event_id} files={len(files)}")
+
+    async def _import_into(
+        self, guest: Any, session_id: str, directory: str, files: list[tuple[Mapping[str, Any], bytes]]
+    ) -> None:
+        """The files into `directory` of the session's workspace (the guest's import, `replace`); the tar (up to ten
+        files of 32 MiB) is written in a worker thread, so the loop goes on with the other sessions and terminals."""
+        with await asyncio.to_thread(attachments.archive, files) as tar:
+            size = os.fstat(tar.fileno()).st_size
+            await guest.import_files(session_id, directory, attachments.stream(tar), replace=True, size=size)
+
+    async def place_files(self, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
+        """Files a person dragged or pasted into the window of a main session (`terminal.attach` follow-up, ADR-544
+        section "Files into the window"): fetched, checked and opened like the files of a prompt, imported into
+        `directory` of the session's workspace; their paths in the session's sandbox, in the order of `refs`.
+        `PromptRefused` for a file that is not complete at the hub or does not verify, `RunnerError` (also
+        `vm_not_running`) or `GuestError` while the hub, the VM or its guest cannot be reached."""
+        async with self.env.transaction() as conn:
+            session = await records.get(conn, session_id)
+        if session is None:
+            raise RunnerError("vm_not_running")
+        files = await self._opened(session, refs)
+        row = await vm_running(self.env, session)
+        if row is None:
+            raise RunnerError("vm_not_running")
+        async with await self.env.client(row) as guest:
+            await self._import_into(guest, session.id, directory, files)
+        self.line(f"window_files_imported session_id={session.id} files={len(files)}")
+        work = f"{unit.session_dir(session.id)}/work/{directory}"
+        names = [attachments.workspace_name(number, str(ref["name"])) for number, (ref, _data) in enumerate(files, 1)]
+        return [f"{work}/{name}" for name in names]
 
     async def _guest_refused(self, session: LocalSession, head: queue.Delivery, error: str | None) -> None:
         """The guest refused the registration: `state_conflict` (accepted before, or its session ended - the journal

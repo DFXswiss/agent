@@ -12,7 +12,8 @@
 // their number by result, the waiting and the run time, and the capacity their VMs reserved - beside the measured use,
 // never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
 // reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
-// never measured says "not measured", never 0.
+// never measured says "not measured", never 0. Every session row also names the Claude subscriptions that served it
+// with their figures (ADR-103 section 5, `ui/subscriptions/served.ts`).
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -24,6 +25,7 @@ import {
   type TaskConsumption,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
+import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
 import {
   type JobRow,
   type Machines,
@@ -62,7 +64,7 @@ import { useAppEnv } from '../../shell/context';
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
 export type Item =
-  | { readonly kind: 'session'; readonly row: SessionRow }
+  | { readonly kind: 'session'; readonly row: SessionRow; readonly name: ServedName; readonly now: number }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
   | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number }
   | { readonly kind: 'job'; readonly row: JobRow; readonly now: number };
@@ -218,7 +220,10 @@ function BreakdownRow({ item }: RowProps<Item>) {
         charged: formatUsd(row.chargedMicroUsd, locale),
         cpu: cpuText(t, locale, row.cpu),
         memory: memoryText(t, locale, row.memory),
-      })}
+      })}{' '}
+      <span data-testid="consumption.session.subscriptions" data-current={row.subscriptions?.current ?? ''}>
+        {servedText(t, locale, row.subscriptions, item.name, item.now)}
+      </span>
     </span>
   );
 }
@@ -257,6 +262,7 @@ interface MachineView {
   readonly unmeasured: number;
 }
 
+const NO_SESSIONS: readonly SessionRow[] = [];
 const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
 
 function useMachines(
@@ -553,6 +559,9 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const [retry, setRetry] = useState(0);
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
+  const sessions = read.status === 'ready' ? read.found.sessions : NO_SESSIONS;
+  const blocks = useMemo(() => sessions.map((row) => row.subscriptions), [sessions]);
+  const name = useServedName(orgId, blocks);
   const reload = () => {
     again();
     setRetry((n) => n + 1);
@@ -561,13 +570,13 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     () =>
       read.status === 'ready'
         ? [
-            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session })),
+            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session, name, now: machines.now })),
             ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
             ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
             ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),
           ].sort(newestFirst)
         : [],
-    [read, machines],
+    [read, machines, name],
   );
   return (
     <div className="flex min-w-0 flex-col gap-3 p-2" data-testid="consumption.tab" data-state={read.status}>

@@ -73,8 +73,9 @@ prompt for the guest; they carry no user text. The sentences of a pause have the
 ADR-083; an older guest gets them without). **The person of the interrupted turn** (HOT-28): the pause records the
 acting user of the session's turn (`runner.model_pause.actor_id`); the sentence is stored with that person before it
 is handed over (`acting.continuation`), so the continued turn - on the new access, also after a restart of the daemon -
-acts for the same person; a turn without acting user stays without one. The audit `session.continued` names the person
-taken over.
+acts for the same person; a turn without acting user stays without one, and so does a turn whose person no longer
+writes in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the sentence). The
+audit `session.continued` names the person the continued turn acts for.
 """
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import access, exhaustion, gateways, limits, operator, pauses, policy, revocation
+from agent_runner.model import access, exhaustion, gateways, hosted, limits, operator, pauses, policy, revocation
 from agent_runner.model.access import Resolved, Wait
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY, desired_of, vm_running
@@ -220,7 +221,8 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
         # the pool with its shared subscriptions read (after a restart it may not have been built yet)
         pool = await operator.refreshed(env.context)
         exclude = (key[len(limits.OPERATOR) :],)
-        other = None if pool is None else pool.choose(exclude, session.org_id, session.model_id, week)
+        org = await hosted.org_for(env.context, session)
+        other = None if pool is None else pool.choose(exclude=exclude, org_id=org, model=session.model_id, week=week)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit
@@ -302,9 +304,8 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             text = sentence(pause.from_access, target, pause.until)
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
-                await acting.continuation(
-                    conn, session_id=session_id, prompt_id=continued, actor_id=pause.actor_id, cause=CAUSE
-                )
+                actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
+                await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
             try:
                 async with await env.client(row) as guest:
                     await speaker.register(
@@ -315,15 +316,10 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
                 return True
             _line(
                 env,
-                f"model_continued session_id={session_id} from={pause.from_access} to={target}"
-                f" acting={pause.actor_id or '-'}",
+                f"model_continued session_id={session_id} from={pause.from_access} to={target} acting={actor or '-'}",
             )
             audit = acting.continued(
-                task_id=current.task_id,
-                session_id=session_id,
-                prompt_id=continued,
-                actor_id=pause.actor_id,
-                cause=CAUSE,
+                task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
             )
             await _end(env, session_id, audit)
             return False
@@ -475,7 +471,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         target, _key = await label_of(env, current)
         prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
         async with env.transaction() as conn:
-            actor = await acting.turn_actor(conn, session_id)
+            actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
             await acting.continuation(conn, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
