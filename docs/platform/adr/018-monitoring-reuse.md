@@ -26,3 +26,11 @@ Hub querying Prometheus (unavailable for user hardware, extra read login), a new
 
 ## Deviation from DESIGN.md
 None (DESIGN §25.12 "monitoring adapters" is compatible).
+
+## Addendum (2026-12-04, M6): the hub computes what the web UI shows
+The raw samples are kept 7 h since HOT-37 (`RAW_RETENTION`), not 48 h. Owner's decision of 2026-12-04 ("Kann nicht
+sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."): the figures the web UI and the agent tool
+show are computed once, by the hub (`08-monitoring.md` §6, `contracts/changes/M6-FIGURES.md`) - the network rates of
+a sample and of a series, the VM of each session, the counts of the monitoring and fleet warnings, the VM groups and
+the CPU share of the fleet, and the window of a chart range (`range=`). The rates are computed when a sample is read
+and never stored, so the samples stored before have them as well.
