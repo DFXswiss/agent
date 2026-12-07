@@ -307,6 +307,12 @@ class Estate:
                 (company, wg, writer.id, now),
             ),
             (
+                # the company identity holds a GitHub App (ADR-681)
+                "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4242, 'acme-bot',"
+                " %s, %s)",
+                (company, writer.id, now),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",

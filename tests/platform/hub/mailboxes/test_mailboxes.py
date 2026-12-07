@@ -88,14 +88,19 @@ def test_other_peoples_records_are_not_found_and_delete_removes_mirror_and_recor
 
 
 def test_the_number_of_mailboxes_is_bounded(desk: Desk) -> None:
+    """At most 200 mailboxes per user (2026-12-04; at least as many as subscriptions, ADR-100 section 1): the 200th is
+    stored and listed, the 201st is `size_exceeded`."""
+    assert records.MAX_MAILBOXES == 200 >= records.MAX_SUBSCRIPTIONS
     writer = desk.scene.writer
     with desk.hub.pool.connection() as connection, connection.transaction():
-        for index in range(records.MAX_MAILBOXES):
+        for index in range(200 - 1):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
                 " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, now(), now(), %s)",
                 (uuid7(), writer.id, KIND, bytes(28), bytes(64), index == 0),
             )
+    assert _put(desk, writer).status_code == 200
+    assert len(writer.browser.get("/v1/me/mailboxes").json()["mailboxes"]) == 200
     response = _put(desk, writer)
     assert (response.status_code, response.json()) == (400, {"error": "size_exceeded"})
 

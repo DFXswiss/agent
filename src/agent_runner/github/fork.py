@@ -110,6 +110,14 @@ def may_push(answer: Mapping[str, Any]) -> bool:
     return not (isinstance(permissions, dict) and permissions.get("push") is False)
 
 
+def app_writes_itself(client: GitHubClient) -> bool:
+    """The client carries an installation token of a company account's GitHub App (ADR-681): an App has no account
+    of its own to fork into and no `GET /user`; it writes the repository its installation reaches, narrowed to the
+    operation's permissions (a repository answer's `permissions` say nothing about that), and GitHub refuses what the
+    installation may not do."""
+    return client.company_app is not None
+
+
 async def login(client: GitHubClient) -> str:
     """The account of the token (`GET /user`)."""
     answer = await client.request("GET", "/user")
@@ -220,7 +228,10 @@ def _named(found: Mapping[str, Any]) -> str:
 
 
 async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Where a write to `repo` goes (module docstring): None for the repository itself, else the fork's data."""
+    """Where a write to `repo` goes (module docstring): None for the repository itself, else the fork's data. A
+    company account's GitHub App never writes through a fork (`app_writes_itself`)."""
+    if app_writes_itself(client):
+        return None
     if may_push(answer):
         await reach.check_write(client, repo)
         return None
@@ -240,8 +251,9 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
 
 
 async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any], head: str) -> dict[str, Any] | None:
-    """The fork a pull request comes from (module docstring), None for a head in the repository itself."""
-    if may_push(answer):
+    """The fork a pull request comes from (module docstring), None for a head in the repository itself (always for a
+    company account's GitHub App, `app_writes_itself`)."""
+    if app_writes_itself(client) or may_push(answer):
         return None
     account = await login(client)
     found = await _search(client, repo, account, rights(answer))

@@ -2507,7 +2507,38 @@ def test_markdown_relaxation_reports_both_record_heads() -> None:
         "first_head": OTHER,
         "first_created_at": "2026-08-02T00:00:00Z",
         "second_head": OTHER,
+        # ADR-655: a comment on an ancestor covers the head for the gate, but is no Review 1 of this head
+        "first_on_head_at": "",
     }
+
+
+def test_first_on_head_at_is_the_oldest_counted_first_run_that_names_the_head() -> None:
+    """ADR-655: the local CI run must start after this comment; a newer comment never hides an older one."""
+    older = _comment(_body(_pass_payload(lanes=_run("a"))), cid=2, user=10, created="2026-09-02T00:00:00Z")
+    newer = _comment(_body(_pass_payload(lanes=_run("a"))), cid=3, user=10, created="2026-09-03T00:00:00Z")
+    before_head = _comment(_body(_pass_payload(lanes=_run("a"))), cid=4, user=10, created="2026-08-30T00:00:00Z")
+    other_author = _comment(_body(_pass_payload(lanes=_run("a"))), cid=5, user=11, created="2026-09-01T12:00:00Z")
+    second = _second_run_comment(_v2_second(blocks_merge=False, defects=0), cid=6, created="2026-09-01T06:00:00Z")
+    defects = _comment(
+        _body(_pass_payload(lanes=_run("a"), defects=1)), cid=7, user=10, created="2026-09-01T01:00:00Z"
+    )
+    undated = _comment(_body(_pass_payload(lanes=_run("a"))), cid=8, user=10, created="")
+    record: dict = {}
+    ok, reasons = _gate(
+        _gate_api(), [newer, older, before_head, other_author, second, defects, undated], record=record
+    )
+    assert ok is True, reasons
+    assert record["first_created_at"] == "2026-09-03T00:00:00Z"  # the gate reads the newest
+    assert record["first_on_head_at"] == "2026-09-02T00:00:00Z"  # the order check the oldest
+
+
+def test_first_on_head_at_is_empty_without_a_counted_first_run() -> None:
+    record: dict = {}
+    _gate(_gate_api(), [], record=record)
+    assert record["first_on_head_at"] == ""
+    unread: dict = {}
+    _gate(_GateApi({BASE: "2026-07-01T00:00:00Z"}), [_first_run_comment()], record=unread)
+    assert unread["first_on_head_at"] == ""  # the head commit time cannot be read
 
 
 @pytest.mark.parametrize(

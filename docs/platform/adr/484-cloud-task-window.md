@@ -10,6 +10,10 @@ ID; the first use showed `member 01a23687` above the first prompt, the ID of the
 the web app's readers of names now take a `member.profile` as the own name of the person its `ref` names, as
 ADR-082 defines the self rule (`ref == acting(author)`) and ADR-073 rank 1 now says: an agent with its own identity
 writes its person's name; before, the agent tool filed it under the agent and the web app dropped it.
+Changed 2026-12-03 by [E-56](../KONZEPT.md#e-56) ([ADR-544](544-window-ssh-tmux-attach.md)): the window is a real
+`tmux attach` over SSH to the main session's pane; the question for a text (decision 3), the two panes of the window
+and its prompt line (decisions 4 and 6), `window input` and `window list` are replaced by it; the text log (decision
+5) stays as `window log`, the removal of the local session stays.
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -176,6 +180,11 @@ icon on the desktop.
   right `local_session_starter` stay (stored events).
 
 ## Acceptance
+Changed by E-56 (ADR-544): the window no longer asks for a text and has no `log`/`input` panes, so the tests of
+points 1 to 5 that name the text, the paste, the panes or the real tmux window of this ADR are replaced by those of
+ADR-544's acceptance table (`tests/platform/tool/test_window.py`, `test_terminal_e2e.py`); `window log` keeps its
+tests.
+
 | Point | How | Test |
 |---|---|---|
 | 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, `test_new_asks_for_the_text_and_creates_a_normal_task` |

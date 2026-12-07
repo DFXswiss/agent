@@ -13,7 +13,8 @@ Pre-check (after the identity resolution of ADR-078):
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
-   `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten.
+   `github.rebase`, `results.own_commits` - also one made on another device of the workgroup, as the hub registered
+   it, so a session that moved devices keeps its own head; else `not_found`): only the task's own branch is rewritten.
 
 Executor:
 
@@ -29,7 +30,13 @@ Executor:
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
-   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits);
+   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits; a company account's GitHub
+   App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes the bot author
+   and committer, signs and times the commit; since GitHub's time makes every new commit another one, an attempt first
+   reads the commits an earlier attempt wrote and moved the branch to (`written_before`: the branch's line back to the
+   tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same head; the App reads
+   the upstream's tip with a read token of the upstream (`_upstream_tip`) and moves the branch with `workflows: write`
+   when the new line changes `.github/workflows/` against the old head (`push.app_widens`));
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -50,12 +57,12 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, commit, gitobj, merge3, merge_base, ops, push, signing
+from agent_runner.github import access, app, commit, gitobj, merge3, merge_base, ops, push, signing
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import records
+from agent_runner.operations import results
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -63,7 +70,7 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
-from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MAX_COMMITS = 100
 MAX_BLOB_READS = 1000
@@ -103,8 +110,16 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         raise CheckFailed("not_found", message=NO_BRANCH)
     if params.get("expected_sha", head) != head:
         raise CheckFailed("non_fast_forward", message=LEASE)
-    async with store_session(request.context.pool) as conn:
-        own = await records.task_commits(conn, request.session.task_id)
+    storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
+    session = request.session
+    own = await results.own_commits(
+        request.context,
+        request.context.pool,
+        session.task_id,
+        wg_id=session.wg_id,
+        storage_key=storage_key,
+        needed=head,
+    )
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
     return PrecheckResult(
@@ -118,6 +133,21 @@ async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
     if found is None:
         raise OperationFailed("not_found", message=NO_ONTO)
     return found
+
+
+async def _upstream_tip(ctx: OperationContext, github: GitHubClient, upstream: str, onto: str) -> str:
+    """The tip of `onto` in the upstream. A company account's App reads it with a token of its own for the upstream
+    (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is narrowed to the fork. An App not
+    installed on the upstream reads it with the operation's own client, as before ADR-681 (forks share their network's
+    objects, a public upstream answers anyone)."""
+    if github.company_app is None:
+        return await _tip(github, upstream, onto)
+    reading = ops.on_repo(ctx.operation, upstream, ops.READ_CONTENTS)
+    try:
+        async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
+            return await _tip(reader, upstream, onto)
+    except app.NotInstalled:
+        return await _tip(github, upstream, onto)
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
@@ -227,20 +257,69 @@ def _author(found: Mapping[str, Any]) -> signing.Person:
     return author
 
 
+Written = Mapping[tuple[str, str, str], str]
+"""Commits an earlier attempt of a company account's App wrote onto the branch: `(parent, tree, message)` -> SHA."""
+
+
+async def written_before(
+    github: GitHubClient, repo: str, branch: str, head: str, tip: str
+) -> dict[tuple[str, str, str], str]:
+    """The commits an earlier attempt of this rebase wrote and moved the branch to, when its answer was lost (module
+    docstring, step 2): the branch's first-parent line from its head back to `tip`, at most `MAX_COMMITS`, keyed by
+    parent, tree and message. Empty while the branch is still at `head` (or gone); a line of merge commits or a commit
+    GitHub cannot read ends it."""
+    found: dict[tuple[str, str, str], str] = {}
+    current = await push.head(github, repo, branch)
+    if current is None or current == head:
+        return found
+    for _ in range(MAX_COMMITS):
+        try:
+            data = ops.obj((await github.request("GET", f"/repos/{repo}/git/commits/{current}")).data)
+        except GitHubError as error:
+            if error.kind != "not_found":
+                raise
+            break
+        parents, message = data.get("parents"), data.get("message")
+        if not isinstance(parents, list) or len(parents) != 1 or not isinstance(message, str):
+            break
+        parent = ops.text(ops.obj(parents[0]).get("sha"), ops.SHA_RE)
+        tree = ops.text(ops.obj(data.get("tree")).get("sha"), ops.SHA_RE)
+        found[(parent, tree, message)] = current
+        if parent == tip:
+            break
+        current = parent
+    return found
+
+
 async def _replay(
-    ctx: OperationContext, github: GitHubClient, item: Mapping[str, Any], *, parent: str, tree: str, entries: list[Any]
+    ctx: OperationContext,
+    github: GitHubClient,
+    item: Mapping[str, Any],
+    *,
+    parent: str,
+    tree: str,
+    entries: list[Any],
+    before: Written | None = None,
 ) -> tuple[str, str]:
-    """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`."""
+    """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`; a company account's App takes
+    the commit an earlier attempt wrote with the same parent, tree and message (`before`) instead of a new one."""
     repo = str(ctx.params["repo"])
     answer = await github.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     tree = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     found = ctx.data["commit"]
-    author = _author(item["commit"])
-    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
     message = item["commit"].get("message")
     if not isinstance(message, str):
         raise ops.invalid()
-    body: dict[str, Any] = {
+    if found["signing"] == commit.GITHUB_SIGNS:  # an App: GitHub makes the bot author and committer and signs
+        again = (before or {}).get((parent, tree, message))
+        if again is not None:  # GitHub's time makes every new commit another one: an earlier attempt's is reused
+            return again, tree
+        body: dict[str, Any] = {"message": message, "tree": tree, "parents": [parent]}
+        answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
+        return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
+    author = _author(item["commit"])
+    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
+    body = {
         "message": message,
         "tree": tree,
         "parents": [parent],
@@ -263,12 +342,31 @@ def _conflict_message(sha: str, onto: str, paths: list[str]) -> str:
     )
 
 
+async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, head: str, current: str) -> None:
+    """The forced move of the branch from `head` to `current` (executor step 3), settled like `github.push`; a company
+    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` (`push.app_widens`,
+    ADR-681 section 2)."""
+    repo = str(ctx.params["repo"])
+    path, moved = f"/repos/{repo}/git/refs/heads/{_ref(branch)}", {"sha": current, "force": True}
+    try:
+        if await push.app_widens(github, repo, head, current):
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                await wide.request("PATCH", path, body=moved)
+        else:
+            await github.request("PATCH", path, body=moved)
+    except GitHubError as error:
+        if error.kind not in ("unprocessable", "conflict"):
+            raise
+        if await push.head(github, repo, branch) != current:
+            raise OperationFailed("non_fast_forward", message=LEASE) from None
+
+
 async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     params, data = ctx.params, ctx.data
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
     upstream, head = str(data["upstream"]), ops.text(data["head_sha"], ops.SHA_RE)
     url = f"{ops.text(data['html_url'], ops.URL_RE)}/tree/{_ref(branch)}"
-    tip = await _tip(github, upstream, onto)
+    tip = await _upstream_tip(ctx, github, upstream, onto)
     answer = await github.request("GET", f"/repos/{repo}/compare/{tip}...{head}")
     compared = ops.obj(answer.data)
     base = ops.text(ops.obj(compared.get("merge_base_commit")).get("sha"), ops.SHA_RE)
@@ -281,6 +379,8 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     current, tree = tip, await _commit_tree(github, repo, tip)
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
     files = await merge_base.tree_files(github, repo, tip, fmt)
+    app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS
+    before = await written_before(github, repo, branch, head, tip) if app_signs else {}
     written: list[str] = []
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
@@ -292,7 +392,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
         expected = gitobj.build_tree(merged, fmt)
-        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
+        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries, before=before)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         files = merged
@@ -306,15 +406,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         # deterministic signature), so the branch is where this attempt would move it
         if found != head:
             raise OperationFailed("non_fast_forward", message=LEASE)
-        try:
-            await github.request(
-                "PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body={"sha": current, "force": True}
-            )
-        except GitHubError as error:
-            if error.kind not in ("unprocessable", "conflict"):
-                raise
-            if await push.head(github, repo, branch) != current:
-                raise OperationFailed("non_fast_forward", message=LEASE) from None
+        await _move(ctx, github, branch=branch, head=head, current=current)
     # FIX-03: GitHub's verification of every commit written, newest first, as `github.push` names it
     checked = [{"sha": sha, "verification": await push.verified(github, repo, sha)} for sha in reversed(written)]
     return {**result, "new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}
