@@ -202,7 +202,8 @@ sentence names devices of an organization itself, that sentence holds.
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
 - Before the strip (step P5 of section 7) no new secret is sealed for a platform key the runner devices hold (they
-  stay W2 recipients of the `cred` scopes until the recipient rule of P6, whose rotation of every `CK` closes that). No device is
+  stay W2 recipients of the `cred` scopes until the recipient rule of P6, whose rotations of every person's `CK` and
+  of every organization's `cred` scope close that). No device is
   decertified for it: a decertification would need a new invitation and enrollment per runner device (04-crypto.md
   §4.8), would mark every organization of the device `rotation_pending` (ADR-471 §6) and would make every reader drop
   each `CK` a runner device sealed (ADR-470 §3). Instead P5 adds a second key family next to the platform key of
