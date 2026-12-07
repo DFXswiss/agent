@@ -375,31 +375,35 @@ WG_MAX = 100
 
 def _counts(
     account: Account, places: list[tuple[str, list[str]]], query: Dashboard, chosen: list[str] | None = None
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """The hub's counters for the hub filters of the listed `places` (each organization with its workgroups), or of
     the workgroups a saved view chose (`chosen`), asked as the web client asks (HOME-TOTALS, rule E-58: the tool adds
     nothing up): one organization with at most one workgroup by its `GET /v1/orgs/{org}/tasks/counts`, more by
     `GET /v1/me/tasks/counts` naming the chosen workgroups (`wg`) or leaving out the organizations of the user that are
-    not listed (`exclude_org`; more than `EXCLUDED_MAX` of them: the listed workgroups as `wg` instead); more than
-    `WG_MAX` workgroups to name are `invalid_argument`. No listed workgroup counts none."""
-    if not any(found for _org, found in places):
+    not listed (`exclude_org`; more than `EXCLUDED_MAX` of them: the listed workgroups as `wg` instead). None (pending,
+    no request) while no request can name them (more than `WG_MAX` workgroups, or none to name instead of too many
+    organizations), as the web client's counters wait; no listed workgroup counts none."""
+    orgs = [org for org, _wgs in places]
+    listed = [wg for _org, found in places for wg in found]
+    wgs = list(chosen or ([query.wg] if query.wg else []))
+    left: list[str] = []
+    if len(orgs) > 1 and not wgs:
+        left = [str(item["org_id"]) for item in account.me()["orgs"] if str(item["org_id"]) not in orgs]
+        if len(left) > EXCLUDED_MAX:
+            if not listed:
+                return None
+            wgs, left = listed, []
+    if len(wgs) > WG_MAX:
+        return None
+    if not listed:
         return {
             "by_status": dict.fromkeys(tickets.STATUSES, 0),
             "by_urgency": dict.fromkeys(tickets.URGENCIES, 0),
             "by_overview": dict.fromkeys(OVERVIEW_KEYS, 0),
             "total": 0,
         }
-    orgs = [org for org, _wgs in places]
     params = parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&"))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
-    wgs = list(chosen or ([query.wg] if query.wg else []))
-    left: list[str] = []
-    if len(orgs) > 1 and not wgs:
-        left = [str(item["org_id"]) for item in account.me()["orgs"] if str(item["org_id"]) not in orgs]
-        if len(left) > EXCLUDED_MAX:
-            wgs, left = [wg for _org, found in places for wg in found], []
-    if len(wgs) > WG_MAX:
-        raise PlatformError("invalid_argument")
     params += [("state", state)] if state else []
     params += [("exclude_org", org) for org in left] + [("wg", wg) for wg in wgs]
     path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 and len(wgs) <= 1 else "/v1/me/tasks/counts"
@@ -433,7 +437,7 @@ GROUP_HELP = (
 )
 
 
-def view_counts(account: Account, query: Dashboard, orgs: Sequence[str], wgs: Sequence[str]) -> dict[str, Any]:
+def view_counts(account: Account, query: Dashboard, orgs: Sequence[str], wgs: Sequence[str]) -> dict[str, Any] | None:
     """The counters of a saved view's dashboard (`task view apply`, ADR-455 section 6) as the web client counts them:
     of the view's organizations `orgs` among the listed ones (every listed one when none of them is listed), and of
     them only the view's workgroups `wgs` they hold, when there are some (`_counts`)."""

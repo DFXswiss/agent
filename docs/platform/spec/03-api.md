@@ -281,13 +281,14 @@ by_urgency:{low,normal,high,urgent},total}` over the tasks of the workgroups of 
 status ignore `status` and those per urgency ignore `urgency` (facets), `total` applies both.
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-58) takes the same filters
 and gives the same answer over the readable workgroups of every organization the caller is an active member of except
-the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the few
-organizations a client does not list, an unverified log or one a saved view did not choose; a client that lists every organization of the user names
-none, so any number of organizations fits the address), or with `wg` (repeated, 1-100 IDs; `400 request_invalid`
-`/wg` for more, a malformed ID or together with `exclude_org`) over exactly these workgroups, the ones a saved view
-chose in one or several organizations (each readable by the caller in an organization of its active memberships, an
-unreadable one `404`): the dashboard's counters over the organizations or workgroups a client lists, counted once by
-the hub instead of added up by a client.
+the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the organizations
+a client does not list, an unverified log or one a saved view did not choose; a client that lists every organization
+of the user names none, so any number of organizations fits the address), or with `wg` (repeated, 1-100 IDs;
+`400 request_invalid` `/wg` for more, a malformed ID or together with `exclude_org`) over exactly these workgroups,
+the ones a saved view chose in one or several organizations or, beyond 100 organizations left out, the listed ones
+(each readable by the caller in an organization of its active memberships, an unreadable one `404`): the dashboard's
+counters over the organizations or workgroups a client lists, counted once by the hub instead of added up by a
+client.
 `GET /v1/workgroups/{wg}/tasks` also takes `order=urgency`: urgency rank descending (`urgent` first), then latest
 activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477
 §4, §7) puts the largest consumption figure first, then the task ID; every row then carries `consumption {tokens,

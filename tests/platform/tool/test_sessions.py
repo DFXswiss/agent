@@ -258,17 +258,23 @@ class _Counted:
         return {"by_status": {}, "by_urgency": {}, "total": 3}
 
 
+def _total(found: dict[str, Any] | None) -> int:
+    assert found is not None
+    return int(found["total"])
+
+
 def test_the_counts_name_what_is_listed_as_the_web_client_does() -> None:
     """Rule E-58: several listed organizations leave out the user's others (`exclude_org`), chosen workgroups are named
     (`wg`; one of one organization by its route), more than 100 organizations left out name the listed workgroups
-    instead, more than 100 workgroups are refused, and no listed workgroup counts none without a request."""
+    instead (also a single one, across), counters no request can name are pending (None) as the web client's, and no
+    listed workgroup counts none without a request."""
     query = sessions.Dashboard()
     two = [("a", ["w1"]), ("b", ["w2"])]
     hub = _Counted(["a", "b", "c"])
-    assert sessions._counts(cast(Any, hub), two, query)["total"] == 3
-    assert sessions._counts(cast(Any, hub), two, query, ["w1", "w2"])["total"] == 3
-    assert sessions._counts(cast(Any, hub), [("a", ["w1", "w3"])], query, ["w1"])["total"] == 3
-    assert sessions._counts(cast(Any, hub), [("a", ["w1"])], sessions.Dashboard(state="idle"))["total"] == 3
+    assert _total(sessions._counts(cast(Any, hub), two, query)) == 3
+    assert _total(sessions._counts(cast(Any, hub), two, query, ["w1", "w2"])) == 3
+    assert _total(sessions._counts(cast(Any, hub), [("a", ["w1", "w3"])], query, ["w1"])) == 3
+    assert _total(sessions._counts(cast(Any, hub), [("a", ["w1"])], sessions.Dashboard(state="idle"))) == 3
     assert hub.asked == [
         "/v1/me/tasks/counts?exclude_org=c",
         "/v1/me/tasks/counts?wg=w1&wg=w2",
@@ -277,12 +283,16 @@ def test_the_counts_name_what_is_listed_as_the_web_client_does() -> None:
     ]
     crowded = _Counted(["a", "b", *(f"x{index}" for index in range(sessions.EXCLUDED_MAX + 1))])
     sessions._counts(cast(Any, crowded), two, query)
-    assert crowded.asked == ["/v1/me/tasks/counts?wg=w1&wg=w2"]
+    sessions._counts(cast(Any, crowded), [("a", []), ("b", ["wb"])], query)
+    assert crowded.asked == ["/v1/me/tasks/counts?wg=w1&wg=w2", "/v1/me/tasks/counts?wg=wb"]
     wide = [("a", [f"w{index}" for index in range(sessions.WG_MAX)]), ("b", ["z"])]
-    with pytest.raises(PlatformError, match="invalid_argument"):
-        sessions._counts(cast(Any, crowded), wide, query)
-    assert sessions._counts(cast(Any, crowded), [("a", []), ("b", [])], query)["total"] == 0
-    assert len(crowded.asked) == 1
+    assert sessions._counts(cast(Any, crowded), wide, query) is None
+    assert sessions._counts(cast(Any, crowded), [("a", []), ("b", [])], query) is None
+    assert sessions._counts(cast(Any, hub), [("a", []), ("b", [])], query) == sessions._counts(
+        cast(Any, hub), [], query
+    )
+    assert _total(sessions._counts(cast(Any, hub), [], query)) == 0
+    assert len(crowded.asked) == 2
 
 
 def test_the_counts_of_a_saved_view_are_its_organizations_and_workgroups(monkeypatch: pytest.MonkeyPatch) -> None:

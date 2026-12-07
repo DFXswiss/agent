@@ -1076,7 +1076,10 @@ owner's own subscription is used up until `wait_until`; `task model-consent` let
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 
 `status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
-contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here.
+contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;
+`task view apply` counts exactly the view's organizations and workgroups. `counts` is null while no single request
+can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
+as the web client's counters wait then.
 
 Answer or approve only what your user decided; never decide for them.
 

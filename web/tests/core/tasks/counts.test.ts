@@ -85,6 +85,8 @@ describe('counters', () => {
     expect(countsTarget(['a'], 'status=todo', ['w'])).toBe('/v1/orgs/a/tasks/counts?status=todo&wg=w');
     // several chosen workgroups, of one or several organizations: the hub counts them, no organization is left out
     expect(countsTarget(['a'], null, ['w1', 'w2'], ['c'])).toBe('/v1/me/tasks/counts?wg=w1&wg=w2');
+    // one workgroup over several organizations (their only listed one) is asked across, never on the first's route
+    expect(countsTarget(['a', 'b'], null, ['wb'])).toBe('/v1/me/tasks/counts?wg=wb');
     expect(countsTarget(['a', 'b'], 'overview=merge', ['w1', 'w2'], ['c'])).toBe(
       '/v1/me/tasks/counts?situation=merge&wg=w1&wg=w2',
     );

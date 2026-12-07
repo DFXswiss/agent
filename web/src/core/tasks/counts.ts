@@ -71,10 +71,10 @@ export function countsScope<T>(
 }
 
 /** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter`: of
- *  the chosen workgroups `wgs` when there are some – one by its organization's route (`wg`), several by the hub's count
- *  over them (`wg` repeated, at most `WG_MAX`) –, else one organization's route, or for several the hub's count over
- *  every organization of the user but the ones not listed, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`:
- *  see `countsPending`; none once every log is verified). */
+ *  one organization with at most one chosen workgroup `wgs` its own route (`wg`); else the hub's count over the chosen
+ *  workgroups (`wg` repeated, at most `WG_MAX`) or, without, over every organization of the user but the ones not
+ *  listed, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`: see `countsPending`; none once every
+ *  organization is listed). */
 export function countsTarget(
   orgs: readonly string[],
   filter: string | null,
@@ -82,7 +82,7 @@ export function countsTarget(
   excluded: readonly string[] = [],
 ): string {
   const params = new URLSearchParams();
-  const across = wgs.length > 1 || (wgs.length === 0 && orgs.length > 1);
+  const across = orgs.length > 1 || wgs.length > 1;
   if (wgs.length === 0 && orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
   for (const wg of wgs) params.append('wg', wg);
