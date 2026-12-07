@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import TIME, UNPACK_SCRIPT, Area, bearer, owner_of
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, bearer, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -725,6 +725,33 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert PASSING not in text
     assert "collected" not in text
     assert any(line.startswith(f"runner.ci reported run={RUN} state=passed") for line in world.logs)
+
+
+def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spool: Path) -> None:
+    """`result` answers the final state while the area still stores the log: a final report then is `not_ready`, and
+    the one after the area ended the check carries the log."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    events, emit = _emitter()
+    release = asyncio.Event()
+
+    async def capture(*_args: Any) -> dict[str, Any]:
+        await release.wait()
+        return dict(LOG)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while (await area.handle("result", {"check_id": check_id}))["state"] != "passed":
+            await asyncio.sleep(0)
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("report", report("passed", check_id=check_id))
+        release.set()
+        await _ended(area, check_id)
+        await area.handle("report", report("passed", check_id=check_id))
+
+    _run(world, body, spool=spool, capture=capture, emit=emit)
+    [(_who, _ref, passed)] = events
+    assert (passed["state"], passed["log"]) == ("passed", LOG)
+    assert passed["job_id"] is not None
 
 
 def test_a_report_without_the_area_s_record_has_no_facts_and_a_closed_reason(world: World, spool: Path) -> None:

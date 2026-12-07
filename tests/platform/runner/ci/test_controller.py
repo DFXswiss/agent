@@ -17,8 +17,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci.bounds import LINK_WAIT_S
+from agent_runner.ci.area import NOT_READY
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
+    ENDING_KEEP_S,
     HELD,
     Controller,
     Head,
@@ -881,6 +883,48 @@ def test_a_running_check_is_reported_again_once_its_vm_is_ready(tmp_path: Path) 
     assert [state for _check, state, *_ in _reports(link)][4:] == ["running", "running"]
     _tick(control, poll=False)
     assert len(link.ops("report")) == 6
+
+
+def test_a_final_report_the_runner_is_not_ready_for_is_asked_again(tmp_path: Path) -> None:
+    """The runner answers `not_ready` while it still keeps a check's log: the report is repeated on the next tick, the
+    other checks are reported meanwhile."""
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002")
+    link.fail["report"] = [LinkRefused(NOT_READY)]
+    _tick(control, poll=False)
+    assert [(check, state) for check, state, *_ in _reports(link)][-2:] == [("unit", "passed"), ("lint", "passed")]
+    _tick(control, poll=False)
+    assert [(check, state) for check, state, *_ in _reports(link)][-1:] == [("unit", "passed")]
+    _tick(control, poll=False)
+    assert [state for check, state, *_ in _reports(link) if check == "unit"].count("passed") == 2
+    assert not any("ci.report_refused" in line for line in logs)
+
+
+def test_the_last_reports_of_an_ended_head_are_asked_again_for_a_while(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _controller(tmp_path)
+    _tick(control)
+    old = _head(control).run
+    link.fail["report"] = [LinkRefused(NOT_READY), LinkDown("x")]
+    github.open = [Pull(7, NEW, "develop")]  # superseded: the runner is not ready for unit, then away
+    asyncio.run(control.poll())
+    assert [head.run for head, _since in control.ending] == [old]
+    _tick(control, poll=False)
+    superseded = {
+        (b["check"], b["state"]) for b in link.ops("report") if b["run"] == old and b["state"] == "superseded"
+    }
+    assert superseded == {("lint", "superseded"), ("unit", "superseded")}
+    assert control.ending == []
+    # a runner that stays away: the reports are dropped after ENDING_KEEP_S
+    github.open = [Pull(7, SHA, "develop")]
+    link.fail["report"] = [LinkDown("x")] * 100
+    _tick(control)
+    assert len(control.ending) == 1
+    clock[0] += ENDING_KEEP_S
+    _tick(control, poll=False)
+    assert control.ending == []
+    assert any(line.startswith("ci.report_dropped number=7") for line in logs)
 
 
 def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path) -> None:

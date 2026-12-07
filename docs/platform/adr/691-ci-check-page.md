@@ -32,7 +32,9 @@ every capture failed (`runner.ci capture_failed`).
    controller names the head, the check, its state and when the head was queued; the area adds what it knows itself
    from its record of the check (start, end, duration, exit code, counts, log) and refuses a record of another task
    or check. The controller reports each change once, and a running check once more when its VM is ready (so the page
-   shows its start); a refused report is not repeated, a runner that is away is asked again, an older runner
+   shows its start); a final report waits while the area still keeps the check's log (answer `not_ready`), so the page
+   always gets the log of an ended check, and the last reports of a head that ended are asked again for up to 15
+   minutes; any other refused report is not repeated, a runner that is away is asked again, an older runner
    (`unknown_op`) gets none until the controller restarts. Nothing of it changes a check or a status. A restarted
    controller follows a head again under a new run and cannot end the old one (it keeps no state); the page lists the
    newest run of a head by the same device only and shows an older one, reached by its address, as replaced, with a
