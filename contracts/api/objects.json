@@ -3041,6 +3041,39 @@
       "additionalProperties": false,
       "description": "a company GitHub account enabled for one workgroup of its organization (ADR-113)"
     },
+    "github_choice": {
+      "type": "object",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "properties": {
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "usable": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "automatic": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wg_id",
+        "usable",
+        "automatic"
+      ],
+      "additionalProperties": false
+    },
     "fallback_settings": {
       "type": "object",
       "description": "the user's fallback settings (ADR-081 section 1, KOR-50): own_to_dfx - use DFX access when the own access is used up or cannot be used (default false); operator_to_platform - move from the operator's subscriptions to DFX access over OpenRouter (default true)",
