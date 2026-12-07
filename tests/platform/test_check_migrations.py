@@ -67,6 +67,20 @@ def test_a_broken_series_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert capsys.readouterr() == ("", f"{line}\n")
 
 
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [
+        (b"-- caf\xe9\nSELECT 1;\n", "runner: encoding: 0002_b.sql"),
+        (b"-- requires: 0001_a, 0001_r\nSELECT 1;\n", "runner: requires: 0002_b.sql"),
+        (b"-- requires: 0009_missing\nSELECT 1;\n", "runner: requires: 0002_b"),
+    ],
+)
+def test_the_encoding_and_requirement_rules_fail(tmp_path: Path, content: bytes, line: str) -> None:
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_a.sql"]})
+    (root / "m" / "runner" / "0002_b.sql").write_bytes(content)
+    assert TOOL.problems(root) == (2, [line])
+
+
 def test_every_broken_series_is_named(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"hub": ["0001_a.sql", "0001_b.sql"], "runner": ["0002_r.sql"]})
     assert TOOL.problems(root) == (2, ["hub: duplicate: 0001_b", "runner: gap: 0002_r"])
