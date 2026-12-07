@@ -1710,11 +1710,17 @@
    "/properties/platform_roles/maxItems": "answer"
   },
   "contracts/api/monitoring-job.response.json": {
+   "/properties/cores/items/anyOf/0/maximum": "integer",
+   "/properties/cores/maxItems": "answer",
    "/properties/interval_ms/maximum": "time",
    "/properties/samples/items/items/anyOf/0/maximum": "integer",
    "/properties/samples/items/maxItems": "answer",
    "/properties/samples/maxItems": "answer",
-   "/properties/step_ms/maximum": "time"
+   "/properties/step_ms/maximum": "time",
+   "/properties/summary/properties/max_job_cores/anyOf/0/maximum": "integer",
+   "/properties/summary/properties/max_psi_some_avg10/anyOf/0/maximum": "integer",
+   "/properties/summary/properties/missing/maximum": "answer",
+   "/properties/summary/properties/points/maximum": "answer"
   },
   "contracts/api/monitoring-overview.response.json": {
    "/properties/devices/maxItems": "answer",
