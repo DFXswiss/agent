@@ -441,9 +441,10 @@ agent-platform task mode on --task <task_id> --mode <mode>        # several --mo
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
 
-`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
-that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
-first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`modes list` names after `needs:` every mode a mode needs, also through another mode, as the hub lists it in
+`needs_all` (the web shows the same), then its prerequisites. `task show` lists the modes that are on (`modes`, and
+`modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode that needs another that is off is refused with
+`mode_needs` and `missing`: switch on both in one call, the needed one first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
@@ -460,8 +461,13 @@ the session's `runtime_s` and whether the hub reaches its device (`device_reacha
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
-the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
-`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
+the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
+`question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
+`closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
+task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`) and the
+task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
@@ -509,7 +515,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status: no device read
-agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # task, session and state; also owner/name#n
+agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
@@ -687,7 +693,8 @@ App ID and the installations. A refusal of GitHub is `github_app_refused` with i
 `devices` that need a newer runner first. Every `github.*` operation of a workgroup it is enabled for and is the
 default of then acts as `<slug>[bot]`, and GitHub signs its commits. A token of a person - also your user's GitHub CLI
 login or a personal access token - is no company account: `github connect --org` without `--app-id` stores only the
-operator's account and refuses any other answer (`github_app_refused`, reason `token_company`, nothing stored); the
+operator's account and refuses any other answer (`github_app_refused`, reason `token_company`, nothing stored; an
+execution device refuses it for an organization that is not the operator's before it asks GitHub anything); the
 web's company accounts screen shows the same registration command and the setup guide. Whatever is stored for a company account is sealed
 on this computer for the organization's execution devices only, so afterwards neither your user nor you can read it
 back; `github accounts` shows it by organization and date, an App with `kind: github_app`, its `slug`, `app_id` and

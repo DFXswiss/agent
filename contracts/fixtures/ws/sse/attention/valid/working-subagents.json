@@ -8,5 +8,11 @@
   "seq": 3,
   "subagents_total": 3,
   "subagents_active": 2,
-  "updated_at": "2026-11-21T12:00:00.000Z"
+  "updated_at": "2026-11-21T12:00:00.000Z",
+  "agent_state": "working",
+  "since_kind": "working",
+  "overview": "working",
+  "situation": "working",
+  "next_action": null,
+  "waits_for": "0190f000-0000-7000-8000-0000000000c1"
 }

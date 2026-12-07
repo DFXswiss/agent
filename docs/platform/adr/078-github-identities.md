@@ -103,6 +103,9 @@ runner computes for the signed object (the byte-exact form of the signed commit)
 > browser connects no company account. A `github.connect` for an organization (the device-flow or token way above)
 > stores only the operator's account of section 7 (`source:"operator"`); any other token is refused
 > (`github_app_refused`, reason `token_company`) and nothing is stored, so a person's token is never a company account.
+> The device itself ends a `github.connect` whose `org_id` is not the operator's organization with `flow_unavailable`,
+> right after the admin check and before any call to GitHub, so the flow "as for a user" above runs only for the
+> operator's organization.
 - **Rotation of a user's `CK`.** The rotation must contain the primary records as before; non-primary `github`
   records that an old browser does not know may be left out and keep their epoch, and a current client re-seals them
   under the new epoch at once (rewrap job). A removed device can thus read such a record until it is re-sealed –

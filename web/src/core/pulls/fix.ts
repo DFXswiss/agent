@@ -2,15 +2,25 @@
 // prompt of the person who pressed it to the task the pull request is linked to – the chat's send code
 // (`core/chat/actions.ts` `sendPrompt`: signed, sealed, kept for a retry after a lost answer). The task's row is loaded
 // first when the browser does not hold it. Every follow-up continues the task's own conversation (ADR-072), so the AI
-// that wrote the pull request resolves its conflicts with its full context.
+// that wrote the pull request resolves its conflicts with its full context. After the send the person's request is
+// recorded as the task's `asked` involvement (ADR-650, `involvement.recordAsk`); a refusal of that record never fails
+// the send.
 import { sendPrompt } from '../chat/actions';
 import type { TasksContext } from '../tasks/pull';
 import { loadTask } from '../tasks/send';
 import type { PullRef } from './address';
 import { fixConflictsInstruction } from './instruction';
+import { recordAsk } from './involvement';
 
-/** Sends the instruction for `ref` to `task`; returns the session the hub routed it to. */
-export async function fixConflicts(context: TasksContext, task: string, ref: PullRef): Promise<string> {
+/** Sends the instruction for `ref` to `task` of `place`; returns the session the hub routed it to. */
+export async function fixConflicts(
+  context: TasksContext,
+  task: string,
+  ref: PullRef,
+  place: { readonly org: string; readonly wg: string },
+): Promise<string> {
   const row = context.store.getState().tasks.tasks[task] ?? (await loadTask(context, task));
-  return sendPrompt(context, row, fixConflictsInstruction(ref));
+  const session = await sendPrompt(context, row, fixConflictsInstruction(ref));
+  await recordAsk(context, place.org, place.wg, task, ref);
+  return session;
 }

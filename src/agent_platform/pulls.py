@@ -11,12 +11,19 @@ the pull request's repository and number sealed under the same workgroup key and
 (`crypto.context.open_pr_link`, which also recomputes the tag). The tool opens every row with the user's own key of
 the row's epoch: a row whose key the user does not hold is `locked`, one without `sealed` (registered by an older
 runner) has its details `unavailable`, and one that does not open, names another pull request than its tag or does not
-fit the row shape is left out and counted (`unverified`).
+fit the row shape is left out and counted (`unverified`). An opened link says whether its session `adopted` the pull
+request (found it open already, CI-02) instead of creating it (`crypto.context.open_pr_link_body`; null while locked
+or unavailable).
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links` (newest first, `cursor`), for `--org`
   in every workgroup of the org the user can read, and adds each task's verified title.
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
-  holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`.
+  holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
+  reads `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` instead, which carries the link as well, and adds
+  `involved`: every task and session that took part in the pull request with its roles and times, the commits of its
+  pushes, and for a pull request no platform task touched a `note` that says so (ADR-650, `involvement.read`).
+- `pr fix-conflicts` records that the person asked the task to work on the pull request (`involvement.record_ask`,
+  `asked`); a refusal of that record never fails the command, whose instruction was sent already.
 - `pr link --task` looks the tag up in the task's workgroup first: a pull request linked already is reported with its
   task (`created: false`) and never moved; otherwise `POST /v1/workgroups/{wg}/pr-links` under the workgroup's current
   epoch (refused while its rotation is owed, `rotation_pending`) with `origin = user:<the user>`.
@@ -44,7 +51,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import tasks
+from agent_platform import involvement, tasks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
@@ -157,6 +164,7 @@ def open_row(
         "created_at": row.get("created_at"),
         "repo": None,
         "number": None,
+        "adopted": None,
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -164,7 +172,7 @@ def open_row(
     if sealed is None:
         return {**item, "details": "unavailable"}
     try:
-        repo, number = crypto.open_pr_link(
+        repo, number, adopted = crypto.open_pr_link_body(
             crypto.pr_link_body_key(key),
             crypto.pr_link_key(key),
             wg_id=wg,
@@ -176,7 +184,7 @@ def open_row(
         )
     except CryptoError:
         return None
-    return {**item, "repo": repo, "number": number, "details": "available"}
+    return {**item, "repo": repo, "number": number, "adopted": adopted, "details": "available"}
 
 
 def _pages(account: Account, wg: str, task: str | None) -> Iterator[dict[str, Any]]:
@@ -361,15 +369,27 @@ def pr_list(
 
 
 def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: int) -> dict[str, Any]:
-    """A pull request: its links (task, session, who linked it) and its fresh state."""
+    """A pull request: its links (task, session, who linked it), every task and session involved in it with their
+    roles (ADR-650, `involvement.read`) and its fresh state."""
     repo, number = parse_ref(ref)
-    links = lookup(account, (repo, number), wg)
-    result: dict[str, Any] = {"repo": repo, "number": number, "links": links}
+    found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
+    links = found["links"]
+    result: dict[str, Any] = {
+        "repo": repo,
+        "number": number,
+        "links": links,
+        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated")},
+        "unverified": found["unverified"],
+    }
     shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number}
     if not status:
         return result
-    if links:
-        place: tuple[str, str, str | None] = (str(links[0]["org_id"]), str(links[0]["wg_id"]), str(links[0]["task_id"]))
+    tasks_found = found["tasks"]
+    if tasks_found:
+        # the task that owns the pull request (its link) reads the state, else the task that took part first - never
+        # merely the newest one, which may be a review in another workgroup without access to the repository
+        lead = links[0] if links else min(tasks_found, key=lambda item: str(item["first_at"]))
+        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), str(lead["task_id"]))
     elif wg is not None:
         place = (find_org(account, wg), wg, None)
     else:
@@ -469,8 +489,10 @@ def fix_conflicts(
         shown = str(pull["repo"])
     text = instruction(shown, number)
     sent = tasks.task_prompt(account, chosen, text)
+    asked = involvement.record_ask(account, task_wg, (shown, number), chosen)
     return {
         **sent,
+        "asked": asked,
         "repo": shown,
         "number": number,
         "instruction_version": INSTRUCTION_VERSION,
@@ -533,9 +555,10 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "a pull request: the task and session it belongs to and its fresh state (conflict, checking, clean)",
+        "a pull request: every task and session that worked on it with their roles, and its fresh state",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
-        words="pullrequest pull request ansehen aufgabe sitzung konflikt prüfen pr view task session conflict check",
+        words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
+        " involved who subagent review conflict check",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
     )
     sub.add_argument("pull", help=PULL_HELP)

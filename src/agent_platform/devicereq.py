@@ -67,6 +67,7 @@ FAILURE_CODES = frozenset(
         "token_refused",
         "scope_missing",
         "sso_required",
+        "flow_unavailable",
         "github_not_connected",
         "forbidden",
         "no_screen",

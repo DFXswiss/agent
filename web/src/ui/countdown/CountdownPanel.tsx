@@ -76,7 +76,7 @@ function Status({ view, task }: { readonly view: CountdownView; readonly task: T
       <p className="tabular-nums" data-testid="countdown.elapsed">
         {t('countdown.waiting', { seconds: seconds(view.elapsedMs) })}
       </p>
-      <WaitingAction task={task} reason={reason} />
+      <WaitingAction task={task} />
     </div>
   );
 }

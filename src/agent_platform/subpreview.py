@@ -1,6 +1,8 @@
 """`subscriptions history --preview`: how "net x% free" recovers over the next 7 days if nothing more is used (ADR-091
-section 3d; twin of `web/src/core/subscriptions/preview.ts` and the preview of the chart at the top of "My
-subscriptions").
+section 3d; twin of `web/src/core/subscriptions/preview.ts` with its default length and of the milestones below the
+chart at the top of "My subscriptions"). The chart's own preview runs as far after now as its range reaches before it,
+so "now" is the middle of its axis; this answer has no axis to centre and keeps the 7 days of the milestones, whatever
+`--range` is (a written exception of `docs/platform/agent-parity.md`).
 
 The answer of `subscriptions history` gets `preview`: from now (`from`) to 7 days later (`until`), per category that
 holds a subscription and provider (`lines`, as `subscriptions history` names them) its `points` and `milestones`. It is
