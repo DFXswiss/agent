@@ -1562,29 +1562,93 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
     assert moves.mark(pinned).requested_at is None
 
 
-def test_old_samples_still_book_the_room_of_a_task(moves: Moves) -> None:
-    """`need_mib` takes the newest sample of each live work VM whatever its age (an idle task's VM is not sampled for
-    hours) and the task's starts waiting in a VM start queue: two tasks whose VMs were sampled long ago cannot both
-    book `B`, which has room for one."""
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
-    first, first_session = moves.task()
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
-    second, second_session = moves.task()
-    long_ago = moves.now() - timedelta(hours=6)
+def _need(moves: Moves, task: str) -> int:
+    with moves.desk.hub.pool.connection() as connection:
+        return room.need_mib(connection, task, moves.now())
+
+
+def _booked(moves: Moves, device: Actor, without: str | None = None) -> int:
+    with moves.desk.hub.pool.connection() as connection:
+        return room.booked_mib(connection, device.id, moves.now(), without=without)
+
+
+def _sample(moves: Moves, session: str, mib: int, ts: Any) -> None:
+    """The only sample of a work VM of the session that `S` took at `ts` while it ran."""
     moves.desk.execute(
-        "UPDATE hub.metric_sample SET ts = %s WHERE session_id IN (%s, %s)", long_ago, first_session, second_session
+        "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, mem_limit_bytes, reachable,"
+        " state) VALUES ('workvm', %s, %s, %s, %s, %s, true, 'running')",
+        "wvm-" + new_id().replace("-", "")[-8:],
+        ts,
+        moves.short.id,
+        session,
+        mib * MIB,
     )
+
+
+def test_a_torn_down_work_vm_counts_nothing_and_a_fresh_one_counts(moves: Moves) -> None:
+    """`need_mib` counts a work VM only by a sample younger than `FRESH_SAMPLE`: a VM torn down while running
+    (released, stopped for idleness, a test run's VM) keeps its last `running` sample, which then counts nothing and
+    keeps the task off no device; a fresh VM counts, and so does a start of the task waiting in a VM start queue."""
+    task, session = moves.task()  # a work VM of 4096 MiB sampled now
+    _sample(moves, session, 2048, moves.now() - room.FRESH_SAMPLE + timedelta(seconds=1))
+    _sample(moves, session, 8192, moves.now() - room.FRESH_SAMPLE)
+    _sample(moves, session, 8192, moves.now() - timedelta(hours=6))
+    assert _need(moves, task) == 4096 + 2048
+    moves.queue(moves.short, task)
+    assert _need(moves, task) == 4096 + 2048 + 4096
+    moves.make_short()  # the queue now holds another task's start
+    assert _need(moves, task) == 4096 + 2048
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6200})  # room for the fresh VMs, none for the old ones
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_a_ci_vm_sampled_by_another_device_counts_nothing(moves: Moves) -> None:
+    """A CI VM of the task's pull request that a CI controller's device samples carries the task's session
+    (`session_of_workvm`) but never moves with the task: `need_mib` counts only samples of the session's own device, so
+    the CI VM neither adds to the need nor counts twice when its device is the candidate."""
+    task, session = moves.task()
+    moves.workvm(session, moves.room, mib=8192)  # a CI VM on `B`, sampled now
+    assert _need(moves, task) == 4096
     moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
     moves.make_short()
-    with moves.desk.hub.pool.connection() as connection:
-        assert [room.need_mib(connection, task, moves.now()) for task in (first, second)] == [4096, 4096]
     assert moves.run() == 1
-    targets = [moves.mark(session).target for session in (first_session, second_session)]
-    assert sorted(targets, key=str) == sorted([moves.room.id, None], key=str)
-    # a start of the task waiting in a VM start queue counts with its `memory_mib`
-    moves.queue(moves.short, second)
-    with moves.desk.hub.pool.connection() as connection:
-        assert room.need_mib(connection, second, moves.now()) == 4096 + 4096
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_a_released_session_books_its_work_vms_until_the_next_session_has_one(moves: Moves) -> None:
+    """The booked case (ADR-631 section 1): the next session a move created on `B` waits for its VM, maybe longer than
+    `FRESH_SAMPLE`; its task books the work VMs the released session held at the release request, however long ago,
+    and neither a VM torn down before the request nor the teardown samples after it change that. Once the next session
+    has a VM the booking and the released session's VMs count nothing."""
+    task, session = moves.task()  # a work VM of 4096 MiB sampled now
+    moves.desk.hub.clock.advance(1)
+    _sample(moves, session, 2048, moves.now() - room.FRESH_SAMPLE - timedelta(seconds=1))  # torn down before
+    moves.make_short()
+    moves.prompt(task)
+    assert moves.mark(session).target == moves.room.id
+    assert _booked(moves, moves.room) == 4096  # the open mark
+    moves.answer(session, "releasing")
+    moves.desk.hub.clock.advance(5)
+    moves.desk.execute(  # the device tears the work VMs down: their newest samples are `deleting`
+        "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, mem_limit_bytes, reachable,"
+        " state) SELECT DISTINCT ON (entity_id) entity_kind, entity_id, %s, device_id, session_id, mem_limit_bytes,"
+        " true, 'deleting' FROM hub.metric_sample WHERE session_id = %s AND entity_kind = 'workvm'"
+        " ORDER BY entity_id, ts DESC",
+        moves.now(),
+        session,
+    )
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    assert moves.mains(task)[1][1:] == ("requested", moves.room.id, session)
+    moves.desk.hub.clock.advance(int(room.FRESH_SAMPLE.total_seconds()) * 8)  # two hours without a VM
+    assert _need(moves, task) == 4096
+    assert _booked(moves, moves.room) == 4096
+    assert _booked(moves, moves.room, without=task) == 0
+    vm = moves.desk.vm(moves.room, "running")
+    moves.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, successor)
+    assert _need(moves, task) == 0
+    assert _booked(moves, moves.room) == 0
 
 
 def test_a_stale_queue_of_an_offline_device_books_nothing(moves: Moves) -> None:

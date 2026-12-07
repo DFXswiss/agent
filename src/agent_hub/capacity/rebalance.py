@@ -14,7 +14,9 @@
     otherwise its task gets the mark `move_after_turn`.
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
   task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and only re-read
-  the bookings (`room.pick`).
+  the bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
+  (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused task is not held back, and blocks no other move, by work
+  VMs torn down long ago or by CI VMs of another device.
 - **The prompt path** (`prepare` before `append_events`, `on_prompt` after `lock_task`, called by
   `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
   the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed

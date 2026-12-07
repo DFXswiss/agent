@@ -6,8 +6,8 @@
 - A device **has room for a task** (`has_room`) when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
   tested, in scheduler order), it is not over its bound, and its free RAM covers the task's work VMs at their sizes
-  (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task whatever its age, plus the task's
-  starts waiting in a fresh VM start queue) plus everything already **booked** on
+  (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
+  within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue) plus everything already **booked** on
   it (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
   there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
   placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
@@ -34,6 +34,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.monitoring.read import SESSION_GRACE
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Capacity, Placement, ranked
@@ -123,23 +124,40 @@ def device(connection: Connection, device_id: UUID | str, now: datetime) -> Devi
 
 LIVE_VM = ("starting", "running")
 """The states of a work VM sample that still holds its RAM (as `agent_hub.monitoring.read` lists live work VMs)."""
+FRESH_SAMPLE = SESSION_GRACE
+"""A work VM counts only by a sample this young (monitoring's grace, `agent_hub.monitoring.read.SESSION_GRACE`: a
+work VM disappears 15 minutes after its last sample). The runner samples every work VM that is not deleted each round
+(`agent_runner.metrics.workvm`), so a VM that still exists has many samples in the window, and a VM that was torn down
+while running (released, stopped for idleness, a test run's VM) stops counting once its last sample is older."""
 
 
 def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
-    """The RAM the task needs on a target (module docstring), in MiB rounded up: the newest `mem_limit_bytes` sample
-    of each work VM of the task, whatever its age - a VM is sampled only while the device reports, and an idle task's
-    VM may not have been sampled for hours - while that newest sample is live (`LIVE_VM`) and the VM belongs to a
-    session that has not ended or to the released session of a next session that has no VM yet (a booked move); plus
-    the `memory_mib` of every start of the task waiting in a fresh VM start queue (VM-QUEUE through
+    """The RAM the task needs on a target (module docstring), in MiB rounded up: the task's work VMs at their sizes
+    (ADR-631 section 1) - of each work VM the newest `mem_limit_bytes` sample in the window `FRESH_SAMPLE`, counted
+    while that sample is live (`LIVE_VM`), and only a sample its session's own device took (`m.device_id =
+    s.device_id`): a CI VM of the task's pull request that a CI controller's device samples (`runner.workvm` scope
+    `ci`, `agent_hub.outbox.handlers_metrics.session_of_workvm`) never moves with the task. The VMs count for
+    - every session of the task that has not ended: the window ends now;
+    - the released session of a next session that has no VM yet (a booked move, the booking of a main session a move
+      created): the window ends at the release request (`release_requested_at`, the session's end without one), so
+      the booking keeps the VMs the task held when the hub asked for the release, however long the next session waits
+      for its VM, and neither VMs torn down before that nor the teardown samples after it change it. It ends when the
+      next session has a VM or has ended;
+    plus the `memory_mib` of every start of the task waiting in a fresh VM start queue (VM-QUEUE through
     `agent_hub.monitoring.vm_queue.queues`; a stale queue - an old row of a device that no longer reports - counts
     nothing, so it never keeps a task off a device with room)."""
     vms = connection.execute(
-        "SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes, m.state"
-        " FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm'"
-        " AND s.task_id = %s AND (s.state NOT IN ('stopped', 'failed') OR s.id IN (SELECT n.moved_from"
-        " FROM hub.session n WHERE n.task_id = %s AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed')))"
-        " ORDER BY m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%s)",
-        (task_id, task_id, list(LIVE_VM)),
+        "WITH s AS (SELECT s.id, s.device_id, CASE WHEN s.state IN ('stopped', 'failed')"
+        " THEN COALESCE(s.release_requested_at, s.ended_at) END AS window_end FROM hub.session s"
+        " WHERE s.task_id = %(task)s AND (s.state NOT IN ('stopped', 'failed')"
+        " OR s.id IN (SELECT n.moved_from FROM hub.session n WHERE n.task_id = %(task)s AND n.vm_id IS NULL"
+        " AND n.state NOT IN ('stopped', 'failed'))))"
+        " SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes, m.state"
+        " FROM hub.metric_sample m JOIN s ON s.id = m.session_id AND m.device_id = s.device_id"
+        " WHERE m.entity_kind = 'workvm' AND m.ts > COALESCE(s.window_end, %(now)s) - %(fresh)s"
+        " AND (s.window_end IS NULL OR m.ts <= s.window_end)"
+        " ORDER BY m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%(live)s)",
+        {"task": task_id, "now": now, "fresh": FRESH_SAMPLE, "live": list(LIVE_VM)},
     ).fetchone()
     holding = connection.execute(
         "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q, jsonb_array_elements(q.entries) e"
@@ -158,8 +176,9 @@ def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
 
 def booked_mib(connection: Connection, device_id: str, now: datetime, *, without: UUID | str | None = None) -> int:
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
-    it is and of every main session a move created there that has no VM yet; `without` leaves one task out (the task
-    that is being placed)."""
+    it is and of every main session a move created there that has no VM yet (`need_mib`: the fresh samples of the
+    task's sessions that have not ended, and for such a next session the VMs its released session held at the release
+    request, however long ago); `without` leaves one task out (the task that is being placed)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
