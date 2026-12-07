@@ -441,9 +441,10 @@ agent-platform task mode on --task <task_id> --mode <mode>        # several --mo
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
 
-`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
-that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
-first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`modes list` names after `needs:` every mode a mode needs, also through another mode, as the hub lists it in
+`needs_all` (the web shows the same), then its prerequisites. `task show` lists the modes that are on (`modes`, and
+`modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode that needs another that is off is refused with
+`mode_needs` and `missing`: switch on both in one call, the needed one first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
@@ -820,8 +821,8 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Account**
 
 ```sh
-agent-platform notifications list [--unread]
-agent-platform notifications read --all                          # or --id <id> (repeatable)
+agent-platform notifications list [--unread]                     # each row with the hub's detail and target
+agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them

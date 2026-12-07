@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SKILLS_KIND } from '../../src/core/notifications/text';
 import { setProfile } from '../../src/core/store/slices/me';
-import { receive } from '../../src/core/store/slices/notifications';
+import { type NotificationRow, receive } from '../../src/core/store/slices/notifications';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { MAX_ROWS, NotificationsScreen, PAGE, WINDOW } from '../../src/ui/screens/notifications/NotificationsScreen';
 import { Bell, headerItem, TOAST_MS } from '../../src/ui/shell/header/bell';
@@ -20,11 +20,17 @@ afterEach(() => vi.useRealTimers());
 const ROUTES = [{ path: '/notifications', element: <NotificationsScreen /> }];
 const empty = { events: [], next_after: null, head: 0 };
 
+/** An org-level whiteboard row of `org` with the hub's target of it. */
+const orgRow = (org: string, id: string, overrides: Partial<NotificationRow> = {}) =>
+  notification(id, { org_id: org, target: { kind: 'board', level: 'org', org }, ...overrides });
+/** A live frame of such a row with the hub's unread count. */
+const frame = (org: string, id: string, unread: number) => ({ ...orgRow(org, id), unread });
+
 async function world() {
   const w = await boardWorld();
   w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
   w.client.on(`GET /v1/scopes/${w.wg}/events`, () => empty);
-  w.client.on('POST /v1/notifications/read', () => ({}));
+  w.client.on('POST /v1/notifications/read', () => ({ unread: 0 }));
   return w;
 }
 
@@ -44,19 +50,23 @@ describe('notification center', () => {
 
   it('shows texts, marks read on click and navigates; pages; marks all', async () => {
     const w = await world();
+    const task = '0190f000-0000-7000-8000-00000000000c';
     const rows = [
       notification('n3', {
         org_id: w.org,
         kind: 'task.idle',
         wg_id: w.wg,
-        task_id: '0190f000-0000-7000-8000-00000000000c',
+        task_id: task,
+        detail: {},
+        target: { kind: 'task', org: w.org, task },
       }),
-      notification('n2', { org_id: w.org, read_at: '2026-11-21T12:00:09.000Z' }),
-      notification('n1', { org_id: w.org, created_at: '2026-11-21T12:00:01Z' }),
+      orgRow(w.org, 'n2', { read_at: '2026-11-21T12:00:09.000Z' }),
+      orgRow(w.org, 'n1', { created_at: '2026-11-21T12:00:01Z' }),
     ];
+    const rotation = orgRow(w.org, 'n0', { kind: 'rotation.required', target: { kind: 'members', org: w.org } });
     w.client.on('GET /v1/notifications', (_body, target) =>
       target.includes('before=')
-        ? { notifications: [notification('n0', { org_id: w.org, kind: 'rotation.required' })], next_before: null }
+        ? { notifications: [rotation], next_before: null }
         : { notifications: rows, next_before: 'more' },
     );
     const { router } = mount(w, ROUTES, '/notifications');
@@ -78,7 +88,7 @@ describe('notification center', () => {
     });
     fireEvent.click(screen.getByTestId('notifications.mark-all'));
     expect(await screen.findByTestId('notifications.mark-all.error')).toBeInTheDocument();
-    w.client.on('POST /v1/notifications/read', () => ({}));
+    w.client.on('POST /v1/notifications/read', () => ({ unread: 0 }));
     fireEvent.click(screen.getByTestId('notifications.mark-all'));
     await waitFor(() => expect(screen.queryByTestId('notifications.mark-all')).toBeNull());
     // a read row navigates without marking
@@ -93,8 +103,7 @@ describe('notification center', () => {
     const page = (newest: number, count: number) =>
       Array.from({ length: count }, (_, i) => {
         const n = newest - i;
-        return notification(`n${String(n).padStart(4, '0')}`, {
-          org_id: w.org,
+        return orgRow(w.org, `n${String(n).padStart(4, '0')}`, {
           created_at: new Date(Date.UTC(2026, 10, 21, 12) + n * 1000).toISOString(),
         });
       });
@@ -125,7 +134,7 @@ describe('notification center', () => {
   it('navigates even when marking read fails', async () => {
     const w = await world();
     w.client.on('GET /v1/notifications', () => ({
-      notifications: [notification('n1', { org_id: w.org, kind: 'invite.accepted' })],
+      notifications: [orgRow(w.org, 'n1', { kind: 'invite.accepted', target: { kind: 'members', org: w.org } })],
       next_before: null,
     }));
     w.client.on('POST /v1/notifications/read', () => {
@@ -144,7 +153,17 @@ describe('notification center', () => {
     setActiveOrg(w.store, other);
     const read = '2026-11-21T12:00:09.000Z';
     w.client.on('GET /v1/notifications', () => ({
-      notifications: [notification('n1', { org_id: w.org, kind: SKILLS_KIND, read_at: read })],
+      notifications: [
+        notification('n1', {
+          org_id: w.org,
+          kind: SKILLS_KIND,
+          read_at: read,
+          ref: 'skills::source_not_found',
+          detail: { setting: null, error: 'source_not_found' },
+          // the hub's target: the settings section of the row's organization (agent_hub.notifications.view)
+          target: { kind: 'org_skills', org: w.org },
+        }),
+      ],
       next_before: null,
     }));
     const activate = vi.fn((org: string) => setActiveOrg(w.store, org));
@@ -179,7 +198,8 @@ describe('bell', () => {
     act(() => setProfile(w.store, { unread_notifications: 120 }));
     expect(screen.getByTestId('bell.badge')).toHaveTextContent('99+');
     act(() => setProfile(w.store, { unread_notifications: 2 }));
-    act(() => receive(w.store, notification('n1', { org_id: w.org })));
+    // the frame's count is the hub's (rule E-58)
+    act(() => receive(w.store, frame(w.org, 'n1', 3)));
     expect(screen.getByTestId('bell.badge')).toHaveTextContent('3');
     expect(screen.getByTestId('bell.link')).toHaveAttribute('aria-label', 'Notifications, 3 unread');
     fireEvent.click(screen.getByTestId('bell.link'));
@@ -195,7 +215,7 @@ describe('bell', () => {
       setProfile(w.store, { unread_notifications: 2 });
       mount(w, [{ path: '/', element: <Bell /> }], '/');
       expect(setAppBadge).toHaveBeenLastCalledWith(2);
-      act(() => receive(w.store, notification('n1', { org_id: w.org })));
+      act(() => receive(w.store, frame(w.org, 'n1', 3)));
       expect(setAppBadge).toHaveBeenLastCalledWith(3);
       act(() => setProfile(w.store, { unread_notifications: 0 }));
       expect(clearAppBadge).toHaveBeenCalledOnce();
@@ -209,7 +229,7 @@ describe('bell', () => {
     const w = await world();
     const { router } = mount(w, [{ path: '/', element: <Bell /> }], '/');
     vi.useFakeTimers();
-    act(() => receive(w.store, notification('n1', { org_id: w.org })));
+    act(() => receive(w.store, frame(w.org, 'n1', 1)));
     expect(screen.getByTestId('bell.toast.open')).toHaveTextContent('New whiteboard entry in organization “…”');
     // hovering or focusing pauses the timer
     fireEvent.mouseEnter(screen.getByTestId('bell.toast'));
@@ -225,11 +245,12 @@ describe('bell', () => {
     expect(screen.getByTestId('bell.toast')).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByTestId('bell.toast')).toBeNull();
-    act(() => receive(w.store, notification('n2', { org_id: w.org })));
+    act(() => receive(w.store, frame(w.org, 'n2', 2)));
     fireEvent.click(screen.getByTestId('bell.toast.close'));
     expect(screen.queryByTestId('bell.toast')).toBeNull();
     vi.useRealTimers();
-    act(() => receive(w.store, notification('n3', { org_id: w.org, wg_id: w.wg })));
+    const target = { kind: 'board', level: 'workgroup', org: w.org, wg: w.wg };
+    act(() => receive(w.store, { ...frame(w.org, 'n3', 3), wg_id: w.wg, target }));
     fireEvent.click(screen.getByTestId('bell.toast.open'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/w/${w.wg}/whiteboard`));
     await waitFor(() => expect(w.store.getState().notifications.rows.n3!.read_at).not.toBeNull());

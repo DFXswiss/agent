@@ -2219,12 +2219,13 @@
    "/properties/tools/maxItems": "answer"
   },
   "contracts/modes/mode.json": {
-   "/$defs/mode/properties/accesses/maxItems": "answer",
-   "/$defs/mode/properties/drivers/maxItems": "answer",
-   "/$defs/mode/properties/operations/maxItems": "answer",
-   "/$defs/mode/properties/version/maximum": "integer",
+   "/$defs/accesses/maxItems": "answer",
+   "/$defs/drivers/maxItems": "answer",
+   "/$defs/listed/properties/needs_all/maxItems": "answer",
    "/$defs/needs/properties/modes/maxItems": "answer",
-   "/$defs/needs/properties/prerequisites/maxItems": "answer"
+   "/$defs/needs/properties/prerequisites/maxItems": "answer",
+   "/$defs/operations/maxItems": "answer",
+   "/$defs/version/maximum": "integer"
   },
   "contracts/model-catalog.json": {
    "/properties/access/properties/api_key/properties/allowed/maxItems": "answer",

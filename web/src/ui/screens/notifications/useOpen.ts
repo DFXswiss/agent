@@ -7,7 +7,8 @@ import { notificationOrg, notificationTarget } from '../../../core/notifications
 import type { NotificationRow } from '../../../core/store/slices/notifications';
 import { useAppEnv } from '../../shell/context';
 
-/** Marks a row read (best effort: navigation never waits for a failure) and opens its target. */
+/** Marks a row read (best effort: navigation never waits for a failure) and opens the hub's target; the viewer's
+ *  membership of the row's organization is the client's own check (`notificationTarget`). */
 export function useOpen(): (row: NotificationRow) => Promise<void> {
   const { app } = useAppEnv();
   const navigate = useNavigate();

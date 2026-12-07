@@ -17,14 +17,15 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.notifications.rules import Notification, _write
+from agent_hub.notifications.view import SKILLS_PREFIX
 
 Connection = psycopg.Connection[Any]
 KIND = "skills.failed"
 
 
 def reference(detail: dict[str, Any]) -> str:
-    """`skills:<setting or empty>:<error>`."""
-    return f"skills:{detail.get('setting') or ''}:{detail.get('error')}"
+    """`skills:<setting or empty>:<error>` (split again by `agent_hub.notifications.view`)."""
+    return f"{SKILLS_PREFIX}:{detail.get('setting') or ''}:{detail.get('error')}"
 
 
 def failed_rule(
