@@ -1,4 +1,4 @@
-"""Reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations; ADR-724).
+"""Reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations; ADR-735).
 
 On every desired state: the tasks it names closed are recorded for their wipe and the wipes of tasks it lists open again
 are dropped (`Wiper.note`); the tasks held here without a listed session are asked about at the hub at most

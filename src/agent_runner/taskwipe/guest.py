@@ -1,4 +1,4 @@
-"""The session directories of a closed task in the guests of its workgroup VMs (ADR-724 section 2).
+"""The session directories of a closed task in the guests of its workgroup VMs (ADR-735 section 2).
 
 `purge(env, vms)` asks the guest of each session's workgroup VM to remove what is left of the ended session at once -
 its directories (the workspace with its checkouts, the transcript, downloads and temporary files), its harness file,
@@ -23,7 +23,7 @@ from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.subagents import guest_features
 from agent_runner.vm import records as vm_records
 
-PURGE = guest_features.Change("ADR-724")
+PURGE = guest_features.Change("ADR-735")
 """The guest change that knows the control action `purge`."""
 
 

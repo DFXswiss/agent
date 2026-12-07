@@ -1,4 +1,4 @@
-# ADR-724: A closed task leaves nothing on the runner device
+# ADR-735: A closed task leaves nothing on the runner device
 
 Status: Accepted (2026-12-07)
 
@@ -28,14 +28,14 @@ Status: Accepted (2026-12-07)
 
 - The desired state names a task closed with `task_closed: true` on its sessions (the flag of ADR-080 §5). The
   reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations;
-  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0074_task_wipe`) and drops the record
+  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0075_task_wipe`) and drops the record
   when the desired state lists the task open again (reopened).
 - The desired state lists only sessions that have not ended, in workgroups the device serves. So the device also asks
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
   sessions or checkpoints of, none listed and none recorded, in turn by task ID, it reads the existing `GET
   /v1/device/tasks/{task}`. `closed` records the task; `404` (`gone`: the device was unassigned from the task's
-  workgroup, or the task does not exist) records it as well - what the device may no longer read it no longer keeps;
-  `open` and an unreachable hub change nothing. This covers a task whose sessions all ended before its close, a device
+  workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3) - what the
+  device may no longer read it no longer keeps; `open` and an unreachable hub change nothing. This covers a task whose sessions all ended before its close, a device
   unassigned from the workgroup and every task closed before this change. No hub change is needed.
 - The wipe of a recorded task waits while the desired state still lists one of its sessions, and while a precondition
   holds (`taskwipe.wipe.GATES`): a session that has not ended; a live work, browser or test VM, a live workgroup VM made
@@ -55,7 +55,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    `control_routes/purge.py`, `SessionManager.purge`) removes an ended session's directories (workspace with its
    checkouts, transcript, downloads, temporary files), harness file, meta file and user at once - the removal of the
    ADR-539 cleanup without its grace time. A gone VM took them with its disk. A stopped VM or a guest before this change
-   (`taskwipe.guest.PURGE`, change file `contract_changes/ADR-724.json`) cannot be asked: such sessions are counted
+   (`taskwipe.guest.PURGE`, change file `contract_changes/ADR-735.json`) cannot be asked: such sessions are counted
    `guest_left` and leave by the ADR-539 cleanup.
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
@@ -72,7 +72,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 
 - The audit `runner.task_wiped` (target `task:<task>`) carries counts and a closed code only:
   `{rows, entries, bytes, guest, guest_left, attempts, reason}` - never a path, a name or content
-  (`contracts/audit/runner.task_wiped.json`).
+  (`contracts/audit/runner.task_wiped.json`). It names the task as its `task_id` for a task learned `closed`. For a
+  task learned `gone` it carries no `task_id`: the hub refuses an audit item naming a task the device may not read
+  (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
+  and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned.
 - An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that cannot be
   reached - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
   `error`), and is retried after `30 s * 2^(attempts-1)`, at most hourly, until it succeeds. A precondition that still

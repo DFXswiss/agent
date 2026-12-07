@@ -18,7 +18,7 @@
     the entry names `context_refused {object_id}` instead, on whichever device the session starts.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
-  the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-724).
+  the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-735).
   `vm_new_allowed` is no longer sent: no fixed number of VMs per
   workgroup exists (ADR-075 addendum 2; absent means true). `vm_dedicated: true` for every session of a test
   workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the runner runs the task in a fresh VM of its own and deletes it

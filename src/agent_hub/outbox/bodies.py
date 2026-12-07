@@ -886,7 +886,7 @@ class PrMissing(Strict):
 
 
 class TaskWiped(Strict):
-    """`runner.task_wiped` (ADR-724): the device removed what a closed task left on it (`ok`) or an attempt failed
+    """`runner.task_wiped` (ADR-735): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
 
     rows: Count

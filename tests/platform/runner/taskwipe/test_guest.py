@@ -1,4 +1,4 @@
-"""U-RUN-taskwipe-guest (ADR-724 section 2): the runner asks the guest of each workgroup VM a closed task's sessions ran
+"""U-RUN-taskwipe-guest (ADR-735 section 2): the runner asks the guest of each workgroup VM a closed task's sessions ran
 on to purge them (`taskwipe.guest.purge`): only a running VM whose guest knows the action; a gone VM took the
 directories with its disk; a stopped VM or an older guest is counted `left`; a session the guest no longer knows counts
 as purged; any other failure raises, so the wipe attempt fails and is retried."""
@@ -37,7 +37,7 @@ async def prepared(pool: Any) -> None:
             "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes, image_digest,"
             " state) VALUES ('new', 'golden-new', '2.1.330', '0.60.0', %s, 'sha256:x', 'ready'),"
             " ('old', 'golden-old', '2.1.330', '0.59.0', %s, 'sha256:x', 'retired')",
-            (["ADR-724"], ["HOT-2"]),
+            (["ADR-735"], ["HOT-2"]),
         )
         for vm_id, golden, state in (
             (NEW, "new", "running"),
@@ -103,4 +103,4 @@ def test_any_other_failure_of_the_guest_raises(store_dsn: str, failure: BaseExce
 
 
 def test_the_gate_names_the_change_of_this_guest() -> None:
-    assert guest.PURGE.name == "ADR-724"
+    assert guest.PURGE.name == "ADR-735"

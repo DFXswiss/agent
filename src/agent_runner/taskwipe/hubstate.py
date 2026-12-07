@@ -1,4 +1,4 @@
-"""The state of a task the device still holds rows of, from the hub (ADR-724, the sweep of `taskwipe.wipe`).
+"""The state of a task the device still holds rows of, from the hub (ADR-735, the sweep of `taskwipe.wipe`).
 
 `task_state(client, task_id)` reads the existing `GET /v1/device/tasks/{task}` (right `device:wg`, 03-api.md section
 6.1; the answer is verified against the pinned hub key by the client) and answers:

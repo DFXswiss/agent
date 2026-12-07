@@ -1,4 +1,4 @@
-"""Control action ``purge`` (ADR-724; ``POST /v1/sessions/{id}/control {"action": "purge"}``, routed by
+"""Control action ``purge`` (ADR-735; ``POST /v1/sessions/{id}/control {"action": "purge"}``, routed by
 ``control_routes/sessions.py``).
 
 The runner wipes a closed task from its device and asks the guest to remove what is left of each ended session of the

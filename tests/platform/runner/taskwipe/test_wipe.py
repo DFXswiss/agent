@@ -1,4 +1,4 @@
-"""U-RUN-taskwipe (ADR-724): a closed task leaves nothing on the runner device.
+"""U-RUN-taskwipe (ADR-735): a closed task leaves nothing on the runner device.
 
 The proof (`test_nothing_of_a_closed_task_remains_on_the_device`): every kind of artefact the runner keeps of a task -
 its rows in every store table that can hold one (sessions, operations and their results, prompts and read events,
@@ -115,7 +115,7 @@ class Rig:
     async def row(self, task_id: str) -> Row:
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT task_id::text, closed_at, state, reason, attempts, next_at FROM runner.task_wipe"
+                "SELECT task_id::text, closed_at, state, reason, attempts, next_at, learned FROM runner.task_wipe"
                 " WHERE task_id = %s",
                 (task_id,),
             )
@@ -507,7 +507,7 @@ async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outsi
     (home / "tmp" / f"op-{closed.op_pull}").symlink_to(outside)  # removed, never followed
     (home / "contexts" / "blobs" / "ab").mkdir(parents=True)  # the shared blob store stays
     (home / "contexts" / "blobs" / "ab" / ("ab" + "0" * 38)).write_bytes(b"blob")
-    # a GitHub archive: kept by token, repository and commit, shared by every task that reads it (ADR-724 §4)
+    # a GitHub archive: kept by token, repository and commit, shared by every task that reads it (ADR-735 §4)
     archive = home / "github-archives" / ("c" * 64)
     archive.parent.mkdir(parents=True)
     archive.write_bytes(b"plain tar of a commit")
@@ -963,8 +963,16 @@ def test_the_sweep_learns_closed_and_unreadable_tasks_without_a_listed_session(s
         found = await wiper(rig).sweep(frozenset({listed}), ask)
         assert sorted(found) == sorted([ended, unassigned, older, checkpoint_only])
         assert sorted(asked) == sorted(answers)  # neither the listed nor the recorded task is asked about
-        rows = await rig.rows("SELECT task_id::text FROM runner.task_wipe")
-        assert sorted(row[0] for row in rows) == sorted([recorded, ended, unassigned, older, checkpoint_only])
+        rows = await rig.rows("SELECT task_id::text, learned FROM runner.task_wipe")
+        assert sorted(rows) == sorted(
+            [
+                (recorded, "closed"),
+                (ended, "closed"),
+                (unassigned, "gone"),
+                (older, "closed"),
+                (checkpoint_only, "closed"),
+            ]
+        )
         assert f"runner.task_wipe learned task_id={unassigned} state=gone\n" in rig.log.getvalue()
         assert await wiper(rig).sweep(frozenset(), ask) == []  # not again before SWEEP_S
         assert len(asked) == len(answers)
@@ -997,3 +1005,56 @@ def test_the_sweep_asks_in_batches_and_goes_on_after_the_last_one(
         assert asked == [*tasks, *tasks[:2]]
 
     run(store_dsn, tmp_path / "home", body)
+
+
+def test_the_audit_of_a_gone_task_names_it_only_as_its_target(store_dsn: str, tmp_path: Path) -> None:
+    """The hub refuses an audit item whose `task_id` the device may not read (`handlers_audit._scope`): the audits of a
+    task learned `gone` - its wipe and a failed attempt - carry no `task_id`, so the hub keeps them as rows of the
+    device with the target `task:<id>`; those of a closed task name it as their task."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    detail = {"rows": 0, "entries": 0, "bytes": 0, "guest": 0, "guest_left": 0, "attempts": 1, "reason": None}
+    assert wipe.audit_body(ids.task, "ok", detail, learned="closed") == {
+        "action": wipe.ACTION,
+        "result": "ok",
+        "task_id": ids.task,
+        "target_kind": "task",
+        "target_id": ids.task,
+        "detail": detail,
+    }
+    assert wipe.audit_body(ids.task, "ok", detail, learned="gone") == {
+        "action": wipe.ACTION,
+        "result": "ok",
+        "target_kind": "task",
+        "target_id": ids.task,
+        "detail": detail,
+    }
+    answers: list[BaseException | None] = [GuestUnreachable("control"), None]
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        failure = answers.pop(0)
+        if failure is not None:
+            raise failure
+        return len(vms), 0
+
+    async def gone(task_id: str) -> str | None:
+        return "gone"
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        assert await wiper(rig).sweep(frozenset(), gone) == [ids.task]
+        [row] = await wiper(rig).due(4)
+        assert row.learned == "gone"
+        assert await wiper(rig).attempt(row, frozenset()) == "failed"
+        rig.advance(wipe.RETRY_S)
+        [again] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(again, frozenset()) == "done"
+        audits = await rig.audits()
+        assert [(item["result"], "task_id" in item, item["target_id"]) for item in audits] == [
+            ("failed", False, ids.task),
+            ("ok", False, ids.task),
+        ]
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
