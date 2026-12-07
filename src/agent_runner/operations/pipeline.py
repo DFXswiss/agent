@@ -621,8 +621,8 @@ class Pipeline:
 
     def _hold_reason(self, op: Operation, error: dict[str, Any] | None) -> str | None:
         """The waiting reason of a failed check: GitHub's quota when the client noted it, GitHub that did not answer
-        (`github_unavailable`), else the reason of the error's code for an operation with an acting user
-        (`HOLD_CODES`); None: not held."""
+        (`github_unavailable`), else the reason of the error's code for an operation with an acting user and a
+        known task owner (`HOLD_CODES`, ADR-628); None: not held."""
         found = self._quota_until.get(op.id)
         if error is not None and found is not None:
             return found[0]

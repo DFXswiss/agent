@@ -13,7 +13,7 @@
 // repository) is one link that opens GitHub in a new tab. Once the step is done at GitHub the runner sees it by itself
 // and the operation goes on; the card turns "done" when the operation is registered.
 //
-// Everybody else – the task owner too – sees "waiting for <name>" and no control. The card shows only the platform's own texts, the
+// Everybody else sees "waiting for <name>" and no control. The card shows only the platform's own texts, the
 // operation type (its catalog label, a known type or the dotted type the contract's pattern checked) and the repository
 // name the contract's pattern checked – never text of the session. It turns into a short "done" row once GitHub is
 // connected or every operation of the card is registered, into "expired" after `until`.

@@ -1833,8 +1833,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
-  operations would use (ADR-078) - only while the person it acts for still writes in the session's workgroup
-  (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
+  operations would use (the ADR-078 resolution for the task owner, ADR-628) - only while the person of the read still
+  writes in the session's workgroup (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) and
+  the task owner does too (else `owner_gone`); in both cases nobody's connection is used -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up). Target of
