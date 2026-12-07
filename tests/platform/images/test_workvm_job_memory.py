@@ -253,7 +253,9 @@ def test_fold_keeps_the_measured_half_of_a_point(helper: Any, monkeypatch: pytes
 
 def test_two_folds_with_sparse_misses_keep_the_high_water_marks(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 4)
-    samples = [[index * 5000, 10 + index, 100 - index, 1.0, 0.0, index * 1000] for index in range(16)]
+    samples: list[list[float | None]] = [
+        [index * 5000, 10 + index, 100 - index, 1.0, 0.0, index * 1000] for index in range(16)
+    ]
     samples[3] = [15000, None, None, None, None, None]
     samples[9] = [45000, None, None, None, None, None]
     samples[6] = [30000, 99, 7, 42.0, 9.0, 6000]
