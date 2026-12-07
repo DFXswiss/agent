@@ -1273,28 +1273,23 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
     ]
 
 
-def test_the_device_name_is_the_label_its_organization_gave_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_device_name_is_the_label_its_organization_gave_it(store_dsn: str) -> None:
     """The texts of the work VM queue name the device as `list_members` shows it: the label of its `device.profile` in
-    the organization of the request, read with the device's own ID from its store."""
-    from agent_runner.orgs import book  # noqa: PLC0415
-    from agent_runner.queries import common, projection  # noqa: PLC0415
+    the organization of the request, read with the device's own ID from its store; None while it has none."""
+    from ..queries.kit import ODEV, ORG, RDEV, RKit, run  # noqa: PLC0415
+    from ..reconcile.rig import Rig  # noqa: PLC0415
 
-    read: list[tuple[Any, bytes, str, str]] = []
+    async def body(k: RKit) -> None:
+        name = service.DeviceName(k.env.context)
+        assert await name(ORG) is None  # no profile of this device yet
+        k.events.add("alice", "device.profile", {"label": "Other device"}, scope="org", scope_id=ORG, ref=ODEV)
+        await k.pull()
+        assert await name(ORG) is None  # another device's label is not this device's name
+        k.events.add("alice", "device.profile", {"label": "Build box"}, scope="org", scope_id=ORG, ref=RDEV)
+        await k.pull()
+        assert await name(ORG) == "Build box"
 
-    @contextlib.asynccontextmanager
-    async def store(context: Any) -> AsyncIterator[tuple[Any, bytes]]:
-        assert context == "ctx"
-        yield "conn", b"key"
-
-    async def device_label(conn: Any, key: bytes, org_id: str, device_id: str) -> str | None:
-        read.append((conn, key, org_id, device_id))
-        return "Example device"
-
-    monkeypatch.setattr(book, "book_for", lambda context: SimpleNamespace(device_id="device-a"))
-    monkeypatch.setattr(common, "store", store)
-    monkeypatch.setattr(projection, "device_label", device_label)
-    assert asyncio.run(service.DeviceName("ctx")("org-a")) == "Example device"
-    assert read == [("conn", b"key", "org-a", "device-a")]
+    run(Rig(store_dsn), body, profiles=False)
 
 
 def json_text(value: Any) -> str:
