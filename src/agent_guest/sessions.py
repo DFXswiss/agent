@@ -1343,9 +1343,13 @@ class SessionManager:
         (``guest_meta`` ``draft_pr:<task>``). ``StateError state_conflict`` for a session that has not ended,
         ``not_found`` for an unknown one (also once purged). None when everything went, else why the runner must ask
         again: ``journal_unacked`` while the runner has not acknowledged a journal record of the session (nothing is
-        removed: the records still have to reach the host), ``user_left`` when its user could not be removed."""
+        removed: the records still have to reach the host), ``user_left`` when its user could not be removed. A context
+        staged for the session (``contexts.stage``, outside its directory) goes in the unknown and the purged case: the
+        runner counts ``not_found`` as purged. The journal's freed pages are zeroed (``secure_delete``) and its WAL is
+        emptied after the deletion (``Journal.truncate``), so nothing of the session is left in the database files."""
         session = self.context.state.session(session_id)
         if session is None:
+            self._discard_staged(session_id)
             raise StateError("not_found")
         if session.state not in FINAL_STATES:
             raise StateError("state_conflict")
@@ -1365,7 +1369,13 @@ class SessionManager:
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)
+        journal.truncate()
+        self._discard_staged(session_id)
         return None
+
+    def _discard_staged(self, session_id: str) -> None:
+        """Remove the context staged for ``session_id`` (also an unreadable one; the ID is a checked UUID)."""
+        shutil.rmtree(f"{contexts.stage_root(self.paths.sessions_root)}/{session_id}", ignore_errors=True)
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next

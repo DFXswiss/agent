@@ -367,7 +367,29 @@ def naming(table: str, cols: Mapping[str, str]) -> sql.Composed | None:
     predicate = sql.SQL(" OR ").join(
         sql.SQL("{} = ANY(%(ids)s::{}[])").format(sql.Identifier(name), sql.SQL(kind)) for name, kind in found
     )
-    return sql.SQL("FROM runner.{} WHERE ").format(sql.Identifier(table)) + predicate
+    return sql.SQL("FROM runner.{} WHERE (").format(sql.Identifier(table)) + predicate + sql.SQL(")")
+
+
+# The rows of a marked scope a wipe deletes: only those up to its mark (`refetch.mark`, `%(tag)s` the task's digest).
+# An event committed after the mark read its scope's cursor stays (a later round marks and deletes it), so no event
+# is deleted that a later read would not ask the hub for again.
+def _up_to_mark(table: str) -> sql.Composed:
+    return sql.SQL(
+        "EXISTS (SELECT 1 FROM runner.read_refetch m WHERE m.task_tag = %(tag)s AND m.scope_id = runner.{t}.scope_id"
+        " AND runner.{t}.scope_seq <= m.upto_seq)"
+    ).format(t=sql.Identifier(table))
+
+
+UP_TO_MARK = {
+    # the rows the mark covers: the task's events of a workgroup scope
+    "read_event": sql.SQL(" AND (scope <> 'wg' OR task_id IS DISTINCT FROM %(task)s::uuid OR {})").format(
+        _up_to_mark("read_event")
+    ),
+    # the task's title and agent name; a title kept without its position cannot be ordered and goes
+    "profile_event": sql.SQL(
+        " AND (kind <> ALL(%(kinds)s) OR object_id <> %(task)s::uuid OR scope_seq IS NULL OR {})"
+    ).format(_up_to_mark("profile_event")),
+}
 
 
 async def referencing_first(conn: AsyncConnection[Any], tables: Iterable[str]) -> list[str]:
@@ -389,9 +411,15 @@ async def referencing_first(conn: AsyncConnection[Any], tables: Iterable[str]) -
     return order
 
 
-async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str]) -> int:
-    """Delete every row of the schema `runner` that names one of `ids` (module docstring, step 4); the row count."""
-    params = {"ids": sorted(ids)}
+async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str], task_id: str) -> int:
+    """Delete every row of the schema `runner` that names one of `ids` (module docstring, step 4), of the read and
+    profile events of the task's marked scopes only those up to its mark (`UP_TO_MARK`); the row count."""
+    params: dict[str, Any] = {
+        "ids": sorted(ids),
+        "task": task_id,
+        "tag": refetch.tag(task_id),
+        "kinds": [refetch.TITLE, refetch.AGENT_NAME],
+    }
     # an ended erase keeps its box's record; only its link to the task's Mac goes
     await conn.execute(
         "UPDATE runner.mac_erase SET mac_id = NULL WHERE mac_id IN"
@@ -404,6 +432,8 @@ async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str]) -> int:
         found = None if table in SKIPPED_TABLES else naming(table, tables[table])
         if found is None:
             continue
+        if table in UP_TO_MARK:
+            found += UP_TO_MARK[table]
         cursor = await conn.execute(sql.SQL("DELETE ") + found, params)
         total += cursor.rowcount
     return total
@@ -648,7 +678,7 @@ class Wiper:
                 raise _Held(held)
             ids = ids.union(await collect(conn, task_id))
             await refetch.mark(conn, task_id)  # its read and profile events: a later read asks the hub again
-            rows = await delete_rows(conn, ids.all)
+            rows = await delete_rows(conn, ids.all, task_id)
             await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
             detail = {
                 "rows": rows,

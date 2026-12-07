@@ -84,11 +84,14 @@ async def mark(conn: AsyncConnection[Any], task_id: str) -> int:
         str(s): (int(low), int(high)) for s, low, high in await cursor.fetchall()
     }
     cursor = await conn.execute(
-        "SELECT DISTINCT scope_id::text FROM runner.profile_event WHERE object_id = %s AND kind = ANY(%s)",
+        "SELECT scope_id::text, max(scope_seq) FROM runner.profile_event WHERE object_id = %s AND kind = ANY(%s)"
+        " GROUP BY scope_id",
         (task_id, [TITLE, AGENT_NAME]),
     )
-    for (scope_id,) in await cursor.fetchall():
-        found.setdefault(str(scope_id), (None, 0))
+    for scope_id, seq in await cursor.fetchall():
+        # the mark reaches the profile events too: the wipe deletes none beyond it (`taskwipe.wipe.UP_TO_MARK`)
+        low, high = found.get(str(scope_id), (None, 0))
+        found[str(scope_id)] = (low, max(high, int(seq or 0)))
     if not found:
         return 0
     cursor = await conn.execute(

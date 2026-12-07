@@ -5,11 +5,12 @@ only of an ended session and only once the runner acknowledged every journal rec
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from agent_guest import draftpr, sessions
+from agent_guest import contexts, draftpr, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import purge as purge_route
 from agent_guest.state import StateError
@@ -145,6 +146,66 @@ def test_purge_of_an_unknown_session_raises_not_found(manager: sessions.SessionM
     with pytest.raises(StateError) as raised:
         manager.purge(UNKNOWN)
     assert raised.value.code == "not_found"
+
+
+def stage_for(manager: sessions.SessionManager, session_id: str) -> Path:
+    """A context staged for the session (decrypted transcript and workspace, outside its directory)."""
+    staged = Path(contexts.stage_root(manager.paths.sessions_root)) / session_id
+    (staged / "workspace").mkdir(parents=True)
+    (staged / "workspace" / "transcript.jsonl").write_text("decrypted text of the task", encoding="utf-8")
+    return staged
+
+
+def test_purge_removes_the_context_staged_for_the_session(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    manager.create(request(session_id=FIRST))
+    manager.stop(FIRST)
+    ack_all(manager.context)
+    staged = stage_for(manager, FIRST)
+    other = stage_for(manager, LIVE)
+    assert control(control_client, FIRST) == (200, {})
+    assert not staged.exists()
+    assert other.exists()  # another session's staging stays
+
+
+def test_purge_of_an_unknown_session_removes_its_staged_context(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    staged = stage_for(manager, UNKNOWN)
+    assert control(control_client, UNKNOWN) == (404, {"error": "not_found"})  # the runner counts it as purged
+    assert not staged.exists()
+
+
+def test_a_purged_session_leaves_no_text_in_the_journal_files(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    context = manager.context
+    marker = "purged-session-text-7f3a9c"
+    manager.create(request(session_id=FIRST))
+    manager.stop(FIRST)
+    with context.journal.transaction() as db:
+        db.execute(
+            "INSERT INTO pending (id, session_id, kind, request, state, created_at)"
+            " VALUES ('p-marker', ?, 'operation', ?, 'answered', 't')",
+            (FIRST, json.dumps({"text": marker})),
+        )
+    ack_all(context)
+    context.journal.checkpoint()  # the text in the database file as well as in the WAL
+    path = Path(context.journal._path or "")
+    wal = Path(f"{path}-wal")
+    assert marker.encode() in path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+    assert control(control_client, FIRST) == (200, {})
+    assert marker.encode() not in path.read_bytes()
+    assert not wal.exists() or marker.encode() not in wal.read_bytes()
+    with context.journal.transaction() as db:
+        assert db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+
+def test_truncate_of_a_closed_journal_does_nothing(manager: sessions.SessionManager) -> None:
+    journal = manager.context.journal
+    journal.close()
+    journal.truncate()
 
 
 def test_the_module_registers_the_action() -> None:

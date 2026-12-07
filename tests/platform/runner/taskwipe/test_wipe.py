@@ -1230,6 +1230,52 @@ def test_the_sweep_wipes_the_chat_and_title_of_a_closed_task_that_never_ran_here
     run(store_dsn, tmp_path / "home", body)
 
 
+def test_an_event_committed_between_the_mark_and_the_delete_stays(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read or profile event of the task committed after the mark read its scope's cursor but before the deletion
+    lies beyond the mark's `upto_seq`: a later read would not ask the hub for it, so it stays for a later round; the
+    events up to the mark and a title without a position go."""
+
+    async def body(rig: Rig) -> None:
+        task = await read_only_task(rig)
+        [(wg, org)] = await rig.rows(
+            "SELECT scope_id::text, org_id::text FROM runner.read_event WHERE task_id = %s", task
+        )
+        late = uuid7()
+        mark = refetch.mark
+
+        async def marked_then_late(conn: Any, task_id: str) -> int:
+            found = await mark(conn, task_id)
+            await rig.execute(
+                "INSERT INTO runner.read_event (event_id, kind, org_id, scope, scope_id, scope_seq, task_id, author_id,"
+                " ts, received_at, author_sig, sealed) VALUES (%s, 'prompt', %s, 'wg', %s, 5, %s, %s, 't', 't', 'sig',"
+                " '{}')",
+                late,
+                org,
+                wg,
+                task,
+                uuid7(),
+            )
+            await rig.execute(
+                "UPDATE runner.profile_event SET scope_seq = 6 WHERE object_id = %s AND kind = 'task.agent_name'", task
+            )
+            return found
+
+        monkeypatch.setattr(refetch, "mark", marked_then_late)
+        await wiper(rig).note([task], [])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "done"
+        assert await rig.rows("SELECT upto_seq FROM runner.read_refetch WHERE task_tag = %s", refetch.tag(task)) == [
+            (2,)
+        ]
+        assert await rig.rows("SELECT event_id::text FROM runner.read_event WHERE task_id = %s", task) == [(late,)]
+        assert await rig.rows("SELECT kind, scope_seq FROM runner.profile_event WHERE object_id = %s", task) == [
+            ("task.agent_name", 6)
+        ]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_the_audit_of_a_gone_task_names_it_only_as_its_target(store_dsn: str, tmp_path: Path) -> None:
     """The hub refuses an audit item whose `task_id` the device may not read (`handlers_audit._scope`): the audits of a
     task learned `gone` - its wipe and a failed attempt - carry no `task_id`, so the hub keeps them as rows of the
