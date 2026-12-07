@@ -342,6 +342,10 @@ class _FakeSock:
         self.sent = b""
         self.replies = list(replies)
         self.closed = False
+        self.timeouts: list[float] = []
+
+    def settimeout(self, value: float) -> None:
+        self.timeouts.append(value)
 
     def sendall(self, data: bytes) -> None:
         self.sent += data
@@ -357,8 +361,9 @@ def _stub_with(monkeypatch: pytest.MonkeyPatch, replies: list[bytes]) -> tuple[_
     fake = _FakeSock(replies)
     targets: list[Any] = []
 
-    def connect(address: Any, **_k: Any) -> _FakeSock:
+    def connect(address: Any, **kwargs: Any) -> _FakeSock:
         targets.append(address)
+        fake.timeouts.append(kwargs["timeout"])
         return fake
 
     monkeypatch.setattr(socket, "create_connection", connect)
@@ -474,6 +479,17 @@ def test_stub_call_names_a_bridge_that_sends_no_nonce(monkeypatch: pytest.Monkey
         stub.call(["status"], endpoint="127.0.0.1:7846")
     assert fake.sent == b""
     assert fake.closed is True
+    assert fake.timeouts == [stub.CHALLENGE_TIMEOUT]
+
+
+@pytest.mark.no_pg
+def test_stub_waits_less_for_the_nonce_than_an_old_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The client must give up on a missing nonce before a bridge from before the request proof closes the connection.
+    reply = json.dumps({"exit_code": 0, "stdout": "", "stderr": ""}) + "\n"
+    fake, _targets = _stub_with(monkeypatch, [_nonce_line(), reply.encode("utf-8")])
+    assert stub.call(["status"], endpoint="127.0.0.1:7846") == 0
+    assert fake.timeouts == [stub.CHALLENGE_TIMEOUT, stub.ANSWER_TIMEOUT]
+    assert stub.CHALLENGE_TIMEOUT < 30
 
 
 @pytest.mark.no_pg

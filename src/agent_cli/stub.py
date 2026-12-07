@@ -20,6 +20,10 @@ MAX_REQUEST_BYTES = 1_048_576
 TOKEN_FILE_NAME = "cli-bridge.token"
 TOKEN_ENV = "AGENT_CLI_BRIDGE_TOKEN"
 NO_CHALLENGE = "cli-bridge: the bridge sent no nonce in time; restart the agent daemon so it serves the current bridge"
+# The current bridge sends its nonce at once. The wait for it stays well below the 30 s a bridge from before the
+# request proof gives a connection, so the client gives up first and shows NO_CHALLENGE instead of an empty answer.
+CHALLENGE_TIMEOUT = 10
+ANSWER_TIMEOUT = 30
 
 
 def token_path() -> Path:
@@ -97,7 +101,7 @@ def _exchange(host: str, port: int, token: str, argv: list[str]) -> object:
     """Read the bridge nonce, send ``argv`` with its proof, and return the decoded answer line."""
     sock = None
     try:
-        sock = socket.create_connection((host, port), timeout=30)
+        sock = socket.create_connection((host, port), timeout=CHALLENGE_TIMEOUT)
         try:
             challenge = _read_line(sock)
         except TimeoutError as exc:
@@ -106,6 +110,7 @@ def _exchange(host: str, port: int, token: str, argv: list[str]) -> object:
         nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
         if not isinstance(nonce, str) or nonce == "":
             raise SystemExit("cli-bridge: invalid response")
+        sock.settimeout(ANSWER_TIMEOUT)
         request = {"proof": request_proof(token, nonce, argv), "argv": argv}
         sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
         answer = _read_line(sock)
