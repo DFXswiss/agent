@@ -30,9 +30,10 @@ Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through
 9. **The smoke test does not trust the site.** The deployed site is the session's: the device follows a redirect only
    to `https` on the same host, reads a bounded body and ends each try after a deadline, so a site cannot point the
    device at its own network or keep it busy.
-10. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); develop ended
-    at 0074 when this was written, so the kind's migration is 0075 rather than the 0079 named in the order. The runner
-    needs no migration.
+10. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); a new
+    migration takes the next free number of the series when the branch is brought up to date with develop, so the
+    kind's migration is `0082_cloudflare_pages_credential` (develop ends at `0081_pr_involvement`) rather than the 0079
+    named in the order. The runner needs no migration.
 11. **One check for released credentials.** `dfx.debug` and the Pages operations ask the same question: may the task
     owner's sealed, released credential serve this operation in this workgroup? `agent_runner.credentials.released`
     answers it once (`open_released`, with the kind's own refusal texts) and passes a message of the outside service

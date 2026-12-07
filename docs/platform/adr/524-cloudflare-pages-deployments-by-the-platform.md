@@ -30,9 +30,10 @@ a session, a VM, an event, a log line or an audit row.
 
 ### 2. The token as a platform credential
 - A new credential kind `cloudflare_pages`, one record per user (primary), sealed under the user's `CK`; the hub never
-  sees its content (hub migration 0075: the change notices learn the kind; a `CK` rotation carries up to eight records
-  now). Body (`contracts/credentials/cloudflare_pages.json`): `api_token` (printable ASCII), `account_id` (32 hex
-  digits), `projects` (1–50 Pages project names, each once) and the release `use {wgs}`.
+  sees its content (hub migration `0082_cloudflare_pages_credential`: the change notices learn the kind; a `CK`
+  rotation carries up to eight records now). Body (`contracts/credentials/cloudflare_pages.json`): `api_token`
+  (printable ASCII), `account_id` (32 hex digits), `projects` (1–50 Pages project names, each once) and the release
+  `use {wgs}`.
 - Agent tool: `agent-platform credentials set-cloudflare-pages --account <id> [--project <name>]... [--release <wg>]...`
   reads the token from standard input only. Without `--project` the stored list stays, without `--release` the stored
   release; a first record without a project is refused (`cloudflare_pages_projects`). `credentials list` shows the
