@@ -41,12 +41,17 @@ rule E-59). This record replaces the placeholder that #422 left on `develop`.
 - `enums/outbox-audit-actions.json`, `enums/audit-actions.json` (group `session`): `session.skills`;
   `audit/session.skills.json` `{outcome, origin, sha, setting, skills, error}` (metadata only, never the source);
   `outbox/objects.json` `body_audit` inlines it.
-- `api/objects.json` `notification_row.kind` adds `skills.failed` (`ref` = `skills:<setting or empty>:<error>`).
+- `api/objects.json` `$defs/notification_kind` adds `skills.failed` (`ref` = `skills:<setting or empty>:<error>`);
+  `$defs/notification_detail` adds its variant `{setting, error}` (`setting` the `settings.skills` event or null); the
+  target kind `org_skills` `{org}` (`$defs/notification_target`) leads to the settings section "Organization skills"
+  after the client makes that organization active (rule E-58: the hub serves detail and target,
+  `agent_hub.notifications.view`); the shared fixture `notifications-list.response/valid/every-kind.json` has a
+  `skills.failed` row.
 - `enums/attention.json`: reason `skills_unavailable` in the category `blocked`.
 - `vectors/log-events.json`: the kind matrix includes `settings.skills`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0072_skill_settings`), writes the `skills` status and the audit row, and fails a start with
 `skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0082_skill_sets` widens the
-notification kinds) and derives the attention record. An older hub refuses the new audit action and failure reason,
+notification kinds), serves the notification's detail and target and derives the attention record. An older hub refuses the new audit action and failure reason,
 so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).
