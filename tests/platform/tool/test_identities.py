@@ -738,6 +738,26 @@ def test_company_account_from_the_github_cli_login_and_app_choice(
     assert opened(hub, own["request_id"]) == {"app": "oauth_app", "identity_id": identity}
 
 
+def test_a_company_connect_the_device_ends_before_github_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
+    """A device ends a company connect for an organization that is not the operator's with `flow_unavailable` before
+    any call to GitHub (ADR-681): the tool names it as the refusal of a person's token; other failures and the same
+    failure without `--org` stay `device_request_failed`."""
+    org, _wg, _device = assign_device(tool, hub, account)
+    unavailable = {"step": "failed", "code": "flow_unavailable"}
+    for argv in (("--org", org), ("--org", org, "--app", "github_app")):
+        relay(hub).script["github.connect"] = [[(unavailable, True)]]
+        code, refused = tool.run("github", "connect", *argv, "--wait", "5")
+        assert (code, refused["error"], refused["reason"]) == (1, "github_app_refused", "token_company"), argv
+        assert "--app-id" in refused["next"]
+    assert state_of(hub).records == {}
+    relay(hub).script["github.connect"] = [[({"step": "failed", "code": "upstream_error"}, True)]]
+    failed = tool.run("github", "connect", "--org", org, "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "upstream_error")
+    relay(hub).script["github.connect"] = [[(unavailable, True)]]
+    failed = tool.run("github", "connect", "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "flow_unavailable")
+
+
 @pytest.mark.parametrize(
     "case",
     [
