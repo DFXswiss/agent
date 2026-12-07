@@ -504,16 +504,18 @@ async def _conflict_row(
     env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str, *, keeper_tells: bool
 ) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
-    there is nothing to tell yet: a merge of the keeper in progress, a row of this tip and head with another outcome
-    (the keeper's merge found no conflict, GitHub has not caught up), an untold keeper notice of another outcome the
-    keeper will hand first, or a merge that finds no conflict. `keeper_tells`: the keeper's round hands this session
-    its notices (an idle or suspended session of an assigned link)."""
+    there is nothing to tell yet: a merge of the keeper in progress, an untold row of this tip and head with another
+    outcome (the keeper's merge found no conflict, GitHub has not caught up), an untold keeper notice of another
+    outcome the keeper will hand first, or a merge that finds no conflict. `keeper_tells`: the keeper's round hands
+    this session its notices (an idle or suspended session of an assigned link)."""
     row = await _row(env, item, base_sha)
     if row is not None and row[0] == keeper.MERGING:
         return None
-    if row is not None and row[1] == head_sha:
-        # this tip and head were acted on: a conflict row is the current one; any other outcome is the keeper's merge
-        # finding no conflict, which GitHub has not caught up with yet
+    if row is not None and row[1] == head_sha and (row[0] == keeper.CONFLICT or row[4] is None):
+        # this tip and head were acted on: a conflict row is the current one; an untold row of another outcome is the
+        # keeper's merge finding no conflict, which GitHub has not caught up with yet. A told one (`behind`,
+        # `findings`, `no_workflows`) goes on to the merge below: a conflict GitHub reports there in two rounds is
+        # one the keeper's merge cannot see (`_paths`), and it replaces the row
         return row if row[0] == keeper.CONFLICT else None
     if keeper_tells and row is not None and row[0] != keeper.CONFLICT and row[4] is None:
         # a notice of the keeper on this tip (a merge note, findings, behind) was not handed over yet and the keeper's

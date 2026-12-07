@@ -2541,7 +2541,7 @@ Pipeline for every `request_operation`:
    `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
+   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the

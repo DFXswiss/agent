@@ -764,6 +764,47 @@ def test_a_conflict_the_merge_does_not_see_is_told_when_github_reports_it_again(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_told_keeper_row_of_the_same_head_does_not_hide_a_conflict_the_merge_does_not_see(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 14: the keeper told a session a row of another outcome (`behind`: its merge finds no
+    conflict) for this base tip and head, while GitHub reports a conflict its merge does not see. The told row does
+    not end the watch's round: one round of disagreement is `checking`, the next tells the conflict without its file
+    list and replaces the row (an untold row of another outcome still waits:
+    `test_what_the_merge_does_not_confirm_is_not_told`)."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    compute = keeper.compute
+
+    async def clean(*_args: Any, **_kwargs: Any) -> Any:
+        return SimpleNamespace(conflicts={})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts,"
+                " notified_at) VALUES (%s, %s, 1, %s, %s, %s, '[]', now())",
+                (sid, REPO.lower(), github_ref(github, "main"), github_ref(github, "feature"), keeper.BEHIND),
+            )
+        monkeypatch.setattr(keeper, "compute", clean)
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], files.prompts) == ("checking", [])
+        await watch.run_once(deliverer)  # GitHub reports it again on the same tip and head
+        assert hub.reports[-1]["state"] == "conflict"
+        [(_to, _id, text, _line)] = files.prompts
+        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
+        monkeypatch.setattr(keeper, "compute", compute)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     """Defect 5 of review 1 round 2: the links' rounds run at the same time, at most `PARALLEL` at once, and the report
     keeps their order."""

@@ -21,10 +21,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   link this round), `merged` or `closed` - and, when it told a session of the conflict, that session
   (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
   or a session that is no longer the newest) answers `found: false` and changes nothing. The hub keeps the state in
-  `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links` shows as
-  `watch`; `checked_at` is the time of the newest report that read the pull request (for a link whose first report
-  was `checking`, the time of that report: the row exists from the first report on), `polled_at` (internal) the time
-  of the newest report at all, which orders the assignment.
+  `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links`, the single
+  link read and the `link` of the involvement answer (ADR-650, `pr show`) show as `watch`; `checked_at` is the time of
+  the newest report that read the pull request (for a link whose first report was `checking`, the time of that report:
+  the row exists from the first report on), `polled_at` (internal) the time of the newest report at all, which orders
+  the assignment.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
@@ -521,9 +522,10 @@ def report(
 
 
 def watches(connection: Connection, wg_id: UUID, links: list[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    """The `watch` of each link `(epoch, tag)` of the workgroup that has a report (`GET /v1/workgroups/{wg}/pr-links`):
-    `{state, checked_at, conflict_since, told_at}`; `told_at` is the time the task's session was told of the current
-    conflict (null when it was not, or when the state is not `conflict`)."""
+    """The `watch` of each link `(epoch, tag)` of the workgroup that has a report (`GET /v1/workgroups/{wg}/pr-links`,
+    the single link read and the involvement answer's `link`): `{state, checked_at, conflict_since, told_at}`; `told_at`
+    is the time the task's session was told of the current conflict (null when it was not, or when the state is not
+    `conflict`)."""
     if not links:
         return {}
     rows = connection.execute(
