@@ -272,9 +272,9 @@ filled from the operators' private notes.
   From this moment the legacy hub is no longer reachable under the production name (§7).
 - **Check:** from outside: `https://agent.dfx.swiss/v1/health` ok; `/v1/config` as in S5; `/security` shows the
   published build hash and root fingerprint; a legacy path (`/sync/pull`) answers 404 (or the access layer's refusal under P2 option a); device and operator paths pass
-  the access layer, the client paths behave as P2 decided; the forwarded address is the rate-limit key: a burst of
-  more than 30 anonymous requests per minute from one test address is answered `429` while a second address is still
-  served (the hub's access log shows the connector, because uvicorn does not apply proxy headers; real client
+  the access layer, the client paths behave as P2 decided; the forwarded address is the rate-limit key (an IPv4
+  address, or the /64 network of an IPv6 address): a burst of more than 30 anonymous requests per minute from one test
+  address is answered `429` while a second address (IPv4, or IPv6 outside that /64) is still served (the hub's access log shows the connector, because uvicorn does not apply proxy headers; real client
   addresses for the exposure checklist come from the edge's logs); the ingress reuses idle upstream connections for
   less than the hub's 120 s (cloudflared `keepAliveTimeout`, default 90 s; [runbooks/hub-operation.md](runbooks/hub-operation.md), KOR-18).
 - **Rollback:** restore the previous ingress (documented in P5) and access policy; the legacy hub serves again if it

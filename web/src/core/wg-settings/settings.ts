@@ -2,7 +2,10 @@
 // repository allow-list (empty = every repository of the GitHub connection; `owner/name`, the regex of section 9,
 // stored lower case), the protected branch patterns (no default since ADR-079: GitHub's own branch protection
 // applies) and the PR draft default (true). They are a `settings.workgroup` event of
-// the workgroup scope, written by users with `wg:write`; the newest verified one wins (by `scope_seq`).
+// the workgroup scope, written by users with `wg:write`; the newest verified one wins by its signed header (`ts`,
+// then the event ID), never by the hub's `scope_seq`, as the runner decides (ADR-039). As the runner does, an event
+// signed more than the hub's request window (120 seconds) after the hub received it, or for a frame of the live stream
+// after this browser's clock when the frame arrived (`arrivedAt`), counts nowhere here (`signedInTime`).
 //
 // - merge criteria and separate duties (KOR-51, ADR-094 sections 5 and 6): optional, off by default; the body carries
 //   `merge_criteria` only when one criterion is set and `separate_duties` only when it is on, so a workgroup that sets
@@ -15,22 +18,28 @@
 //   line. Repositories must match the section 9 regex (`repo_invalid`), patterns the contract's character set
 //   (`pattern_invalid`); duplicates (after lower-casing repositories) are dropped; at most 500 repositories and 100
 //   patterns (`too_many`).
-// - `currentSettings`: the newest verified `settings.workgroup` of the workgroup in the store, its `scope_seq` and the
-//   body (a body that does not fit the contract is reported, the defaults are shown instead).
-// - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head) and sends it with
-//   `POST /v1/events`. `base` is the `scope_seq` the form started from: when a newer event arrived meanwhile the save
-//   is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of section 8.1). The
-//   own event is read back through the reader at the position the hub gave it.
+// - `selectCurrent`: the newest verified `settings.workgroup` of the workgroup in the store, its `scope_seq`, its
+//   signed `ts` and ID and the body (a body that does not fit the contract is reported, the defaults are shown
+//   instead); `orderOf` its signed order, which decides "newer" everywhere, also for the form.
+// - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
+//   millisecond after the latest signed event of the scope, also one under an epoch this user holds no key of
+//   (`locked`; so it wins also when this browser's clock is behind the one that wrote it; `time_skew` when that event
+//   is the request window or more ahead of this browser's clock),
+//   and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
+//   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
+//   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
+//   signed order.
 import { bodyJson } from '../encoding/json';
 import { isUuid7, uuid7 } from '../encoding/ids';
-import { formatTime } from '../encoding/time';
+import { formatTime, parseTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, WG } from '../log/state';
+import { WINDOW_SECONDS } from '../net/responseCheck';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import { memoize } from '../store/selectors';
-import type { ScopeEvents } from '../store/slices/events';
+import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 
@@ -270,21 +279,56 @@ function checkCriteria(value: unknown): MergeCriteria | null {
 
 export type Current =
   | { readonly status: 'none' }
-  | { readonly status: 'set'; readonly seq: number; readonly settings: WorkgroupSettings; readonly author: string }
-  | { readonly status: 'invalid'; readonly seq: number };
+  | {
+      readonly status: 'set';
+      readonly seq: number;
+      readonly ts: string;
+      readonly id: string;
+      readonly settings: WorkgroupSettings;
+      readonly author: string;
+    }
+  | { readonly status: 'invalid'; readonly seq: number; readonly ts: string; readonly id: string };
 
 const NONE: Current = { status: 'none' };
+
+/** The signed order (`ts`, then the event ID) of a header as one text: `ts` of a verified header has one fixed length,
+ *  so comparing these texts compares the pairs. */
+const orderKey = (ts: string, id: string): string => `${ts} ${id}`;
+
+/** The signed order of a `Current` (`orderKey`; the empty text, before every event, when none). */
+export const orderOf = (current: Current): string =>
+  current.status === 'none' ? '' : orderKey(current.ts, current.id);
+
+/** True when the signed `ts` is at most the hub's request window (`WINDOW_SECONDS`) after `receivedAt`, the time the
+ *  hub received the event; an event without one (a frame of the live stream, or this browser's own event read back
+ *  after the save) is bounded by `arrived`, this browser's clock when the event arrived, instead; a time that does not
+ *  parse is not in time. */
+export function signedInTime(ts: unknown, receivedAt: string | null, arrived: number): boolean {
+  try {
+    return parseTime(ts) <= (receivedAt === null ? arrived : parseTime(receivedAt)) + WINDOW_SECONDS * 1000;
+  } catch {
+    return false;
+  }
+}
+
+/** A checked `settings.workgroup` entry signed in time (`signedInTime`): a frame of the live stream is measured against
+ *  the time the reader stored it (`arrivedAt`), which never moves, so an event left out stays left out when this
+ *  browser's clock goes on; an entry stored without that time is measured against the clock of this read. */
+const counts = (entry: EventEntry): boolean =>
+  entry.header!.kind === KIND && signedInTime(entry.header!.ts, entry.receivedAt, entry.arrivedAt ?? Date.now());
 
 const currentOf = memoize((scope: ScopeEvents): Current => {
   let newest: Current = NONE;
   for (const entry of scope.entries.values()) {
-    if (entry.status !== 'verified' || entry.header!.kind !== KIND) continue;
-    if (newest.status !== 'none' && newest.seq > entry.scopeSeq) continue;
+    if (entry.status !== 'verified' || !counts(entry)) continue;
+    const ts = entry.header!.ts as string;
+    const id = entry.header!.id as string;
+    if (orderKey(ts, id) <= orderOf(newest)) continue;
     const settings = checkBody(entry.body);
     newest =
       settings === null
-        ? { status: 'invalid', seq: entry.scopeSeq }
-        : { status: 'set', seq: entry.scopeSeq, settings, author: entry.header!.author as string };
+        ? { status: 'invalid', seq: entry.scopeSeq, ts, id }
+        : { status: 'set', seq: entry.scopeSeq, ts, id, settings, author: entry.header!.author as string };
   }
   return newest;
 });
@@ -297,12 +341,21 @@ export const selectCurrent =
     return scope === undefined ? NONE : currentOf(scope);
   };
 
+/** The latest signed `ts` of the scope's checked `settings.workgroup` events, also of one sealed under an epoch this
+ *  user holds no key of (`locked`): a new event is signed after it (module comment); null when there is none. */
+const newestTsOf = memoize((scope: ScopeEvents): string | null => {
+  let newest: string | null = null;
+  for (const entry of scope.entries.values()) {
+    if ((entry.status !== 'verified' && entry.status !== 'locked') || !counts(entry)) continue;
+    const ts = entry.header!.ts as string;
+    if (newest === null || ts > newest) newest = ts;
+  }
+  return newest;
+});
+
 /** Settings of a `Current` (the defaults when none or invalid). */
 export const settingsOf = (current: Current): WorkgroupSettings =>
   current.status === 'set' ? current.settings : DEFAULTS;
-
-/** The `scope_seq` of a `Current` (0 when none). */
-export const seqOf = (current: Current): number => (current.status === 'none' ? 0 : current.seq);
 
 /** A refused save with a catalog code. */
 export class SettingsError extends Error {
@@ -319,17 +372,17 @@ function refuse(code: string): never {
   throw new SettingsError(code);
 }
 
-/** Seals and sends the settings (module comment); returns the event's `scope_seq`. */
+/** Seals and sends the settings (module comment); returns the signed order of the own event (`orderOf`). */
 export async function saveSettings(
   context: TasksContext,
   input: {
     readonly org: string;
     readonly wg: string;
     readonly settings: WorkgroupSettings;
-    readonly base: number;
+    readonly base: string;
     readonly overwrite?: boolean;
   },
-): Promise<number> {
+): Promise<string> {
   const { store } = context;
   const { userId, identity } = store.getState().me;
   const entry = orgEntry(store.getState().orgs, input.org);
@@ -338,19 +391,27 @@ export async function saveSettings(
   const log = entry.log ?? refuse('log_empty');
   if (!log.state.canWriteWg(userId, input.wg)) refuse('forbidden');
   if (checkBody(input.settings) === null) refuse('params_invalid');
-  if (!input.overwrite && seqOf(selectCurrent(input.wg)(store.getState())) > input.base) refuse('settings_conflict');
+  const current = selectCurrent(input.wg)(store.getState());
+  if (!input.overwrite && orderOf(current) > input.base) refuse('settings_conflict');
   const epoch = log.state.epoch(WG, input.wg);
   const key = entry.keys.get(epochKey(WG, input.wg, epoch)) ?? refuse('epoch_stale');
-  const now = context.now();
+  const scope = store.getState().events[input.wg];
+  const newest = scope === undefined ? null : newestTsOf(scope);
+  const clock = context.now();
+  const latest = newest === null ? null : parseTime(newest);
+  if (latest !== null && latest >= clock + WINDOW_SECONDS * 1000) refuse('time_skew');
+  const now = latest === null ? clock : Math.max(clock, latest + 1);
+  const id = uuid7(now);
+  const ts = formatTime(now);
   const header = newHeader({
-    id: uuid7(now),
+    id,
     org: input.org,
     scope: WG,
     scope_id: input.wg,
     epoch,
     author: userId,
     kind: KIND,
-    ts: formatTime(now),
+    ts,
     lh: log.head.seq,
     wg: input.wg,
   });
@@ -361,5 +422,5 @@ export async function saveSettings(
     throw new HubError('unavailable', 200);
   }
   await context.ingest(input.org, input.wg, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
-  return result.scope_seq as number;
+  return orderKey(ts, id);
 }

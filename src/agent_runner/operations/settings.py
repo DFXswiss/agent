@@ -6,9 +6,19 @@ scope key) to `keep`: the body must be exactly `{repositories, protected_branche
 shapes, optionally with `merge_criteria` and `separate_duties` (KOR-51, ADR-094 sections 5 and 6) and
 `unsigned_commits` (FIX-03: whether `github.commit` may leave a commit unsigned on request; default false) and
 `fixed_tasks` (CI-04: the fixed task of a repository, spec 16 sections 17.3 and 17.9; default none), else the event is
-refused (`settings_invalid`). The latest event per workgroup wins by the hub's scope order
-(`scope_seq`); it is kept as received with the author's verified signing key (`runner.workgroup_settings`) and opened
-again only into memory (`load`).
+refused (`settings_invalid`). The latest event per workgroup wins by its signed header (`ts`, then the
+event ID), never by the hub's scope order (`scope_seq`) or the arrival order, so an older event served again never
+replaces a newer one (ADR-039); it is kept as received with the author's verified signing key
+(`runner.workgroup_settings`) and opened again only into memory (`load`). The signed `ts` is read from the stored
+header, so a row kept before this rule needs no migration. Such a row holds the event at the highest scope position;
+when that event was signed before another one the device had already handled (a writer whose clock was behind), the
+row keeps it, while the web client and the tool show the later-signed one, until an event signed after the row's
+arrives - which every writer's next save is, since it signs after the latest signed event of the scope.
+
+The signed `ts` counts only within the request window of the hub (`TIME_WINDOW_S`, 120 seconds): an event signed more
+than that after the hub received it (`received_at`) is refused (`time_skew`, `signed_in_time`), so no event wins by a
+time ahead of the clocks; the web client and the tool leave such an event out as well. A row kept before this rule
+whose `ts` is more than the window ahead of the database clock gives way to the next event, whatever its signed time.
 
 Without any verified event a workgroup has the defaults: no repository list, no protected branch (ADR-079 section 3,
 A17: GitHub's own branch protection applies; a workgroup may set its own list), pull requests as drafts.
@@ -25,16 +35,21 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.operations.rules import DEFAULT_PROTECTED
 from agent_runner.operations.stored import open_stored
+from agent_runner.sync.http import TIME_WINDOW_S
 
 INVALID = "settings_invalid"
+TIME_SKEW = "time_skew"
 KEYS = frozenset({"repositories", "protected_branches", "pr_draft_default"})
 OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits", "fixed_tasks"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
@@ -154,6 +169,16 @@ def parse(body: Mapping[str, object]) -> WorkgroupSettings:
     )
 
 
+def signed_in_time(ts: object, received_at: object) -> bool:
+    """True when the signed `ts` is at most `TIME_WINDOW_S` seconds after `received_at`, the time the hub received the
+    event (module docstring); a time that does not parse is not in time."""
+    try:
+        signed, received = parse_time(ts), parse_time(received_at)
+    except CryptoError:
+        return False
+    return signed <= received + timedelta(seconds=TIME_WINDOW_S)
+
+
 async def keep(
     conn: AsyncConnection[Any],
     *,
@@ -164,13 +189,19 @@ async def keep(
     author_sig: str,
     sealed: Mapping[str, object],
 ) -> bool:
-    """Store the event when it is later than the stored one of its workgroup; True when it was stored."""
+    """Store the event when its signed header (`ts`, then the event ID) is later than the stored one of its
+    workgroup, or when the stored one was signed more than `TIME_WINDOW_S` seconds ahead of the database clock (a row
+    kept before the window applied, module docstring); True when it was stored."""
     cur = await conn.execute(
         "INSERT INTO runner.workgroup_settings (wg_id, org_id, event_id, scope_seq, author_sig, sealed)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id) DO UPDATE SET org_id = EXCLUDED.org_id,"
         " event_id = EXCLUDED.event_id, scope_seq = EXCLUDED.scope_seq, author_sig = EXCLUDED.author_sig,"
-        " sealed = EXCLUDED.sealed WHERE runner.workgroup_settings.scope_seq < EXCLUDED.scope_seq",
-        (wg_id, org_id, event_id, scope_seq, author_sig, Jsonb(dict(sealed))),
+        " sealed = EXCLUDED.sealed"
+        " WHERE (EXCLUDED.sealed -> 'header' ->> 'ts', EXCLUDED.event_id)"
+        " > (runner.workgroup_settings.sealed -> 'header' ->> 'ts', runner.workgroup_settings.event_id)"
+        " OR (runner.workgroup_settings.sealed -> 'header' ->> 'ts')::timestamptz"
+        " > now() + make_interval(secs => %s)",
+        (wg_id, org_id, event_id, scope_seq, author_sig, Jsonb(dict(sealed)), TIME_WINDOW_S),
     )
     return cur.rowcount == 1
 

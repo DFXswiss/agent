@@ -2,10 +2,16 @@
 sections 9 and 10, ADR-054; twin of `web/src/core/wg-settings/settings.ts`).
 
 The settings are a `settings.workgroup` event of the workgroup scope, sealed with the workgroup's current key and
-signed by the user (`POST /v1/events`); the newest verified one (by `scope_seq`) wins, a body that does not fit the
-contract counts as `invalid` and the defaults apply. Writing needs `wg:write` (checked here against the verified log,
-and again by the hub). Repositories are `owner/name` (stored lower case, duplicates dropped, at most 500); an empty list
-allows every repository the user's GitHub connection reaches. Protected branch patterns: at most 100.
+signed by the user (`POST /v1/events`); the newest verified one wins by its signed header (`ts`, then the event ID),
+never by the hub's `scope_seq`, as the runner decides (ADR-039); a body that does not fit the contract counts as
+`invalid` and the defaults apply. A new event is signed at least one millisecond after the latest signed one of the
+scope, also one under an epoch this user holds no key of, so it wins also when this device's clock is behind the one
+that wrote it. As the runner does, an event signed more than the hub's request window (`TIME_WINDOW_S`, 120 seconds)
+after the hub received it is left out (`signed_in_time`), and a save is refused (`hub_refused`, `time_skew`) when the
+latest signed event is that far ahead of this device's clock. Writing needs `wg:write` (checked here against the
+verified log, and again by the hub). Repositories are `owner/name` (stored lower case, duplicates dropped, at most
+500); an empty list allows every repository the user's GitHub connection reaches. Protected branch patterns: at most
+100.
 
 - `repos list|allow|disallow --wg`: the list, and a change of it;
 - `wg settings --wg`: shows the settings, or with `--protected-branch` / `--pr-draft-default` sets them; the merge
@@ -20,6 +26,7 @@ allows every repository the user's GitHub connection reaches. Protected branch p
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_platform.account import Account
@@ -27,8 +34,11 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
+from agent_runner.crypto.encoding import format_time, parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.sync.http import TIME_WINDOW_S
 
 KIND = "settings.workgroup"
 DEFAULT_PROTECTED: tuple[str, ...] = ()
@@ -104,28 +114,73 @@ def _place(account: Account, wg: str) -> str:
     return find_org(account, uuid_argument(wg))
 
 
+def signed_in_time(ts: object, received_at: object) -> bool:
+    """True when the signed `ts` is at most `TIME_WINDOW_S` seconds after `received_at`, the time the hub received the
+    event (module docstring); a time that does not parse is not in time. The twin of
+    `agent_runner.operations.settings.signed_in_time`, which this tool does not import: that module needs the
+    database driver of the runner."""
+    try:
+        signed, received = parse_time(ts), parse_time(received_at)
+    except CryptoError:
+        return False
+    return signed <= received + timedelta(seconds=TIME_WINDOW_S)
+
+
 def current(account: Account, wg: str) -> dict[str, Any]:
-    """`{status: none|set|invalid, seq, settings, author}` of the newest verified settings event."""
+    """`{status: none|set|invalid, seq, ts, settings, author}` of the newest readable verified settings event signed
+    in time (module docstring), and `newest_ts`, the latest signed time of every such event, also of one sealed under
+    an epoch this user holds no key of: a new event is signed after it. `unverified` counts the events left out, also
+    those signed out of time."""
     org = _place(account, wg)
     items, _last = pull(account, wg, {"kinds": KIND})
-    events, skipped = open_all(account, org, (WG, wg), items)
-    found: dict[str, Any] = {"status": "none", "seq": 0, "settings": DEFAULTS, "author": None}
-    for event in sorted(events, key=lambda item: int(item["seq"])):
-        if event.get("locked"):
-            continue
+    received = {item.get("scope_seq"): item.get("received_at") for item in items if isinstance(item, dict)}
+    opened, skipped = open_all(account, org, (WG, wg), items)
+    events = [event for event in opened if signed_in_time(event["ts"], received.get(event["seq"]))]
+    skipped += len(opened) - len(events)
+    newest_ts = max((str(event["ts"]) for event in events), default=None)
+    found: dict[str, Any] = {"status": "none", "seq": 0, "ts": None, "settings": DEFAULTS, "author": None}
+    readable = [event for event in events if not event.get("locked")]
+    if readable:
+        event = max(readable, key=lambda item: (str(item["ts"]), str(item["id"])))
         settings = check_body(event.get("body"))
-        status = "invalid" if settings is None else "set"
-        found = {"status": status, "seq": event["seq"], "settings": settings or DEFAULTS, "author": event["author"]}
+        found = {
+            "status": "invalid" if settings is None else "set",
+            "seq": event["seq"],
+            "ts": event["ts"],
+            "settings": settings or DEFAULTS,
+            "author": event["author"],
+        }
     writable = account.org_log(org).state.can_write_wg(account.user_id, wg)
-    return {"org_id": org, "wg_id": wg, **found, "writable": writable, "unverified": skipped}
+    return {
+        "org_id": org,
+        "wg_id": wg,
+        **found,
+        "newest_ts": newest_ts,
+        "writable": writable,
+        "unverified": skipped,
+    }
 
 
-def save(account: Account, wg: str, settings: dict[str, Any]) -> dict[str, Any]:
-    """Seal and send new settings (`no_write_access` without `wg:write`)."""
+def signed_after(newest: str | None) -> str:
+    """The time to sign a new settings event at: now, but at least one millisecond after `newest` (module docstring);
+    `hub_refused` with `time_skew` when that is `TIME_WINDOW_S` seconds or more ahead of this device's clock, as
+    readers would leave such an event out."""
+    now = datetime.now(UTC)
+    if newest is None:
+        return format_time(now)
+    latest = parse_time(newest)
+    if latest >= now + timedelta(seconds=TIME_WINDOW_S):
+        raise PlatformError("hub_refused", hub_error="time_skew")
+    return format_time(max(now, latest + timedelta(milliseconds=1)))
+
+
+def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None = None) -> dict[str, Any]:
+    """Seal and send new settings, signed after `newest`, the latest signed time of the scope's settings events
+    (`current`'s `newest_ts`; `no_write_access` without `wg:write`)."""
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
-    seq = post_event(account, seal(account, org, (WG, wg), KIND, settings, wg=wg))
+    seq = post_event(account, seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg))
     return {"org_id": org, "wg_id": wg, "status": "set", "seq": seq, "settings": settings, "author": account.user_id}
 
 
@@ -168,7 +223,8 @@ def repos_change(account: Account, wg: str, names: list[str], allow: bool) -> di
         return {**_repos_result(shown), "changed": False}
     if len(repositories) > MAX_REPOSITORIES:
         raise PlatformError("invalid_argument", reason="too_many")
-    return {**_repos_result(save(account, wg, {**settings, "repositories": repositories})), "changed": True}
+    saved = save(account, wg, {**settings, "repositories": repositories}, shown["newest_ts"])
+    return {**_repos_result(saved), "changed": True}
 
 
 def merge_settings(settings: dict[str, Any], merge: dict[str, Any]) -> dict[str, Any]:
@@ -240,7 +296,7 @@ def wg_settings(
         settings["protected_branches"] = values
     if draft is not None:
         settings["pr_draft_default"] = draft == "true"
-    return save(account, wg, settings)
+    return save(account, wg, settings, shown["newest_ts"])
 
 
 def wg_rename(account: Account, wg: str, name: str) -> dict[str, Any]:
