@@ -10,6 +10,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,7 +27,8 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool, make_tool, pair_user
 from .fakes import telegram as fake
-from .fakes.relay import opened, relay as relay_of, respond
+from .fakes.relay import opened, respond
+from .fakes.relay import relay as relay_of
 from .hubfake import HubFake, User
 from .seeding import assign_device
 
@@ -112,12 +114,21 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert credentials.valid_body(telegrambot.KIND, body)
     # a new connect replaces the stored record (its accounts as well), as the web does
     with_accounts(tool, 555)
+    report = {"state": "ok", "state_at": LINKED_AT, "refused": 2, "blocked": 1}
+    fake.state(hub).reports[account.id] = report
+    # the same bot again keeps the reported state (the hub's mirror row is unchanged)
+    code, same = connect(tool, "--confirm-notice")
+    assert (code, same["version"]) == (0, 3)
+    assert tool.run("telegram", "status")[1]["state"] == {"bot_id": 123456789, **report}
     code, again = connect(tool, "--confirm-notice", token=OTHER_TOKEN)
-    assert (code, again["version"], again["bot_id"]) == (0, 3, 987654321)
-    assert tool.run("telegram", "status")[1]["bot"]["accounts"] == []
+    assert (code, again["version"], again["bot_id"]) == (0, 4, 987654321)
+    code, after = tool.run("telegram", "status")
+    assert after["bot"]["accounts"] == []
+    # another bot starts its state again, as the hub's mirror does
+    assert after["state"] == {"bot_id": 987654321, "state": "unchecked", "state_at": None, "refused": 0, "blocked": 0}
     assert fake.state(hub).use == {987654321: account.id}
     captured = capfd.readouterr()
-    no_token_anywhere(hub, done, shown, again, captured.out, captured.err)
+    no_token_anywhere(hub, done, shown, same, again, after, captured.out, captured.err)
 
 
 def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
@@ -164,6 +175,89 @@ def test_another_refusal_of_the_write_stays_the_hubs(tool: Tool, hub: HubFake, a
     assert (code, refused["error"], refused["hub_error"]) == (1, "hub_refused", "forbidden")
     hub.override("r_credential_put", lambda request, body, kind: (409, {"error": "id_conflict"}))
     assert connect(tool, "--confirm-notice")[1]["hub_error"] == "id_conflict"
+
+
+def dropped(_body: object, _request: object) -> None:
+    """The hub double closes the connection without an answer: a network error of the tool's request."""
+    raise ConnectionResetError("the test drops the connection")
+
+
+FAILURES: dict[str, tuple[tuple[str, str], Any]] = {
+    "read_500": (("GET", telegrambot.PATH), lambda _body, _request: (500, {"error": "internal"})),
+    "read_dropped": (("GET", telegrambot.PATH), dropped),
+    "write_500": (("PUT", telegrambot.PATH), lambda _body, _request: (500, {"error": "internal"})),
+    "write_503": (("PUT", telegrambot.PATH), lambda _body, _request: (503, {"error": "unavailable"})),
+    "write_400": (
+        ("PUT", telegrambot.PATH),
+        lambda _body, _request: (400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}),
+    ),
+    "write_version_conflict": (("PUT", telegrambot.PATH), lambda _body, _request: (409, {"error": "version_conflict"})),
+    "write_bot_in_use": (
+        ("PUT", telegrambot.PATH),
+        lambda _body, _request: (409, {"error": "id_conflict", "detail": {"reason": "bot_in_use"}}),
+    ),
+    "write_dropped": (("PUT", telegrambot.PATH), dropped),
+}
+
+
+def files_hold(root: Path, needle: bytes) -> list[Path]:
+    return [path for path in root.rglob("*") if path.is_file() and needle in path.read_bytes()]
+
+
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+def test_the_token_stays_out_of_every_failure_of_connect(
+    *,
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+) -> None:
+    """Every error path of `telegram connect`: the hub's refusals, its 5xx and a dropped connection, on the read of the
+    stored record and on the write. The token is in no answer, exception, log, output, file or plaintext body."""
+    caplog.set_level(logging.DEBUG)
+    route, hook = FAILURES[failure]
+    hub.hooks[route] = hook
+    code, document = connect(tool, "--confirm-notice")
+    assert code == 1, document
+    if failure == "write_bot_in_use":
+        assert document["error"] == "bot_in_use"
+    del hub.hooks[route]
+    # the same path called directly: the exception itself and its fields name no token
+    hub.hooks[route] = hook
+    args = argparse.Namespace(confirm_notice=True, username="my_orchestrator_bot")
+    with opened_account(tool) as opened_by, pytest.raises(PlatformError) as raised:
+        telegrambot.connect(opened_by, args, Context(tool.env, io.StringIO(TOKEN)))
+    del hub.hooks[route]
+    error = raised.value
+    assert error.code == document["error"]
+    for text in (str(error), repr(error), repr(error.args), json.dumps(error.fields), json.dumps(error.detail)):
+        assert CANARY not in text
+    assert error.__context__ is None or CANARY not in repr(error.__context__)
+    captured = capfd.readouterr()
+    no_token_anywhere(hub, document, captured.out, captured.err, caplog.text)
+    assert files_hold(tool.root, CANARY.encode()) == []
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("telegram", "connect", "--confirm-notice", TOKEN),
+        ("telegram", "connect", "--confirm-notice", f"--token={TOKEN}"),
+        ("telegram", "connect", "--confirm-notice", "--username", TOKEN),
+    ],
+)
+def test_a_token_given_on_the_command_line_is_refused_without_repeating_it(
+    tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str], argv: tuple[str, ...]
+) -> None:
+    """The token is read from stdin only: a token on the command line is not taken, and the refusal does not echo it."""
+    code, document = tool.run(*argv)
+    assert (code, document["error"]) == (1, "invalid_argument")
+    captured = capfd.readouterr()
+    no_token_anywhere(hub, document, captured.out, captured.err)
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
 
 
 def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account: User) -> None:
@@ -265,9 +359,27 @@ def test_disconnect_reports_another_refusal() -> None:
 # --- link -----------------------------------------------------------------------------------------------------------
 
 
-def hosted(hub: HubFake, user: User, device: str | None, phase: object = "running") -> None:
+def hosted(hub: HubFake, user: User, device: str | None, phase: str = "running") -> None:
+    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it (the fake checks the contract)."""
     session = None if device is None else {"session_id": uuid7(), "state": "idle", "device_id": device}
-    fake.state(hub).hosted[user.id] = {"task_id": uuid7(), "session": session, "status": {"phase": phase}}
+    fake.state(hub).hosted[user.id] = {
+        "task_id": uuid7(),
+        "org_id": uuid7(),
+        "wg_id": uuid7(),
+        "task_state": "open",
+        "created_at": LINKED_AT,
+        "session": session,
+        "agent": None,
+        "status": {
+            "phase": phase,
+            "step": None,
+            "since": LINKED_AT,
+            "reason": None,
+            "until": None,
+            "resumable": False,
+            "prompt_waiting": False,
+        },
+    }
 
 
 def expected_hash(code: str) -> str:
@@ -341,18 +453,24 @@ def test_link_needs_the_bot_room_and_the_hosted_orchestrator_on_a_known_device(
     _org, _wg, device = assign_device(tool, hub, account)
     assert tool.run("telegram", "link")[1]["reason"] == "no_telegram_bot"
     assert connect(tool, "--confirm-notice")[0] == 0
-    for case in ("none", "no_session", "stopped", "no_status"):
+    # every phase without a main session that takes a link, as the contract names them
+    others = ("closed", "ended", "stopping", "waiting", "starting")
+    for case in ("none", "no_session", "no_device", "no_status", *others):
         if case == "none":
             fake.state(hub).hosted.pop(account.id, None)
         elif case == "no_session":
             hosted(hub, account, None)
-        elif case == "stopped":
-            hosted(hub, account, device, "ended")
+        elif case == "no_device":
+            hosted(hub, account, device)
+            fake.state(hub).hosted[account.id]["session"]["device_id"] = None
+        elif case == "no_status":
+            fake.state(hub).raw_hosted[account.id] = {"orchestrator": {"session": {"device_id": device}, "status": "x"}}
         else:
-            fake.state(hub).hosted[account.id] = {"session": {"device_id": device}, "status": "x"}
+            hosted(hub, account, device, case)
         code, refused = tool.run("telegram", "link")
         assert (code, refused["error"], refused["reason"]) == (1, "no_device", "no_orchestrator"), case
         assert "hosted orchestrator" in refused["next"]
+        fake.state(hub).raw_hosted.clear()
     hosted(hub, account, uuid7())  # a device the verified logs do not name
     assert tool.run("telegram", "link")[1]["reason"] == "device_not_assigned"
     hosted(hub, account, device)

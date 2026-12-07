@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import logging
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from typing import Any
 import pytest
 
 from agent_guest import profiles
+from agent_hub.agents import scope as hub_scope
 from agent_platform import connector, relay, tasks, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -172,6 +174,65 @@ def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
     assert len(hub.events[placed["wg"]]) == events
 
 
+def dropped(_body: object, _request: object) -> None:
+    """The hub double closes the connection without an answer: a network error behind the relay."""
+    raise ConnectionResetError("the test drops the connection")
+
+
+def refused_by_relay(_message: dict[str, Any]) -> bytes:
+    """The runner refuses the relayed request (`{"ok": false, "error": <code>}`)."""
+    return (json.dumps({"id": 1, "ok": False, "error": "refused"}) + "\n").encode()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["check_500", "check_dropped", "prompt_500", "prompt_403", "prompt_409", "prompt_dropped", "relay_refused"],
+)
+def test_the_text_stays_out_of_every_failure(
+    *,
+    orch: Tool,
+    hub: HubFake,
+    vm_relay: RelayFake,
+    placed: dict[str, str],
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+) -> None:
+    """Every error path after the input check - the hub's refusals and 5xx, a dropped connection behind the relay, the
+    runner's refusal of the relay: the command fails, names no text, writes nothing else and pairs nothing."""
+    caplog.set_level(logging.DEBUG)
+    prompts = ("POST", f"/v1/tasks/{placed['task']}/prompts")
+    check = ("GET", "/v1/me/orchestrator")
+    hooks: dict[str, tuple[tuple[str, str], Any]] = {
+        "check_500": (check, lambda _body, _request: (500, {"error": "internal"})),
+        "check_dropped": (check, dropped),
+        "prompt_500": (prompts, lambda _body, _request: (500, {"error": "internal"})),
+        "prompt_403": (prompts, lambda _body, _request: (403, {"error": "forbidden"})),
+        "prompt_409": (prompts, lambda _body, _request: (409, {"error": "state_conflict"})),
+        "prompt_dropped": (prompts, dropped),
+    }
+    if failure in hooks:
+        route, hook = hooks[failure]
+        hub.hooks[route] = hook
+    else:
+        vm_relay.answer = refused_by_relay
+    events = len(hub.events[placed["wg"]])
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert code == 1, document
+    assert document["error"] != "not_orchestrator"
+    assert len(hub.events[placed["wg"]]) == events
+    # no write but the refused prompt itself: no pairing, no claim, no session start
+    assert set(writes(hub, since)) <= {prompts}
+    if failure.startswith("check") or failure == "relay_refused":
+        assert writes(hub, since) == []
+    captured = capfd.readouterr()
+    for text in (json.dumps(document), captured.out, captured.err, caplog.text, json.dumps(vm_relay.lines)):
+        assert SECRET not in text
+    assert SECRET.encode() not in b"".join(hub.bodies)
+    assert [path for path in orch.root.rglob("*") if path.is_file() and SECRET.encode() in path.read_bytes()] == []
+
+
 def test_is_orchestrator_needs_an_object_answer() -> None:
     assert telegramprompt.is_orchestrator([], SESSION, OTHER) is False
     assert telegramprompt.is_orchestrator(view(OTHER, SESSION), SESSION, OTHER) is True
@@ -287,16 +348,33 @@ def test_session_allowed_is_unchanged() -> None:
     )
 
 
+ORCHESTRATION_WRITES = {
+    ("POST", "/v1/tasks"),
+    ("POST", "/v1/tasks/{task}/prompts"),
+    ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
+    ("POST", "/v1/tasks/{task}/close"),
+    ("POST", "/v1/sessions/{session}/control"),
+    ("PUT", "/v1/tasks/{task}/modes/{mode}"),
+    ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+}
+"""The writes of the hosted orchestrator's agent as they were before the Telegram channel (ADR-320 section 3)."""
+
+
+def test_the_hubs_rule_for_the_orchestrators_writes_is_unchanged() -> None:
+    """Read only: the hub admits the same writes of the orchestrator's agent; the Telegram routes add none."""
+    assert set(hub_scope.ORCHESTRATION_WRITES) == ORCHESTRATION_WRITES
+    for method, route in (
+        ("PUT", "/v1/me/credentials/{kind}"),
+        ("DELETE", "/v1/me/credentials/{kind}"),
+        ("PUT", "/v1/device/telegram/{owner}"),
+        ("POST", "/v1/device-requests"),
+    ):
+        assert not hub_scope.orchestration_allowed(method, route, "browser"), (method, route)
+    assert hub_scope.orchestration_allowed("GET", "/v1/me/telegram", "browser")
+
+
 def test_the_runners_relay_rule_for_the_orchestrator_is_unchanged() -> None:
-    assert set(scope.ORCHESTRATION_WRITES) == {
-        ("POST", "/v1/tasks"),
-        ("POST", "/v1/tasks/{task}/prompts"),
-        ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
-        ("POST", "/v1/tasks/{task}/close"),
-        ("POST", "/v1/sessions/{session}/control"),
-        ("PUT", "/v1/tasks/{task}/modes/{mode}"),
-        ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
-    }
+    assert set(scope.ORCHESTRATION_WRITES) == ORCHESTRATION_WRITES
     task = "0193000a-0000-7000-8000-00000000000e"
     assert scope.relay_allowed("orchestrator", "POST", f"/v1/tasks/{task}/prompts")
     assert scope.relay_allowed("orchestrator", "GET", "/v1/me/orchestrator")

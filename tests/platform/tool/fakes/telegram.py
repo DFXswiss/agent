@@ -3,20 +3,37 @@
 
 - `PUT /v1/me/credentials/telegram_bot` needs the plaintext `bot_id` (`400 request_invalid`, pointer `/bot_id`,
   without it; and for every other kind with it); the bot of another user is `409 id_conflict` with reason
-  `bot_in_use` and nothing is stored; the mirror `use` keeps one user per bot, and a deleted record frees it;
+  `bot_in_use` and nothing is stored; the mirror `use` keeps one user per bot, a write with another bot starts its
+  state again (`unchecked`, zero counters: `agent_hub.telegram.store.mirror`), and a deleted record frees it;
 - `GET /v1/me/telegram`: `{"telegram": null}` without a record, else the state the device reported (`reports`, by
   default `unchecked` with zero counters);
 - `GET /v1/me/orchestrator`: `orchestrator` of the user (`hosted`, by default none).
+
+The request body of the write and every answer the fake derives are checked against their contracts
+(`contracts/api/me-credential-put.request.json`, `me-telegram-get.response.json`, `me-orchestrator-get.response.json`),
+so the double cannot drift from the hub's shapes; only `raw` and `raw_hosted` (a hub of another shape, on purpose)
+are left unchecked.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, cast
+
+from tests.platform.contracts.harness import Contracts
 
 from ..hubfake import HubFake, Json, Request
 
 KIND = "telegram_bot"
+PUT_REQUEST = "api/me-credential-put.request.json"
+TELEGRAM_RESPONSE = "api/me-telegram-get.response.json"
+ORCHESTRATOR_RESPONSE = "api/me-orchestrator-get.response.json"
+
+
+@cache
+def contracts() -> Contracts:
+    return Contracts.load()
 
 
 @dataclass
@@ -28,6 +45,8 @@ class Telegram:
     """The answer `orchestrator` of `GET /v1/me/orchestrator` per user."""
     raw: dict[str, object] = field(default_factory=dict)
     """A whole answer of `GET /v1/me/telegram` per user instead of the derived one (a hub of another shape)."""
+    raw_hosted: dict[str, object] = field(default_factory=dict)
+    """A whole answer of `GET /v1/me/orchestrator` per user instead of `hosted` (a hub of another shape)."""
 
 
 def state(hub: HubFake) -> Telegram:
@@ -47,14 +66,19 @@ def install(hub: HubFake) -> None:
         plain = {name: value for name, value in body.items() if name != "bot_id"}
         if (kind == KIND) != (bot_id is not None):
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
+        contracts().validate(PUT_REQUEST, body)
         user = cast(str, request.user)
-        if kind == KIND and found.use.get(bot_id, user) != user:
+        if bot_id is None:
+            return original_put(request, plain, kind)
+        if found.use.get(bot_id, user) != user:
             return 409, {"error": "id_conflict", "detail": {"reason": "bot_in_use"}}
         status, answer = original_put(request, plain, kind)
-        if status == 200 and kind == KIND:
+        if status == 200:
             for other, owner in list(found.use.items()):
-                if owner == user:
+                if owner == user and other != bot_id:
+                    # another bot: the mirror's row starts again (`agent_hub.telegram.store.mirror`)
                     del found.use[other]
+                    found.reports.pop(user, None)
             found.use[bot_id] = user
         return status, answer
 
@@ -73,13 +97,18 @@ def install(hub: HubFake) -> None:
         if user in found.raw:
             return 200, found.raw[user]
         bot = next((bot for bot, owner in found.use.items() if owner == user), None)
-        if bot is None:
-            return 200, {"telegram": None}
         report = found.reports.get(user, {"state": "unchecked", "state_at": None, "refused": 0, "blocked": 0})
-        return 200, {"telegram": {"bot_id": bot, **report}}
+        answer = {"telegram": None if bot is None else {"bot_id": bot, **report}}
+        contracts().validate(TELEGRAM_RESPONSE, answer)
+        return 200, answer
 
     def orchestrator(request: Request, body: Any) -> tuple[int, Any]:
-        return 200, {"orchestrator": found.hosted.get(cast(str, request.user))}
+        user = cast(str, request.user)
+        if user in found.raw_hosted:
+            return 200, found.raw_hosted[user]
+        answer = {"orchestrator": found.hosted.get(user)}
+        contracts().validate(ORCHESTRATOR_RESPONSE, answer)
+        return 200, answer
 
     hub.override("r_credential_put", put)
     deleting = r"/v1/me/credentials/(?P<kind>[a-z_]+)"

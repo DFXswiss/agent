@@ -2,8 +2,8 @@
 twin of `web/src/core/credentials/telegram.ts`, settings section "Telegram").
 
 The bot is the credential record `telegram_bot` (`contracts/credentials/telegram_bot.json`), sealed under the user's
-`CK` like every record (`credentials.put_record`/`read_record`, the body check `credentials.valid_telegram_bot`); the hub
-never sees the token. A command of the user's agent, never of the hosted orchestrator: none is in
+`CK` like every record (`credentials.put_record`/`read_record`, the body check `credentials.valid_telegram_bot`); the
+hub never sees the token. A command of the user's agent, never of the hosted orchestrator: none is in
 `relay.SESSION_ALLOWED`, and the hub admits none of their writes for that agent (`ORCHESTRATION_WRITES`).
 
 - `telegram status`: the stored bot as far as it may be shown - bot ID, username, the linked accounts (Telegram user
@@ -59,7 +59,8 @@ LINK_KIND = "telegram.link"
 LINK_CODE_BYTES = 5
 """40 random bits: 8 Crockford-32 characters."""
 LINK_PHASES = ("running", "connecting", "paused")
-"""The phases of the hosted orchestrator whose main session takes a link (`status.phase` of `GET /v1/me/orchestrator`)."""
+"""The phases of the hosted orchestrator whose main session takes a link (`status.phase` of
+`GET /v1/me/orchestrator`)."""
 LINK_ENDS = frozenset({"done", "failed"})
 LINK_FAILURES = {"timeout": "expired", "code_invalid": "code_invalid"}
 STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
