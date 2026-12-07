@@ -58,9 +58,18 @@ def index(hub: HubFake) -> Index:
 
 
 def device_link(
-    hub: HubFake, user: User, task: str, repo: str, number: int, *, sealed: bool = True, session: str | None = None
+    hub: HubFake,
+    user: User,
+    task: str,
+    repo: str,
+    number: int,
+    *,
+    sealed: bool = True,
+    session: str | None = None,
+    adopted: bool = False,
 ) -> Json:
-    """A link the device of the task registered under the workgroup's current epoch (`user` holds the key)."""
+    """A link the device of the task registered under the workgroup's current epoch (`user` holds the key); `adopted`:
+    its session found the pull request open already (CI-02)."""
     row = hub.tasks[task]["task"]
     wg, org = row["wg_id"], row["org_id"]
     epoch = hub.orgs[org].log.state.epoch(WG, wg)
@@ -76,6 +85,7 @@ def device_link(
         origin=f"device:{session}",
         repo=repo,
         number=number,
+        adopted=adopted,
     )
     link = {
         "wg": wg,

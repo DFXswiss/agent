@@ -196,6 +196,20 @@ describe('readInvolvement', () => {
     }
   });
 
+  it('never shows a pull request the session took over as opened', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: REF, adopted: true });
+    const link = await openLink(t.store, t.org, t.wg, 1, row.tag, row);
+    expect([link.adopted, link.pull]).toEqual([true, REF]);
+    // without a row the adopted link stands for itself; a row of its session in that role replaces it
+    t.client.on(route(t, link.tag), () => EMPTY);
+    expect((await readInvolvement(t.context, t.org, t.wg, { link })).tasks[0]!.roles).toEqual(['adopted']);
+    const adopted = await involved(t, { role: 'adopted', minute: 1 });
+    t.client.on(route(t, link.tag), () => ({ ...EMPTY, involved: [adopted] }));
+    const found = await readInvolvement(t.context, t.org, t.wg, { link });
+    expect(found.tasks[0]!.unplaced.map((entry) => [entry.role, entry.at])).toEqual([['adopted', at(1)]]);
+  });
+
   it('looks a pull request up by its address, with or without a link', async () => {
     const t = await taskWorld();
     const link = await linkOf(t, t.me.id);

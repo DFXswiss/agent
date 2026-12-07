@@ -1557,6 +1557,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "type": "string",
                     "enum": [
                         "created",
+                        "adopted",
                         "pushed",
                         "rebased",
                         "resolved_conflicts",

@@ -12,6 +12,7 @@
       "type": "string",
       "enum": [
         "created",
+        "adopted",
         "pushed",
         "rebased",
         "resolved_conflicts",

@@ -8,7 +8,9 @@
 //   tag, task and origin (`device:<session>` or, for `asked`, `user:<person>`) with its tag recomputed (`openPrLink`):
 //   a row that does not open or does not fit the row shape is left out and counted (`unverified`). A link in an answer
 //   is an entry too (`openLink`; one whose body does not open is left out and counted like a row): a person's link
-//   `linked`, a device's link `created` unless a row of its session says so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
+//   `linked`, a device's link `created` (`adopted` when its session found the pull request open already, CI-02)
+//   unless a row of its session says so. The hub answers a tag nothing names with the empty form; an older hub without
+//   the route (`404`) gives nothing
 //   but the link the row already holds (`older` when every read was such a `404`). Any other failure is thrown.
 //   `truncated`: the hub cut a list, or the epochs together name more than `TASKS_MAX` tasks (the first ones stay).
 //   The answer covers the workgroup `wg` only; the tool's `pr show` reads every workgroup the person may read.
@@ -37,6 +39,7 @@ export const TASKS_MAX = 100;
 
 export const ROLES = [
   'created',
+  'adopted',
   'pushed',
   'rebased',
   'resolved_conflicts',
@@ -212,8 +215,9 @@ function linkEntry(link: PullLink, entries: readonly Entry[]): Entry | null {
   if (link.linkedBy !== null) {
     return { taskId: link.taskId, sessionId: null, userId: link.linkedBy, role: 'linked', at: link.createdAt };
   }
-  if (entries.some((entry) => entry.role === 'created' && entry.sessionId === link.sessionId)) return null;
-  return { taskId: link.taskId, sessionId: link.sessionId, userId: null, role: 'created', at: link.createdAt };
+  const role = link.adopted === true ? 'adopted' : 'created';
+  if (entries.some((entry) => entry.role === role && entry.sessionId === link.sessionId)) return null;
+  return { taskId: link.taskId, sessionId: link.sessionId, userId: null, role, at: link.createdAt };
 }
 
 /** Every task and session involved in the pull request of `target` in `wg` (module comment). */

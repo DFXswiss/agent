@@ -170,6 +170,26 @@ def test_the_state_is_read_through_the_owning_task_not_the_newest(tool: Tool, hu
     assert body_of(hub, requests_of(hub)[-1])["task_id"] == linked
 
 
+def test_a_pull_request_taken_over_is_never_shown_as_opened(tool: Tool, hub: HubFake, account: User) -> None:
+    """A session that found the pull request open already (CI-02) adopted it: its link and its row say `adopted`."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    task, other = new_task(tool, wg), new_task(tool, wg, "Continue it")
+    first, second = uuid7(), uuid7()
+    device_link(hub, account, task, *PULL, session=first, adopted=True)
+    # a row of the same session and role stands for the link; another session's adoption is its own entry
+    device_involvement(hub, account, task, PULL, "adopted", session=first, at=at(1))
+    device_involvement(hub, account, other, PULL, "adopted", session=second, at=at(2))
+    shown = tool.run("pr", "show", REF, "--no-status")[1]
+    assert shown["links"][0]["adopted"] is True
+    entries = shown["involved"]["entries"]
+    assert [(e["role"], e["session_id"]) for e in entries] == [("adopted", first), ("adopted", second)]
+    assert [t["roles"] for t in shown["involved"]["tasks"]] == [["adopted"], ["adopted"]]
+    # without a row the adopted link is its own entry
+    index(hub).involved.clear()
+    entries = tool.run("pr", "show", REF, "--no-status")[1]["involved"]["entries"]
+    assert [(e["role"], e["id"]) for e in entries] == [("adopted", None)]
+
+
 def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account: User) -> None:
     _org, wg, _device = assign_device(tool, hub, account)
     task, other = new_task(tool, wg), new_task(tool, wg, "Other")

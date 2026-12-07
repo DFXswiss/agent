@@ -16,8 +16,8 @@ then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
   the event cannot be read), `after_review` for a push after a review of the pull request (a push after a review is
   where fixes of findings come from; the entry says only the order) and `review`: the number of the reviewing session
   within its task (Review 1, Review 2: a session's verdict and its A38 comment are one review). The link counts as an
-  entry too: a person's link as `linked` with `user_id`, a device's link as `created` when no row of that operation
-  says so yet.
+  entry too: a person's link as `linked` with `user_id`, a device's link as `created` (`adopted` when its session found
+  the pull request open already, CI-02) when no row of that operation says so yet.
 - `tasks`: every task those name, newest first (by the time of its last part), with its verified title, state, roles,
   first and last time, every session (main sessions and the subagents under them, each with `kind` `main` or
   `subagent` and its own roles) and the people who asked it (`asked`).
@@ -44,6 +44,7 @@ from agent_runner.crypto.log.state import WG
 ROLES = frozenset(
     {
         "created",
+        "adopted",
         "pushed",
         "rebased",
         "resolved_conflicts",
@@ -118,8 +119,9 @@ def _link_entry(link: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str
     if link["origin"] == "person":
         role, session, person = "linked", None, link["linked_by"]
     else:
-        role, session, person = "created", link["session_id"], None
-        if any(entry["role"] == "created" and entry["session_id"] == session for entry in entries):
+        role = "adopted" if link.get("adopted") is True else "created"
+        session, person = link["session_id"], None
+        if any(entry["role"] == role and entry["session_id"] == session for entry in entries):
             return None
     return {
         "id": None,

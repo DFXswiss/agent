@@ -69,6 +69,7 @@
   "involved.session.subagent": "Subagent",
   "involved.sessions.more": "{count} more sessions of the task took no part",
   "involved.role.created": "Opened it",
+  "involved.role.adopted": "Took it over",
   "involved.role.pushed": "Pushed commits",
   "involved.role.rebased": "Rebased it",
   "involved.role.resolved_conflicts": "Resolved its conflicts",

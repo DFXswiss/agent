@@ -3318,9 +3318,10 @@
     },
     "pr_involvement_role": {
       "type": "string",
-      "description": "the role of a task or session in a pull request (ADR-650): created, pushed, rebased, resolved_conflicts, commented, reviewed, updated, merged and read come from a succeeded operation of the session (the hub checks that the operation's type allows the role); asked is a person who asked the task to work on it",
+      "description": "the role of a task or session in a pull request (ADR-650): created, adopted, pushed, rebased, resolved_conflicts, commented, reviewed, updated, merged and read come from a succeeded operation of the session (the hub checks that the operation's type allows the role; adopted is a github.create_pull_request that found the pull request open already); asked is a person who asked the task to work on it",
       "enum": [
         "created",
+        "adopted",
         "pushed",
         "rebased",
         "resolved_conflicts",
@@ -3355,6 +3356,7 @@
               "type": "string",
               "enum": [
                 "created",
+                "adopted",
                 "pushed",
                 "rebased",
                 "resolved_conflicts",

@@ -228,6 +228,10 @@ def test_refused_device_rows(checkpoints: Checkpoints, ops: Ops) -> None:
     assert involve(ops, session, comment, "pushed") == at("/role")
     checkout = done(ops, session, "github.checkout")
     assert involve(ops, session, checkout, "read") == at("/role")
+    # only a github.create_pull_request may say it took an open pull request over (CI-02)
+    assert involve(ops, session, comment, "adopted") == at("/role")
+    adoption = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, adoption, "adopted", tag=OTHER) == (200, {"replayed": False})
     # a person's role is never a device's
     refused = ops.fleet.client(ops.device).post(
         "/v1/device/pr-involvement",
@@ -239,7 +243,7 @@ def test_refused_device_rows(checkpoints: Checkpoints, ops: Ops) -> None:
     assert involve(ops, session, comment, "commented") == (200, {"replayed": False})
     assert involve(ops, session, comment, "reviewed") == (409, {"error": "id_conflict"})
     assert involve(ops, session, comment, "commented", tag=OTHER) == (409, {"error": "id_conflict"})
-    assert desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(1,)]
+    assert desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(2,)]
 
 
 def ask(ops: Ops, task: str, client: Any = None, **changes: Any) -> tuple[int, Any]:

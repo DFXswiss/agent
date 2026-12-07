@@ -103,7 +103,16 @@ class LinkRequest(BaseModel):
 
 
 DeviceRole = Literal[
-    "created", "pushed", "rebased", "resolved_conflicts", "commented", "reviewed", "updated", "merged", "read"
+    "created",
+    "adopted",
+    "pushed",
+    "rebased",
+    "resolved_conflicts",
+    "commented",
+    "reviewed",
+    "updated",
+    "merged",
+    "read",
 ]
 
 

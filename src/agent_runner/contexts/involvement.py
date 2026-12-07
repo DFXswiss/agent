@@ -9,7 +9,7 @@ learns the role and the time but never the repository or the number.
 
 | Operation | Pull request | Role |
 |---|---|---|
-| `github.create_pull_request` | `params.repo`, `result.number` | `created` |
+| `github.create_pull_request` | `params.repo`, `result.number` | `created`; `adopted` when `result.existing` |
 | `github.push` | `params.repo` and the pull request of `params.branch` | `pushed` |
 | `github.rebase` | `result.upstream` and the pull request of `params.branch`; not when up to date | `rebased` |
 | `github.merge_base` | `params.repo`, `params.number`; not when `result.up_to_date` | `resolved_conflicts` |
@@ -19,7 +19,9 @@ learns the role and the time but never the repository or the number.
 | `github.merge` | `params.repo`, `params.number` | `merged` |
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
 
-A read counts once per session and pull request (the first one).
+A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
+request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
+the session for the pull request's creator (as its link is sealed as adopted, CI-02).
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into). While none does, the operation
@@ -79,7 +81,8 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
     it names none."""
     params, result = touch.params, touch.result
     if touch.type == "github.create_pull_request":
-        repo, number, role = _text(params.get("repo")), _number(result.get("number")), "created"
+        repo, number = _text(params.get("repo")), _number(result.get("number"))
+        role = "adopted" if result.get("existing") is True else "created"
     elif touch.type in BRANCHED:
         repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
         branch, role = _text(params.get("branch")), BRANCHED[touch.type]

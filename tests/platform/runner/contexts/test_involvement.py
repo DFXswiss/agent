@@ -86,6 +86,15 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
             task=OTHER_TASK,
         )
         again = await op(ck, "github.list_commits", pull(), session=4, task=OTHER_TASK)
+        # asking for the pull request again only finds it open (CI-02): taken over, not opened
+        adopted = await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": REPO, "head": BRANCH, "base": "develop"},
+            {"number": 544, "existing": True},
+            session=4,
+            task=OTHER_TASK,
+        )
         merged_base = await op(
             ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": False}, session=4, task=OTHER_TASK
         )
@@ -110,13 +119,14 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         # what is no involvement: another type, a failed operation
         await op(ck, "github.checkout", {"repo": REPO})
         await op(ck, "github.comment", pull(body="x"), state="failed")
-        assert await involvement.round(ck.contexts) == 14
+        assert await involvement.round(ck.contexts) == 15
         expected = {
             push: (1, "pushed"),
             created: (1, "created"),
             verdict: (2, "reviewed"),
             a38: (3, "reviewed"),
             read: (4, "read"),
+            adopted: (4, "adopted"),
             merged_base: (4, "resolved_conflicts"),
             fixed: (4, "pushed"),
             rebased: (4, "rebased"),

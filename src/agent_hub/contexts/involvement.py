@@ -55,7 +55,8 @@ INVOLVED_MAX = 1000
 TASKS_MAX = 100
 SESSIONS_MAX = 200
 ROLES: dict[str, frozenset[str]] = {
-    "github.create_pull_request": frozenset({"created"}),
+    # `adopted`: the operation found the pull request open already (`result.existing`, CI-02) and did not create it
+    "github.create_pull_request": frozenset({"created", "adopted"}),
     "github.push": frozenset({"pushed"}),
     "github.rebase": frozenset({"rebased"}),
     "github.merge_base": frozenset({"resolved_conflicts"}),

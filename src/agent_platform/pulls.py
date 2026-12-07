@@ -11,7 +11,9 @@ the pull request's repository and number sealed under the same workgroup key and
 (`crypto.context.open_pr_link`, which also recomputes the tag). The tool opens every row with the user's own key of
 the row's epoch: a row whose key the user does not hold is `locked`, one without `sealed` (registered by an older
 runner) has its details `unavailable`, and one that does not open, names another pull request than its tag or does not
-fit the row shape is left out and counted (`unverified`).
+fit the row shape is left out and counted (`unverified`). An opened link says whether its session `adopted` the pull
+request (found it open already, CI-02) instead of creating it (`crypto.context.open_pr_link_body`; null while locked
+or unavailable).
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links` (newest first, `cursor`), for `--org`
   in every workgroup of the org the user can read, and adds each task's verified title.
@@ -161,6 +163,7 @@ def open_row(
         "created_at": row.get("created_at"),
         "repo": None,
         "number": None,
+        "adopted": None,
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -168,7 +171,7 @@ def open_row(
     if sealed is None:
         return {**item, "details": "unavailable"}
     try:
-        repo, number = crypto.open_pr_link(
+        repo, number, adopted = crypto.open_pr_link_body(
             crypto.pr_link_body_key(key),
             crypto.pr_link_key(key),
             wg_id=wg,
@@ -180,7 +183,7 @@ def open_row(
         )
     except CryptoError:
         return None
-    return {**item, "repo": repo, "number": number, "details": "available"}
+    return {**item, "repo": repo, "number": number, "adopted": adopted, "details": "available"}
 
 
 def _pages(account: Account, wg: str, task: str | None) -> Iterator[dict[str, Any]]:
