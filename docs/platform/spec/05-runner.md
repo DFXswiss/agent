@@ -2789,8 +2789,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   request and hands over its listed instructions one per turn with the parent's sender line, each read from the
   parent's `operation.params` and answered with step `accepted`; an instruction it can never hand over - the child
   ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
-  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there. It ends with its parent: the hub lists it `stopping`
-  when the parent ends.
+  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there.
+  It ends with its parent: the hub lists it `stopping` when the parent ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

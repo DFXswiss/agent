@@ -1417,10 +1417,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
    room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
    controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
-   the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the target
-   once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14 open); a
-   check the target lost (`gone`) before it started there the source may run itself; the controller sets the commit
-   status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
+   the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
+   target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
+   open); a check the target lost (`gone`) before it started there the source may run itself; the controller sets the
+   commit status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
    work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive
    into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's
    job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
