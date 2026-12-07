@@ -649,17 +649,18 @@ class TestRuns:
         run and its VM stay): its job list could not be read and a fresh look does not find the volume of the slot
         homes in place, or a look found it away since the list was asked for (`WorkVms.volume_gone`, HOT-25) - without
         the slot homes the list fails, the run's log would be lost and the deletion of its VM count as done while its
-        disk stays."""
+        disk stays. A look that raised holds this run only (its evidence is its own). When the look lets it go, the job
+        list is asked again (`_job_again`) before the VM goes."""
         vm = None if workvm_id is None else await records.get(self.store.db, workvm_id)
         if vm is None or vm.state != "running":
             return "", None
-        evidence = await self.workvms.evidence()
+        evidence = self.workvms.evidence()
         try:
             job_id = await self._job_of(vm, run)
         except WorkVmError:
             if await self.workvms.volume_gone("runs_reconcile", f"run_id={run.run_id}", evidence):
                 return None
-            job_id = None  # the VM does not answer: no output to keep
+            job_id = await self._job_again(vm, run)
         try:
             if job_id is None:
                 return "", None
@@ -670,6 +671,15 @@ class TestRuns:
             return await self._keep(vm, run, outcome, job_id)
         finally:
             await self.workvms.delete(vm, reason="restart")
+
+    async def _job_again(self, vm: WorkVm, run: Run) -> str | None:
+        """The run's job asked again after the look that found the volume in place, because the list failed before it:
+        the volume may have been unmounted and mounted back by something else meanwhile (`WorkVms.volume_gone`). A list
+        that fails again names no job: the VM does not answer, no output to keep."""
+        try:
+            return await self._job_of(vm, run)
+        except WorkVmError:
+            return None
 
     async def _job_of(self, vm: WorkVm, run: Run) -> str | None:
         """The run's job in its VM: the newest job with the run's command; None when there is none. `WorkVmError` when

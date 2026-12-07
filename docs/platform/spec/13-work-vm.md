@@ -332,22 +332,31 @@ state file while it waits and asks systemd once, for its answer.
   image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
   credit passes of the reconcile step (work VMs stop, browser sessions close). These holds read the answer of the
   round's look. Every deletion a pass decides because something is absent waits for a fresh look (log
-  `runner.workvm deletion_held step=<pass> ... cause=volume_not_in_place|volume_was_away|volume_changed|look_failed`):
-  an instance the slot pass
+  `runner.workvm deletion_held step=<pass> ...
+  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`): an instance the slot pass
   does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
   `deleting`, the orphans of the sweep and the reconciliation, a VM the idle pass would stop and the VM of a test run
   the test runs' reconciliation would delete because its job list cannot be read (the run stays `running`). It is
   held when that look does not find the volume in place (`volume_not_in_place`) and also when any look found the
   volume away since the pass began to gather that evidence (`volume_was_away`; the look records when it found the
   volume away, also when it then mounted it back): a look that mounted the volume back answers "in place", while
-  the listing taken before it lacked every instance. It is also held when what hangs at the mount point (device and
-  inode of its directory, taken before the pass gathers its evidence and again after the look) changed between the
-  two (`volume_changed`): an unmount or remount by something else than the runner's own looks, which no look records.
+  the listing taken before it lacked every instance. Neither catches the volume unmounted and mounted back by
+  something else than the runner's looks between the evidence and the look (macOS mounting volumes back after an
+  update): the look finds it in place and recorded nothing, and the same volume mounted back keeps its device and
+  the inode of its root, so nothing at the mount point tells it apart either. So the absence is confirmed on the
+  volume itself after the look: an instance a listing lacked goes only when its slot, listed again after the look
+  (once per slot and pass, in a thread), lacks it too - held `instance_present` when it names the instance,
+  `relist_failed` when that listing fails for any reason (the slot pass and the leftovers of the start reconciliation
+  whose instance is missing); a job list that failed is asked again after the look, and a job it names keeps the VM
+  (the idle pass) or the run's log (the test runs' reconciliation). A row left `deleting` and an orphan are not
+  decided on an absent instance and need no second listing. What stays open is an unmount after that second
+  listing, which the next round's look finds.
   The looks fail closed: the evidence counts as "not in place" until a look returned, and a look that raised holds
-  every such deletion of the pass (`look_failed`, logged once) - the next VM of the pass never decides on a look that
-  was not taken. The pass decides again in the next round. A pass whose evidence
-  is complete before its first deletion (the slot pass, the start reconciliation, the sweep) looks once per pass,
-  the sweep outside the VM locks. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no
+  every such deletion decided on that evidence (`look_failed`, logged once): the whole pass for the slot pass, the
+  start reconciliation and the sweep, that VM or run for the idle pass and the test runs' reconciliation, which
+  gather evidence per VM or run - the next VM never decides on a look that was not taken. The pass decides again in
+  the next round. A pass whose evidence is complete before its first deletion (the slot pass, the start
+  reconciliation, the sweep) looks once per pass, the sweep outside the VM locks. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no
   longer holds tears every VM down at once, whatever the volume. Not passes, and not held: the teardowns of one VM
   that its own event decides (a release, a pause or the end of its session, the end of its task, test run, login or
   CI job, a failed start or resize, a start that makes room). An instance a deletion leaves on the volume meanwhile

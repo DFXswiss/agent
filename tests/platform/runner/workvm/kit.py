@@ -500,8 +500,6 @@ class World:
     """A fresh look that finds the volume away mounts it back (`volume.keep_in_place`): `mount` and "in place"."""
     away_at: float = -math.inf
     """When a fresh look last found the volume away, also one that mounted it back (`Deps.volume_away_at`)."""
-    mounted_as: Any = "volume-1"
-    """What hangs at the mount point of the slot homes (`Deps.volume_identity`)."""
     look_error: Exception | None = None
     """A fresh look raises this when set (`Deps.volume_look`)."""
     on_list: Callable[[World], None] | None = None
@@ -559,6 +557,29 @@ class World:
         self.helper_fail.pop("list", None)
         self.volume, self.cached_volume = True, None
 
+    def remounted_by_something_else(self, *, at_list: bool = True) -> None:
+        """Something else than the runner (macOS after an update, runbook `work-vms.md`) unmounts the volume of the slot
+        homes - just before the next Lima listing (`at_list`), else now - and mounts the same volume back just before
+        the next fresh look: the listing and the job lists asked meanwhile lack everything, the look finds the volume in
+        place and records no away time, and nothing at the mount point tells the volume before from the volume after
+        (the same APFS volume keeps its device and its root inode)."""
+
+        def unmounted(world: World) -> None:
+            world.on_list = None
+            world.hidden.update(world.instances)
+            world.instances.clear()
+            world.helper_fail["list"] = ShellResult(255, b"", False)
+
+        def mounted_back(world: World) -> None:
+            world.on_look = None
+            world.mount()
+
+        if at_list:
+            self.on_list = unmounted
+        else:
+            unmounted(self)
+        self.on_look = mounted_back
+
     def run[T](self, body: Callable[[WorkVms], Coroutine[Any, Any, T]]) -> T:
         async def main() -> T:
             db = await open_pool(self.dsn)
@@ -603,9 +624,6 @@ class World:
                     world.mount()
             return world.volume
 
-        async def volume_identity() -> Any:
-            return world.mounted_as
-
         async def free_memory_mib() -> int:
             return world.free_mib
 
@@ -639,7 +657,6 @@ class World:
             volume_ok=volume_ok,
             volume_look=volume_look,
             volume_away_at=lambda: world.away_at,
-            volume_identity=volume_identity,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,

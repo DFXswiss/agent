@@ -80,16 +80,23 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      cannot be read. It is held when that look does not find the volume in place (`cause=volume_not_in_place`) and
      also when any look found the volume away since the pass began to gather that evidence (`cause=volume_was_away`,
      the away-since rule): a look that mounted the volume back answers "in place", while the listing taken before it
-     lacked every instance. It is also held when what hangs at the mount point (device and inode, `volume.identity`,
-     taken before the evidence and after the look) changed between the two (`cause=volume_changed`): the away-since
-     rule records only the runner's own looks, not an unmount or remount by something else (Review 1 of #604; the same
-     volume mounted back may keep its device and inode, so this check narrows the gap, it cannot close it). The looks
-     fail closed: until a look returned the evidence counts as "not in place", and a look that raised holds every
-     deletion of the pass (`cause=look_failed`, logged once) - before, the next VM of the pass found the evidence
-     marked looked and in place and was deleted without any look. The pass decides again in the next round on a new
-     listing. A pass whose evidence is
-     complete before its first deletion (the slot pass, the start reconciliation, the sweep) looks once, not once per
-     VM; the sweep looks outside the VM locks. The one exception is the boundary guard (`guard_pass`): a boundary that
+     lacked every instance. The away-since rule records only the runner's own looks, not an unmount and remount by
+     something else between the evidence and the look - exactly the trigger above (Review 1 of #604). A check of what
+     hangs at the mount point (device and inode of its root) does not see it either: the same APFS volume mounted back
+     keeps its device node and the root inode 2, so it was dropped. Instead the absence is confirmed on the volume
+     itself after the look (`WorkVms.instance_gone`): an instance a listing lacked goes only when its slot, listed
+     again after the look (once per slot and pass, in a thread), lacks it too (`cause=instance_present` when it names
+     the instance, `cause=relist_failed` when that listing fails for any reason - the slot pass and the leftovers of
+     the start reconciliation whose instance is missing); a job list that failed is asked again after the look, and a
+     job it names keeps the VM (the idle pass) or the run's log (the test runs' reconciliation). A row left `deleting`
+     and an orphan are not decided on an absent instance and need no second listing. What stays open is an unmount
+     after the second listing; the next round's look finds it. The looks fail closed: until a look returned the
+     evidence counts as "not in place", and a look that raised holds every deletion decided on that evidence
+     (`cause=look_failed`, logged once): the whole pass for the slot pass, the start reconciliation and the sweep, that
+     VM or run for the idle pass and the test runs' reconciliation - before, the next VM of the pass found the
+     evidence marked looked and in place and was deleted without any look. The pass decides again in the next round
+     on a new listing. A pass whose evidence is complete before its first deletion (the slot pass, the start
+     reconciliation, the sweep) looks once, not once per VM; the sweep looks outside the VM locks. The one exception is the boundary guard (`guard_pass`): a boundary that
      no longer holds tears every VM down at once, whatever the volume. The teardowns of one VM that its own event
      decides (a release, a pause or the end of its session, the end of its task, test run, login or CI job, a failed
      start or resize, a start that makes room) are no passes and go on; an instance a deletion leaves on the volume is

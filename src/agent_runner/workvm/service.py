@@ -38,7 +38,7 @@ import math
 import pwd
 import subprocess
 import time
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -593,10 +593,6 @@ class VolumeCheck:
         """A look begun after this call: never the cached answer."""
         return await self._answer(asked=time.monotonic())
 
-    async def identity(self) -> Hashable:
-        """What hangs at the mount point now (`volume.identity`; `Deps.volume_identity`); None in self mode."""
-        return None if self.self_mode else await asyncio.to_thread(volume.identity)
-
     def last_away(self) -> float:
         """When a look last found the volume away (`away_at`; `Deps.volume_away_at`)."""
         return self.away_at
@@ -748,7 +744,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,
-        volume_identity=volume_check.identity,
         alert=Alarm(context),
         slow_start=SlowStartAlarm(context),
     )

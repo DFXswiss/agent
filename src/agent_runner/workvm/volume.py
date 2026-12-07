@@ -36,7 +36,6 @@ macOS facts (verified = read in the man pages of macOS 27 or run on the build de
 
 from __future__ import annotations
 
-import os
 import plistlib
 import re
 import subprocess
@@ -90,19 +89,6 @@ class Placed:
 def same_place(mountpoint: str, wanted: str = HOME_ROOT) -> bool:
     """True when `mountpoint` is `wanted`, also through the `/private` of `/var`."""
     return mountpoint in (wanted, f"/private{wanted}")
-
-
-def identity(path: str = HOME_ROOT) -> tuple[int, int] | None:
-    """What hangs at the mount point now: device and inode of the directory at `path` (stat(2)), None when there is
-    none. An unmount shows the directory below on the system volume, another volume its own device, so a change between
-    two calls names an unmount or a mount meanwhile (`manager.WorkVms.volume_gone`, `volume_changed`). The same volume
-    unmounted and mounted back between the two calls may keep its device and inode (not verified on a device): that
-    case only the runner's own looks record (`service.VolumeCheck.away_at`)."""
-    try:
-        found = os.stat(path)
-    except OSError:
-        return None
-    return found.st_dev, found.st_ino
 
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -833,6 +834,29 @@ def test_after_a_restart_a_run_whose_job_list_fails_without_the_volume_keeps_its
     assert f"runner.workvm deletion_held step=runs_reconcile run_id={RUN_ID} cause={cause}" in world.logs
     (row,) = run_rows(world)
     assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)  # kept once the volume was back
+    (vm,) = vm_rows(world)
+    assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
+
+
+def test_after_a_restart_a_run_whose_job_list_failed_during_a_remount_by_something_else_keeps_its_log(
+    world: World,
+) -> None:
+    """Review 1 of #604: something else unmounted the volume while the run's job list was asked and mounted the same
+    volume back before the look ("in place", no away time). The job list is asked again after the look, so the run
+    keeps its log before its VM goes."""
+    world.scripts["forever"] = (PYTEST_FAIL, "running", None)
+
+    async def body(vms: WorkVms) -> int | None:
+        await left_running(vms)
+        world.remounted_by_something_else(at_list=False)
+        return await runs_for(vms).reconcile()
+
+    assert world.run(body) == 1
+    assert not any(" step=runs_reconcile " in line for line in world.logs)
+    (row,) = run_rows(world)
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")
+    assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)
+    assert world.away_at == -math.inf
     (vm,) = vm_rows(world)
     assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
 
