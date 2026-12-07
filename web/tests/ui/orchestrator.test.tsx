@@ -20,6 +20,7 @@ import { Identity } from '../../src/core/crypto/keys';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putSession, putTasks, type SessionEntry } from '../../src/core/store/slices/tasks';
+import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OrchestratorAction } from '../../src/ui/screens/session/OrchestratorAction';
 import { AgentsSection } from '../../src/ui/settings/sections/agents';
@@ -171,13 +172,44 @@ describe('OrchestratorAction', () => {
     expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Diese Session als Hauptorchestrator');
   });
 
-  it("follows the hub's running state of the session row, not its state", async () => {
-    // a suspended session still runs for the hub (`session_row.running`): the hub's answer decides
+  it('is not offered for a suspended session: the hub refuses it', async () => {
+    // a suspended session still runs for the hub (`session_row.running`), but its orchestrator view refuses it
     const s = await scene({ state: 'suspended' });
-    hub(s);
+    s.t.client.on(`GET ${PATH}`, () => ({ ...s.view, available: false, reason: 'not_running', pairing: null }));
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    expect(await screen.findByTestId('orchestrator.make')).toBeInTheDocument();
+    await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
     expect(s.entry.row.running).toBe(true);
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+  });
+
+  it("reads the hub's view again when the session's state changes", async () => {
+    const s = await scene({ state: 'starting' });
+    // the hub admits only a working or idle session (agent_hub.agents.orchestrator): starting and suspended are refused
+    s.t.client.on(`GET ${PATH}`, () => {
+      const state = s.t.store.getState().tasks.sessions[MAIN]!.row.state;
+      return state === 'starting' || state === 'suspended'
+        ? { ...s.view, available: false, reason: 'not_running', pairing: null }
+        : s.view;
+    });
+    // the session page passes the store's current entry (`SessionScreen`)
+    function LiveAction() {
+      const entry = useStore((current) => current.tasks.sessions[MAIN]!, s.t.store);
+      return <OrchestratorAction entry={entry} depth={0} />;
+    }
+    mount(s, <LiveAction />);
+    await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    const move = (state: string) => {
+      act(() => {
+        putSession(s.t.store, sessionRow(s.t, { ...s.entry.row, state }) as never, [], 0);
+      });
+    };
+    move('working');
+    expect(await screen.findByTestId('orchestrator.make')).toBeInTheDocument();
+    expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(2);
+    move('suspended');
+    await waitFor(() => expect(screen.queryByTestId('orchestrator.make')).toBeNull());
+    expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(3);
   });
 
   it('is not offered to another user, for a subagent, a session that does not run or one the hub refuses', async () => {
@@ -196,6 +228,15 @@ describe('OrchestratorAction', () => {
       expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(0);
       document.body.innerHTML = '';
     }
+    // a session whose task this browser has not loaded: its owner is unknown, not offered
+    const unknown = await scene();
+    hub(unknown);
+    const stray = { ...unknown.entry, row: { ...unknown.entry.row, task_id: OLD } } as SessionEntry;
+    mount(unknown, <OrchestratorAction entry={stray} depth={0} />);
+    await act(async () => undefined);
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(unknown.t.client.of(`GET ${PATH}`)).toHaveLength(0);
+    document.body.innerHTML = '';
     const refused = await scene();
     refused.t.client.on(`GET ${PATH}`, () => ({ ...refused.view, available: false, reason: 'not_private' }));
     mount(refused, <OrchestratorAction entry={refused.entry} depth={0} />);

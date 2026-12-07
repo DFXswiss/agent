@@ -1171,9 +1171,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   1×/4×/16×).
 - Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
   main session (the hub's `running` of the session row, TASK-SESSION-FACTS; a row of an older hub without it counts as
-  not running) the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
-  my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
-  organization, a platform device); a session that is the orchestrator already says so. The dialog (loaded when it
+  not running) the header asks `GET /v1/sessions/{id}/orchestrator`, again whenever the session's state changes, and
+  offers "Make this session my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says
+  `available` (the owner's private organization, a platform device; the hub refuses a `starting` or `suspended`
+  session with `not_running`); a session that is the orchestrator already says so. The dialog (loaded when it
   opens) asks for the session's keys, checks `device_sig` and the fingerprint under the device key of the verified
   platform log (`pairing_mismatch` otherwise), names the session, its device, "Replaces “X”" and the full access, runs
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the

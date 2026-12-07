@@ -17,8 +17,9 @@ old formula.
 
 ## `session_row` (every session answer and the live frame `session`)
 - `running`: the session has not ended (not `stopped`, `failed`). The web client's "Make this session my main
-  orchestrator" is offered only for a running session (it replaces the client's own set `working`, `idle`); the hub's
-  `GET /v1/sessions/{session}/orchestrator` still decides whether the session may become it.
+  orchestrator" asks the hub only for a running session (it replaces the client's own set `working`, `idle`); the hub's
+  `GET /v1/sessions/{session}/orchestrator` decides whether the session may become it and refuses a `starting` or
+  `suspended` one (`not_running`), so the client reads it again whenever the session's state changes.
 - `controls`: `interrupt` while `working`, `stop` until it begins to end (`stopping`, `stopped`, `failed`) - the
   actions of `POST /v1/sessions/{session}/control`.
 - `runtime_ms`, `runtime_since`: the runtime from `first_working_at` (else `created_at`) to `ended_at`; an ended session

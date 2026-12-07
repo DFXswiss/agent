@@ -31,11 +31,13 @@ function AnalysisReason() {
 export function OrchestratorAction({ entry, depth }: { readonly entry: SessionEntry; readonly depth: number }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const { session_id: session, task_id: task, running } = entry.row;
+  const { session_id: session, task_id: task, running, state } = entry.row;
   const owner = useStore((current) => current.tasks.tasks[task]?.owner_id ?? null, app.store);
   const offered = owner !== null && owner === app.userId && depth === 0 && running === true;
   const [view, setView] = useState<OrchestratorView | null>(null);
   const [open, setOpen] = useState(false);
+  // the hub's view is read again whenever the session's state changes: `running` is true for every state that is not
+  // final, so only the hub's `available` and `reason` decide (it refuses a starting or suspended session: not_running)
   useEffect(() => {
     if (!offered) return;
     let live = true;
@@ -46,7 +48,7 @@ export function OrchestratorAction({ entry, depth }: { readonly entry: SessionEn
     return () => {
       live = false;
     };
-  }, [app, session, offered, open]);
+  }, [app, session, offered, open, state]);
   if (!offered || view === null) return null;
   // no braces: only Vitest reaches this return (merged coverage, decision WEB-03 18 c)
   if (view.reason === 'analysis') return <AnalysisReason />;
