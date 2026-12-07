@@ -50,7 +50,7 @@ import {
   type SubmitProgress,
   verifiedPlatform,
 } from './batch';
-import { type Capacity, count, isCapacity } from './capacity';
+import { type Capacity, type CapacityReason, capacityReasons, count, isCapacity, isCapacityReasons } from './capacity';
 import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
@@ -129,6 +129,8 @@ export interface HubDevice {
   readonly agent_version: string;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (CAPACITY-STATE; absent from an older hub): read it with `capacityReasons`. */
+  readonly capacity_reasons?: readonly string[];
   readonly assigned_wgs: readonly string[];
   /** Assigned to the whole organization (display data, ADR-075 section 5). */
   readonly assigned_org?: boolean;
@@ -171,6 +173,7 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   typeof value.agent_version === 'string' &&
   isCapacity(value.capacity) &&
   typeof value.capacity_low === 'boolean' &&
+  isCapacityReasons(value.capacity_reasons) &&
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
@@ -248,28 +251,36 @@ export function cpuUse(capacity: Capacity): CpuUse | null {
   return { ...found, load, bound, cores, share: Math.min(found.loadPct / 100, 1), digits: cpuDigits(load, bound) };
 }
 
-/** The share of the RAM above the reserve under which the memory is short (the runner's `LOW_FRACTION`). */
+/** The share of the RAM above the reserve under which a memory figure is short (the hub's `LOW_DIVISOR`), for the
+ *  threshold the (i) of the warning names; whether a figure is short the hub says (`capacity_reasons`). */
 export const LOW_DIVISOR = 10;
 
-/** Whether less than a tenth of the RAM above the reserve is free for a new VM (`memory_free_mib`; a device without
- *  that RAM is short – the hub's `Capacity.memory_short`); null while the runner does not report it. */
-export function memoryShort(capacity: Capacity): boolean | null {
-  const free = capacity.memory_free_mib;
-  if (!count(free)) return null;
-  const budget = capacity.vm_memory_budget_mib;
-  return budget === 0 || free * LOW_DIVISOR < budget;
+/** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner
+ *  does not report it: the RAM really free, the one free figure of a runner before CAPACITY-STATE (the room less its
+ *  queue, `roomFree`, only without `measuredFree`), the memory promised to the VMs and how much may be promised with the
+ *  RAM free for a new VM after the promise, and the VMs waiting in the device's queue. */
+export interface MemoryFigures {
+  readonly measuredFree: number | null;
+  readonly roomFree: number | null;
+  readonly promised: { readonly used: number; readonly max: number; readonly free: number } | null;
+  readonly queued: { readonly vms: number; readonly memory: number } | null;
 }
 
-/** What makes a device's capacity low. */
-export type LowReason = 'cpu' | 'memory';
+const reported = (value: unknown): number | null => (count(value) ? value : null);
 
-/** The reasons of the capacity warning (`capacity_low`, 03-api.md section 4.6.2) by the inputs the runner reports:
- *  the CPU first, then the memory; empty for a runner that reports neither (the hub then judges by its VM slots). */
-export function lowReasons(capacity: Capacity): LowReason[] {
-  return [
-    ...(cpuLoad(capacity)?.short === true ? (['cpu'] as const) : []),
-    ...(memoryShort(capacity) === true ? (['memory'] as const) : []),
-  ];
+export function memoryFigures(capacity: Capacity): MemoryFigures {
+  const used = reported(capacity.memory_promised_mib);
+  const max = reported(capacity.memory_promise_max_mib);
+  const free = reported(capacity.memory_free_mib);
+  const vms = reported(capacity.vms_queued);
+  const memory = reported(capacity.memory_queued_mib);
+  const measuredFree = reported(capacity.memory_measured_free_mib);
+  return {
+    measuredFree,
+    roomFree: measuredFree === null ? free : null,
+    promised: used === null || max === null || free === null ? null : { used, max, free },
+    queued: vms === null || memory === null ? null : { vms, memory },
+  };
 }
 
 // --- rows ---
@@ -392,10 +403,15 @@ export interface CandidateRow {
   readonly online: boolean;
   readonly capacity: Capacity | null;
   readonly capacity_low: boolean;
+  /** What the hub found short (`capacityReasons`; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly verified: boolean;
 }
 
-const isCandidate = (value: unknown): value is Omit<CandidateRow, 'verified'> =>
+/** A candidate as the hub offers it: its reasons not read yet (`capacityReasons`). */
+type Offered = Omit<CandidateRow, 'verified' | 'capacity_reasons'> & { readonly capacity_reasons?: unknown };
+
+const isCandidate = (value: unknown): value is Offered =>
   isRecord(value) &&
   typeof value.device_id === 'string' &&
   Number.isSafeInteger(value.platform_seq) &&
@@ -409,10 +425,11 @@ const UNVERIFIABLE: Omit<CandidateRow, 'device_id'> = {
   online: false,
   capacity: null,
   capacity_low: false,
+  capacity_reasons: null,
   verified: false,
 };
 
-function candidateRow(item: Omit<CandidateRow, 'verified'>, platform: PlatformState | null): CandidateRow {
+function candidateRow(item: Offered, platform: PlatformState | null): CandidateRow {
   return {
     device_id: item.device_id,
     platform_seq: item.platform_seq,
@@ -420,6 +437,7 @@ function candidateRow(item: Omit<CandidateRow, 'verified'>, platform: PlatformSt
     online: item.online === true,
     capacity: isCapacity(item.capacity) ? item.capacity : null,
     capacity_low: item.capacity_low === true,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     verified: platform !== null && certified(platform, item),
   };
 }

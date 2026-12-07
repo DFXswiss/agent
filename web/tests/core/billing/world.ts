@@ -1,5 +1,15 @@
-// Fixtures of the billing suites: an answer of `GET /v1/orgs/{org}/billing` with every kind of malformed row.
-export const totals = { tokens_micro_usd: 445_200, runtime_micro_usd: 3000, tokens: 1_100_000, runtime_ms: 30_000 };
+// Fixtures of the billing suites: an answer of `GET /v1/orgs/{org}/billing` with every kind of malformed row, and the
+// shared fixture of the hub, web and tool tests (`contracts/fixtures/api/org-billing.response/valid/shown.json`).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const totals = {
+  tokens_micro_usd: 445_200,
+  runtime_micro_usd: 3000,
+  total_micro_usd: 448_200,
+  tokens: 1_100_000,
+  runtime_ms: 30_000,
+};
 export const BILLING = {
   currency: 'USD',
   balance_micro_usd: 4_551_800,
@@ -12,10 +22,18 @@ export const BILLING = {
       currency: 'USD',
       tokens: {
         factors: { platform: 2, operator: 1 },
-        models: { 'deepseek/flash': { input: 0.3, output: 1.2, cache_read: 0, cache_write: 0.3 }, broken: 'x' },
+        models: { 'deepseek/flash': { input: 0.3, output: 1.2, cache_read: 0, cache_write: 0.3 } },
         default: { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
       },
       runtime: { per_hour: { session: 0.36, large: 0.72, default: 1.44 } },
+    },
+    customer: {
+      tokens: [
+        { model: 'deepseek/flash', input_usd_per_million: 0.6, output_usd_per_million: 2.4 },
+        { model: 'broken', input_usd_per_million: 'x', output_usd_per_million: 1 },
+        'broken',
+      ],
+      hourly: [{ size: 'session', usd_per_hour: 0.36 }, { size: 'large', usd_per_hour: 0.72 }, { size: 5 }],
     },
   },
   credits: [
@@ -42,3 +60,20 @@ export const PEOPLE = [
   { user_id: 'u-2', tokens: 'x' },
   'broken',
 ];
+
+/** The shared fixture: the hub's answer for the same data its test charges (customer prices and row totals). */
+export const SHOWN = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, '../../../../contracts/fixtures/api/org-billing.response/valid/shown.json'),
+    'utf8',
+  ),
+) as {
+  readonly price_list: {
+    readonly customer: {
+      readonly tokens: readonly { model: string; input_usd_per_million: number; output_usd_per_million: number }[];
+      readonly hourly: readonly { size: string; usd_per_hour: number }[];
+    };
+  };
+  readonly days: readonly { day: string; total_micro_usd: number }[];
+  readonly people: readonly { user_id: string | null; total_micro_usd: number }[];
+};

@@ -33,6 +33,10 @@ from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import assign_device, new_task, reader
 from .test_devicereq import fake_gh
 
+CHOICES = (
+    Path(__file__).resolve().parents[3] / "contracts/fixtures/api/github-identities-list.response/valid/choices.json"
+)
+"""The answer the hub's test produces (`tests/platform/hub/github/test_choices.py`)."""
 SEED = b64u_encode(b"s" * 32)
 PUBLIC = "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
 SIGNING_KEY = {"alg": "ssh-ed25519", "seed": SEED, "public": PUBLIC, "github_key_id": 9}
@@ -120,7 +124,10 @@ def company_refusal(tool: Tool, org: str) -> str:
 
 def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    empty = tool.run("github", "accounts")[1]
+    assert empty == {"ok": True, "identities": [], "defaults": [], "enablement": [], "choices": empty["choices"]}
+    assert wg in {item["wg_id"] for item in empty["choices"]}
+    assert {(tuple(item["usable"]), item["automatic"]) for item in empty["choices"]} == {((), None)}
     main = primary(hub, account, {**BODY, "token": "ghu_minted"}, author=device)
     named = further(hub, account, {**BODY, "login": "octo-work", "name": "Octo Work", "signing_key": SIGNING_KEY})
     stale = further(hub, account, epoch=9)
@@ -147,6 +154,15 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
         "updated_at": found[shared]["updated_at"],
     }
     assert [(item["scope"], item["scope_id"]) for item in listed["defaults"]] == [("org", org), ("wg", wg)]
+    # E-58: what a task of the workgroup may choose and "Automatic" as the hub computes them, printed as they are
+    own = [entry["id"] for entry in listed["identities"] if entry["owner_kind"] == USER]
+
+    def choice() -> Json:
+        return next(item for item in tool.run("github", "accounts")[1]["choices"] if item["wg_id"] == wg)
+
+    assert choice() == {"wg_id": wg, "usable": own, "automatic": None}
+    state_of(hub).enabled[shared] = [wg]
+    assert choice() == {"wg_id": wg, "usable": own, "automatic": None}  # the user's private org: never a company one
     text = json.dumps(listed)
     assert all(secret not in text for secret in ("gho_secret", "ghu_minted", "ghp_company", SEED))
     # a record gone between the list and its read is left out; any other failure of the read fails the command
@@ -156,6 +172,17 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
     hub.hooks[("GET", path)] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("github", "accounts")[1]["hub_error"] == "unavailable"
     del hub.hooks[("GET", path)]
+
+
+def test_accounts_print_the_choices_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """E-58: the shared fixture the hub's test produces - the tool prints the hub's `choices` as they are."""
+    assign_device(tool, hub, account)
+    answer = json.loads(CHOICES.read_text())
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer)
+    code, listed = tool.run("github", "accounts")
+    assert code == 0, listed
+    assert listed["choices"] == answer["choices"]
+    assert [item["automatic"] for item in listed["choices"]] == [None, "01930051-0000-7000-8000-000000000051"]
 
 
 def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, account: User) -> None:
@@ -187,7 +214,8 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         hub.hooks[("GET", f"/v1/github-identities/{identity}")] = serve(served)
         assert entries(tool)[identity]["code"] == code
     # a malformed list is refused as a whole
-    good: Json = {"identities": [], "defaults": []}
+    good: Json = {"identities": [], "defaults": [], "choices": []}
+    pick = {"wg_id": uuid7(), "usable": [identity], "automatic": None}
     meta = {
         "id": identity,
         "owner_id": account.id,
@@ -199,6 +227,7 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         "updated_at": "t",
     }
     default = {"scope": "org", "scope_id": uuid7(), "identity_id": identity, "set_by": account.id, "set_at": "t"}
+    answer_body: Json
     for answer_body in (
         {**good, "identities": None},
         {**good, "defaults": "x"},
@@ -214,6 +243,14 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "enablement": "x"},
         {**good, "enablement": [{"identity_id": identity}]},
         {**good, "enablement": [5]},
+        {"identities": [], "defaults": []},  # the form before E-58: no choices
+        {**good, "choices": "x"},
+        {**good, "choices": [5]},
+        {**good, "choices": [{**pick, "wg_id": 5}]},
+        {**good, "choices": [{**pick, "usable": "x"}]},
+        {**good, "choices": [{**pick, "usable": [5]}]},
+        {**good, "choices": [{**pick, "automatic": 5}]},
+        {**good, "choices": [{"wg_id": pick["wg_id"], "usable": []}]},
     ):
         hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer_body)
         assert tool.run("github", "accounts")[1]["reason"] == "response_invalid", answer_body
@@ -720,7 +757,7 @@ def test_operations_name_their_identity(tool: Tool, hub: HubFake, account: User)
 def test_company_account_from_the_github_cli_login_and_app_choice(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
-    org, _wg, _device = assign_device(tool, hub, account)
+    org, _wg, device = assign_device(tool, hub, account)
     gh = fake_gh(tmp_path, 'test "$*" = "auth token --hostname github.com" && printf "ghp_company\\n"')
     # the GitHub CLI login of a person is no company account (ADR-681): the device's answer is not stored
     cli_body = {**COMPANY, "source": "token"}
@@ -732,8 +769,11 @@ def test_company_account_from_the_github_cli_login_and_app_choice(
     assert "ghp_company" not in json.dumps(refused)
     # the device flow of a chosen app, for an own account to reconnect
     identity = uuid7()
+    oauth = ("github", "connect", "--app", "oauth_app", "--identity", identity, "--wait", "5")
+    assert tool.run(*oauth)[1]["error"] == "no_device"  # no device runs the OAuth App's sign-in (the hub's `can`)
+    relay(hub).features[device] = ["github.oauth_app", "github.ways"]
     relay(hub).script["github.connect"] = [[({"step": "done", "login": "octo", "identity_id": identity}, True)]]
-    code, own = tool.run("github", "connect", "--app", "oauth_app", "--identity", identity, "--wait", "5")
+    code, own = tool.run(*oauth)
     assert code == 0, own
     assert opened(hub, own["request_id"]) == {"app": "oauth_app", "identity_id": identity}
 
