@@ -461,6 +461,31 @@ CPU_TABLE: list[tuple[str, list[Candidate], str]] = [
         B,
     ),
     ("memory short after a device that is not", [busy(A, 50, host_free=1000, vm="running"), busy(B, 55)], B),
+    # the steps are measured within the devices that tie on the keys before them: an idle device that already lost on
+    # memory or the catch-up does not split two close devices into two steps
+    (
+        "an idle device short of memory does not move the CPU step",
+        [
+            busy(A, 54, vm="running"),
+            busy(B, 53),
+            busy(C, 12, bound=92, cpus=12, host_free=1000, budget=28672),
+        ],
+        A,
+    ),
+    (
+        "an idle device catching up does not move the CPU step",
+        [busy(A, 54, vm="running"), busy(B, 53), replace(busy(C, 12, bound=92, cpus=12), catching_up=True)],
+        A,
+    ),
+    (
+        "a device catching up does not move the RAM step",
+        [
+            busy(A, 50, vm="running", host_free=100 * GIB),
+            busy(B, 50, host_free=101 * GIB),
+            replace(busy(C, 50, host_free=108 * GIB + GIB // 2), catching_up=True),
+        ],
+        A,
+    ),
 ]
 
 

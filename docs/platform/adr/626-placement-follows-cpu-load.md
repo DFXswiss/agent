@@ -48,12 +48,13 @@ the level (a running VM of the workgroup first), slots, VM memory, device ID. Th
 | A longer smoothing (e.g. 5 minutes) | - | **Not used.** The 1-minute load is already an exponential average over about a minute; a longer one reacts later and lets more placements land on a device that is already full - the lag of fault 2 grows. A smoothing at the hub needs a history across heartbeats, which a restart of the hub loses and two hubs would hold differently: the order would no longer follow from the current inputs alone. |
 
 What jitters is held off by steps, not by a time average: the headroom counts in steps of 20 points measured from the
-best device (the device with the most headroom among all usable candidates). A device within 20 points of the best one
-ranks alike with it, and there the RAM and the level decide (a running VM of the workgroup, no new VM elsewhere), as
-with the RAM step of ADR-471. One session moves a device of 36 cores by about 2 points, so a device in the best step
-leaves it only after about ten sessions more than the best device. Two devices further down can still sit a few points
-apart on either side of a step boundary and rank one step apart; that only orders devices that already lost to the best
-step.
+best device - the device with the most headroom among those that tie on the keys before the step (last resort,
+catching up, CPU over, memory short; section 1), so a device that already lost on such a key, such as an idle small
+device short of memory, never moves the steps of the others. A device within 20 points of the best one ranks alike
+with it, and there the RAM and the level decide (a running VM of the workgroup, no new VM elsewhere), as with the RAM
+step of ADR-471. One session moves a device of 36 cores by about 2 points, so a device in the best step leaves it only
+after about ten sessions more than the best device. Two devices further down can still sit a few points apart on either
+side of a step boundary and rank one step apart; that only orders devices that already lost to the best step.
 
 **Where.** In the hub's order only. The hub knows every candidate; the runner knows only itself. The runner keeps its
 refusal path unchanged: its admission starts no VM over the CPU bound (05-runner.md §3.8) and a full VM refuses a new
@@ -74,8 +75,13 @@ because the hub sends the session there already.
 4. **memory short** (`Capacity.memory_short`, the memory half of the former warning) after not;
 5. **CPU headroom** (`cpu_load_max_pct - cpu_load_pct - ceil(starting x 75 / cpus)`) below the best device's, in
    steps of 20 points (`CPU_STEP_PCT`);
-6. free host RAM below the best device's in steps of 8 GiB - unchanged (ADR-471);
+6. free host RAM below the best device's in steps of 8 GiB (ADR-471);
 7. level, free slots, free VM memory, device ID - unchanged.
+
+The best device of keys 5 and 6 is taken among the candidates that tie on keys 1-4 (`core._group`), not among all of
+them: the steps only ever compare such devices. For the RAM step of ADR-471 this changes the reference when a device
+that is the last resort, catching up, over its CPU bound or short of memory has the most free RAM; before, such a
+device could split two devices within a few GiB of each other into two steps.
 
 A runner that does not report its load and bound counts as on its bound (headroom 0, not over); one without `cpus`
 adds nothing for its starts. A device a person chose (`placement`) is the only candidate, so the order does not apply;

@@ -28,7 +28,9 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   starting will add, `SESSION_LOAD_PCT` per session) measured from the device with the most of it in steps of
   `CPU_STEP_PCT` points, then the free RAM of the real host measured from the device with the most of it, in whole
   session VMs (`SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the level decides there; a runner
-  that does not report `memory_free_mib` counts as having none), then (level, most free slots, most free VM memory
+  that does not report `memory_free_mib` counts as having none). Both steps are measured from the best device among
+  those that tie on the keys before them (last resort, catching up, CPU over, memory short: `_group`), so a device that
+  already lost on such a key never moves the steps of the others. Then (level, most free slots, most free VM memory
   budget, smallest device ID); the first one wins. A runner that does not report its CPU load and bound counts as on
   its bound (headroom 0, not over). Every placement names the facts of the chosen device and, for every other usable
   device, the first key it lost on (`Placement.detail`, the hub's placement log). Before that order, a device whose
@@ -364,16 +366,21 @@ KEY_NAMES = (
 """The names of the keys of the scheduler order (`_keys`), as the placement log names them."""
 
 
+def _group(item: Candidate, fit: Fit) -> tuple[bool, bool, bool, bool]:
+    """The first four keys of the order (last resort, catching up, CPU over, memory short): the steps of CPU and RAM
+    only ever compare devices that tie on them, so each such group measures its steps from its own best device."""
+    return (fit.level == LAST_RESORT, item.catching_up, item.cpu_over, item.capacity.memory_short)
+
+
 def _keys(item: Candidate, fit: Fit, best_cpu: int, best_ram: int) -> tuple[Any, ...]:
-    """The sort key of a usable candidate (module docstring; the names are `KEY_NAMES`)."""
+    """The sort key of a usable candidate (module docstring; the names are `KEY_NAMES`); `best_cpu` and `best_ram` are
+    the most CPU headroom and free host RAM within the candidate's group (`_group`)."""
     return (
-        fit.level == LAST_RESORT,
-        item.catching_up,
-        item.cpu_over,
-        item.capacity.memory_short,
-        # steps of CPU headroom below the best device (ADR-626): within one step the RAM and the level decide
+        *_group(item, fit),
+        # steps of CPU headroom below the best device of the group (ADR-626): within one step the RAM and the level
+        # decide
         (best_cpu - item.cpu_headroom_pct()) // CPU_STEP_PCT,
-        # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
+        # whole session VMs less free RAM than the best device of the group (ADR-471): within one VM the level decides
         (best_ram - item.capacity.host_free_mib) // SPACE_STEP_MIB,
         fit.level,
         -fit.slots_free,
@@ -386,9 +393,19 @@ def _keyed(candidates: Iterable[Candidate]) -> list[tuple[tuple[Any, ...], Candi
     """The usable candidates with their sort key and fit, in scheduler order."""
     found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
     usable = [(item, fit) for item, fit in found if fit.level > 0]
-    best_cpu = max((item.cpu_headroom_pct() for item, _fit in usable), default=0)
-    best_ram = max((item.capacity.host_free_mib for item, _fit in usable), default=0)
-    return sorted(((_keys(item, fit, best_cpu, best_ram), item, fit) for item, fit in usable), key=lambda row: row[0])
+    best_cpu: dict[tuple[bool, ...], int] = {}
+    best_ram: dict[tuple[bool, ...], int] = {}
+    for item, fit in usable:
+        group = _group(item, fit)
+        best_cpu[group] = max(best_cpu.get(group, item.cpu_headroom_pct()), item.cpu_headroom_pct())
+        best_ram[group] = max(best_ram.get(group, item.capacity.host_free_mib), item.capacity.host_free_mib)
+    return sorted(
+        (
+            (_keys(item, fit, best_cpu[_group(item, fit)], best_ram[_group(item, fit)]), item, fit)
+            for item, fit in usable
+        ),
+        key=lambda row: row[0],
+    )
 
 
 def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:

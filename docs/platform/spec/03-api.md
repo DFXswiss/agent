@@ -347,8 +347,9 @@ of one core per session the hub placed there that does not work yet (states `req
 `resuming`, every workgroup), divided by `cpus`; a device short of memory (the memory half of the capacity warning
 below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
-the most of it, in steps of one session VM (8 GiB); the level; the most `vm_slots_free`; the most free VM memory
-budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
+the most of it, in steps of one session VM (8 GiB) - both steps measured from the best device among those that tie on
+the keys before them (last resort, catching up, CPU over, memory short); the level; the most `vm_slots_free`; the most
+free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
 bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
 resort and not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
 another such device is under its own, and within 20 points of headroom
@@ -367,7 +368,8 @@ only with a stopped VM with room, and otherwise at level (3) a new VM: a ready p
 the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
 the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
 workgroup's sessions placed there without a VM yet). The former `AGENT_HUB_VMS_PER_WG` is ignored. Each placement of
-a re-scheduling round is booked on its device (a pending session; at level (3) also a slot). A task with a chosen
+a re-scheduling round is booked on its device (a pending session; at level (3) also a slot; and a start in flight, its
+CPU, ADR-626). A task with a chosen
 device (`placement`) considers only that device and, with a VM, only that VM's room; when the device is no longer a
 candidate the choice is ignored (automatic). **Inbox catch-up:** a device whose last pull with cursors and without
 `kinds` (§6.1 `GET /v1/device/pull`) did not drain the workgroup's scope (`device_presence.inbox_drained`; empty
