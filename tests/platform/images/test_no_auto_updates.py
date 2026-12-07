@@ -116,6 +116,17 @@ def test_both_provisionings_turn_off_what_the_check_checks() -> None:
         assert package in slim.split("for package in", 1)[1].split("; do", 1)[0]
 
 
+def test_both_provisionings_stop_the_units_before_they_mask_them() -> None:
+    # `systemctl mask` leaves a running unit active, and the check refuses an active unit: the golden build failed at
+    # its step `updates` with "unattended-upgrades.service is active" while every unit was masked
+    for script in (WORK, SLIM):
+        joined = script.read_text(encoding="utf-8").replace("\\\n", " ")
+        stopped = re.search(r"^systemctl stop (apt-daily\.timer [^\n]+?) 2>/dev/null \|\| true$", joined, re.MULTILINE)
+        assert stopped is not None, script
+        assert set(stopped.group(1).split()) == set(UNITS), script
+        assert stopped.start() < joined.index("systemctl mask apt-daily.timer"), script
+
+
 def test_both_builds_run_the_check_on_the_built_image() -> None:
     # the work image installs the check (its smoke step runs after a reboot that empties /tmp with the bundle)
     work = WORK.read_text(encoding="utf-8")

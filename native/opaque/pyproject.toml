@@ -1,0 +1,19 @@
+# agent-resources: cpus=4 memory=8GiB
+# The distribution of the repository's own OPAQUE binding (native/opaque/README.md). maturin is pinned exactly; the
+# Rust dependencies are pinned by Cargo.lock (with checksums), which every build uses (--locked).
+[build-system]
+requires = ["maturin==1.9.6"]
+build-backend = "maturin"
+
+[project]
+name = "agent-opaque"
+version = "0.1.0"
+description = "OPAQUE-3DH (RFC 9807) of agent.dfx.swiss through opaque-ke (04-crypto.md section 4.17)."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.maturin]
+module-name = "agent_opaque"
+features = ["pyo3/extension-module"]
+locked = true
+strip = true

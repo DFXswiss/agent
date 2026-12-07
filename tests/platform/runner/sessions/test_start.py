@@ -162,8 +162,10 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         assert (await starter.start(child)).started
         assert found.vms.calls[-1]["prefer"] == [first.vm_id]
         # HOT-48: the bond of a new session names no VM of its own - a new subagent prefers its parent's VM but leaves
-        # it without room (ADR-364 addendum 1); only a resume is tied
-        assert found.vms.bonds[-2:] == [Bond(session_id(2), pinned.task_id), Bond(session_id(3), child.task_id, 1)]
+        # it without room (ADR-364 addendum 1); only a resume is tied. The bond carries the hub's `resume_from`, which
+        # ties a refusal of the host check to the next attempt (`vm.records.refused_before`)
+        bonds = [Bond(session_id(2), pinned.task_id, resume_from=session_id()), Bond(session_id(3), child.task_id, 1)]
+        assert found.vms.bonds[-2:] == bonds
         assert found.vms.bonds[-1] is not None
         assert found.vms.bonds[-1].new_child
         unknown = desired(4, resume_from=session_id(99))

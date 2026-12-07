@@ -305,7 +305,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("topic_id", U),
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
-        ("model_id", T),  # ADR-641, migration 0090_task_model: the model chosen for the task
+        ("model_id", T),  # ADR-641, migration 0091_task_model: the model chosen for the task
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -1408,12 +1408,22 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
-        # login (migration 0061) too
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
+        # `0090_cloudflare_pages_credential`) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
+            [
+                "github",
+                "anthropic_api_key",
+                "claude_subscription",
+                "mailbox",
+                "dfx_debug",
+                "personal_rules",
+                "kas",
+                "cloudflare_pages",
+            ],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)

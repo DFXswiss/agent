@@ -515,10 +515,12 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
+agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
@@ -536,7 +538,11 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
+elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
+(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
+`dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
+nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
 of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
 pane gets the path the file has in the session's VM (`attachments/window-<id>/` of its workspace), so Claude Code sees
@@ -930,6 +936,48 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
     "select": [{ "kind": "aggregate", "column": "id", "aggregate": "count", "as": "n" }],
     "where": { "kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass" },
     "limit": 1
+  }
+}
+```
+
+**Cloudflare Pages**
+
+```sh
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+```
+
+The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
+Pages: Edit" of the account, from stdin only, never from the command line; `--account` is the 32-digit account ID,
+`--project` (repeatable) every project the platform may deploy to, `--release` (repeatable, workgroup IDs) the
+workgroups. A new token without `--project` or `--release` keeps the stored list or release. The record is sealed
+under your user's credential key: the hub, the sessions and the VMs never see the token or the account. Only sessions
+of your user's own tasks in a released workgroup deploy with it, only to a listed project and only in a turn your user
+instructed; `credentials list` shows the projects and the released workgroups.
+
+**Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
+with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
+directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
+--output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
+deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
+the VM, refuses a wrangler configuration, uploads, deploys with the branch, commit hash and message, remembers the
+production deployment before it and runs a smoke test against the real address. The answer is `{project, branch,
+environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke}`;
+`cloudflare.pages_rollback` with `previous_deployment_id` is the way back. Both are audited as `cloudflare.pages`
+(who, project, commit, deployments; never the token). Neither is retried once its request may have reached
+Cloudflare - a lost answer, or a runner that stopped while it ran: the failure says to check the project's deployments
+before you request it again.
+
+```json
+{
+  "type": "cloudflare.pages_deploy",
+  "params": {
+    "project": "example-app-prd",
+    "branch": "main",
+    "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+    "commit_message": "Release 1.2.3.",
+    "dir": "deploy/build",
+    "functions": "deploy/functions"
   }
 }
 ```

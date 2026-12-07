@@ -168,12 +168,11 @@ describe('OrchestratorScreen', () => {
     mocks.loadHosted
       .mockResolvedValueOnce(list(entry())) // the list the page opens with
       .mockRejectedValueOnce(new HubError('unavailable', 0)) // a failed read changes nothing
-      .mockResolvedValueOnce(list()) // nor does a list without it
       .mockResolvedValueOnce(list(entry(status({ reason: 'model_quota_exhausted', until: UNTIL + 60_000 }))))
       .mockResolvedValueOnce(list(entry(status({ reason: 'model_quota_exhausted', resumable: true }))));
     await show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
-    for (let read = 0; read < 3; read += 1) {
+    for (let read = 0; read < 2; read += 1) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
       });
@@ -186,6 +185,50 @@ describe('OrchestratorScreen', () => {
     await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
     expect(mocks.startHosted.mock.calls[1]![1]).toBe(TASK); // the same orchestrator again
     expect(screen.getByTestId('hosted.progress')).toBeVisible();
+  });
+
+  it('ends a held start whose orchestrator left the list', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.startHosted.mockResolvedValueOnce({ held: QUOTA, resumed: false });
+    mocks.loadHosted
+      .mockResolvedValueOnce(list(entry())) // the list the page opens with
+      .mockResolvedValue(list()); // closed elsewhere meanwhile
+    await show('en');
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    expect(await screen.findByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('hosted.held')).toBeNull();
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    // nothing follows it any more
+    const reads = mocks.loadHosted.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    expect(mocks.loadHosted.mock.calls.length).toBe(reads);
+  });
+
+  it('ignores a read of a held start that ends after "Back to the list"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.startHosted.mockResolvedValueOnce({ held: QUOTA, resumed: false });
+    let answer: (value: unknown) => void = () => undefined;
+    mocks.loadHosted
+      .mockResolvedValueOnce(list(entry())) // the list the page opens with
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve))); // the read still under way
+    await show('en');
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    expect(mocks.loadHosted).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('hosted.back'));
+    await waitFor(() => expect(screen.getByTestId('hosted.list')).toBeVisible());
+    // the late answer no longer lists the orchestrator: the list stays, no start comes back with an error
+    await act(async () => answer(list()));
+    expect(screen.getByTestId('hosted.list')).toBeVisible();
+    expect(screen.queryByTestId('hosted.error')).toBeNull();
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
   });
 
   it('offers "Continue now" when the resume prompt was sent and the pause stays, and continues on a click', async () => {

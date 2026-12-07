@@ -66,7 +66,8 @@ Every operation type **and every platform MCP tool** has one **class** in `contr
 source; tests refuse a type or a tool without a class – E-19): `read` (reads GitHub or the platform), `write`
 (changes a repository, an issue, the task or the platform), `run` (starts compute: work VM, test run, browser),
 `delegate` (subagents), `ask` (asks a person), `scan` (`security.report`), `review` (`review.verdict`), `merge`
-(`github.merge`). A tool is allowed when its class is allowed by the profile's types: the work VM tools
+(`github.merge`; amended by ADR-524 §7: also `cloudflare.pages_deploy` and `cloudflare.pages_rollback`, a deployment
+being a release). A tool is allowed when its class is allowed by the profile's types: the work VM tools
 (`workvm_*`) need `workvm.request`, the browser tools (`browser_*`) `browser.open`; the read tools are `read` and
 bounded by the reach. These tools reach the runner as `workvm.call` and `platform.query`, never as an operation, so
 the runner checks them there (review finding: a `read_only` session could otherwise run commands in a work VM).

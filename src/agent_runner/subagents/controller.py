@@ -27,8 +27,11 @@
 - **Full child** (ADR-088 section 1, `turns.py`): a child whose VM runs a guest that knows ADR-088
   (`guest_features.current_guest`) keeps running after a turn: the parent is pinged per turn, follow-up instructions
   (`subagent.instruct`) are handed over one per turn, an idle child is suspended after the device's idle time
-  (`idle_seconds`) and resumed by its next instruction, and it ends with `subagent.stop`, its parent's end, the task's
-  close or the runtime setting. The rest of this docstring describes what both kinds share and the older guest.
+  (`idle_seconds`) and resumed by its next instruction or a person's terminal (`turns.Turns.wake_child`), and it ends
+  with `subagent.stop`, its parent's end, the task's close or the runtime setting. While a person's terminal is
+  attached to its pane (KONZEPT E-56, `terminal.attached`) it is not suspended, and its idle time counts from when the
+  last terminal left (`on_pane_at`), as for a main session. The rest of this docstring describes what both kinds share
+  and the older guest.
 - **One shot** (`tick`, task `subagents`, woken by the state observer of `session_state.py`): a child on an older
   guest that became `idle` - its first turn ended - is ended after `GRACE_S` (the guest writes the last assistant
   message of the transcript after one quiet second): `stopping`, the guest's `stop`, `stopped`
@@ -117,6 +120,7 @@ from agent_runner.subagents.extensions import (
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
 from agent_runner.subagents.turns import Turns
+from agent_runner.terminal import attached
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
@@ -276,6 +280,9 @@ class Subagents:
         self.wall = wall or env.wall
         self.specs: dict[str, ChildSpec] = {}
         self.idle_since: dict[str, float] = {}
+        self.on_pane_at: dict[str, float] = {}
+        """When a person's terminal was last seen on a child's pane (`terminal.attached`, KONZEPT E-56): the idle
+        suspension counts the child's rest from then (`_full`)."""
         self.ending: dict[str, asyncio.Task[None]] = {}
         self.final_seen: dict[str, float] = {}
         self.texts: dict[str, str] = {}
@@ -458,6 +465,9 @@ class Subagents:
         settings = subagent_limits.of(self.env.desired)
         runtime = 0 if settings is None else settings.max_runtime_seconds
         survey = self.turns.surveyor([child for child in found if child.state not in FINAL])
+        # a person's terminal is or was on a child's pane (KONZEPT E-56): its rest restarts from now (`_full`)
+        for child_id in attached.touched(attached.SUBAGENTS):
+            self.on_pane_at[child_id] = now
         for child in found:
             if child.state != "idle":
                 self.idle_since.pop(child.id, None)
@@ -482,13 +492,20 @@ class Subagents:
         if child.id in orphaned:
             self._spawn_end(child.id, self.turns.parent_ended(child))
         elif child.state == "idle":
-            idle_for = now - self.idle_since.setdefault(child.id, now)
-            if idle_for >= GRACE_S and self.turns.due(child, newest.get(child.id), idle_for):
+            since = self.idle_since.setdefault(child.id, now)
+            # the end of a turn is handled `GRACE_S` after it, also while a person watches; the suspension counts the
+            # rest from when the last terminal left the pane (`rested`), never while one is on it
+            rested = now - max(since, self.on_pane_at.get(child.id, since))
+            if now - since >= GRACE_S and self.turns.due(child, newest.get(child.id), rested):
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
+        elif self.turns.ended_unhandled(child, newest.get(child.id)):
+            # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
+            # told of its instruction's end now, not when the typed turn ends
+            self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
 
     def _prune(self, watched: set[str]) -> None:
         """Forget children that are no longer watched (ended more than `store.RECENT_S` ago)."""
-        for kept in (self.idle_since, self.final_seen, self.texts, self.heads):
+        for kept in (self.idle_since, self.on_pane_at, self.final_seen, self.texts, self.heads):
             for child_id in [key for key in kept if key not in watched]:
                 del kept[child_id]
         self.notified &= watched
