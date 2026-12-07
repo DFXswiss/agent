@@ -891,6 +891,37 @@ def test_after_a_restart_the_log_of_a_run_whose_vm_still_runs_is_kept_before_the
     assert any("reason=restart logged=1" in line for line in world.logs)
 
 
+@pytest.mark.parametrize("answers", [True, False])
+def test_after_a_restart_the_timeline_is_read_only_from_a_vm_that_answered_for_the_job_s_end(
+    world: World, answers: bool
+) -> None:
+    """JOB-TIMELINE and HOT-45 after a restart: the timeline of the run's job is read before its VM goes, unless the VM
+    gave no answer when the job's end was read (`_keep`); then the log line says why and the VM is not asked again."""
+    world.scripts["forever"] = (b"some output", "running", None)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def body(vms: WorkVms) -> int | None:
+        await left_running(vms, job="j-00000000000b")
+        if not answers:
+            world.helper_fail["wait"] = ShellResult(1, b"", False)
+        world.events.clear()
+        found = await runs_for(vms).reconcile()
+        assert not vms.alerted  # no alarm: the failed read alone keeps the VM from being asked
+        return found
+
+    assert world.run(body) == 1
+    (row,) = run_rows(world)
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")
+    if answers:
+        (item,) = world.reported
+        assert item["job_id"] == "j-00000000000b"
+    else:
+        assert world.reported == []
+        assert "runner.workvm job_memory_missing job_id=j-00000000000b reason=unresponsive" in world.logs
+        assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
 @pytest.mark.parametrize("case", ["no_job", "other_job", "unreadable", "stopped", "no_vm", "capture_fails"])
 def test_after_a_restart_a_run_without_readable_output_ends_without_log(world: World, case: str) -> None:
     world.scripts["forever"] = (b"some output", "running", None)
