@@ -118,6 +118,7 @@ READ_TYPES = frozenset(
         "github.checkout",
         "github.get_checks",
         "github.get_issue",
+        "github.get_job_logs",
         "github.get_pull_request",
         "github.list_commits",
         "github.list_identities",
