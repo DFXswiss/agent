@@ -88,7 +88,7 @@ unit cannot be read or records no `AGENT_HOME`.
 
 ```bash
 agent pair --hub https://agent.example
-# confirm in the browser after GitHub sign-in
+# enter the printed pairing code in the browser after GitHub sign-in, then confirm
 agent sync
 agent assign --no-deviation --agent LOGIN --repo OWNER/NAME --title TEXT --body TEXT
 agent sync --follow   # foreground WebSocket; reconnects with backoff on a dropped connection (cap 30s, logs to stderr; not a silent poll; process stays up)

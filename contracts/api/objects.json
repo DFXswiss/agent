@@ -380,6 +380,16 @@
             }
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
+        },
+        "pr_links": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "contracts/changes/PR-LINKS.md: the number of pull requests linked to the task (a device's and a person's links)"
+        },
+        "pr_open": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         }
       },
       "required": [
@@ -394,7 +404,9 @@
         "last_activity_at",
         "closed_at",
         "main_session_id",
-        "title_event_id"
+        "title_event_id",
+        "pr_links",
+        "pr_open"
       ],
       "additionalProperties": false
     },
@@ -3234,6 +3246,19 @@
               "type": "null"
             }
           ]
+        },
+        "actions": {
+          "type": "array",
+          "description": "what the reader may do on this message, computed by the hub: delete (own: the author acts for the reader's user, an own-identity agent and its user alike, ADR-082), remove (moderator), mute (moderator, author no moderator); empty for a removed one; at most two",
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "enum": [
+              "delete",
+              "remove",
+              "mute"
+            ]
+          }
         }
       },
       "required": [
@@ -3242,7 +3267,8 @@
         "author",
         "created_at",
         "deleted",
-        "message"
+        "message",
+        "actions"
       ],
       "additionalProperties": false
     },
@@ -3437,12 +3463,20 @@
     },
     "github_choice": {
       "type": "object",
-      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - what a task the caller owns may choose: the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; usable_others - what a task of another owner may choose: those company records alone (ADR-628: PUT /v1/tasks/{task}/github-identity refuses another person's own record; absent from an older hub); automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the task owner's own account acts, ADR-628)",
       "properties": {
         "wg_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
         "usable": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "usable_others": {
           "type": "array",
           "items": {
             "$ref": "../common.json#/$defs/uuid"
@@ -3612,7 +3646,7 @@
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
     "pr_link_row": {
-      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear",
+      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
         {
           "type": "object",
@@ -3644,6 +3678,14 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+            },
+            "outcome_at": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
             }
           },
           "required": [
@@ -3653,7 +3695,62 @@
             "task_id",
             "session_id",
             "linked_by",
-            "created_at"
+            "created_at",
+            "outcome",
+            "outcome_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "tag": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            },
+            "sealed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pr_link_sealed"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "linked_by": {
+              "type": "null"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "$ref": "#/$defs/pr_link_outcome",
+              "description": "contracts/changes/PR-LINKS.md: merged or closed as the device that registered the link reported it"
+            },
+            "outcome_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+            }
+          },
+          "required": [
+            "epoch",
+            "tag",
+            "sealed",
+            "task_id",
+            "session_id",
+            "linked_by",
+            "created_at",
+            "outcome",
+            "outcome_at"
           ],
           "additionalProperties": false
         },
@@ -3680,6 +3777,14 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "outcome": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+            },
+            "outcome_at": {
+              "type": "null",
+              "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
             }
           },
           "required": [
@@ -3689,7 +3794,9 @@
             "task_id",
             "session_id",
             "linked_by",
-            "created_at"
+            "created_at",
+            "outcome",
+            "outcome_at"
           ],
           "additionalProperties": false
         }
@@ -5102,6 +5209,14 @@
         "sessions_truncated"
       ],
       "additionalProperties": false
+    },
+    "pr_link_outcome": {
+      "type": "string",
+      "enum": [
+        "merged",
+        "closed"
+      ],
+      "description": "contracts/changes/PR-LINKS.md: what became of a linked pull request (hub.pr_link.outcome)"
     }
   }
 }

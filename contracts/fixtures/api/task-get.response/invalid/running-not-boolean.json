@@ -12,6 +12,8 @@
     "closed_at": null,
     "main_session_id": "01930004-0000-7000-8000-000000000004",
     "title_event_id": "01930029-0000-7000-8000-000000000029",
+    "pr_links": 0,
+    "pr_open": 0,
     "agent_profile": {
       "name": "review",
       "operations": [

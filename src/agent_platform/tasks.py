@@ -64,7 +64,9 @@ it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`
 (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
 hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
-The tool computes none of them (contracts/changes/ATTENTION-STATE.md).
+The tool computes none of them (contracts/changes/ATTENTION-STATE.md). It also names the number of the task's linked
+pull requests and of those without an outcome as the row carries them (`pr_links`, `pr_open`; null from an older hub;
+contracts/changes/PR-LINKS.md).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -503,6 +505,8 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "last_change": _time(row.get("last_change_at")),
         "waiting": waiting_reason(row),
         "waiting_action": row.get("waiting_action"),
+        "pr_links": row.get("pr_links"),
+        "pr_open": row.get("pr_open"),
         "next": task_next(row),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,

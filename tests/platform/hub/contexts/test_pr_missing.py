@@ -4,7 +4,8 @@
 A task session's first change of a repository without a pull request its guest knew makes the device send the audit
 `session.pr_missing {since}`. The task row then names `no_pr_at` - the earliest report of its sessions plus ten minutes,
 from when the task list shows "No PR" - until the task has a linked pull request that is open or merged; every change of
-its links sends the task frame again, so the badge goes and comes back at once.
+its links sends the task frame again (with the counts `pr_links` and `pr_open`, contracts/changes/PR-LINKS.md), so the
+badge goes and comes back at once.
 """
 
 from __future__ import annotations
@@ -130,15 +131,30 @@ def test_a_persons_link_and_its_removal_send_the_frame(checkpoints: Checkpoints,
     assert "no_pr_at" not in last_task(published)
 
 
-def test_a_task_without_a_first_change_gets_no_extra_frame(
+def test_every_change_of_the_links_sends_the_counts_of_the_task(
     checkpoints: Checkpoints, published: MemoryPublisher
 ) -> None:
+    """Also a task without a first change gets its frame: its row carries the number of its links and of those
+    without an outcome (`pr_links`, `pr_open`, contracts/changes/PR-LINKS.md)."""
     task, session = checkpoints.outbox.session()
+
+    def counts() -> tuple[int, int]:
+        row = last_task(published)
+        assert row["task_id"] == task
+        return row["pr_links"], row["pr_open"]
+
     device_link(checkpoints, session)
+    assert counts() == (1, 1)
     assert link(checkpoints, task, tag=OTHER)[0] == 201
+    assert counts() == (2, 2)
+    outcome(checkpoints, session, "merged")
+    assert counts() == (2, 1)
     assert scene_delete(checkpoints, OTHER) == 200
-    assert frames(published, "task") == []
+    assert counts() == (1, 0)
+    assert "no_pr_at" not in last_task(published)
+    count = len(frames(published, "task"))
     store.mark_frame(None, None, UUID(task))  # type: ignore[arg-type]  # without effects nothing is read or sent
+    assert len(frames(published, "task")) == count
 
 
 def scene_delete(checkpoints: Checkpoints, tag: str) -> int:

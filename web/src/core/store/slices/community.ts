@@ -1,15 +1,26 @@
 // Slice `community` (14-community.md section 6): the state of the community for the signed-in user – whether the hub
-// has one (`absent` hides the area), the key state (waiting for a key since when), mute and moderator flags, the read
-// position and unread count, and the loaded messages ascending by `seq` with their checked plaintext (name and text of
-// a verified message only; an unverifiable one carries no content, a removed one none either). The community job
-// (`core/community/engine.ts`) writes it; the live frame `community` reaches the engine through `onCommunityFrame`, and
-// a `delete` drops the plaintext of that `seq` here at once, before anything else runs.
+// has one (`absent` hides the area), the key state (waiting for a key since when), mute and moderator flags, the
+// reader's figures of the hub (unread count, newest `seq`, read position, whether the user posted; the client counts
+// none of them, section 4.2), and the loaded messages ascending by `seq` with the hub's actions and their checked
+// plaintext (name and text of a verified message only; an unverifiable one carries no content, a removed one none
+// either). The community job (`core/community/engine.ts`) writes it; the live frame `community` reaches the engine
+// through `onCommunityFrame`, and a `delete` drops the plaintext of that `seq` here at once, before anything else runs.
 import { isRecord } from '../../registry';
 import type { Slice, Store } from '../store';
 
 export type CommunityPhase = 'idle' | 'loading' | 'ready' | 'absent' | 'error';
 /** `none` before the key flow ran, `waiting` for a key from another user, `ready` with the key, `failed` otherwise. */
 export type KeyState = 'none' | 'waiting' | 'ready' | 'failed';
+/** What the reader may do on a message, as the hub names it (`actions` of a row, 14-community.md section 4.1). */
+export type MessageAction = 'delete' | 'remove' | 'mute';
+
+/** The reader's figures the hub serves with its state, a page, the read position and a deletion. */
+export interface ReaderFigures {
+  readonly unread: number;
+  readonly head: number;
+  readonly lastRead: number;
+  readonly posted: boolean;
+}
 
 export interface CommunityMessage {
   readonly seq: number;
@@ -25,6 +36,8 @@ export interface CommunityMessage {
   readonly moderator: boolean;
   /** Written by an own-identity agent whose certificate verified (shown as "Agent of <name>", ADR-082). */
   readonly agent?: boolean;
+  /** What the reader may do on it, computed by the hub (empty: no menu). */
+  readonly actions: readonly MessageAction[];
 }
 
 export interface CommunityState {
@@ -38,14 +51,9 @@ export interface CommunityState {
   readonly muted: boolean;
   readonly posted: boolean;
   readonly moderator: boolean;
+  /** The hub's read position, newest `seq` and unread count of the newest figures received (`applyFigures`). */
   readonly lastRead: number;
-  /**
-   * Unread messages the hub counted in `(baseRead, baseHead]` (its read position and newest `seq` at the last
-   * `GET /v1/community`); later messages and read progress since are counted from the loaded ones.
-   */
-  readonly unreadBase: number;
-  readonly baseRead: number;
-  readonly baseHead: number;
+  readonly head: number;
   readonly unread: number;
   readonly messages: readonly CommunityMessage[];
   /** Older messages exist at the hub (`next_before` of the oldest page). */
@@ -75,9 +83,7 @@ export const initialCommunity = (): CommunityState => ({
   posted: false,
   moderator: false,
   lastRead: 0,
-  unreadBase: 0,
-  baseRead: 0,
-  baseHead: 0,
+  head: 0,
   unread: 0,
   messages: [],
   older: false,
@@ -89,26 +95,19 @@ export const initialCommunity = (): CommunityState => ({
 
 export const slice: Slice<'community'> = { name: 'community', initial: initialCommunity };
 
-/**
- * The unread count: the hub's count, less the loaded messages of others it counted that were read since, plus the
- * loaded messages of others after its newest `seq` and after the read position (removed messages never count).
- */
-export function countUnread(state: CommunityState): number {
-  const others = state.messages.filter((m) => m.author !== state.me && !m.removed);
-  const later = others.filter((m) => m.seq > Math.max(state.baseHead, state.lastRead)).length;
-  if (state.lastRead >= state.baseHead) return later;
-  const read = others.filter((m) => m.seq > state.baseRead && m.seq <= state.lastRead).length;
-  return Math.max(0, state.unreadBase - read) + later;
-}
-
-function recount(state: CommunityState): CommunityState {
-  const unread = countUnread(state);
-  return unread === state.unread ? state : { ...state, unread };
-}
-
-/** Replaces fields of the slice and recounts the unread messages. */
+/** Replaces fields of the slice. */
 export function patchCommunity(store: Store, patch: Partial<CommunityState>): void {
-  store.update('community', (state) => recount({ ...state, ...patch }));
+  store.update('community', (state) => ({ ...state, ...patch }));
+}
+
+/**
+ * Takes the hub's reader figures as they are. Figures with a smaller read position or newest `seq` than the ones held
+ * answer an older request and are left out (neither ever moves back at the hub).
+ */
+export function applyFigures(store: Store, figures: ReaderFigures): void {
+  store.update('community', (state) =>
+    figures.lastRead < state.lastRead || figures.head < state.head ? state : { ...state, ...figures },
+  );
 }
 
 /** Adds or replaces messages by `seq` (ascending order kept); a removed message never gets its content back. */
@@ -117,27 +116,18 @@ export function putMessages(store: Store, messages: readonly CommunityMessage[],
     const bySeq = new Map(state.messages.map((m) => [m.seq, m]));
     for (const message of messages) if (bySeq.get(message.seq)?.removed !== true) bySeq.set(message.seq, message);
     const sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-    return recount({ ...state, ...patch, messages: sorted });
+    return { ...state, ...patch, messages: sorted };
   });
 }
 
-const REMOVED = { removed: true, status: 'verified', name: null, text: null } as const;
+const REMOVED = { removed: true, status: 'verified', name: null, text: null, actions: [] } as const;
 
-/**
- * Drops the plaintext of a removed message (by `seq` or by message ID); unknown ones are ignored. A removed message of
- * another user that the hub had counted as unread leaves the hub's count.
- */
+/** Drops the plaintext and the actions of a removed message (by `seq` or by message ID); unknown ones are ignored. */
 export function removeMessage(store: Store, match: { readonly seq?: number; readonly id?: string }): void {
   store.update('community', (state) => {
     const hit = (m: CommunityMessage) => !m.removed && (m.seq === match.seq || m.id === match.id);
-    const gone = state.messages.filter(hit);
-    if (gone.length === 0) return state;
-    const counted = gone.filter((m) => m.author !== state.me && m.seq > state.baseRead && m.seq <= state.baseHead);
-    return recount({
-      ...state,
-      unreadBase: Math.max(0, state.unreadBase - counted.length),
-      messages: state.messages.map((m) => (hit(m) ? { ...m, ...REMOVED } : m)),
-    });
+    if (!state.messages.some(hit)) return state;
+    return { ...state, messages: state.messages.map((m) => (hit(m) ? { ...m, ...REMOVED } : m)) };
   });
 }
 
