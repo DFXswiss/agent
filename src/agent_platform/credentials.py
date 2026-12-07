@@ -26,9 +26,18 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
-from agent_runner.github.app import app_of, is_app
+from agent_runner.github.app_form import app_of, is_app
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
+KINDS = (
+    "github",
+    "anthropic_api_key",
+    "claude_subscription",
+    "mailbox",
+    "dfx_debug",
+    "personal_rules",
+    "kas",
+    "cloudflare_pages",
+)
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -206,6 +215,34 @@ def valid_kas(body: dict[str, Any]) -> bool:
     )
 
 
+PAGES_FIELDS = frozenset({"api_token", "account_id", "projects"})
+ACCOUNT_RE = re.compile(r"[0-9a-f]{32}")
+PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,57}")
+MAX_PROJECTS = 50
+
+
+def valid_projects(value: object) -> bool:
+    """`projects` of a `cloudflare_pages` body: 1 to `MAX_PROJECTS` distinct Pages project names."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= MAX_PROJECTS
+        and all(_text(project, PROJECT_RE) for project in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/cloudflare_pages.json` (ADR-524 section 2): the token, the account, the
+    project list and the release."""
+    return (
+        PAGES_FIELDS <= set(body) <= PAGES_FIELDS | {"use"}
+        and _text(body["api_token"], PRINTABLE_RE)
+        and _text(body["account_id"], ACCOUNT_RE)
+        and valid_projects(body["projects"])
+        and ("use" not in body or valid_release(body["use"]))
+    )
+
+
 def _subscription(body: dict[str, Any]) -> bool:
     keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
     return (
@@ -238,6 +275,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "dfx_debug": valid_dfx_debug,
     "personal_rules": _personal_rules,
     "kas": valid_kas,
+    "cloudflare_pages": valid_cloudflare_pages,
 }
 """The body check of each kind; every other kind is a subscription record."""
 
@@ -267,10 +305,11 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         raise unverified("response_invalid")
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
-    if writer not in (account.user_id, account.actor):
+    sibling = account.sibling_key(writer)  # any other active agent of the user is a writer too (ADR-432)
+    if writer not in (account.user_id, account.actor) and sibling is None:
         return record, None
     try:
-        author = account.key_of(str(writer))
+        author = account.key_of(str(writer)) if sibling is None else sibling
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))

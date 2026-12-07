@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
 from agent_hub.community import crypto as community_format
 from agent_hub.community.store import (
@@ -25,10 +26,11 @@ from agent_hub.community.store import (
     Connection,
     audit,
     current_epoch,
-    head_seq,
     identity,
     is_holder,
     is_moderator,
+    is_muted,
+    reader,
     refusal,
     require_holder,
     require_member,
@@ -143,9 +145,8 @@ def put_request(
 
 
 def _may_wrap(connection: Connection, wrapper: UUID) -> None:
-    """A muted user does not serve requests (moderation stops a wrapper of wrong keys)."""
-    row = connection.execute("SELECT muted_at FROM hub.community_member WHERE user_id = %s", (wrapper,)).fetchone()
-    if row is not None and row[0] is not None:
+    """A muted user, or an agent of one, does not serve requests (moderation stops a wrapper of wrong keys)."""
+    if is_muted(connection, wrapper):
         raise HubError("forbidden")
 
 
@@ -350,27 +351,20 @@ def state(connection: Connection, user: UUID) -> dict[str, Any]:
     if epoch is not None:
         row = connection.execute("SELECT key_check FROM hub.community_epoch WHERE epoch = %s", (epoch,)).fetchone()
         check = b64u_encode(bytes(cast(tuple[bytes], row)[0]))
-    member = connection.execute(
-        "SELECT last_read_seq, muted_at FROM hub.community_member WHERE user_id = %s", (user,)
-    ).fetchone()
-    last_read = 0 if member is None else int(member[0])
-    posted = connection.execute("SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1", (user,)).fetchone()
-    unread = connection.execute(
-        "SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
-        (last_read, user),
-    ).fetchone()
+    member = connection.execute("SELECT 1 FROM hub.community_member WHERE user_id = %s", (user,)).fetchone()
+    figures = reader(connection, user)
     return {
         "epoch": None if epoch is None else {"epoch": epoch, "key_check": check},
         "wrap": None if epoch is None else _own_wrap(connection, epoch, user),
         "request": _own_request(connection, user),
         "member": {
             "joined": member is not None,
-            "muted": member is not None and member[1] is not None,
-            "posted": posted is not None,
-            "last_read_seq": last_read,
+            "muted": member is not None and is_muted(connection, user),
+            "posted": figures["posted"],
+            "last_read_seq": figures["last_read_seq"],
         },
-        "moderator": is_moderator(connection, user),
-        "unread": int(cast(tuple[int], unread)[0]),
-        "head_seq": head_seq(connection),
+        "moderator": is_moderator(connection, acting_user(connection, user)),  # an agent: its user's role
+        "unread": figures["unread"],
+        "head_seq": figures["head_seq"],
         "limits": dict(LIMITS),
     }

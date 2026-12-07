@@ -51,6 +51,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
       ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
   },
+  'src/ui/screens/orchestrator/OrchestratorScreen.tsx': {
+    count: 1,
+    reason: "the user's hosted orchestrators whose task is not closed (at most 100, ADR-432 section 7)",
+  },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {
@@ -294,7 +298,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/charts/DataTable.tsx': {
     count: 3,
-    reason: 'at most TABLE_ROWS buckets of a chart range, a real table (header cells, rows, cells)',
+    reason:
+      'at most TABLE_ROWS buckets of a chart range (the newest of the hourly bars of 30 and 90 days, with a note), a ' +
+      'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
     count: 4,
@@ -312,10 +318,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
-      'of its preview (at most one per series, ADR-091 section 3d)',
+      'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
+      'as one path of bars each (SUB-HOURS), and the dots of its preview (at most one per series, ADR-091 section 3d)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -424,8 +430,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -468,9 +476,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 4,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) " +
-      'within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
-      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
+      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
+      'MAX_SHARED of the hub; ADR-703) by provider (a closed set) within a category of the page, the two categories ' +
+      'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
+      'week of Fable: at most 3)',
   },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,

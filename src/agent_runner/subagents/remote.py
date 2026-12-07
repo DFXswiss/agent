@@ -313,10 +313,9 @@ async def mark_accepted(env: Any, conn: AsyncConnection[Any], session: LocalSess
     """On the child's device, in the journal transaction of `prompt_accepted`: a turn of a child whose parent runs on
     another device began with the instruction `prompt_id` (an operation ID); written as the event `MARK` of the child
     before every later event of that turn, so the parent's device matches the turn's end by the child's own order
-    (`turn_end_of`). A child of a local parent, or a prompt that is no instruction, gets none."""
+    (`turn_end_of`). Called only for an instruction of the child that awaited this acceptance (`session_state`); a child
+    of a local parent gets none."""
     if session.parent_id is None or await records.get(conn, session.parent_id) is not None:
-        return
-    if await instructions.get(conn, prompt_id) is None:
         return
     body = {"state": "working", "reason": MARK_REASON, "details": {"instruction_id": prompt_id}}
     await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())

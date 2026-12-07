@@ -43,6 +43,7 @@ from agent_runner.store.cluster import (
     ROLE,
     ClusterTools,
     admits_without_password,
+    cluster_running,
     device_tools,
     durable_wal_sync_method,
     ensure_connections,
@@ -125,6 +126,10 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): why the last resume began, the turn of a
+        # subagent's last accepted prompt
+        "resume_reason",
+        "prompt_turn",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -470,8 +475,13 @@ TABLES = {
         "delivered_at",
         "accepted_at",
         "ended_at",
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): the result of an instruction by transcript turn
+        "turn_floor",
+        "turn_ceiling",
+        "ceiling_message",
+        "result_message",
     ],
-    # 0074_remote_children (ADR-631 section 7): children on another device than their parent
+    # 0076_remote_children (ADR-631 section 7): children on another device than their parent
     "remote_child": [
         "session_id",
         "parent_id",
@@ -557,6 +567,8 @@ TABLES = {
         "mdm_command",
         "mdm_sent_at",
         "package_command",
+        # 0074_mac_erase_confirmed: when the erase's source confirmed it
+        "confirmed_at",
     ],
     # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
@@ -1118,8 +1130,10 @@ def test_a_cluster_an_older_daemon_left_running_is_restarted_once(tmp_path: Path
         start_store(pg_dir, tools)
         assert restart_inherited(pg_dir, ClusterTools()) is False  # a shared server is never stopped
         assert pg.cluster_running(pg_dir) is True
+        assert cluster_running(pg_dir) is True  # the daemon's probe answers like the legacy one on a real cluster
         assert restart_inherited(pg_dir, tools) is True
         assert pg.cluster_running(pg_dir) is False
+        assert cluster_running(pg_dir) is False
         assert restart_inherited(pg_dir, tools) is False  # stopped already
     finally:
         stop_store(pg_dir)

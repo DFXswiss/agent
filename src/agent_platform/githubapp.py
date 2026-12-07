@@ -48,7 +48,7 @@ from agent_platform.credentials import NAME_RE, valid_github
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_runner.crypto.encoding import format_time
-from agent_runner.github.app import ACCOUNT_RE, CLIENT_ID_RE, PEM_RE, SLUG_RE, SOURCE, app_jwt
+from agent_runner.github.app_form import ACCOUNT_RE, CLIENT_ID_RE, PEM_RE, SLUG_RE, SOURCE, app_jwt
 
 API_ENV = "AGENT_PLATFORM_GITHUB_API_URL"
 API_URL = "https://api.github.com"

@@ -6,8 +6,19 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 
 - `add`: the instruction is known (`created_at` = the receipt of its operation, the order of creation);
 - `delivered`: the guest registered its prompt (the start's initial prompt counts as registered with the start);
-- `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began;
-- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended.
+- `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began, with
+  its `turn_floor` - the transcript turn that acceptance counted (`runner.session.prompt_turn`, migration
+  `0075_subagent_result_message`, KONZEPT E-56 change of 2026-12-04);
+- `ceiling` (the state observer, every later `prompt_accepted` of the child, a typed one too): the turn counted for
+  the next prompt becomes the `turn_ceiling` of the accepted instructions before it, and the child's newest message
+  at that moment their `ceiling_message`. The instruction's messages are those of a turn at or above its floor and
+  below its ceiling, so a turn a person types into the pane afterwards is not its result, whatever order the guest
+  writes the messages in and however often the turn number rose inside its turn (`results.final`). Without a message
+  there its result is the `ceiling_message`: the guest counts the turns of one agent start only, in the transcript
+  file it reads (after a resume that followed a `/clear` in the pane it counts from 1 again), and one whose own turn
+  wrote no text has no answer of its own, so the message before the next prompt is the best one there is;
+- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
+- `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
 its turn). A row that was never delivered and whose operation ended (failed, or failed `timeout` after a restart of
@@ -31,7 +42,7 @@ from psycopg.rows import dict_row
 COLUMNS = (
     "operation_id::text AS operation_id, child_session_id::text AS child_session_id,"
     " parent_session_id::text AS parent_session_id, actor_id::text AS actor_id, created_at, delivered_at,"
-    " accepted_at, ended_at"
+    " accepted_at, ended_at, turn_floor, turn_ceiling, ceiling_message, result_message"
 )
 LIVE = (
     "(i.delivered_at IS NOT NULL OR EXISTS (SELECT 1 FROM runner.operation o WHERE o.id = i.operation_id"
@@ -49,6 +60,22 @@ class Instruction:
     delivered_at: datetime | None
     accepted_at: datetime | None
     ended_at: datetime | None
+    turn_floor: int | None = None
+    """The lowest transcript turn the instruction's messages can have (module docstring), None before."""
+    turn_ceiling: int | None = None
+    """The turn of the next prompt the child accepted (module docstring), None while none followed."""
+    ceiling_message: str | None = None
+    """The `message_id` of the child's newest message when that prompt was accepted, None before or without one."""
+    result_message: str | None = None
+    """The `message_id` of the result, kept once the turn's end was handled (`result_message`), None before."""
+
+
+async def result_message(conn: AsyncConnection[Any], operation_id: str, message: str | None) -> None:
+    """Keep the message an instruction's turn ended with (`turns.Turns._turn_ended`); only the first one is kept."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET result_message = %s WHERE operation_id = %s AND result_message IS NULL",
+        (message, operation_id),
+    )
 
 
 async def add(
@@ -182,12 +209,37 @@ async def undelivered(conn: AsyncConnection[Any], operation_id: str) -> None:
     )
 
 
-async def accepted(conn: AsyncConnection[Any], child_id: str, prompt_id: str, at: datetime) -> None:
-    """The child accepted the prompt `prompt_id` (a UUID): the turn on that instruction began."""
+def awaits(found: Instruction | None, child_id: str) -> bool:
+    """`found` is an instruction of the child handed over and not accepted yet (`accepted` moves it)."""
+    return (
+        found is not None
+        and found.child_session_id == child_id
+        and found.delivered_at is not None
+        and found.accepted_at is None
+    )
+
+
+async def accepted(
+    conn: AsyncConnection[Any], child_id: str, prompt_id: str, at: datetime, turn_floor: int | None = None
+) -> None:
+    """The child accepted the prompt `prompt_id` (a UUID): the turn on that instruction began, its messages from the
+    transcript turn `turn_floor` on (module docstring)."""
     await conn.execute(
-        "UPDATE runner.subagent_instruction SET accepted_at = %s WHERE operation_id = %s AND child_session_id = %s"
-        " AND delivered_at IS NOT NULL AND accepted_at IS NULL",
-        (at, prompt_id, child_id),
+        "UPDATE runner.subagent_instruction SET accepted_at = %s, turn_floor = %s WHERE operation_id = %s"
+        " AND child_session_id = %s AND delivered_at IS NOT NULL AND accepted_at IS NULL",
+        (at, turn_floor, prompt_id, child_id),
+    )
+
+
+async def ceiling(conn: AsyncConnection[Any], child_id: str, prompt_id: str, turn: int, message: str | None) -> None:
+    """The child accepted a prompt (`prompt_id`, any text) that began the transcript turn `turn` while `message` was its
+    newest message: the upper bound of the accepted instructions before it that have none yet (module docstring). A
+    repeated acceptance of an instruction's own prompt does not bound that instruction."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET turn_ceiling = %s, ceiling_message = %s WHERE child_session_id = %s"
+        " AND accepted_at IS NOT NULL AND turn_floor IS NOT NULL AND turn_floor < %s AND turn_ceiling IS NULL"
+        " AND operation_id::text <> %s",
+        (turn, message, child_id, turn, prompt_id),
     )
 
 

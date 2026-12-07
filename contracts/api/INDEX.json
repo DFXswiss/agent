@@ -3092,6 +3092,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/attention/summary",
+      "name": "me-attention-summary",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-attention-summary.request.json",
+      "response": "api/me-attention-summary.response.json",
+      "read_resource": "me.attention.summary",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/tasks/counts",
+      "name": "me-tasks-counts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-tasks-counts.request.json",
+      "response": "api/me-tasks-counts.response.json",
+      "read_resource": "me.tasks.counts",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/github-identities",
       "name": "github-identities-list",
       "section": "4.8",
@@ -3418,6 +3452,23 @@
       "read_resource": "me.subscriptions.usage",
       "streaming": false,
       "owner": "KOR-75"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/usage/hours",
+      "name": "subscriptions-usage-hours",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-usage-hours.request.json",
+      "response": "api/subscriptions-usage-hours.response.json",
+      "read_resource": "me.subscriptions.usage.hours",
+      "streaming": false,
+      "owner": "SUB-HOURS"
     },
     {
       "method": "GET",

@@ -1,3 +1,6 @@
 {
-  "last_read_seq": 3
+  "unread": 1,
+  "head_seq": 4,
+  "last_read_seq": 3,
+  "posted": false
 }

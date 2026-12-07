@@ -56,8 +56,9 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   ROOT as work tree (so `.gitignore` rules apply without a repository), and again in every nested repository; without
   git no ignore rules. The answer starts with `.workvm-pack.json` = `{files:[path], excluded:[path],
   executable:[path]}` (an excluded directory ends with `/`; `executable` are the packed files whose owner execute bit
-  is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of content stop
-  the helper with exit code 2.
+  is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of
+  content stop the helper with exit code 3 (`TOO_LARGE_EXIT`, so the runner tells a directory too large to pack from
+  one it cannot pack, ADR-524), every other refusal with exit code 2.
 """
 
 from __future__ import annotations
@@ -91,8 +92,11 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 2
-"""Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`)."""
+HELPER_VERSION = 3
+"""Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
+exit code `TOO_LARGE_EXIT` of `pack` (ADR-524)."""
+TOO_LARGE_EXIT = 3
+"""The exit code of a pack beyond `MAX_ENTRIES` or `MAX_BYTES` (`agent_runner.workvm.jobs.PACK_TOO_LARGE`)."""
 SUPERVISOR_OOM = -900
 START_GRACE_MS = 60_000
 """A job without a state file this long after its start whose unit is gone never started."""
@@ -591,6 +595,10 @@ class SyncError(Exception):
     """A refused apply or pack: the helper stops with exit code 2."""
 
 
+class TooLarge(SyncError):
+    """A pack beyond `MAX_ENTRIES` or `MAX_BYTES`: `pack` stops with exit code `TOO_LARGE_EXIT`."""
+
+
 class CappedInfo(tarfile.TarInfo):
     """Refuses an extended header larger than `MAX_HEADER` before `tarfile` reads it into memory."""
 
@@ -827,7 +835,7 @@ class Packing:
 
     def counted(self) -> None:
         if len(self.files) + len(self.excluded) > MAX_ENTRIES:
-            raise SyncError("too many entries")
+            raise TooLarge("too many entries")
 
     def exclude(self, path: str) -> None:
         self.excluded.append(path)
@@ -849,7 +857,7 @@ class Packing:
                 while chunk := handle.read(min(CHUNK, budget + 1 - spool.tell())):
                     spool.write(chunk)
                     if spool.tell() > budget:
-                        raise SyncError("too large")
+                        raise TooLarge("too large")
                 member = tarfile.TarInfo(path)
                 member.size = spool.tell()
                 executable = bool(info.st_mode & stat.S_IXUSR)
@@ -970,6 +978,9 @@ def cmd_apply(root: str) -> None:
 def cmd_pack(root: str) -> None:
     try:
         pack(root, sys.stdout.buffer)
+    except TooLarge as error:
+        sys.stderr.write(f"workvm-job: pack: {error}\n")
+        sys.exit(TOO_LARGE_EXIT)
     except (SyncError, OSError) as error:
         die(f"pack: {error}")
 

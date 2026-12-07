@@ -1,4 +1,4 @@
--- 0088_child_prompts
+-- 0091_child_prompts
 -- Instructions of a child that runs on another device than its parent (ADR-631 section 7, implementation step 4;
 -- `agent_hub.operations.remote`): one row per `subagent.request` (written with the child), `subagent.instruct` or
 -- `subagent.stop` the parent's device routed through the hub (outbox item `child_prompt`, step `routed`), with the time

@@ -9,8 +9,8 @@
 // default (`PUT /v1/github-defaults/org/{org}`; `409 peer_outdated` names the devices to update) and choose the
 // workgroups each account is enabled for (ADR-113, `PUT /v1/github-identities/{id}/workgroups`; only there can a task
 // choose it, a workgroup make it its default and the organization's default act). Members see the list and the enabled
-// workgroups without controls. In a private organization the screen says that every GitHub action uses the person's
-// own account and offers no company account. An organization whose log is not verified yet shows "being checked". An
+// workgroups without controls. In a private organization the screen says that every GitHub action uses the task
+// owner's own account and offers no company account. An organization whose log is not verified yet shows "being checked". An
 // account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable": the devices refuse
 // it until an admin connects it again with the agent tool, and it is not offered as the default (one that is the
 // default can still be cleared).

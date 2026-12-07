@@ -69,6 +69,12 @@ install -m 0755 "$FILES/usr/local/bin/workvm-vnc" /usr/local/bin/workvm-vnc
 install -d -m 0700 /var/lib/workvm/jobs
 install -d -m 0755 /workspace
 
+# ADR-657: a coding agent a session installs in the work VM writes no co-author trailer and no attribution; managed
+# settings bind every installation and cannot be overridden by a user or project file.
+log "managed agent settings"
+install -d -m 0755 /etc/claude-code
+install -m 0644 "$FILES/etc/claude-code/managed-settings.json" /etc/claude-code/managed-settings.json
+
 log "no automatic package updates (HOT-60)"
 export DEBIAN_FRONTEND=noninteractive
 # The base image updates itself in the background (apt-daily, unattended-upgrades): in a work VM that installs
