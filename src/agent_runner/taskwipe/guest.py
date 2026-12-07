@@ -2,16 +2,18 @@
 
 `purge(env, vms)` asks the guest of each session's workgroup VM to remove what is left of the ended session at once -
 its directories (the workspace with its checkouts, the transcript, downloads and temporary files), its harness file,
-its meta file and its system user (`POST /v1/sessions/{id}/control {"action": "purge"}`, the guest's
-`SessionManager.purge`, the same removal as the ADR-539 cleanup). It answers `(purged, left)`:
+its meta file, its system user and its rows in the guest's journal database (`POST /v1/sessions/{id}/control
+{"action": "purge"}`, the guest's `SessionManager.purge`). It answers `(purged, left)`:
 
-- a VM that is gone (no row, or `deleted`) took the session's directories with its disk: neither counted;
-- a session the guest does not know any more (`404 not_found`: the ADR-539 cleanup removed it already) counts as
-  purged;
-- a VM that does not run, or whose guest does not know the action yet (`guest_features.PURGE`, a golden before this
-  change), is `left`: its guest removes the session within an hour of its final state at its next run, at the latest
-  seven days after its end (ADR-539);
-- any other failure (the guest unreachable, a refusal) raises: the wipe attempt fails and is retried.
+- a VM that is gone (no row, or `deleted`) took the session's directories and its journal with its disk: neither
+  counted;
+- a session the guest does not know (`404 not_found`: purged before, or the guest never had it) counts as purged;
+- a VM that does not run, a VM no guest can be asked on (`env.client` None: the daemon has no session service), a
+  guest that does not know the action yet (`guest_features.PURGE`, a golden before this
+  change) and a guest that asks to be asked again (`503 unavailable`: the runner has not acknowledged every journal
+  record of the session yet, or its user could not be removed) count as `left`: the wipe waits for them (`guest`) and
+  fails loudly when they are still left after the hold (`held_guest`);
+- any other failure (the guest unreachable, another refusal) raises: the wipe attempt fails and is retried.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ from agent_runner.vm import records as vm_records
 
 PURGE = guest_features.Change("ADR-735")
 """The guest change that knows the control action `purge`."""
+AGAIN = 503
+"""The guest's answer for a session it cannot purge yet (`unavailable`): asked again by the next attempt."""
 
 
 async def purge(env: Any, vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
@@ -34,13 +38,16 @@ async def purge(env: Any, vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
         row = await vm_records.get(env.db, vm_id)
         if row is None or row.state == "deleted":
             continue
-        if row.state != "running" or not await guest_features.current_guest(env.db, vm_id, PURGE):
+        if row.state != "running" or env.client is None or not await guest_features.current_guest(env.db, vm_id, PURGE):
             left += 1
             continue
         try:
             async with await env.client(row) as guest:
                 await guest.control(session_id, "purge")
         except GuestRefused as refused:
+            if refused.status == AGAIN:
+                left += 1
+                continue
             if refused.status != 404:
                 raise
         purged += 1

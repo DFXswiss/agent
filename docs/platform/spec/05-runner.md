@@ -1982,19 +1982,22 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - It waits (`state` `waiting`, `reason` the precondition) while the desired state lists a session of the task
   (`listed`) and while a session of it has not ended, one of its work, browser or test VMs or a workgroup VM made for
   it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
-  (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, usage of its
+  (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
+  hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
   sessions is not in the outbox, or a pull-request link or involvement of it is not registered (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
-- Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once
-  (control action `purge`, 03-api.md §7.1; a stopped VM or an older guest is counted `guest_left` and keeps the
-  ADR-539 cleanup above); every entry directly below `<home>/tmp/` and `<home>/contexts/` whose name holds an ID of the
-  task (its operations' scratch, its checkpoints and logs) is removed, never through a link, in the bulk-file pool;
-  in one transaction every row of every table of the schema `runner` but `outbox_held` (held items still have to
-  reach the hub) that names one of the task's IDs (task,
-  sessions, operations, checkpoints, events) in a `uuid` column or a `text` column `*_id`/`*_key` is deleted, the
-  record of `task_wipe` with it, and the outbox item `audit` `runner.task_wiped` with result `ok` and the counts
-  (`rows`, `entries`, `bytes`, `guest`, `guest_left`, `attempts`) is written.
+- Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
+  with its rows in the guest's journal database (control action `purge`, 03-api.md §7.1); a session on a stopped VM,
+  on an older guest or whose guest answers `503` (journal records not acknowledged yet) is `guest_left`, and the wipe
+  waits (`guest`) until it is purged or its VM deleted; every entry directly below `<home>/tmp/` and
+  `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
+  never through a link, in the bulk-file pool; in one transaction every row of every table of the schema `runner` but
+  `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
+  `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
+  such as a notice's `ref` never makes a row the task's -, the record of `task_wipe` with it, and the outbox item
+  `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
+  `attempts`) is written.
 - A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
   succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
   `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
@@ -2002,8 +2005,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
 - What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
   pushed, the shared blob store and git trees (keyed by content), the GitHub archives (one per token, repository and
-  commit, shared and trimmed least recently used), the daemon log (IDs and codes) and the sessions of `guest_left` until
-  their guest's cleanup (ADR-735 §4).
+  commit, shared and trimmed least recently used), the daemon log (IDs and codes) and the rows of open tasks that refer
+  to the closed one (ADR-735 §4).
 
 ## 7. Terminal recording (ADR-016)
 

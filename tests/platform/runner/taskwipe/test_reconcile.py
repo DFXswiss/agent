@@ -109,7 +109,7 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
                 (ACTION, None, held),
                 (ACTION, closed, closed),
             ]
-            assert items[1]["detail"]["guest_left"] == 1
+            assert items[1]["detail"]["guest_left"] == 0  # its VM is gone: it took the session with its disk
             assert untouched not in context.log.getvalue()
         finally:
             await pool.close()

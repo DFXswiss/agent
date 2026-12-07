@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
 from agent_runner.reconcile.engine import Run
@@ -45,9 +46,9 @@ def wiper_for(run: Run) -> Wiper:
 
     async def purge(vms: Any) -> tuple[int, int]:
         service = service_for(context)
-        if service is None:  # no session service (not enrolled): no guest can be asked
-            return 0, len(vms)
-        return await guest.purge(service.env, vms)
+        # no session service (not enrolled): no guest can be asked, but a deleted VM took its sessions with it
+        env = service.env if service is not None else SimpleNamespace(db=context.pool, client=None)
+        return await guest.purge(env, vms)
 
     built = Wiper(
         pool=context.pool,

@@ -68,6 +68,7 @@ class TaskIds:
     ping: str = field(default_factory=uuid7)
     merge: str = field(default_factory=uuid7)
     meta_event: str = field(default_factory=uuid7)
+    notice: str = field(default_factory=uuid7)
     suffix: str = "01"
 
     @property
@@ -293,7 +294,7 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state,"
             " manifest, sig, bytes, created_at, kind) VALUES"
             " (%s, %s, %s, %s, %s, 'local', 'committed', '{}', 'sig', 10, %s, 'context'),"
-            " (%s, %s, %s, %s, %s, 'local', 'refused', '{}', 'sig', 10, %s, 'log')",
+            " (%s, %s, %s, %s, %s, 'local', 'committed', '{}', 'sig', 10, %s, 'log')",
             (
                 ids.checkpoint,
                 ids.task,
@@ -519,17 +520,36 @@ async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outsi
         closed.result_event,
         AT,
     )
+    # rows of the open task that refer to the closed one: a pending notice of a whiteboard entry of the closed task and
+    # a session restored from its checkpoint (a successor) - references, never the closed task's own rows
+    await rig.execute(
+        "INSERT INTO runner.ping (id, session_id, kind, level, ref) VALUES (%s, %s, 'whiteboard.entry', 'task', %s)",
+        kept.notice,
+        kept.main,
+        closed.task,
+    )
+    await rig.execute(
+        "UPDATE runner.context_session SET restored_object_id = %s WHERE session_id = %s", closed.checkpoint, kept.main
+    )
     return archive
 
 
 def assert_nothing_left(
     before: dict[str, list[str]], after: dict[str, list[str]], closed: TaskIds, kept: TaskIds
 ) -> None:
-    """No table names the closed task but the held event, which stays as it was; the open task keeps every row."""
+    """No table names the closed task but the held event, which stays as it was, and the open task's rows that refer
+    to it; the open task keeps every row."""
+    referring = {"ping": [closed.task], "context_session": [closed.checkpoint]}
     for table, texts in after.items():
         left = sorted(value for value in closed.own if any(value in text for text in texts))
         if table == "outbox_held":  # the held event goes to the hub as it is
             assert left == [closed.result_event]
+            continue
+        if table in referring:  # a reference of the open task's row, never a row of the closed task
+            assert left == referring[table], (table, left)
+            rows = [text for text in texts if any(value in text for value in left)]
+            assert len(rows) == 1, (table, rows)
+            assert kept.main in rows[0], (table, rows)
             continue
         assert left == [], f"runner.{table} still names the closed task: {left}"
     assert after["outbox_held"] == before["outbox_held"]
@@ -582,7 +602,14 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
         [audit] = await rig.audits()
         rows = sum(len(before[table]) - len(after[table]) for table in before if table != "outbox")
         assert len(after["outbox"]) == len(before["outbox"]) + 1  # the audit item
-        assert rows == sum(len(texts) for table, texts in naming(before, closed.own).items() if table != "outbox_held")
+        closed_rows = [
+            text
+            for table, texts in naming(before, closed.own).items()
+            if table != "outbox_held"
+            for text in texts
+            if not any(value in text for value in kept.own)  # the open task's rows that refer to the closed one stay
+        ]
+        assert rows == len(closed_rows)
         assert audit["detail"]["rows"] == rows, audit["detail"]
         assert audit == {
             "action": "runner.task_wiped",
@@ -621,6 +648,8 @@ def test_every_table_with_an_id_column_is_covered(store_dsn: str, tmp_path: Path
         with_ids = {table for table, cols in tables.items() if wipe._id_columns(cols)}
         assert with_ids - set(wipe.SKIPPED_TABLES) == (set(COVERED) | set(NOT_PER_TASK)) - set(wipe.SKIPPED_TABLES)
         assert {"outbox_held", "task_wipe"} <= with_ids & set(wipe.SKIPPED_TABLES)
+        # every covered table is deleted by an owner column (`mac_erase` keeps its box and loses its link instead)
+        assert [table for table in COVERED if not wipe.owner_columns(tables[table])] == ["mac_erase"]
 
     run(store_dsn, tmp_path / "home", body)
 
@@ -688,6 +717,105 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
     run(store_dsn, home, body)
 
 
+def test_a_session_a_guest_still_holds_keeps_the_wipe_open_and_fails_loudly_after_the_hold(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A guest that cannot purge yet (a stopped VM, an older guest, unacknowledged journal records) holds the attempt
+    before anything goes; held beyond `HOLD_MAX_S` it is a loud failure `held_guest`; once the guest purged (or the VM
+    was deleted) the wipe ends `ok` with nothing left."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    left = [1]
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        return len(vms) - left[0], left[0]
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        waiting = await rig.row(ids.task)
+        assert (waiting.state, waiting.reason, waiting.attempts) == ("waiting", wipe.GUEST_GATE, 0)
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(2,)]
+        assert (home / "contexts" / ids.checkpoint).is_dir()  # nothing went
+        assert await rig.audits() == []
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        failed = await rig.row(ids.task)
+        assert (failed.state, failed.reason, failed.attempts) == ("failed", "held_guest", 1)
+        assert [item["detail"]["reason"] for item in await rig.audits()] == ["held_guest"]
+        assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_guest\n" in rig.log.getvalue()
+        left[0] = 0
+        rig.advance(wipe.RETRY_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        audit = (await rig.audits())[-1]
+        assert (audit["result"], audit["detail"]["guest"], audit["detail"]["guest_left"]) == ("ok", 2, 0)
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
+
+
+@pytest.mark.parametrize("kind", ["context", "log"])
+def test_a_copy_the_hub_refused_holds_the_wipe_and_fails_loudly_after_the_hold(
+    store_dsn: str, tmp_path: Path, kind: str
+) -> None:
+    """A checkpoint or log the hub refused (quota, a hub without the route) is the only copy: it holds the wipe, which
+    fails loudly as `held_upload` after the hold and is retried - the copy is never deleted silently."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    object_id = ids.checkpoint if kind == "context" else ids.log
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute("UPDATE runner.context_object SET state = 'refused' WHERE object_id = %s", object_id)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == "upload"
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        assert (await rig.row(ids.task)).reason == "held_upload"
+        rig.advance(wipe.RETRY_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"  # retried, still held
+        assert (await rig.row(ids.task)).attempts == 2
+        assert (home / "contexts" / object_id / "0").read_bytes() == b"sealed chunk"
+        assert await rig.rows("SELECT state FROM runner.context_object WHERE object_id = %s", object_id) == [
+            ("refused",)
+        ]
+        assert rig.stats.failures == 2
+
+    run(store_dsn, home, body)
+
+
+def test_a_refused_checkpoint_the_hub_holds_a_newer_one_of_goes(store_dsn: str, tmp_path: Path) -> None:
+    """An older checkpoint the hub refused is not needed once the hub holds a newer one of the task: the wipe goes
+    on."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    older = uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute(
+            "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state, manifest,"
+            " sig, bytes, created_at, kind) VALUES (%s, %s, %s, %s, %s, 'local', 'refused', '{}', 'sig', 10, %s,"
+            " 'context')",
+            older,
+            ids.task,
+            ids.main,
+            ids.org,
+            ids.wg,
+            AT - timedelta(hours=1),
+        )
+        (home / "contexts" / older).mkdir(parents=True)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        assert not (home / "contexts" / older).exists()
+        assert await rig.rows("SELECT count(*) FROM runner.context_object WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
+
+
 def test_a_task_the_desired_state_still_lists_waits(store_dsn: str, tmp_path: Path) -> None:
     home = tmp_path / "home"
     ids = TaskIds()
@@ -714,7 +842,7 @@ def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp
         failure = answers.pop(0)
         if failure is not None:
             raise failure
-        return 1, 1
+        return 1, 0
 
     async def body(rig: Rig) -> None:
         rig.purge_answer = purge
@@ -736,7 +864,7 @@ def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp
         assert await wiper(rig).attempt(last, frozenset()) == "done"
         audits = await rig.audits()
         assert [(item["result"], item["detail"]["attempts"]) for item in audits] == [("failed", 1), ("ok", 3)]
-        assert (audits[1]["detail"]["guest"], audits[1]["detail"]["guest_left"]) == (1, 1)
+        assert (audits[1]["detail"]["guest"], audits[1]["detail"]["guest_left"]) == (1, 0)
         assert rig.stats.failures == 2
         assert rig.stats.wiped == 1
         assert rig.log.getvalue().count("runner.alert task_wipe_failed") == 2

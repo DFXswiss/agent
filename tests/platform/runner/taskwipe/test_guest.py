@@ -1,7 +1,8 @@
 """U-RUN-taskwipe-guest (ADR-735 section 2): the runner asks the guest of each workgroup VM a closed task's sessions ran
 on to purge them (`taskwipe.guest.purge`): only a running VM whose guest knows the action; a gone VM took the
-directories with its disk; a stopped VM or an older guest is counted `left`; a session the guest no longer knows counts
-as purged; any other failure raises, so the wipe attempt fails and is retried."""
+directories with its disk; a stopped VM, an older guest or a guest that asks to be asked again (`503`) is counted `left`
+(the wipe waits for it); a session the guest no longer knows counts as purged; any other failure raises, so the wipe
+attempt fails and is retried."""
 
 from __future__ import annotations
 
@@ -66,16 +67,21 @@ def env_with(pool: Any, answers: dict[str, BaseException]) -> tuple[Any, list[tu
 
 
 def test_each_session_is_purged_where_its_guest_can_be_asked(store_dsn: str) -> None:
-    first, gone, old, stopped, deleted, unknown = (uuid7() for _ in range(6))
+    first, gone, again, old, stopped, deleted, unknown = (uuid7() for _ in range(7))
 
     async def main() -> None:
         pool = await open_pool(store_dsn, max_size=2)
         try:
             await prepared(pool)
-            env, calls = env_with(pool, {gone: GuestRefused("control", 404, "not_found")})
-            vms = [(first, NEW), (gone, NEW), (old, OLD), (stopped, STOPPED), (deleted, DELETED), (unknown, UNKNOWN)]
-            assert await guest.purge(env, vms) == (2, 2)
-            assert calls == [(NEW, first, "purge"), (NEW, gone, "purge")]
+            answers: dict[str, BaseException] = {
+                gone: GuestRefused("control", 404, "not_found"),
+                again: GuestRefused("control", 503, "unavailable"),  # journal records not acknowledged yet
+            }
+            env, calls = env_with(pool, answers)
+            vms = [(first, NEW), (gone, NEW), (again, NEW), (old, OLD), (stopped, STOPPED)]
+            vms += [(deleted, DELETED), (unknown, UNKNOWN)]
+            assert await guest.purge(env, vms) == (2, 3)
+            assert calls == [(NEW, first, "purge"), (NEW, gone, "purge"), (NEW, again, "purge")]
             assert await guest.purge(env, []) == (0, 0)
         finally:
             await pool.close()
@@ -96,6 +102,22 @@ def test_any_other_failure_of_the_guest_raises(store_dsn: str, failure: BaseExce
             env, _ = env_with(pool, {session: failure})
             with pytest.raises(type(failure)):
                 await guest.purge(env, [(session, NEW)])
+        finally:
+            await pool.close()
+
+    asyncio.run(main())
+
+
+def test_without_a_session_service_a_running_vm_is_left(store_dsn: str) -> None:
+    """A daemon without a session service asks no guest: a running VM's session is left, a deleted VM's is gone."""
+    running, deleted = uuid7(), uuid7()
+
+    async def main() -> None:
+        pool = await open_pool(store_dsn, max_size=2)
+        try:
+            await prepared(pool)
+            env = SimpleNamespace(db=pool, client=None)
+            assert await guest.purge(env, [(running, NEW), (deleted, DELETED)]) == (0, 1)
         finally:
             await pool.close()
 

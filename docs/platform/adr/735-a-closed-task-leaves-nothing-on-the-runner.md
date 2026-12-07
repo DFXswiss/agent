@@ -41,9 +41,12 @@ Status: Accepted (2026-12-07)
   holds (`taskwipe.wipe.GATES`): a session that has not ended; a live work, browser or test VM, a live workgroup VM made
   for it (ADR-112) or a dedicated Mac that is not released, or not followed by an erase its source confirmed (the rule
   of `mac.records.erased_since_use`, `mac_erase.confirmed_at`; a failed erase holds the wipe); a running operation; a due or not uploaded
-  checkpoint; usage not yet written to the outbox; a pull-request link or involvement not registered at the hub. Each
-  of them is ended by its existing path; the wipe only waits. The preconditions are checked again inside the deleting
-  transaction, so a session that started meanwhile keeps everything.
+  checkpoint; a hub that does not hold the task's newest checkpoint (`upload`: a checkpoint or log the hub refused -
+  a quota, a hub without the route - is the only copy and holds the wipe; an older refused checkpoint goes once the
+  hub holds a newer one); usage not yet written to the outbox; a pull-request link or involvement not registered at
+  the hub; a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
+  waits. The preconditions are checked again inside the deleting transaction, so a session that started meanwhile
+  keeps everything.
 
 ### 2. What goes
 
@@ -51,27 +54,38 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 
 1. The task's IDs: the task, its sessions, operations, checkpoints and logs, events (prompts, read events, operation
    results, platform prompts) and the workgroup VM each session ran on.
-2. The session directories in the guests: the new guest control action `purge` (`POST /v1/sessions/{id}/control`,
+2. The sessions in the guests: the new guest control action `purge` (`POST /v1/sessions/{id}/control`,
    `control_routes/purge.py`, `SessionManager.purge`) removes an ended session's directories (workspace with its
    checkouts, transcript, downloads, temporary files), harness file, meta file and user at once - the removal of the
-   ADR-539 cleanup without its grace time. A gone VM took them with its disk. A stopped VM or a guest before this change
-   (`taskwipe.guest.PURGE`, change file `contract_changes/ADR-735.json`) cannot be asked: such sessions are counted
-   `guest_left` and leave by the ADR-539 cleanup.
+   ADR-539 cleanup without its grace time - and then its rows in the guest's journal database (`journal`, `pending`,
+   `prompt_registry`, `ping`, `session`) and the draft pull-request state of its task (`guest_meta`
+   `draft_pr:<task>`). Records the runner has not acknowledged yet must still reach it: while one is left the guest
+   removes nothing and answers `503 unavailable` (`detail.cause` `journal_unacked`; `user_left` when the user could
+   not be removed). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
+   with its disk. A session on a stopped VM, on a guest before this change (`taskwipe.guest.PURGE`, change file
+   `contract_changes/ADR-735.json`) or whose guest answered `503` is `guest_left`: the attempt stops here and the
+   wipe stays open, waiting (`guest`), until each such session is purged or its VM deleted; held beyond the hold
+   (§3) it is a loud failure `held_guest`, retried like any other.
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link. In the bulk-file pool, never on the event loop.
 4. In one transaction: every row of every table of the schema `runner` (but `task_wipe`, `schema_version` and
-   `outbox_held`) one of
-   whose `uuid` columns, or `text` columns named `*_id` or `*_key`, holds one of the IDs - the table list is read from
+   `outbox_held`) one of whose owner columns holds one of the IDs (`wipe.OWNER_COLUMNS`: the row's own `id`, and
+   `task_id`, `dedicated_task_id`, `session_id`, `session_key`, `operation_id`, `object_id`, `event_id`,
+   `prompt_id` - the task, session, operation, checkpoint or event the row belongs to). A column that only refers to
+   another object - a notice's `ref`, the checkpoint a session was restored from, a duplicate's original, a parent or
+   child session, an author - is never matched: the row of an open task that names the closed task (a pending notice
+   about it, a successor restored from its checkpoint) is the open task's and stays. The table list is read from
    the catalog, so a table added later is covered without a change of the wipe, and a test fails until the new table
-   is named as covered or as holding no task's data; tables that reference others go first, so the count includes the
-   rows of cascades. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
+   is named as covered (and deleted by an owner column) or as holding no task's data; tables that reference others go
+   first, so the count includes the rows of cascades. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
    record of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok`.
 
 ### 3. Report and failure
 
 - The audit `runner.task_wiped` (target `task:<task>`) carries counts and a closed code only:
-  `{rows, entries, bytes, guest, guest_left, attempts, reason}` - never a path, a name or content
+  `{rows, entries, bytes, guest, guest_left, attempts, reason}` (`guest_left` is 0 in an `ok` audit: the wipe waits
+  for those sessions) - never a path, a name or content
   (`contracts/audit/runner.task_wiped.json`). It names the task as its `task_id` for a task learned `closed`. For a
   task learned `gone` it carries no `task_id`: the hub refuses an audit item naming a task the device may not read
   (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
@@ -100,14 +114,20 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 - The content-addressed blob store and git trees (`contexts.gitpart`, `contexts.gittree`): shared by every task of a
   repository, keyed by content, encrypted under the storage key and bounded by their own retention.
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
-- The session directories a guest could not be asked to remove (`guest_left`), until its ADR-539 cleanup.
-- Rows of shared scope (organizations, workgroups, persons, VMs and boxes of the device) are not the task's.
+- Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
+- Nothing the hub does not hold: a checkpoint or log the hub refused holds the wipe (§1) instead of being deleted.
+- Rows of shared scope (organizations, workgroups, persons, VMs and boxes of the device) are not the task's, and
+  neither are the rows of open tasks that refer to the closed one (§2 step 4).
 
 ## Consequences
 
 - A hub before this change refuses the outbox item (`rejected`, HOT-44); the runner logs it and raises `runner.alert
   outbox_item_rejected`. Roll out the hub first.
-- The purge reaches a workgroup VM only with its next golden; until then its sessions leave by ADR-539.
+- The purge reaches a workgroup VM only with its next golden; until then the wipe of a task with a session on such a
+  VM (or on a VM that stays stopped) waits and, a day after the close, fails loudly (`held_guest`) every hour until
+  the VM runs the new golden or is deleted. A checkpoint the hub refused for good holds its task's wipe the same way
+  (`held_upload`), alerted every hour, until an operator decides about the copy or the task is reopened and a newer
+  checkpoint reaches the hub; the device never decides to drop the only copy.
 - A reopened task on the same device restores its conversation from the hub; the device keeps no local copy of the
   newest checkpoint for it any more (the cache of ADR-072 §4 kept the newest checkpoint of every task).
 - Not chosen: a list of tables in the wipe (it would miss every table added later); deleting the outbox items of the
