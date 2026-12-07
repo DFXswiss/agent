@@ -123,6 +123,15 @@ def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) ->
     meta(situation, by_agent, unbound, kind="agent")  # an agent's own event (`author_kind` agent)
     meta(situation, by_agent, writer.id)  # a later author does not change the creator
     situation.hub.clock.advance(1)
+    # the first task.meta of another workgroup's scope (its own `scope_seq` count, here lower) decides nothing
+    elsewhere = hidden_workgroup(situation)
+    scoped = task(situation)
+    session(situation, scoped)
+    for _ in range(3):
+        meta(situation, by_agent, writer.id)  # more events in the task's own scope
+    meta(situation, scoped, writer.id)
+    meta(situation, scoped, reader.id, scope=elsewhere)
+    situation.hub.clock.advance(1)
     unknown = task(situation)
     session(situation, unknown)  # no task.meta at all
     situation.hub.clock.advance(1)
@@ -141,6 +150,15 @@ def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) ->
     creators = {row["task"]["task_id"]: row["creator"] for row in body["tasks"]}
     assert creators[by_agent] == {"kind": "agent", "id": unbound, "session": None}
     assert creators[by_person] == {"kind": "user", "id": reader.id, "session": None}
+    assert creators[scoped] == {"kind": "user", "id": writer.id, "session": None}
+    assert (
+        situation.desk.rows(
+            "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND scope_id = %s", scoped, elsewhere
+        )[0][0]
+        < situation.desk.rows(
+            "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND scope_id <> %s", scoped, elsewhere
+        )[0][0]
+    )
     assert creators[unknown] is None
     assert creators[host] is None
     session_of = creators[orchestrated]["session"]

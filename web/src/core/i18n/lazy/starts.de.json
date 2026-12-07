@@ -10,6 +10,7 @@
   "started": "startete {count}",
   "level": "Ebene {depth}",
   "origin.session": "Orchestrator",
+  "origin.asking": "Session, die eine Person gefragt hat",
   "origin.by": "Angelegt von {name}",
   "origin.unknown": "Ersteller nicht erfasst",
   "task.untitled": "Aufgabe #{number}",

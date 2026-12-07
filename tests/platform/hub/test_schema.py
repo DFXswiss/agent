@@ -317,7 +317,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_by", U),
         ("created_at", TS),
     ],
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0087_task_pins): IDs and a time
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0088_task_pins): IDs and a time
     "task_pin": [("user_id", U), ("task_id", U), ("org_id", U), ("pinned_at", TS)],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
@@ -1078,7 +1078,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_enablement": ("identity_id", "wg_id"),
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
-    "task_pin": ("user_id", "task_id"),  # ADR-715, migration 0087_task_pins
+    "task_pin": ("user_id", "task_id"),  # ADR-715, migration 0088_task_pins
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
@@ -1292,7 +1292,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
-        # ADR-715, migration 0087_task_pins: the pins of a person in an organization, and those of a task
+        # ADR-715, migration 0088_task_pins: the pins of a person in an organization, and those of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC)"),
         ("task_pin", "(task_id)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)

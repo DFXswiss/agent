@@ -76,9 +76,10 @@ def task(
     return created
 
 
-def meta(situation: Situation, task_id: str, author: str, *, kind: str = "user") -> None:
-    """A `task.meta` event of the task written by `author` (`author_kind` `kind`), the newest of its scope."""
-    wg = situation.desk.rows("SELECT wg_id::text FROM hub.task WHERE id = %s", task_id)[0][0]
+def meta(situation: Situation, task_id: str, author: str, *, kind: str = "user", scope: str | None = None) -> None:
+    """A `task.meta` event of the task written by `author` (`author_kind` `kind`), the newest of its scope (the task's
+    workgroup, or the workgroup `scope`)."""
+    wg = scope or situation.desk.rows("SELECT wg_id::text FROM hub.task WHERE id = %s", task_id)[0][0]
     seq = int(
         situation.desk.rows("SELECT coalesce(max(scope_seq), 0) + 1 FROM hub.event WHERE scope_id = %s", wg)[0][0]
     )

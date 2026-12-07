@@ -10,6 +10,7 @@
   "started": "started {count}",
   "level": "Level {depth}",
   "origin.session": "Orchestrator",
+  "origin.asking": "Session that asked a person",
   "origin.by": "Created by {name}",
   "origin.unknown": "Creator not recorded",
   "task.untitled": "Task #{number}",

@@ -9,11 +9,11 @@
   `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, how many sessions or tasks it started);
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
-  `person.request`, or an orchestrator) is the session node itself: the tasks it created hang below it; one whose
-  own task no top node reaches (a cycle of creators) names its tasks at the top in a node `creator` `orchestrator`
-  (`id` and `short_id` of the session), so it is never counted twice, as the web client shows it. The order is the
-  hub's (pinned tasks first, then the newest activity); the creators in the order of their first task, the children
-  of a node oldest first.
+  `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks
+  it created hang below it; one whose own task no top node reaches (a cycle of creators) names its tasks at the top in
+  a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), so it is never counted twice, as
+  the web client shows it. The order is the hub's (pinned tasks first, then the newest activity); the creators in the
+  order of their first task, the children of a node oldest first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
   /v1/tasks/{task}/pin`): the task comes first in every browser and here.
 
@@ -134,11 +134,17 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     }
 
 
+def _role(creator: Any) -> str:
+    """Why a creator's session created tasks: `orchestrator` (an agent bound to it) or `asking` (it asked the person
+    the hub names, `user`, with `person.request`)."""
+    return "orchestrator" if isinstance(creator, dict) and creator.get("kind") == "agent" else "asking"
+
+
 def _origin(creator: Any, session: dict[str, Any] | None, names: dict[str, str]) -> dict[str, Any]:
-    """A top node that is no session node: the creator of tasks, or an orchestrator of a cycle of creators, which is a
-    session node of the tree already and here only names the tasks of the cycle (module docstring)."""
+    """A top node that is no session node: the creator of tasks, or a creator's session in a cycle of creators, which
+    is a session node of the tree already and here only names the tasks of the cycle (module docstring)."""
     if session is not None:
-        node = {"level": 0, "kind": "creator", "creator": "orchestrator", "id": session["session_id"]}
+        node = {"level": 0, "kind": "creator", "creator": _role(creator), "id": session["session_id"]}
         return node | {"short_id": short_id(session["session_id"]), "name": None}
     kind, person = ("unknown", None) if creator is None else (creator["kind"], creator["id"])
     return {"level": 0, "kind": "creator", "creator": kind, "id": person, "name": names.get(str(person))}
@@ -202,7 +208,9 @@ def _tree(
         nodes = []
         groups.append(nodes)
         node = (
-            session_node(session, 0, False) if session is not None and not inner else _origin(creator, session, names)
+            session_node(session, 0, False) | {"role": _role(creator)}
+            if session is not None and not inner
+            else _origin(creator, session, names)
         )
         node["started"] = len(below)
         nodes.append(node)

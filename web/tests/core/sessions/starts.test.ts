@@ -121,10 +121,18 @@ describe('the tree', () => {
         key: `session:${id(20)}`,
         session: orchestrator,
         task: null,
-        children: [expect.objectContaining({ key: id(1) })],
+        role: 'orchestrator',
+        children: [expect.objectContaining({ key: id(1), role: null })],
       },
     ]);
     expect(startTotals(flattenStarts(outside)).sessions).toBe(2);
+    // the session that asked a person with `person.request` (the hub names that person, `user`)
+    const asked = startTree({
+      ...read,
+      tasks: [{ ...read.tasks[0]!, creator: { kind: 'user', id: PERSON, session: orchestrator } }],
+      sessions: [session(1, T1, null)],
+    });
+    expect(asked[0]).toMatchObject({ kind: 'session', key: `session:${id(20)}`, role: 'asking' });
   });
 
   it('puts first the top node that holds the pinned task, also below an orchestrator', () => {

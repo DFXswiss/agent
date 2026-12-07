@@ -165,8 +165,14 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     assert shown["task_id"] == made
     assert _tree(shown) == [(0, "session", host_main), (1, "session", made_main)]
     assert shown["nodes"][0]["started"] == 1
+    assert shown["nodes"][0]["role"] == "orchestrator"
     assert "task_id" not in shown["nodes"][0]
     assert shown["sessions"] == 2
+    # the same session as the one that asked a person with `person.request` (the hub names that person, `user`)
+    starts(hub).creators[made] = {"kind": "user", "id": agent, "session": host_session}
+    asked = tool.run("session", "starts", "--org", world.org, "--task", made)[1]
+    assert asked["nodes"][0]["role"] == "asking"
+    starts(hub).creators[made] = {"kind": "agent", "id": agent, "session": host_session}
     # the whole organization: an unknown creator and an agent without a session at the top
     starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": None}
     whole = tool.run("session", "starts", "--org", world.org)[1]
@@ -186,6 +192,11 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     orchestrator = next(node for node in at_top if node.get("creator") == "orchestrator")
     assert orchestrator["id"] in (host_main, made_main)
     assert orchestrator["short_id"] == orchestrator["id"][:13]
+    # a cycle of sessions that asked persons: the node says so
+    starts(hub).creators[host] = {"kind": "user", "id": agent, "session": made_session}
+    starts(hub).creators[made] = {"kind": "user", "id": agent, "session": host_session}
+    asking = tool.run("session", "starts", "--org", world.org)[1]
+    assert sorted(str(node.get("creator")) for node in asking["nodes"] if node["level"] == 0) == ["asking", "unknown"]
 
 
 def test_a_pinned_task_below_an_orchestrator_brings_its_tree_first(tool: Tool, hub: HubFake, account: User) -> None:

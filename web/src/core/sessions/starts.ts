@@ -179,9 +179,15 @@ export function unknownTask(starts: Starts, org: string, sessions: TasksState['s
   );
 }
 
-/** Who a top node is: an orchestrator session, an agent, a person, or nobody the hub recorded. */
+/**
+ * Why a creator's session created tasks: an orchestrator an agent is bound to, or a session that asked a person with
+ * `person.request` (the creator is that person, `user`).
+ */
+export type SessionRole = 'orchestrator' | 'asking';
+
+/** Who a top node is: a creator's session, an agent, a person, or nobody the hub recorded. */
 export type Origin =
-  | { readonly kind: 'session'; readonly session: StartSession }
+  | { readonly kind: 'session'; readonly session: StartSession; readonly role: SessionRole }
   | { readonly kind: 'agent' | 'user'; readonly id: string }
   | { readonly kind: 'unknown' };
 
@@ -192,6 +198,8 @@ export type StartNode =
       readonly session: StartSession;
       /** The task row when the session is a main session of a listed task. */
       readonly task: StartTask | null;
+      /** The role of a creator's session at the top (its own task is not listed), null on every other node. */
+      readonly role: SessionRole | null;
       readonly children: readonly StartNode[];
     }
   | { readonly kind: 'origin'; readonly key: string; readonly origin: Origin; readonly children: readonly StartNode[] };
@@ -209,7 +217,7 @@ const originOf = (creator: StartCreator | null): Origin => {
   if (creator === null) return { kind: 'unknown' };
   return creator.session === null
     ? { kind: creator.kind, id: creator.id }
-    : { kind: 'session', session: creator.session };
+    : { kind: 'session', session: creator.session, role: creator.kind === 'agent' ? 'orchestrator' : 'asking' };
 };
 
 /** The tree (module comment) of the read and the sessions the live channel added or changed (a live row wins). */
@@ -249,6 +257,7 @@ export function startTree(starts: Starts, live: readonly StartSession[] = []): S
       key: session.session_id,
       session,
       task: main,
+      role: null,
       children: [...own, ...tasks].map(build),
     };
   };
@@ -263,7 +272,7 @@ export function startTree(starts: Starts, live: readonly StartSession[] = []): S
       .filter((main) => !placed.has(main.session_id))
       .map(build);
     if (origin.kind === 'session')
-      roots.push({ kind: 'session', key, session: origin.session, task: null, children: nodes });
+      roots.push({ kind: 'session', key, session: origin.session, task: null, role: origin.role, children: nodes });
     else roots.push({ kind: 'origin', key, origin, children: nodes });
   }
   // an orchestrator inside the tree whose own task was not reached from any root (a cycle of creators): its tasks

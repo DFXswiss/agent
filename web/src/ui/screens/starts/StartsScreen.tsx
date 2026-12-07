@@ -25,6 +25,7 @@ import {
   modelFamily,
   modelLabel,
   type Origin,
+  type SessionRole,
   SESSIONS_MAX,
   setPin,
   shortId,
@@ -137,6 +138,12 @@ function Started({ count }: { readonly count: number }) {
   );
 }
 
+/** The label of a creator's session at the top: an orchestrator, or a session that asked a person. */
+const ROLE: Readonly<Record<SessionRole, string>> = {
+  orchestrator: 'starts.origin.session',
+  asking: 'starts.origin.asking',
+};
+
 /** The text of a top node: an agent or a person by the name the directory knows (`personName`, never an ID). */
 function originLabel(
   t: (key: string, params?: Record<string, string>) => string,
@@ -144,7 +151,7 @@ function originLabel(
   directory: Directory,
 ) {
   if (origin.kind === 'unknown') return t('starts.origin.unknown');
-  if (origin.kind === 'session') return t('starts.origin.session');
+  if (origin.kind === 'session') return t(ROLE[origin.role]);
   return t('starts.origin.by', { name: personName(t, directory, origin.id) });
 }
 
@@ -201,7 +208,7 @@ function Node({ item }: { readonly item: Item }) {
           {item.title}
         </Link>
       )}
-      {node.task === null && depth === 0 && <b className="font-semibold">{t('starts.origin.session')}</b>}
+      {node.role !== null && <b className="font-semibold">{t(ROLE[node.role])}</b>}
       {item.linked ? (
         <Link
           className="text-blue-800 underline"

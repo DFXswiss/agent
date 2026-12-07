@@ -343,6 +343,33 @@ describe('who started whom', () => {
     expect(within(top).queryByTestId('starts.pin')).toBeNull();
   });
 
+  it('names a session that asked a person with person.request as such, not as an orchestrator', async () => {
+    const { t, hub } = await setup();
+    // the hub names the person the session acted for (`user`) and the asking session
+    hub.tasks = [
+      { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(30, T3, null) } },
+    ];
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(nodes().map(keyOf)).toEqual([
+      [`session:${sid(30)}`, 0],
+      [sid(20), 1],
+    ]);
+    const top = screen.getAllByTestId('starts.session')[0]!;
+    expect(top.textContent).toContain('Session that asked a person');
+    expect(top.textContent).not.toContain('Orchestrator');
+    // in a cycle the asking session is an origin node with the same label
+    hub.tasks = [
+      { task: taskRow(t, { task_id: T1 }), creator: { kind: 'user', id: t.me.id, session: node(20, T2, null) } },
+      { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(1, T1, null) } },
+    ];
+    hub.sessions = [node(1, T1, null), node(20, T2, null)];
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('starts.origin').textContent).toContain('Session that asked a person'),
+    );
+  });
+
   it('shows an orchestrator of a cycle of creators once, as the node at the top', async () => {
     const { t, hub } = await setup();
     hub.tasks = [

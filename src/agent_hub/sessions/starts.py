@@ -16,9 +16,10 @@ and the tasks a person pinned to its top.
 - The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
   `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
   `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
-  creator is the author of its first `task.meta` a user or an agent wrote (by the hub's receipt order, `scope_seq`;
-  `author_kind` `user` or `agent`, a device's is skipped - the rule of the clients' task owner): a person (`kind`
-  `user`) or an agent account of a person (`kind` `agent`, a row of `hub.agent`); for an agent that is a main
+  creator is the author of its first `task.meta` a user or an agent wrote in the task's workgroup (by the hub's
+  receipt order of that scope, `scope_seq`; `author_kind` `user` or `agent`, a device's is skipped - the rule of the
+  clients' task owner): a person (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of
+  `hub.agent`); for an agent that is a main
   orchestrator bound to a session (`hub.agent.session_id`, ADR-082 section 9.6) `session` is that session. A session
   is named (`start_session`) only when the caller reads its workgroup, else `session` is null: a session the caller
   cannot read is never named, neither its ID nor its model. A task without either has no creator (null). The
@@ -56,13 +57,16 @@ SESSIONS_MAX = 5000
 """The most sessions one answer lists (`contracts/api/session-starts.response.json`)."""
 USER, AGENT = "user", "agent"
 _SESSION_COLUMNS = "s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at"
-_CREATOR = (
-    "LEFT JOIN LATERAL (SELECT e.author_id, e.author_kind FROM hub.event e WHERE e.task_id = t.id"
-    " AND e.kind = 'task.meta' AND e.author_kind IN ('user', 'agent') ORDER BY e.scope_seq LIMIT 1) c ON true"
-)
-"""The author of a task's first `task.meta` written by a user or an agent (the hub's receipt order)."""
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
 """The `person.request` that captured a task, with the asking session (module docstring)."""
+_CREATOR = (
+    "LEFT JOIN LATERAL (SELECT e.author_id, e.author_kind FROM hub.event e WHERE o.id IS NULL AND e.task_id = t.id"
+    " AND e.scope_id = t.wg_id AND e.kind = 'task.meta' AND e.author_kind IN ('user', 'agent')"
+    " ORDER BY e.scope_seq LIMIT 1) c ON true"
+)
+"""The author of a task's first `task.meta` written by a user or an agent, in the receipt order of the task's own
+workgroup (`scope_seq` counts per scope, so another scope's events never decide it); not looked up for a captured
+task."""
 _SESSIONS = (
     f"SELECT {_SESSION_COLUMNS} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
     " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"

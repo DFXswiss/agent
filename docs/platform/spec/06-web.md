@@ -1400,8 +1400,8 @@ E-61, ADR-715): every row also shows when the session started and how many subag
 A page of the category "Tasks": a tree from the creator of each task over the task's main session down to every
 subagent, at any depth. A line from a node down to a node below it means that the upper one started the lower one. The
 creator is the one the hub names for the task (the session that captured it with `person.request`, else the author of
-its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session, an
-orchestrator) is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
+its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session,
+labelled "Session that asked a person", or an orchestrator, labelled "Orchestrator") is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
 the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded". Each session shows exactly its short ID (the first two groups
 of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
 alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
