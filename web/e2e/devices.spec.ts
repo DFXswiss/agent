@@ -12,6 +12,7 @@ import { setOnline } from './helpers/director.ts';
 import { joinWithCode } from './helpers/members.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
+import { openPage } from './helpers/nav.ts';
 
 const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 
@@ -36,7 +37,7 @@ test('an org device enrolls live, is renamed, assigned, unassigned and unpaired 
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Admin' });
   const user = await PageUser.open(page, ada.recoveryCode);
-  await page.getByTestId('shell.nav.devices').click();
+  await openPage(page, 'devices');
   await expect(page.getByTestId('devices.screen')).toBeVisible();
   await expect(page.getByTestId('devices.empty')).toBeVisible();
   // a private org has platform access: the platform assignment is offered
@@ -111,7 +112,7 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
 }) => {
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Admin' });
-  await page.getByTestId('shell.nav.devices').click();
+  await openPage(page, 'devices');
   const revoked = await addDevice(page);
   await page.getByTestId('devices.add.done').click();
   await page.getByTestId('devices.invites.revoke').click();
@@ -122,7 +123,7 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
   await expect(device(page, enrolled.deviceId)).toBeVisible();
 
   // Bob joins as a member and opens the device screen
-  await page.getByTestId('shell.nav.members').click();
+  await openPage(page, 'members');
   await page.getByTestId('members.invite.open').click();
   await page.getByTestId('members.invite.name').fill('Invited person');
   await page.getByTestId('members.invite.submit').click();
@@ -155,7 +156,7 @@ test('an org without platform access shows the reason instead of the platform as
   await page.getByTestId('org-switcher.create.name').fill('Acme AG');
   await page.getByTestId('org-switcher.create.confirm').click();
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
-  await page.getByTestId('shell.nav.devices').click();
+  await openPage(page, 'devices');
   const denied = page.getByTestId('devices.platform.denied');
   await expect(denied).toContainText('No platform devices');
   await expect(denied).toContainText('This organization may not use platform execution devices.');

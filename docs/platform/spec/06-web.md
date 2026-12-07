@@ -139,9 +139,14 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
 | `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
-| `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
-| `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
+| `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
+| `/settings/connections` | GitHub, mailboxes (§8.1) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
+| `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
+| `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
+| `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
 | `/security` | security page (§10.5) | anon |
@@ -188,7 +193,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
 ### 2.5 Internationalisation and messages
 
 - Locales `de` and `en`. Initial locale = `user_settings.locale` if signed in, else the first supported
-  `navigator.languages` entry, else `en`. Switch in `/settings` (`PUT /v1/me/settings`).
+  `navigator.languages` entry, else `en`. Switch in `/settings/preferences` (`PUT /v1/me/settings`).
 - All UI strings come from `core/i18n/<locale>.json`; a unit test asserts both catalogs have the same keys.
   An area whose texts only lazily loaded screens use may live in `core/i18n/lazy/<area>.<locale>.json` and is added
   to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (the area `model`, KOR-50), so
@@ -406,21 +411,24 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
-- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer a
-  card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
-  less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
-  `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
+- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
+  link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
+  ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
+  first two levels). The page shows every subscription of the user, measured centrally, showing everywhere what is
+  LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again –
+  `freePercent` of `core/credentials/quotas.ts`, the same for the operator's subscriptions of "Model access and
+  quotas") – in three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
-  1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
+  1. per category (below) ONE line, and per provider inside a category with several: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
      total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
      ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
-     in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
+     in the net free, not in X or N, not among the unreadable ones, not in the next release; they stand in the
+     category "View only", which shows no "usable now". A subscription whose record
      does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
      in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
      or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1). This line is the ONE count of
@@ -431,8 +439,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
-     subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
-     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
+     subscription only to look at shows, in place of "usable" or "not usable", what is left and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
@@ -449,15 +456,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
-  minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  minutes is marked old. "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
+  place of its forms (ADR-642). The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
   default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
   5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
   5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
   inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
-  with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
   (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
   level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
@@ -465,8 +471,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
   one with several lists a provider line each. The third level of the page adds what the former table showed and the
   levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
-  (time of the record), and the way to the settings section where a subscription is renamed, noted, its use set,
-  logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line. The table
+  (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
+  set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line. The table
   is gone. Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
   sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
   (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
@@ -475,7 +481,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`aria-expanded`). A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
   it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
   (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
-  out). The card, the page and their texts load lazily. The settings link the page.
+  out). The page and its texts load lazily.
   **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
   the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
@@ -487,22 +493,23 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
   the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
-  be measured, or soon will not be, shows on the card and the page what is to be done, with its button
+  be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
   being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
   platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
   for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
   never marked old. The button opens the login on the page: automatic for a subscription with its own mailbox, so the
   provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-  in the settings (§8.2). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+  in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
   notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
   they are no task) as long as the hub names the need; a `subscription.attention`
-  notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
-  navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
-  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`), marked as the current page also on its
-  sub-page "Who used how much" (`nested`); the settings keep their link to it.
+  notification arriving live (the stream is opened with `account=1`) loads them again at once. The page is the
+  overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
+  subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
+  navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
+  sub-navigation (§12.1).
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
   top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
   gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
@@ -536,8 +543,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   list; "a task you do not read", "task no longer known" otherwise), the four token counts, the total and the requests.
   A note says that the share is an estimate (the provider measures per
   subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
-  shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
-  `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:
+  shows the user's own row only. Below, what the usage through DFX access is, with the link to the page "Credit and
+  usage" of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2,
+  ADR-642). Data:
   `GET /v1/me/subscriptions/usage`, refreshed every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
@@ -1159,11 +1167,11 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   the same link) is not retried: the links are read again so the existing one shows (the link's own text); `409
   id_conflict` (the link ID is another link's) makes the next attempt a new link with a new ID; `413 quota_exceeded`
   with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
-- **Pull requests**: the linked pull requests with their state (the list of §5.6).
+- **Pull requests**: the link to the tab "Pull requests" (§5.6), the one place of the task's linked pull requests on
+  its page ([ADR-642](../adr/642-every-view-in-one-place.md); until then this tab listed them a second time).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
-  organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
-  and reads them, once the key is there (one status line, not two).
+  organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
@@ -1179,8 +1187,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
   dedicated Macs and work VMs without a counter are not measured); then AI
   tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
-  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
-  charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed
+  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged (the real
+  charges are on the tab "Costs" only, ADR-642); the runtime of the sessions, of the work VMs and of the dedicated
+  Macs (the last two from their sealed
   `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
   `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
   peak, GiB-hours), each "not measured" when it never was; the time of the last measurement. The measured CPU and
@@ -1204,7 +1213,7 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
   newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
-  tokens, comparison value, charges, CPU and memory per session, and the Claude subscriptions that served it
+  tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
   (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
   records are opened once, only when an own record served a session), another person's "Subscription of <person>",
   never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
@@ -1214,7 +1223,8 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
   job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
 
-The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
+The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per
+person; [ADR-642](../adr/642-every-view-in-one-place.md)).
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
@@ -1351,9 +1361,11 @@ only while the detail is open.
 ### 5.4a Test runs and logs (KOR-43, ADR-080)
 
 A `test.run` event is a chat card: kind, command, state (running, passed, failed, error, timed out, cancelled), exit
-code, duration and start time of its VM, the summary ("Tests: 3 failed, 12 passed") and the tail (collapsed); the
-operation card of `test.run` shows the same summary and "Open log". `workvm.run` items whose job kept a full log offer
-"Open full log". The work VM panel of a session lists its runs (latest per run, newest first). The log viewer reads
+code, duration and start time of its VM, the summary ("Tests: 3 failed, 12 passed"), the tail (collapsed) and "Open
+log"; the operation card of `test.run` shows the summary and "Open log" on the tab "Operations" only, the conversation
+shows them once, in the run's card (ADR-642 §3). `workvm.run` items whose job kept a full log offer
+"Open full log". The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
+runs are the items of the session's chat, their one place on the page (ADR-642). The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of
 output each), checks that the manifest's `ref` and object are those of the event that named it, opens each chunk
 with the workgroup key of the manifest's epoch (`src/core/crypto/runlog.ts`, `04-crypto.md` §4.12), shows a window of
@@ -1455,7 +1467,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
-  navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
+  the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
+  sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
   for the entries on screen). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
@@ -1771,7 +1784,7 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 
 ### 8.1 GitHub
 
-- `/settings` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
+- `/settings/connections` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
   (`03-api.md` §4.6.1 step 1) for the default workgroup; then the device the hub prefers for the way is preselected
   (`GET /v1/me/devices?purpose=github_sign_in|github_oauth_app|request&wg=<default workgroup>`, `preferred`: online,
@@ -1847,6 +1860,11 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
 
 ### 8.2 Model access
 
+The sections of this part are the page "Model access" (`/subscriptions/access`) of the category "AI subscriptions",
+the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
+([ADR-642](../adr/642-every-view-in-one-place.md); before, all were sections of `/settings`, whose former anchors lead
+there).
+
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
@@ -1855,13 +1873,14 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
-  active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
-  provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
-  subscription (its windows, or "Not readable" honestly, with the last observed limit time), "The organization's
-  subscriptions" (the operator's pool) when the organization may use them (label, state, what is left of the binding window or "quota not
-  readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
-  Shares here and in the section "My own subscription" are what is left, as on the page "My subscriptions"
-  (`freePercent`, ADR-091 §3).
+  active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the page
+  "My subscriptions", the one place of the subscriptions with what is left, the own one included (ADR-642: the card
+  and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
+  subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
+  on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
+  of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
+  access over OpenRouter is available. Shares are what is left, as on the page "My subscriptions" (`freePercent`,
+  ADR-091 §3).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
@@ -1874,10 +1893,11 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`). The sections of the active org ("Model access of the
   organization", "Credit and usage") name it and let the user choose another in place (it becomes the active and the
-  last used one); without any org they say so instead of loading. No section waits for an org that never comes.
-- **My own subscription** (section `quotas`, titled "Quotas" before KOR-68: the user's own subscription, the same in
-  every organization, apart from the organization's model access): `GET /v1/me/quotas` – bars for 5-hour and weekly windows with reset times; OpenRouter/API-key spend in
-  monitoring (§9).
+  last used one; on the page `/o/:org/billing` the address follows the choice); without any org they say so instead of
+  loading. No section waits for an org that never comes.
+- The section "My own subscription" (`quotas`, `GET /v1/me/quotas`) is gone (ADR-642): the own subscription is a row
+  of the page "My subscriptions" with its windows on the third level; `/settings#quotas` leads there. OpenRouter/API-key
+  spend is in monitoring (§9).
 - Credentials list with version and "Delete". A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
@@ -1894,8 +1914,10 @@ pool of DFX" for the role `operator`; an organization or the pool already chosen
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not verify). A record that does not verify says "Nicht prüfbar" with its code and the error catalog's text of it and
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
-log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
-further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
+log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
+§9.14). "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
+subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
+not readable opens the same login dialog. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).** Settings section "Mailboxes"
@@ -1939,8 +1961,9 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
 
 ### 8.2a Personal rules (ADR-344, rule E-48)
 
-Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
-character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules
+Settings section "Personal rules" (`settings/personal-rules`, the first section of the page "Preferences",
+`/settings/preferences`): one Markdown field with a character count (at most 20 000 characters, the count turns red
+above), "Save rules" and "Remove rules". The rules
 are the user's credential record `personal_rules` (`core/credentials/rules.ts`), sealed in the browser under the
 user's `CK` like every credential (§8.2); saving stores a new version without trailing white space, removing deletes
 the record. A record that does not open or holds a body outside the contract is named with its code and never shown;
@@ -2127,10 +2150,17 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
+- The navigation is a tree ([ADR-642](../adr/642-every-view-in-one-place.md), rule
+  [E-61](../KONZEPT.md#e-61)): the main navigation shows the top level once – Home, Tasks, Orchestrator, AI
+  subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons) –, a category
+  leads to its first page and is the current item on each of its pages, and the pages of a category are a bar above
+  each of its pages (in the look of the light tab bar). The settings are the category "Account", reached from the
+  header; the tree with every page is ADR-642 §2.
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
-  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
-  (orgs, workgroups) + content.
+  orchestrator, ADR-320), Tasks (the overview of §5.1a, the category "Tasks"), Notifications, More; the other items of
+  the top level – AI subscriptions, Community, Organization, Monitoring and audit – the settings and the security page
+  under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar (the top level, then the
+  workgroups of the active org) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
@@ -2168,8 +2198,10 @@ chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`; the page "My subscriptions" likewise
-keeps only its navigation label in the first load, as the area `subscriptionsnav`, and its screen stays lazy. The areas `terminal` (terminal and Claude
+navigation label and tab title are in the first load, as the area `pullnav`; the labels of the categories and pages
+of the navigation tree (`shell.category.*`, `shell.page.*`, ADR-642) are in the area `shell` of the first load, and
+the screens of "AI subscriptions" stay lazy (until ADR-642 the area `subscriptionsnav` held the label of "My
+subscriptions"). The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
@@ -2183,7 +2215,11 @@ jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts the
 HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
 `npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
 (its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
-and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
+and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB. The
+navigation tree of ADR-642 (categories, their sub-navigation and the new pages' entries and routes) took it to 225.6
+KiB (measured with `npm run build:check` on fd57121, develop at 224.0 KiB); the area `tasks`, which only lazily loaded
+screens use (the task overview and list, the task page, the task lines of the start page), is lazily added as well,
+which brings it to 223.9 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -2225,10 +2261,13 @@ presentation (a total, a click its items, a click an item's details) are not a s
 the level it opens (the total of its items, an item's one figure and when it resets – a total over one item may equal
 that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
 second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
-how it is computed, with the numbers it is computed from) is not a second rendering. Another page may show the same
-information in its own context (the card "My subscriptions" of the home page and the page `/subscriptions`).
-Reviews check this rule for every change of a page of the web client: a second rendering of the same data is a
-defect.
+how it is computed, with the numbers it is computed from) is not a second rendering.
+The same holds across pages (rule [E-61](../KONZEPT.md#e-61) of 2026-12-04, [ADR-642](../adr/642-every-view-in-one-place.md)):
+every view of a thing – an overview, a list, a figure, a form – exists in exactly one place of the app; elsewhere at
+most a link to it ("Go to your AI subscriptions"), whose label may be the one figure of the place it leads to (the
+credit in the header). The former exception "another page may show the same information in its own context" is
+withdrawn. `web/tests/ui/one-place.test.tsx` checks it. Reviews check this rule for every change of the web client: a
+second rendering of the same data is a defect (REVIEW.md "Every view in one place").
 
 ### 12.4 Lists and time
 

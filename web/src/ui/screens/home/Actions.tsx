@@ -168,12 +168,12 @@ export function Actions({
       )}
       <div className="flex flex-wrap items-center gap-2">
         {action === 'connect' && (
-          <Link className={LINK} to="/settings" data-testid="attention.connect">
+          <Link className={LINK} to="/settings/connections" data-testid="attention.connect">
             {t('attention.connect')}
           </Link>
         )}
         {action === 'model' && (
-          <Link className={LINK} to="/settings" data-testid="attention.model">
+          <Link className={LINK} to="/subscriptions/access" data-testid="attention.model">
             {t('attention.model')}
           </Link>
         )}
