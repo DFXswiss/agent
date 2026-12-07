@@ -3,9 +3,10 @@
 
 1. Refuse an existing identity (`already_enrolled`; a half identity is `identity_incomplete`).
 2. Parse the code (`invite_code_invalid` / `invite_code_length`) and derive `invite_id`, `package_key` and `sk_inv`.
-3. `POST /v1/invites/lookup` (anonymous, not response-signed): an unknown, used, revoked or expired invitation is
-   `invite_unknown` (one code for all, ADR-005); a user or platform invitation is `invite_unknown` too (named
-   `user`/`platform`: a platform device enrolls with `--platform`).
+3. `POST /v1/invites/lookup` (anonymous, not response-signed) with the proof of the code `lookup_sig` (`sk_inv` over
+   `P || "invite-lookup\\0" || invite_id`, required for an org invitation): an unknown, used, revoked or expired
+   invitation is `invite_unknown` (one code for all, ADR-005); a user or platform invitation is `invite_unknown` too
+   (named `user`/`platform`: a platform device enrolls with `--platform`).
 4. Open the package with the code (`invite_code_invalid`); it names the org, the founder key, the log head right
    after the `invite` entry, the keys `OK`/`WK` and the hub key.
 5. Verify the membership log of the lookup answer (the device is no member yet and cannot read the org log):
@@ -58,7 +59,7 @@ from agent_runner.config import Config
 from agent_runner.crypto.encoding import canonical
 from agent_runner.crypto.errors import CryptoError, fail
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.invite import InviteSecrets, invite_secrets, open_package, parse_code
+from agent_runner.crypto.invite import InviteSecrets, invite_secrets, open_package, parse_code, sign_lookup
 from agent_runner.crypto.log.entries import Head, check_extends, check_log_entry, entry_hash, sign_log_entry
 from agent_runner.crypto.log.platform import PlatformState, VerifiedPlatformLog, verify_platform_log
 from agent_runner.crypto.log.state import DEVICE
@@ -145,8 +146,10 @@ def _refusal(status: int, body: bytes) -> RunnerError:
     return RunnerError("response_invalid")
 
 
-async def lookup(hub_url: str, invite_id: str, transport: httpx.AsyncBaseTransport | None) -> dict[str, Any]:
-    """`POST /v1/invites/lookup` without signatures (anonymous); no redirects, no proxy, bounded size."""
+async def lookup(hub_url: str, secrets: InviteSecrets, transport: httpx.AsyncBaseTransport | None) -> dict[str, Any]:
+    """`POST /v1/invites/lookup` without request signatures (anonymous) but with the proof of the code `lookup_sig`;
+    no redirects, no proxy, bounded size."""
+    request = {"invite_id": secrets.invite_id, "lookup_sig": sign_lookup(secrets)}
     origin = hub_origin(hub_url)
     async with httpx.AsyncClient(
         transport=transport, follow_redirects=False, timeout=TIMEOUT_S, trust_env=False
@@ -155,7 +158,7 @@ async def lookup(hub_url: str, invite_id: str, transport: httpx.AsyncBaseTranspo
             async with client.stream(
                 "POST",
                 origin.base_url + LOOKUP_TARGET,
-                content=canonical({"invite_id": invite_id}),
+                content=canonical(request),
                 headers={"Content-Type": "application/json", "Accept-Encoding": "identity"},
             ) as response:
                 body = bytearray()
@@ -483,7 +486,7 @@ async def prepare(config: Config, code_text: str, options: EnrollOptions) -> Inv
         secrets = invite_secrets(parse_code(code_text))
     except CryptoError as refused:
         raise RunnerError(refused.code) from None
-    answer = await lookup(config.hub_url, secrets.invite_id, options.transport)
+    answer = await lookup(config.hub_url, secrets, options.transport)
     try:
         return open_invitation(secrets, answer)
     except CryptoError as refused:

@@ -43,13 +43,15 @@ A-12, A-13, A-15).
 8. **Resolved once in the pipeline.** `HubPipeline` resolves the source at the start of every HTTP request and
    WebSocket upgrade (`scope["agent_hub.source"]`); `source_address(scope)` returns it, so the anonymous limit, the
    failed-signature limit and the per-source limit of `recovery/begin` (auth area, unchanged) all use the same
-   source.
+   source. (Superseded on 2026-12-04: those three limits take `limit_source(scope)`, the same source with an IPv6
+   address reduced to its /64 network.)
 9. **IPv4-mapped networks refused.** Peers and entries in `::ffff:0:0/96` are compared as IPv4, so a trusted network
    inside that range could never match; the start fails instead of silently trusting nothing.
 10. **Accepted limits (review).** Parsing is lenient where only a trusted proxy writes the entry (a bad port is
     dropped, an IPv6 zone ID is kept, quoted commas in `Forwarded` are not special): entries left of the first
     untrusted address are never used. IPv6 sources are counted per address as before ("per source address",
-    `03-api.md` section 1); grouping by /64 would be a spec change.
+    `03-api.md` section 1); grouping by /64 would be a spec change. (Superseded on 2026-12-04: the per-source limits
+    count an IPv6 source by its /64 network, `03-api.md` section 1 and `http.pipeline.limit_source`.)
 
 ## A-12: budget hook before the configuration binding
 

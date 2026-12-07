@@ -95,8 +95,8 @@ A condition that is not met is shown, never forced: the task page and the pull r
 ### 4. What always stays with a person
 
 The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`,
-`.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read at the pull
-request's head, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
+`.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read on the pull
+request's base branch, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
 `src/agent_cli/a38_review.py`), the auto-merge driver and its contracts, this ADR or `docs/pull-request-lifecycle.md`. The repository may add paths in `auto_merge.protected_paths` of the trusted file; the
 built-in list cannot be shortened. Such a pull request shows "auto-merge: protected path, a person merges it". Otherwise
 an agent could merge a change that switches its own gate off (decision D2).

@@ -35,6 +35,9 @@ export interface EventEntry {
   readonly scopeId: string;
   readonly scopeSeq: number;
   readonly receivedAt: string | null;
+  /** This client's clock (ms) when the reader stored the entry, fixed from then on: the time an event without
+   *  `receivedAt` (a frame of the live stream) is measured against where the receipt time matters. */
+  readonly arrivedAt?: number;
   /** The event object as received from the hub. */
   readonly event: unknown;
   readonly status: EventStatus;
