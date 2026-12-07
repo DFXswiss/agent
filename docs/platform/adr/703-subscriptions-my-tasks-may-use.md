@@ -1,7 +1,7 @@
 # ADR-703: "My subscriptions" shows every subscription my tasks may use
 
 Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md)
-(2026-12-07): §2, §4 and §5 for organization shares - one shared with an organization names its owner and the
+(2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
@@ -103,9 +103,11 @@ The user decided (2026-12-03):
 ## Consequences
 
 - ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
-  subscription; a person whose sessions may use it sees its ID, its quota and their own use.
+  subscription; a person whose sessions may use it sees its ID, its quota and their own use (amended by ADR-754: of
+  one shared with an organization also its owner's member name; the pool names nobody).
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
-  organization hold and how full they are. That is the information the decision asks for; it names no person.
+  organization hold and how full they are. That is the information the decision asks for; it names no person
+  (amended by ADR-754: a share of the organization names its owner to the organization's members).
 - The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
   record ID to label them by, and they are being replaced by records (ADR-091 §3b).
 - A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
@@ -125,4 +127,5 @@ The user decided (2026-12-03):
   read per minute and a second scope to keep in step with the history for the same job.
 - Only the subscriptions used in the current window (the scope of `GET /v1/me/subscriptions/usage`): refused by the
   decision (3) - the headline must say what the sessions may still use.
-- Naming the owner: refused by the decision (2).
+- Naming the owner: refused by the decision (2); reversed for organization shares by the owner's decision of
+  2026-12-07 (ADR-754), the operator's pool stays without owner.
