@@ -126,8 +126,10 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_process_memory_bytes` (memory the runner daemon process costs now: its physical footprint on macOS, `ri_phys_footprint` of `proc_pid_rusage`, compressed memory included; its resident size on Linux, `/proc/self/statm`; left out when neither answers; a fresh daemon holds about 400 MiB; `agent_runner.procmem`, alert `agent-runner-memory-high`, restart above 4 GiB through the check of itself) | gauge | – |
 | `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7) | gauge | `state` |
 | `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held) | gauge | – |
-| `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host CPU load per core; new VMs only while about 1–2 cores stay free, or up to `CPU_LOAD_MAX_PERCENT` - a work VM waiting in its queue only while another start boots, 05 §3.7) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`) | gauge | – |
+| `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only; the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`) | gauge | – |
 | `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs) | gauge | `kind` |
+| `agent_runner_admission_wait_seconds` (the longest wait of a request of the kind in the device's admission, 0 when none waits; Release 44) | gauge | `kind` |
+| `agent_runner_admission_cpu_idle_cores` (idle cores of the admission's last CPU measurement, `top`; it admits by them, not by the load average; Release 44) | gauge | – |
 | `agent_runner_workvm_unresponsive` (running work VMs whose control channel has not answered for 2 minutes - the alarm of HOT-45, 13-work-vm.md §7; alert when above 0; on a device with work VMs) | gauge | – |
 | `agent_runner_workvm_image_outdated` (1 while the `ready` work image does not carry the source tag of the runner's own `images/workvm` sources: the work image must be rebuilt, the root maintenance does it - HOT-60, 13-work-vm.md §4; on a device with work VMs) | gauge | – |
 | `agent_runner_workvm_boundary_ok` (1 while the network boundary of the work VMs holds - the watcher runs with a fresh state and the loaded anchor matches -, 0 otherwise; HOT-57, 13-work-vm.md §6.4; alert `agent-runner-workvm-boundary` when 0; on a device with work VMs) | gauge | – |
@@ -225,6 +227,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-vm-memory` (warning) | `max by (server, vm, kind)(agent_runner_vm_memory_alarm) > 0` (§1.1; the log line `runner.alert vm_memory` names the VM, the light and the alarms) | 5m |
 | `agent-runner-vm-disk-low` (critical) | `max by (server, vm, wg)(agent_runner_vm_disk_low) > 0` (ADR-539: the free disk inside a workgroup VM is below `VM_DISK_FREE_MIN_MIB`, it takes no session that may go elsewhere; its guest frees ended sessions whose final state the host holds, under pressure 15 minutes after that, so what stays is live, just saved or not saved yet; the log line `runner.alert vm_disk_low` names the VM; runbook `vm-disk-full.md`) | 5m |
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
+| `agent-runner-admission-wait` (warning, Release 44: a request waits more than two minutes for the admission) | `max by (server, kind)(agent_runner_admission_wait_seconds) > 120` | 0m |
 | `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
 | `agent-runner-store-pool-timeouts` (HOT-42) | `sum by (server)(increase(agent_runner_store_connection_timeouts_total[10m])) > 0` | 0m |
@@ -247,12 +250,12 @@ first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be
 event loop runs, the lines are written by a thread of their own (`logstamp.Background`); when more than 100 000 writes
 wait for a slow stream, the excess is dropped and counted in `runner.log dropped count=<n>`.
 
-Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
-a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
-05-runner.md §3.3.1, HOT-48), `vm_memory` (a VM entered a memory alarm, §1.1; also the alert `agent-runner-vm-memory`
-through its gauge), `vm_disk_low` (the free disk inside a workgroup VM fell below `VM_DISK_FREE_MIN_MIB`, ADR-539;
-`runner.metrics vm_disk_ok` when it is above again; also the alert `agent-runner-vm-disk-low` through its gauge) -,
-some also outbox audit rows
+Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_full_wait` (a resume tied to its
+VM waits because that VM has no room, with the reason `stay=`; no session is placed on a VM without room any more,
+05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48), `vm_memory` (a VM entered a memory alarm,
+§1.1; also the alert `agent-runner-vm-memory` through its gauge), `vm_disk_low` (the free disk inside a workgroup VM
+fell below `VM_DISK_FREE_MIN_MIB`, ADR-539; `runner.metrics vm_disk_ok` when it is above again; also the alert
+`agent-runner-vm-disk-low` through its gauge) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

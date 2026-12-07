@@ -155,7 +155,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this - a work VM waiting in the queue only while another start boots (§3.7: the starts go one after the other at the host's pace); no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
+| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); sessions need only 1 idle core; a work VM waiting in the queue is held back by it only while another start boots (§3.7: the starts go one after the other at the host's pace). Empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–400) replaces the rule, 100 and above keep no reserve |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -593,16 +593,16 @@ point 9).
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
   [code=] [wg_wait_ms=]` - `wg_wait_ms` the wait for the workgroup's lock, from `WG_WAIT_NOTED_S` (1 s) on (every
   choice of a workgroup, with the clone or restart it ends in, runs under that lock, one after the other) -, the chosen
-  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
-  `disk=low`), the VMs passed over with their result
-  (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
-  when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
+  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum, `disk=low`), the VMs passed over
+  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed
+  included), `cordoned=` when the chosen VM is closed for new sessions (a session tied to it, or a resume's last
+  resort) or a resume refused with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
   names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
-  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. A session that stays on a preferred VM without room
-  (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
-  `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
+  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. No session is placed on a VM without room (ADR-364
+  addendum 1): a resume tied to such a VM is refused with `code=vm_full` and names why (`stay=`, §3.3.1), and the
+  runner writes the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`, `disk`,
   `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
 
@@ -611,14 +611,16 @@ point 9).
 Before a **new task** (a main session without a preferred VM) is placed on a running VM, the runner measures that VM
 through its guest (`GET /v1/metrics`, the answer the monitoring samples, 08-monitoring.md §2; at most 2 s, `vm.room`).
 The unit is the **task** - its main session and its subagents on that VM, grouped by `runner.session.task_id` -,
-because subagents start on the VM of their parent while it has room. The new task fits while one more task as large as the largest task on the VM
+because new subagents start on the VM of their parent while it has room. The new task fits while one more task as
+large as the largest task on the VM
 now still fits - **both** hold:
 
 | Resource | Rule | Threshold and why |
 |---|---|---|
-| RAM | `MemAvailable` of the VM − what the largest task uses ≥ 10 % of the VM's RAM | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The 10 % stay for the guest itself (guest API, journald, page cache) and short peaks; below it the guest's OOM killer would end a running session, which must never happen. |
+| RAM | `MemAvailable` of the VM − what the largest task uses ≥ the **reserve**: the larger of 25 % of the VM's RAM and 2 GiB (`RESERVE_FRACTION`, `RESERVE_MIB`; ADR-364 addendum 1) | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The reserve stays for the tasks already there to grow (subagents, a build) and for the guest itself. Owner, 2026-12-01: "vm dürfen nicht am anschlag laufen sondern müssen immer reserve frei haben". Measured that day: the VM that ran into memory pressure (`some avg60` 0.13 %) at 1.0 of 7.7 GiB available had taken its last six sessions at 1.8-2.9 GiB available with a largest task of 1 GiB, leaving 0.9-2.0 GiB - the former 10 % (0.8 GiB) let all of them in; 2 GiB refuses all of them. |
+| Pressure | PSI of the VM (`/proc/pressure/memory`): `some avg60` ≤ 0.1 % and `full avg60` = 0; swap in use ≤ 256 MiB (`SWAP_USED_MIB`) | A VM whose tasks already wait for memory takes no new one, whatever the numbers say (a VM with room shows 0.00). Swap (zram) is a net, not room: background reclaim moves cold pages there without stalls and `MemAvailable` rises, so a VM using more than a little of it takes no new task either. Those pages stay until their process ends, so swap bars new tasks only - not a resume of a task on the VM and not the monitoring state. A guest without PSI or swap values (older golden) is judged by RAM alone. |
 | CPU | (1-minute load of the VM + the largest task's share) / its **own** vCPUs (`runner.vm.cpus`) ≤ `VM_LOAD_MAX_PERCENT` (default 85 %) | The guest reports no CPU rate per session, so the load is shared evenly over the open sessions and the largest task's share is that per-session load times its sessions. At a load per vCPU of 1.0 processes wait for a CPU and every tool call gets slower; 85 % after one more such task keeps about one vCPU in seven free for bursts (a build, a test run). The finding of 2026-11-27 - 11 sessions, load 4.3 on 4 vCPUs = 108 % already before, tool calls timing out - is full by this rule; the 1-minute load smooths single spikes. |
-| Disk (ADR-539) | free space of the guest's root file system (`disk_total_bytes` − `disk_used_bytes` of the same answer, which every guest reports) ≥ `VM_DISK_FREE_MIN_MIB` (default 5120; the free blocks include the 5 % ext4 keeps for root) | On 2026-12-03 a VM whose disk was 100 % full kept getting new sessions and resumes - RAM and load had room - and each failed `sandbox_failed` at once: 102 failures on one VM in a few hours, 14 on another, until an operator closed both (`vm cordon`). 5 GiB measured leave the sessions about 4 GiB for the workspaces the sessions there and a new task write and for the scratch file of a context export. Below it the VM is passed over as `disk` (not `full`), whatever its RAM and load, and as a preferred VM it is left by every session that may go elsewhere: unlike on a VM that is only full, a working session of the task ties no new session to it (`stay=task_active` does not apply). What exists on that VM alone stays as on a full VM - a resumed subagent (`stay=subagent`) and a resume without a complete checkpoint (`stay=checkpoint_due` …) - with the alert `vm_placed_full`: moving would lose its work. The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step. The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit). |
+| Disk (ADR-539) | free space of the guest's root file system (`disk_total_bytes` − `disk_used_bytes` of the same answer, which every guest reports) ≥ `VM_DISK_FREE_MIN_MIB` (default 5120; the free blocks include the 5 % ext4 keeps for root) | On 2026-12-03 a VM whose disk was 100 % full kept getting new sessions and resumes - RAM and load had room - and each failed `sandbox_failed` at once: 102 failures on one VM in a few hours, 14 on another, until an operator closed both (`vm cordon`). 5 GiB measured leave the sessions about 4 GiB for the workspaces the sessions there and a new task write and for the scratch file of a context export. Below it the VM is passed over as `disk` (not `full`), whatever its RAM and load, and as a preferred VM it is left by every new session, as every VM without room is (ADR-364 addendum 1). What exists on that VM alone waits for it as on a full VM - a resumed subagent (`stay=subagent_resume`) and a resume without a complete checkpoint (`stay=task_active` when another session of its task works there, else `stay=checkpoint_due` …) - refused with `vm_full` and the alert `vm_full_wait` (ADR-364 addendum 1; `Room.takes_resume` is False below the minimum): moving would lose its work, and its sandbox could not start there. The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step. The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit). |
 
 **Sessions placed but not started yet.** The placement names the VM of a session (`records.assign_session`) under
 the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`. Each session of the VM that
@@ -626,47 +628,56 @@ has not ended and that its guest does not report yet holds one more largest task
 512 MiB (`PENDING_MIB`, the largest session of 2026-11-26) and a load of 0.5 (`PENDING_LOAD`, a starting agent) -, so
 a burst of new tasks of one workgroup does not land in one VM before any of them can be measured (`pending=` in
 `runner.vm.session_room`). An empty 4 vCPU VM takes at most six starting tasks this way; once the guest reports them,
-their measured use counts instead.
+their measured use counts instead. A session the guest reports while it still starts (up to `prompt_delivering`, or
+`resuming`) below 512 MiB has not loaded its agent yet and holds its room the same way, and so does every resume
+placed on the VM that its guest does not run yet (`VmEnv.held`: a resume keeps its row's VM until the guest took it;
+the hold ends when the guest reports it starting or working, at most after 300 s, `HOLD_S`, and a hold of the same
+session's earlier attempt never counts against it) - ADR-364 addendum 1: no burst of starts or resumes takes a VM below
+its reserve before any of them can be measured.
 
-**Reserve for subagents, and why this way.** A subagent is never refused because its parent's VM is full
-(`subagents.limits`, §13): it belongs to running work, and refusing it would take a running task its subagents. A new
-subagent goes to another VM of the workgroup instead (ADR-075 addendum 9, "Preferred VMs" below); only when none can
-be had does it stay on the full VM. The room is also kept where nothing runs yet - at the placement of a new task, so
-that a task's next subagents usually still fit beside it. Requiring room for one more task *as large as the largest one there* (subagents included)
+**Reserve for subagents, and why this way.** A subagent is never refused because the VM of its task is full
+(`subagents.limits`, §13): it belongs to running work; refusing it would take a running task its subagents. A **new**
+subagent has its own empty workspace and nothing on its parent's VM, so when that VM has no room it starts on another
+VM of the workgroup like a main session (ADR-075 addendum 9, "Preferred VMs" below; ADR-364 addendum 1: a VM below
+its reserve is filled no further, also not by subagents); a stalled start of it is set up again on another VM like a main session's (slow starts below). A
+**resumed** subagent has its conversation only on its VM and no checkpoint; it waits there for room
+(`code=vm_full stay=subagent_resume`, the instruction is retryable). The room is kept where nothing runs yet - at the
+placement of a new task. Requiring room for one more task *as large as the largest one there* (subagents included)
 leaves every task already on the VM about the room of a whole task for further subagents, and gives the new task room
 of the same size; it is measured, so it grows with tasks that use many subagents and needs nothing extra on a VM of
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
-hard bound (refuses running work). A task whose subagents outgrow its VM spreads to further VMs of the workgroup; when
-none can be had it slows down instead of being refused, and the placement log (`reason=preferred fits=no
-stay=capacity_exhausted`, for a resumed child on its own VM `stay=subagent`), the alert line `runner.alert
-vm_placed_full` and `agent_runner_vm_placements_total` show it.
+hard bound (refuses running work). A task whose new subagents outgrow its VM gets them on another VM
+(`reason=moved`); a resumed one that finds its VM full is logged (`reason=refused code=vm_full stay=subagent_resume`),
+alerted (`runner.alert vm_full_wait`) and counted (`agent_runner_vm_placements_total`).
 
 **Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
 2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
 automatisch den neuen freien vm nimmt, dann ist das ein bug". With room, the session takes the VM. Without room
-(full or not measured) it leaves the VM for the next preferred VM, a running VM with room, a stopped VM or a new VM,
-in the order of §3.3, when nothing live ties it there:
+(full or not measured) no session starts or resumes there (ADR-364 addendum 1; owner, 2026-12-02: a start in a VM
+without reserve must not happen any more). It leaves the VM for the next preferred VM, a running VM with room, a
+stopped VM or a new VM, in the order of §3.3, or - when it is tied to the VM - waits for room:
 
-| Session | Leaves a preferred VM without room | Why |
+| Session | Without room on a preferred VM | Why |
 |---|---|---|
-| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
-| main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
-| subagent, new (its parent's VM) | yes, also while its parent works there; and before any room is measured when the VM is of an older size or golden (ADR-075 addendum 9) | Owner, 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug. Its sandbox is new and its own on any VM (own user and workspace); instructions, results, pings and reads go through the runner (§13). It follows the rules of a new task. |
-| subagent, resumed (its own VM) | no (`stay=subagent`) | Its conversation and workspace are only on its VM: a child has no context checkpoint (ADR-072). |
-| any other session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
+| main session, new (a new task, `vm_id_pref`, `resume_from`) | leaves, also when sessions of its task work there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
+| subagent, new (its parent's VM) | leaves (ADR-364 addendum 1), also while its parent works there; and before any room is measured when the VM is of an older size or golden (ADR-075 addendum 9) | Owner, 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug. It follows the rules of a new task. Its workspace is new and empty on any VM; it reaches its parent only through the runner (instructions, results, pings). Formerly `stay=subagent`, which filled the VM of 2026-12-01 beyond its room. |
+| main session, resumed on its own VM (§6.3) with a complete newest checkpoint (the rule of the golden switch, §3.6: `Retire.checkpoints`) | resumes there with room for itself, else leaves - also when sessions of its task work there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34); sessions of its task reach it through the runner. While its own VM has room for it (below) it stays: no move and restore for nothing. |
+| main session, resumed on its own VM without a complete checkpoint (`stay=task_active` when another session of its task works there, else `stay=checkpoint_due` …) | resumes there with room for itself, else waits (`code=vm_full`) | Moving would lose work. Its task is on the VM already and counted in what is used, so it needs room for itself only: 512 MiB (`PENDING_MIB`) above the reserve and no memory pressure (`Room.takes_resume`; not room for a second task as large as the largest one, which would count its own task twice). Without that, starting it there would take the VM below its reserve: the resume places the session before any transition and answers `retry` (`resume_deferred reason=vm_full`, not counted as an attempt) - the session stays `suspended` (not working on the VM), the prompt stays queued, and the hub's watchdog of undelivered prompts bounds the wait as for any prompt that is not delivered. |
+| subagent, resumed on its own VM (`stay=subagent_resume`) | resumes there with room for itself, else waits (`code=vm_full`) | Its conversation exists only on its VM and a child has no checkpoint (§6.6); a resumed child never moves. Same rule as the row above; it stays `suspended` and the instruction fails retryable until there is room. |
 
-"Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM
-(no slot, no ready golden, the clone failed) stays on the full VM with that code (`stay=capacity_exhausted` …), as
-before HOT-48: a running session is never refused. Every stay on a VM without room is logged (`reason=preferred
-fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
-and new subagents avoid a full VM by the rule above; a new subagent that stays on its parent's VM of an older golden
-or size for want of another VM is logged the same way (`passed_over=<vm>:golden|size stay=capacity_exhausted`, with
-the room measured then). A stay after a refused VM start leaves no hold in the device's VM start queue (§3.8,
-VM-QUEUE): a placement that ends with a VM ends the task's hold, as no next attempt of the hub follows. A subagent
-whose start stalls is not set up again on another VM (slow starts, below): its
-first instruction comes from the request that started it, which the runner keeps only for that start.
+"Works" means any state but `suspended`, `stopped` and `failed`. A new session whose move finds no VM (no ready golden,
+the clone failed) is refused with that code (`capacity_exhausted` …; the hub places the next attempt of a main session,
+a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
+(`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
+as before. Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
+a move is logged as `reason=moved from= via=`. New tasks and new subagents avoid a full VM by the rule above; a
+new subagent passes its parent's VM of an older golden or size over before its room is measured
+(`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room. A
+placement that ends with a VM ends the task's hold in the device's VM start queue (§3.8, VM-QUEUE), as no next
+attempt of the hub follows. Sessions of a test
+workgroup on their task's own VM (ADR-112) are the one exception: that VM gets no room check yet.
 
 **Closed VMs** (ADR-075 addendum 10). An operator closes one workgroup VM for new sessions with `agent-runner vm cordon
 VM_ID` (§1.2; `runner.vm_cordon`) and opens it again with `vm uncordon`; a requested `vm replace` closes its VM the same
@@ -679,30 +690,37 @@ room, by the same rule (`VmManager._stays`) - nothing else ties it there:
 
 | Session | Leaves a closed preferred VM | Why |
 |---|---|---|
-| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there (`stay=task_active`) | as for a full VM above |
-| main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due` …) | it continues from that checkpoint on the new VM; without one moving would lose work |
+| main session, new (`vm_id_pref`, `resume_from`) | yes, also while another session of its task works there | as for a full VM above: a new session has nothing on the VM (ADR-364 addendum 1) |
+| main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due`, `stay=task_active` …) with room for itself or for a new task, otherwise it waits (`code=vm_full`) | it continues from that checkpoint on the new VM; without one moving would lose work |
 | subagent, new (its parent's VM) | yes, also while its parent works there (ADR-075 addendum 9); the closed check comes first, so a closed parent VM of an older golden is never its `capacity_exhausted` fallback | it follows the rules of a new task |
-| subagent, resumed (its own VM) | no (`stay=subagent`) | its conversation and workspace are only on its VM (ADR-072) |
+| subagent, resumed (its own VM) | no (`stay=subagent_resume`), with room for itself, otherwise it waits (`code=vm_full`) | its conversation and workspace are only on its VM (ADR-072) |
 
-A session that may leave but whose move finds no VM (`capacity_exhausted` and the like) stays on the closed VM as the
-last resort, a stopped one is restarted for it: a running session is never refused (`stay=<code>`). Every placement
-on a closed VM names it (`cordoned=cordon|replace|cordon,replace`); a stay with room writes no `vm_placed_full`. The
-sessions that live on the VM are not touched - nothing is stopped, interrupted or failed -, so it drains; the idle stop
-(§3.5) stops it once no session was active there for `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or as the last resort. The state
-is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once the VM is
-deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
-golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
-gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
-device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
+A resume that left its own closed VM with a complete checkpoint but whose move finds no VM (`capacity_exhausted` and
+the like) takes it back as the last resort with room for itself or for a new task, a stopped one is restarted for it
+(`stay=<code>`); without that room it waits (`code=vm_full`, detail the code). A new session is refused with the code
+instead, also by a closed VM with room, and a closed stopped VM is not restarted for it (ADR-364 addendum 1). Every
+placement on a closed VM names it (`cordoned=cordon|replace|cordon,replace`), also a resume refused with `vm_full`
+there; only a `vm_full` refusal writes `runner.alert vm_full_wait`. The sessions that live on the VM are not touched - nothing is
+stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
+`VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
+The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once
+the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved
+by the golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as
+the gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose
+this device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open
+point).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
 progress, or after 1800 s, the start timed out (`agent_start_timeout`, metric
 `agent_runner_device_start_timeouts_total`, alert `agent-runner-agent-start-timeout`) and the runner tries it again
-itself: a main session is set up again once on another VM of the workgroup or a new one (`Starter.restart`, `ensure_vm`
-with `avoid`; it stays `agent_starting`, its old guest session is stopped, `start_restarted`), and when that is not
-possible or times out as well it ends `failed` with `capacity_exhausted`, so the hub creates the next attempt at once
-and the task never shows `failed`; a subagent ends `agent_start_failed`. What the starts of 1 December waited for: all
+itself: a session - a main session or a new subagent (ADR-364 addendum 1; the subagent area keeps the child's request
+until its agent started, so it is completed again; a child whose request is gone after a daemon restart, or a session
+on its test task's own VM, is not set up again) - is set up again once on another VM of the workgroup or a new one
+(`Starter.restart`, `ensure_vm` with `avoid`; it stays `agent_starting`, its old guest session is stopped,
+`start_restarted`), and when that is not possible or times out as well a main session ends `failed` with
+`capacity_exhausted`, so the hub creates the next attempt at once and the task never shows `failed`; a subagent ends
+`agent_start_failed`. What the starts of 1 December waited for: all
 sessions of a VM share one guest API process with at most 64 handlers, a tool call that waits for the runner holds
 one for up to 33 s, and while the runner answered slowly the VM's reads held every handler - the starting agent's
 `initialize`/`tools/list` got `503` and `tools_ready` came minutes late at a load of 40 %. The fixed 64 was the bug
@@ -789,8 +807,9 @@ bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's que
 `memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
 so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
 `cpu_load_max_pct` (the 1-minute load per core
-and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
-`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+and the admission's bound for it in whole percent, `vm.capacity.cpu_percents`; since Release 44 the load follows the
+admission's idle-core verdict, §3.8: at most the bound while a session still finds an idle core (a higher load is
+reported at the bound), at least one percent over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
@@ -930,12 +949,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
   device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
   (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
-  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT` - for a
-  request waiting in the queue only while another start boots (`Demand.booting`: on a busy host the starts go one
-  after the other at its pace; the pool refill, a look and a CI VM keep the hard bound) -, the disk quota
-  `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free or an idle VM gives one back. Otherwise the request waits in
-  the queue (below). A workgroup VM reserves its slot under the device's lock and gives room back (Lima stops, pool
-  deletions, idle work VMs) outside it, under its own `room_lock`: no work VM start waits for another VM's stop.
+  (or of the same count and older) need, enough cores are idle (§3.8: the host's reserve and 1 core for a session's
+  start above the 1 core the VM's boot takes) - for a request waiting in the queue the CPU holds it back only while
+  another start boots (`Demand.booting`: on a busy host the starts go one after the other at its pace; the pool
+  refill, a look and a CI VM keep the hard bound) -, the disk quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account
+  is free or an idle VM gives one back. Otherwise the request waits in the queue (below). A workgroup VM reserves its
+  slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its
+  own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
@@ -973,7 +993,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and at a restart. Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
-- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order they came in. A request goes when every
+- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
+  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
+  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
+  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
+  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
+  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
@@ -1032,9 +1058,19 @@ use it up to 100 %.
   `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity. RAM of
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
   workgroup VMs fills only room no waiting request needs.
-- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3) - for a work VM waiting in its queue only while another
-  start of that queue boots (`Demand.booting`, §3.7); the VM's RAM plus its host share fits into the room
+- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the **CPU by the cores really
+  idle** - `top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, one measurement for 5 s shared by
+  every check (without `top`: the cores less the 1-minute load) -, less 1 core for every VM admitted in the last 30 s
+  (it boots; a warm pool clone as well, and a second clone of one refill round only when the CPU still admits it), so
+  waiting requests are admitted one by one with the effect of the ones just started. A session - and
+  the warm pool of workgroup VMs - needs 1 idle core of that; a work, browser, test or CI VM needs it above the host's
+  reserve (about 1–2 cores, or what `CPU_LOAD_MAX_PERCENT` leaves, §1.3) and 1 more core for the start of a session:
+  when the CPU is short, work VMs wait first and a person's session is refused for CPU only when no core is idle; a
+  work VM waiting in its queue is held back by the CPU only while another start of that queue boots
+  (`Demand.booting`, §3.7). Not the load average
+  any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
+  cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
+  through in three seconds); the VM's RAM plus its host share fits into the room
   of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
   (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
@@ -1043,9 +1079,24 @@ use it up to 100 %.
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
-  places the next attempt - here or on another device where it fits - unless the session stays on a preferred VM or
-  takes a VM of an older golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
-- **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
+  places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
+  golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
+  A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
+  (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
+  starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
+  budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
+  reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
+  was refused for capacity is not restarted against the same refusal (the restart needs the same slot). A waiting work,
+  browser, test or CI VM logs why it waits when it begins and every 30 s: `runner.workvm admission_wait ticket= kind=
+  waited_s= reason=` - `queue` (its turn in the FIFO), `slot`, or the admission's last refusal of its kind with its
+  numbers. `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
+  waited_s=`); the metric `agent_runner_admission_wait_seconds{kind}` and the alert `agent-runner-admission-wait`
+  (over two minutes, 08-monitoring.md) watch it. The guest's control service takes about 1.6 cores per active session
+  VM (2026-12-02: 213 threads, 12-16 sessions) - together more than every test run; it counts in the measured idle
+  cores like any load (HOT-55 takes it on).
+- **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting= waited_s=` per kind (from the store:
   the VM rows and the mirror `runner.workvm_wait`, which holds the work queue and the session holds with their kind),
   the metrics `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (08 §3).
 - **The VM start queue for the hub** (VM-QUEUE, 08 §4.2): every ticket also names the task the VM is for (a work VM's
@@ -1157,7 +1208,7 @@ Per session (created by `agent-guest-control`):
 | Syscalls | `SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self`, `SystemCallFilter=~@privileged @mount @debug @module @reboot @swap @obsolete @cpu-emulation`, `SystemCallFilter=~bind:EPERM listen:EPERM io_uring_setup:EPERM io_uring_enter:EPERM io_uring_register:EPERM` (no socket name another session could reach, ADR-064 §4; the launcher also refuses `setsockopt(SOL_SOCKET, SO_PASSCRED/SO_PASSPIDFD)` by seccomp) |
 | Network | `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `IPAddressDeny=any`, `IPAddressAllow=localhost` |
 | Exec | `NoExecPaths=/`, `ExecPaths=/opt/claude/claude <python3 realpath> <lib-dynload dir> <exec_paths from build.json>` |
-| Resources | main sessions: `MemoryMax=4G`, `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min` |
+| Resources | main sessions: `MemoryMax=4G`, `MemorySwapMax=512M` (a hard bound with zram in the VM, ADR-364 addendum 1), `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min` |
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4
@@ -2806,15 +2857,15 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
   many children run at once is no fixed number (ADR-075 addendum 2); an older hub's `subagent_max_running` is read
-  past. A child is never refused because its parent's VM is full, nor a resumed child because its own VM is full: it
-  belongs to running work (HOT-32); a new child takes another VM of the workgroup instead (ADR-075 addendum 9). The
-  room for children is also kept when a new task is placed (§3.3.1).
+  past. A child is never refused because the VM of its task is full: it belongs to running work (HOT-32). It never
+  starts on a VM without its reserve either (ADR-364 addendum 1): a new child prefers its parent's VM and starts on
+  another VM of the workgroup when that one has no room (`reason=moved`); a suspended child, whose conversation exists
+  only on its own VM, resumes there with room for itself and otherwise waits (`vm_full`, the instruction fails
+  retryable). The room for children is kept when a new task is placed (§3.3.1).
 - Placed by the same rules as every other session (ADR-075 addendum 9, §3.3): its parent's VM is its first
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
-  (running with room, restarted, or new), else it stays there with the logged reason. Its sandbox is new and its own
-  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner), so
-  nothing ties it to its parent's VM. A resumed child stays on its own VM (it has no context checkpoint). New sandbox,
-  `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
+  (running with room, restarted, or new). Its sandbox is new and its own on any VM (own Unix user and workspace; its
+  instructions, results, pings and reads go through the runner), so nothing ties it to its parent's VM. New sandbox, `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
   model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
   required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
@@ -2831,7 +2882,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
-  suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).
+  suspended child is resumed on its own VM when that VM has room for it, else the instruction fails retryable
+  `upstream_error` until there is room, §3.3.1).
   Instructions of one child (`runner.subagent_instruction`, the request first) are handed over one at a time in the
   order of their creation, one per turn: the next waits until the child accepted the previous one and that turn
   ended. The executor resumes a suspended child, registers the prompt at the guest with the child's sender line
