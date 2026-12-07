@@ -314,7 +314,8 @@ def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
     """The record opens for the operation with a token or as a company record's App (and, with `operator`, is the
     operator's token). The task owner's own record that is not released to the workgroup is refused with the remedy
-    (`not_released`)."""
+    (`not_released`); a primary record the hub refuses to answer is no missing release, so that record does not open
+    (held as not connected, like any record the hub refuses)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
             if operator:
@@ -323,6 +324,8 @@ async def opens(context: Any, operation: Any, found: Identity, *, operator: bool
     except CredentialUnavailable as unavailable:
         if unreleased(unavailable):
             raise not_released() from None
+        return False
+    except HubRefusal:
         return False
 
 
@@ -452,7 +455,7 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
                 signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
                 key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
-        except CredentialUnavailable:
+        except (CredentialUnavailable, HubRefusal):
             continue
         if named is None or not key or copy:
             continue

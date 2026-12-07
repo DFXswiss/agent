@@ -412,12 +412,17 @@ def _check_release(operation: Acting, body: Mapping[str, Any]) -> None:
 
 async def _primary_released(context: Any, operation: Acting, owner: str) -> bool:
     """The owner's primary `github` record is released to the operation's workgroup: the owner's release covers every
-    own record of the owner (module docstring, "Release"); False when it does not open."""
+    own record of the owner (module docstring, "Release"); False without a primary record (`missing`: no release was
+    ever given). Every other reason it does not open - the hub refuses or cannot be reached, this device holds no key
+    for it, it does not verify - is no missing release and fails the call as it does for the primary record itself
+    (`opened`), so the remedy "release it" is never given for a state of the hub or the device."""
     try:
         async with cache.opened(context, owner, "github") as primary:
             return released(primary, getattr(operation, "wg_id", None))
-    except (cache.CredentialUnavailable, HubRefusal):
-        return False
+    except cache.CredentialUnavailable as unavailable:
+        if unavailable.reason == "missing":
+            return False
+        raise
 
 
 async def cached_version(conn: AsyncConnection[Any], operation: Acting, kind: str) -> int | None:

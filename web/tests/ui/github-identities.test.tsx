@@ -679,6 +679,17 @@ describe('the identity of a task', () => {
     expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
   });
 
+  it("offers a writer who is not the task's owner none of the writer's own accounts (ADR-636)", async () => {
+    const owner = '01930001-0000-7000-8000-0000000000ef';
+    const { t, hub } = await taskPage({ github_identity: null, owner_id: owner });
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    fireEvent.click(await screen.findByTestId('task.identity.change')); // the choice loads the identities again
+    // the task acts with its owner's records: the enabled company account is offered, the writer's own account
+    // (which would never act for it) is not
+    await waitFor(() => expect(document.querySelector(`option[value="${COMPANY}"]`)).not.toBeNull());
+    expect(document.querySelector(`option[value="${OWN}"]`)).toBeNull();
+  });
+
   it('names the account "Automatic" acts with: the enabled workgroup default, else the own account', async () => {
     const { t, hub } = await taskPage({ github_identity: null });
     expect(await screen.findByTestId('task.identity.own')).toHaveTextContent('own GitHub account');

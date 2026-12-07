@@ -111,6 +111,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **[A15](../KONZEPT.md#a-15) / ADR-070 / HOT-14**: the acting user decides no connection any more; it is kept for the audit.
 - **ADR-077 decision 2**: the card of a held access refusal asks the task owner (`for_user`).
 - **ADR-078 section 2**: the human H is the task owner; the owner's own records act only where released.
+- **ADR-078 section 3**: a writer who is not the owner chooses the task's identity among the owner's (`PUT
+  /v1/tasks/{task}/github-identity` checks the task owner; the web offers the owner's own accounts and the enabled
+  company accounts), because the task acts with them.
+- **ADR-095 section 4**: a `triggered_by` outside the organization is no refusal any more; every audit step and a
+  child session name nobody for it (`agent_hub.operations.steps.on_behalf_of`), the audit detail keeps the report.
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
 - **ADR-089 / [A11](../KONZEPT.md#a-11)**: the read scope is the own workgroup, for a process analysis too.
 - **ADR-088 section "Rights"**: the person of a child's instruction decides only `triggered_by`.

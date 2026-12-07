@@ -180,6 +180,34 @@ def test_without_a_task_owner_nothing_is_resolved_and_the_hub_is_not_asked(store
     run(store_dsn, body)
 
 
+def test_a_primary_record_the_hub_cannot_answer_is_no_missing_release(store_dsn: str) -> None:
+    """`acting._primary_released` (ADR-636): a further own record counts through the primary record's release. Only a
+    missing primary record means no release (the remedy, not held); a primary record the hub refuses to answer, or one
+    this device holds no key for, is a state of the hub or the device: the chosen record does not open now and the
+    operation is held as not connected, never told to release what is released."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await env.add_ck()
+        further = hub.add(identity_body(login="octo-second", user_id=102), owner=ALICE)
+        # no primary record at all: nothing was ever released
+        with pytest.raises(CheckFailed) as missing:
+            await resolve(env, {"github_identity": further})
+        assert (missing.value.code, missing.value.message) == ("identity_unavailable", acting.NOT_RELEASED)
+        # a released primary record that is not cached yet, and the hub refuses its read for a while
+        env.hub.records[(ALICE, "github")] = make_record(identity_body(), owner=ALICE, author="alice")
+        env.hub.get_refusals.append((503, {"error": "unavailable"}))
+        assert await refused(env, {"github_identity": further}) == "github_not_connected"
+        # a primary record of a key epoch this device does not hold
+        env.hub.records[(ALICE, "github")] = make_record(identity_body(), owner=ALICE, author="alice", epoch=2)
+        assert await refused(env, {"github_identity": further}) == "github_not_connected"
+        # once the primary record opens, its release covers the further record
+        env.hub.records[(ALICE, "github")] = make_record(identity_body(), owner=ALICE, author="alice", version=3)
+        await cache.fetch(env.context, ALICE, "github")  # the change notice of the hub (the cache held version 1)
+        assert (await resolve(env, {"github_identity": further})).identity_id == further
+
+    run(store_dsn, body)
+
+
 def test_forged_choices_are_forbidden_and_missing_records_are_not_connected(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
         await legacy(env, use=None)  # alice's primary record released nowhere: it covers no other own record

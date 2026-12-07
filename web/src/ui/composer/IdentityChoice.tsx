@@ -4,7 +4,9 @@
 // the workgroup. Shown only when there is a choice. In a private organization only the own accounts are offered and a
 // line says that GitHub actions always use the person's own account. With a company account chosen a line says what
 // that means: the company account commits and opens the pull request, the person is named as co-author (when the
-// person has an own GitHub account).
+// person has an own GitHub account). On an existing task (`owner`) the own accounts offered are the task owner's: a
+// task acts with its owner's records (KONZEPT E-58, ADR-636), so another writer sees "Automatic" and the company
+// accounts only.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { useStore } from '../hooks/useStore';
@@ -24,6 +26,7 @@ export function IdentityChoice({
   onChange,
   disabled = false,
   testId,
+  owner,
 }: {
   readonly org: string;
   readonly wg: string;
@@ -32,11 +35,14 @@ export function IdentityChoice({
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean;
   readonly testId: string;
+  /** The owner of an existing task; a new task is the user's own. */
+  readonly owner?: string;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
-  const userId = useStore((state) => state.me.userId, app.store);
+  const me = useStore((state) => state.me.userId, app.store);
+  const userId = owner ?? me;
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
   const text = useIdentityText(orgName);

@@ -1,7 +1,8 @@
 """U-HUB-github (ADR-078 sections 2 and 3): the identity of a task (`PUT /v1/tasks/{task}/github-identity`). Writers
-of the workgroup set it to an identity they may use (own, or a company record of an org they are a member of; never
-another person's: `identity_forbidden`), clearing is always allowed, the feature gate refuses a choice while a device
-of the org runs an older runner; the task row, the `task` frame and the device state carry it."""
+of the workgroup set it to an identity the task owner may use (the owner's own, or a company record of an org the
+owner is a member of; never another person's, also not the choosing writer's own: `identity_forbidden`, ADR-636),
+clearing is always allowed, the feature gate refuses a choice while a device of the org runs an older runner; the task
+row, the `task` frame and the device state carry it."""
 
 from __future__ import annotations
 
@@ -72,6 +73,20 @@ def test_another_persons_identity_is_forbidden(studio: Studio) -> None:
         response = _put(writer, task, identity)
         assert (response.status_code, response.json()) == (403, {"error": "identity_forbidden"})
     assert studio.audit("task.github_identity") == []
+
+
+def test_another_writer_chooses_among_the_task_owners_identities(studio: Studio) -> None:
+    """ADR-636: the task acts with its owner's records, so a writer who is not the owner (here the org's admin) may
+    choose the owner's record but not an own one - that one the task could never use (H2a and the runner check the
+    task owner)."""
+    owner, admin = studio.scene.writer, studio.scene.admin
+    studio.announce()
+    task, _session = studio.scene.start_session()
+    refused = _put(admin, task, studio.created(admin)["header"]["id"])
+    assert (refused.status_code, refused.json()) == (403, {"error": "identity_forbidden"})
+    owners = studio.created(owner)["header"]["id"]
+    assert _put(admin, task, owners).status_code == 200
+    assert studio.rows("SELECT github_identity::text FROM hub.task WHERE id = %s", task) == [(owners,)]
 
 
 def test_the_feature_gate_refuses_a_task_choice(studio: Studio) -> None:
