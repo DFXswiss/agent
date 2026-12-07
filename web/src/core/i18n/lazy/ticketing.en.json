@@ -6,6 +6,7 @@
   "history.retry": "Try again",
   "history.partial.audit": "Only the newest {count} audit rows of this task were read; older ones are not shown.",
   "history.partial.events": "Only the newest {count} sealed field events of this task were read; older ones are not shown.",
+  "history.unverified": "{count} sealed field events of this task failed verification and are not shown; the next change after one starts from “locked”.",
   "newest.loading": "Reading the newest version from the hub …",
   "ref.locked": "Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.",
   "unsupported": "The hub does not support this yet.",

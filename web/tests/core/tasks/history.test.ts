@@ -552,6 +552,37 @@ describe('loadHistory', () => {
     ]);
   });
 
+  it('counts the events that failed verification, and the next readable one of that kind starts from locked', async () => {
+    const t = await taskWorld();
+    const stored = (seq: number) => ({ scope_seq: seq, received_at: null, event: { header: { id: `e${seq}` } } });
+    // the event reader left event 2 unverifiable, event 1 verified
+    putEvents(t.store, t.wg, [
+      { ...event(1, 'task.meta', { title: 'First' }), scopeId: t.wg },
+      { ...event(2, 'task.meta', null, { status: 'unverifiable' }), scopeId: t.wg },
+    ]);
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+        target.includes('kinds=task.meta')
+          ? { events: [stored(2), stored(1), stored(7)], next_before: null, head: 9 }
+          : { events: [], next_before: null, head: 9 },
+      );
+    const source = await loadHistory(t.context, t.org, t.wg, TASK);
+    expect(source).toMatchObject({ events: 3, unverified: 1, unverifiedEvents: [{ scopeSeq: 2, kind: 'task.meta' }] });
+    const events = [event(1, 'task.meta', { title: 'First' }), event(3, 'task.meta', { title: 'First' })];
+    expect(brief(historyEntries([], events, people, false, source.unverifiedEvents))).toEqual([
+      ['title', NONE, { type: 'text', text: 'First' }],
+      ['title', { type: 'locked' }, { type: 'text', text: 'First' }],
+    ]);
+    // without it the equal title is no change; an unverified event of the other kind locks nothing here
+    expect(brief(historyEntries([], events, people))).toHaveLength(1);
+    expect(brief(historyEntries([], events, people, false, [{ scopeSeq: 2, kind: 'task.fields' }]))).toHaveLength(1);
+    // in a partial reading the first known state stays the first known state
+    expect(brief(historyEntries([], events, people, true, [{ scopeSeq: 0, kind: 'task.meta' }]))).toEqual([
+      ['earliest', NONE, NONE],
+    ]);
+  });
+
   it('reads the title history of a hub that does not know task.fields, and passes other failures on', async () => {
     const t = await taskWorld();
     const stored = { scope_seq: 3, received_at: null, event: { header: { id: 'x' } } };

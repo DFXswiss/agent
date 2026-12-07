@@ -279,6 +279,31 @@ describe('the history tab', () => {
     ]);
   });
 
+  it('says how many events failed verification, and the next change of that kind starts from locked', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null, actors: {} }));
+    const stored = (scope_seq: number) => ({
+      scope_seq,
+      received_at: null,
+      event: { header: { id: `e${scope_seq}` } },
+    });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes('kinds=task.meta')
+        ? { events: [stored(12), stored(11), stored(10)], next_before: null }
+        : { events: [], next_before: null },
+    );
+    putEvents(t.store, t.wg, [
+      sealed(t, 10, 10, 'task.meta', { title: 'Alpha' }),
+      { ...sealed(t, 11, 11, 'task.meta', null), status: 'unverifiable', header: null, code: 'signature_invalid' },
+      sealed(t, 12, 12, 'task.meta', { title: 'Alpha' }),
+    ]);
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    expect(await screen.findByTestId('task.history.unverified')).toHaveTextContent(
+      '1 sealed field events of this task failed verification and are not shown',
+    );
+    expect(what()).toEqual([expect.stringContaining('Alpha'), expect.stringMatching(/locked.*Alpha/)]);
+  });
+
   it('says that the audit cannot be read when the hub refuses it (403), and offers to try again', async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => {

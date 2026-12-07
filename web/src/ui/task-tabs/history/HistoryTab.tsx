@@ -117,6 +117,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
         isAgent: (id) => principals?.get(id)?.kind === AGENT,
       },
       !loaded.eventsComplete,
+      loaded.unverifiedEvents,
     );
   }, [loaded, events, state]);
   const defs = useMemo(
@@ -211,6 +212,12 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
       {loaded.status === 'ready' && !loaded.eventsComplete && (
         <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="event">
           {t('ticketing.history.partial.events', { count: formatNumber(loaded.events, locale) })}
+        </p>
+      )}
+      {/* events that failed verification are never shown: the tab says how many were left out */}
+      {loaded.status === 'ready' && loaded.unverified > 0 && (
+        <p className="text-sm text-gray-700" data-testid="task.history.unverified">
+          {t('ticketing.history.unverified', { count: formatNumber(loaded.unverified, locale) })}
         </p>
       )}
       {loaded.status === 'ready' && entries.length === 0 && (

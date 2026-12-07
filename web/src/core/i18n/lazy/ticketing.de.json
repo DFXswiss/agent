@@ -6,6 +6,7 @@
   "history.retry": "Erneut versuchen",
   "history.partial.audit": "Gelesen wurden nur die neuesten {count} Audit-Einträge dieser Aufgabe; ältere werden nicht gezeigt.",
   "history.partial.events": "Gelesen wurden nur die neuesten {count} versiegelten Feld-Ereignisse dieser Aufgabe; ältere werden nicht gezeigt.",
+  "history.unverified": "{count} versiegelte Feld-Ereignisse dieser Aufgabe bestanden die Prüfung nicht und werden nicht gezeigt; die nächste Änderung danach beginnt bei „gesperrt“.",
   "newest.loading": "Die neueste Fassung wird vom Hub gelesen …",
   "ref.locked": "Die neueste Fassung ist mit einem Schlüssel versiegelt, den dieser Browser nicht hat; sie lässt sich hier nicht ändern.",
   "unsupported": "Der Hub unterstützt das noch nicht.",

@@ -188,7 +188,15 @@ const fieldValue = (field: string, value: FieldValue | undefined): HistoryValue 
  * The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. `partial`: older events were not
  * read – the oldest read event of each kind is the first known state (`earliest`), never a change from empty.
  */
-function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, partial: boolean): HistoryEntry[] {
+function eventEntries(
+  entries: readonly EventEntry[],
+  people: HistoryPeople,
+  partial: boolean,
+  unverified: readonly UnverifiedEvent[],
+): HistoryEntry[] {
+  // the events that failed verification, in `scope_seq` order: what they changed is unknown, as after a locked one
+  const failed = [...unverified].sort((a, b) => a.scopeSeq - b.scopeSeq);
+  let nextFailed = 0;
   const meta = new Map<string, string>();
   let set: TaskFieldSet = { values: {}, labels: [] };
   // the kinds whose newest event so far was locked
@@ -197,6 +205,11 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, par
   const unknownKinds = new Set<string>(partial ? KINDS : []);
   const out: HistoryEntry[] = [];
   for (const entry of entries) {
+    // an event of the kind that did not verify before this one: the next readable event of its kind starts from
+    // `locked` (a kind whose first known state is still to come keeps it: that state is no change either way)
+    while (nextFailed < failed.length && failed[nextFailed]!.scopeSeq < entry.scopeSeq) {
+      lockedKinds.add(failed[nextFailed++]!.kind);
+    }
     const header = entry.header!;
     const author = header.author as string;
     const base = {
@@ -261,19 +274,22 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, par
 /**
  * The history entries of the task, oldest first (audit rows newest first as the hub sends them; events in `scope_seq`
  * order). The events keep the hub's order among themselves – the client's `ts` of an event can be off – and the audit
- * rows go in between them by time. `partialEvents`: older events were not read (`eventEntries`).
+ * rows go in between them by time. `partialEvents`: older events were not read (`eventEntries`). `unverified`: the
+ * task's events that failed verification (`loadHistory`); none of them is shown, the next readable event of its kind
+ * starts from `locked`.
  */
 export function historyEntries(
   auditRows: readonly AuditRow[],
   events: readonly EventEntry[],
   people: HistoryPeople,
   partialEvents = false,
+  unverified: readonly UnverifiedEvent[] = [],
 ): HistoryEntry[] {
   // the creation opens the history with the initial values its row records (the agent tool's `creation`): the first
   // task.meta is sealed by the client before the hub records the creation
   const at = (entry: HistoryEntry) => (entry.creation === true ? Number.NEGATIVE_INFINITY : entry.at);
   const audit = auditEntries([...auditRows].reverse(), people).sort((a, b) => at(a) - at(b));
-  const sealed = eventEntries(events, people, partialEvents);
+  const sealed = eventEntries(events, people, partialEvents, unverified);
   const out: HistoryEntry[] = [];
   let next = 0;
   for (const entry of sealed) {
@@ -311,6 +327,12 @@ export const selectHistoryEvents =
     return scope === undefined ? NO_EVENTS : (taskEventsOf(scope).get(task) ?? NO_EVENTS);
   };
 
+/** A `task.meta` / `task.fields` event of the task that failed verification (the event reader's `unverifiable`). */
+export interface UnverifiedEvent {
+  readonly scopeSeq: number;
+  readonly kind: string;
+}
+
 /** What `loadHistory` read. */
 export interface HistorySource {
   /** The audit rows of the task, newest first. */
@@ -321,6 +343,10 @@ export interface HistorySource {
   readonly events: number;
   /** The events were read to their start. */
   readonly eventsComplete: boolean;
+  /** How many of the events read failed verification (left out of the history; the agent tool's `unverified`). */
+  readonly unverified: number;
+  /** Those events, for `historyEntries`. */
+  readonly unverifiedEvents: readonly UnverifiedEvent[];
   /** The linked tasks the reader cannot read (the hub answered `not_found` or `forbidden`). */
   readonly unreadable: readonly string[];
 }
@@ -379,12 +405,18 @@ export async function loadHistory(
     next = read.next;
   }
   // each kind on its own: a hub that does not know `task.fields` (ADR-455 section 9) still gives the title's history
+  const unverifiedEvents: UnverifiedEvent[] = [];
   const readKind = async (kind: string) => {
     let before: number | null = NEWEST;
     let count = 0;
     for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
       const read = await readEvents(context, wg, { kinds: [kind], task }, before, PAGE_MAX);
       await context.ingest(org, wg, read.events);
+      // the events of the page that failed verification are never shown: counted, so the tab can say so
+      const scope = context.store.getState().events[wg];
+      for (const { scope_seq: scopeSeq } of read.events) {
+        if (scope?.entries.get(scopeSeq)?.status === 'unverifiable') unverifiedEvents.push({ scopeSeq, kind });
+      }
       count += read.events.length;
       before = read.nextBefore;
     }
@@ -400,5 +432,13 @@ export async function loadHistory(
   }
   const unreadable = await unreadableOthers(context, rows);
   const events = meta.count + values.count;
-  return { rows, auditComplete: next === null, events, eventsComplete: meta.complete && values.complete, unreadable };
+  return {
+    rows,
+    auditComplete: next === null,
+    events,
+    eventsComplete: meta.complete && values.complete,
+    unverified: unverifiedEvents.length,
+    unverifiedEvents,
+    unreadable,
+  };
 }
