@@ -1067,7 +1067,8 @@ async def _client_data(
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:
-    """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new."""
+    """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new or for a notice-only
+    outcome (conflict, behind, findings) whose notice could not be handed over yet (log `keeper pending`)."""
     env: SessionEnv = deliverer.env
     if _github_waiting(env.context):
         raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
@@ -1359,7 +1360,11 @@ async def _keep(
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)  # a merge's row is written
         row = await stored(conn, item, pull.base_sha)
     assert row is not None
-    await _hand_over(deliverer, client, item, pull, row, migrations=migrations)
+    if not await _hand_over(deliverer, client, item, pull, row, migrations=migrations) and sha is None:
+        # a conflict, behind or findings notice is all the keeper does for this round: not handed over (a prompt of a
+        # person came first, no VM), nothing was acted on yet - a later round tells it (a merge did act: `merged`)
+        _line(env, f"pending session_id={item.session_id} outcome={outcome}")
+        return None
     flag = "yes" if migrations else "no"
     _line(env, f"acted session_id={item.session_id} outcome={outcome} conflicts={len(paths)} migrations={flag}")
     return outcome

@@ -289,7 +289,7 @@ def test_told_findings_are_forgotten_by_other_findings_and_a_late_fixed_notice(
         advance(github, "main", {"docs/later.md": "later\n"})
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)  # its notice cannot be handed over now
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         assert await told_notes(r) == [None, None]  # other findings: the told ones are forgotten
         renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
@@ -322,7 +322,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         held = repo(github)
         objects = held.objects
@@ -363,7 +363,7 @@ def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         assert files.prompts == []  # a prompt of a person came first, say
         assert await told_notes(r) == [None]
         advance(github, "main", {"docs/later.md": "later\n"})  # the base moves before the notice is retried
@@ -393,7 +393,7 @@ def test_a_findings_notice_the_branch_fixed_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         advance(github, "feature", {"db/mine.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
         assert await keeper.keep(deliverer, item(sid)) is None
