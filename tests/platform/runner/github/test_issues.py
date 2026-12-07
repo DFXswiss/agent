@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import connection, issues, ops, pages, precheck, pull_list
+from agent_runner.github import connection, issues, ops, pages, precheck, pull_list, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -516,7 +516,10 @@ def test_the_new_types_check_the_connection_and_the_repository(store_dsn: str, g
 
     async def body(env: Env) -> None:
         for op_type in (*new, "github.list_pull_requests"):
-            assert PRECHECKS[op_type].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+            # the types that write an issue text refuse a vendor or model name of AI first (ADR-657)
+            writes = op_type in ("github.create_issue", "github.update_issue")
+            expected = text_gate.issue_checked if writes else precheck.repo_access
+            assert PRECHECKS[op_type].__wrapped__ is expected  # type: ignore[attr-defined]
             found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
             assert (found.dedupe, found.data) == ({}, await own(env))
             assert await refused(env, op_type, {"repo": "octo-org/nothing"}) == "repo_not_accessible"

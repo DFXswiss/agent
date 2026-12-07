@@ -75,7 +75,9 @@
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice.
+   twice. A planned restart avoids that with a drain (`drain.py`): while its marker holds, no executor starts - checked
+   in the transaction that would set `executing` -, an accepted operation stays `accepted` until the release ends the
+   drain (`drain_held` in the log, once per operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
    the task owner - the only person whose connection its checks and executor used or could use, HOT-14, ADR-636;
@@ -127,7 +129,7 @@ from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
-from agent_runner.operations import checks, records, register, results, rules
+from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -337,6 +339,8 @@ class Pipeline:
         """Operations whose `operation.finished` notifier ran in this daemon (at most once each)."""
         self.picked: dict[str, tuple[float, float]] = {}
         """operation ID -> (pipeline clock when picked up, seconds since the request at that time)."""
+        self.drain_held: set[str] = set()
+        """Accepted operations a drain kept from their executor in this daemon (logged once each, `_execute`)."""
         self.unanswered: dict[str, float] = {}
         """operation ID -> pipeline clock of its first delivery round that failed (`_deliver`, `ANSWER_GIVE_UP_S`)."""
 
@@ -1024,8 +1028,16 @@ class Pipeline:
             return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
         transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
         async with self.env.transaction() as conn:
-            await self.env.outbox.enqueue(conn, "operation_transition", transition)
-            await records.update(conn, op.id, state="executing")
+            # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
+            held = await drain.hold(conn, self.now())
+            if not held:
+                await self.env.outbox.enqueue(conn, "operation_transition", transition)
+                await records.update(conn, op.id, state="executing")
+        if held:
+            if op.id not in self.drain_held:
+                self.drain_held.add(op.id)
+                self.line(f"drain_held operation_id={op.id} type={op.type}")
+            return op
         op = await self._reload(op.id)
         result, failure = await self._attempts(op, session, executor)
         return await self._finish(op, result=result, failure=failure)

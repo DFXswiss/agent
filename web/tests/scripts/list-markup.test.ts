@@ -425,8 +425,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -467,11 +469,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 4,
+    count: 6,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) " +
-      'within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
-      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
+      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
+      'MAX_SHARED of the hub; ADR-703) by provider (a closed set) within a category of the page, the two categories ' +
+      'of the page (DFX Workspace, View only), the counted windows of one subscription (5 hours and week, or the ' +
+      "week of Fable: at most 3), and on a shared one the user's use per running window (5 hours and week) and the " +
+      "user's tasks on it (at most 100 sessions per answer, ADR-703)",
   },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,

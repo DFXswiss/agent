@@ -5,12 +5,13 @@ key; the consumer additionally requires that the prompt addresses a task (header
 section 10; `prompt_misrouted`) and that its author still has that right in the verified head (`check_right_at_head`,
 E5 at receipt like the hub; `author_not_writer`: the author chose `lh`, and the author's prompt starts a turn of the
 task) - otherwise it is refused and audited like every other failed inbound check, while the read projection
-(`queries`) keeps it as history - and keeps the event as received with the author's signing key from the verified log
-at `lh`, so it is opened again only into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the
-author's user when a user's agent wrote it (ADR-082: `OrgState.acting`), so the audit names that user for the agent's
-prompt; a support person's prompt (ADR-096) is kept with the key of its root certification and names that person.
-Either way the turn's connections follow the task, not the author (KONZEPT E-63, ADR-636). A new prompt wakes the
-delivery.
+(`queries`) keeps it as history and a delivery row adopted for it from the hub's delivered list still gets its task and
+place (`queue.place`: it was delivered while its author had the right, and an older prompt of its task stays stale) -
+and keeps the event as received with the author's signing key from the verified log at `lh`, so it is opened again only
+into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the author's user when a user's agent wrote
+it (ADR-082: `OrgState.acting`), so the audit names that user for the agent's prompt; a support person's prompt
+(ADR-096) is kept with the key of its root certification and names that person. Either way the turn's connections
+follow the task, not the author (KONZEPT E-64, ADR-636). A new prompt wakes the delivery.
 """
 
 from __future__ import annotations
@@ -45,6 +46,8 @@ async def keep_prompt(context: Any, conn: AsyncConnection[Any], event: VerifiedE
             check_right_at_head(RULE, log, event.header, book.support_roster())
         except CryptoError as refused:
             code = refused.code
+            # it may have been delivered while its author had the right: its place still counts for the stale check
+            await queue.place(conn, event.header, event.scope_seq)
     if code is not None:
         await audit.reject(
             context,

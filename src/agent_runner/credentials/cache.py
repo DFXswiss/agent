@@ -62,7 +62,7 @@ from agent_runner.crypto.log.wraps import CRED, cred_readers
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import FORMER_AGENT, load_scope_key
+from agent_runner.orgs.keys import load_scope_key, newest_held
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
@@ -351,12 +351,7 @@ async def newest_epoch(context: Any, owner: str) -> int | None:
     """The newest `CK` epoch of the owner this device holds and may seal under (not one only a former agent of the
     owner wrapped, `orgs.keys.FORMER_AGENT`)."""
     async with session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT max(epoch) FROM runner.scope_key WHERE scope = %s AND scope_id = %s AND source <> %s",
-            (CRED, owner, FORMER_AGENT),
-        )
-        row = await cur.fetchone()
-    return None if row is None or row[0] is None else int(row[0])
+        return (await newest_held(conn, CRED)).get(owner)
 
 
 async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:

@@ -34,11 +34,13 @@ several files is refused (`failed conflict`) when the files name different platf
 that several files hold (hub-wide rows, rows of a user or device of several organizations) is missing from a newer
 file, because a row deleted between the exports would come back.
 
-Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
-§8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied
-migration it has no file for. The way back restores that export into an empty database migrated by the older release
-(section 3 of this runbook); events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
-export restores into a database whose columns have another order.
+A release does not export: the way back from a release with a migration is not a redeploy, since the older release
+refuses an applied migration it has no file for, and it restores the physical restore point the release takes right
+before `agent-hub migrate` ([ADR-618](../adr/618-platform-release-in-minutes.md) §1, which replaces the export of
+[ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §8 for this). An export restores into an empty database
+migrated by the older release as well (section 3 of this runbook); events after the export are lost as with every
+restore. Restore matches the members of a row by column name, so an export restores into a database whose columns have
+another order.
 
 **Where it runs.** Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the hub's container

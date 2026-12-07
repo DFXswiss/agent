@@ -11,10 +11,16 @@ every work VM call fails (observed after a power cut). The fix is an `/etc/fstab
 `HOME_ROOT` (unmounted from wherever it hangs and mounted there with `diskutil mount -mountPoint`). It returns None
 when the volume does not exist. `workvm install` runs it after the volume step, so running `install` again on an
 existing device - the update step of the work VM installation (runbook `work-vms.md`) - adds the entry and mounts the
-volume back. The unprivileged daemon cannot mount anything or write `/etc/fstab`: it checks that the volume of that
-name hangs at the mount point (`in_place`, through `diskutil list`, which needs no root), offers no work VM while it
-does not, and `doctor` reports it (check `workvm_volume`: fail `missing`/`not_mounted`/`unreadable`, warn
-`fstab_missing` when the entry for this volume's UUID is not the only one for the mount point).
+volume back. The unprivileged daemon cannot write `/etc/fstab`: it checks that the volume of that name hangs at the
+mount point (`in_place`, through `diskutil list`, which needs no root), offers no work VM while it does not, and
+`doctor` reports it (check `workvm_volume`: fail `missing`/`not_mounted`/`unreadable`, warn `fstab_missing` when the
+entry for this volume's UUID is not the only one for the mount point).
+
+A volume that is unmounted while the device runs (seen on 2026-12-04: `mountpoint=-` for hours until a person mounted
+it by hand) is mounted back by the daemon itself (`keep_in_place`): `workvm install` lets the runner account run as
+root exactly the two commands of `daemon_commands` for this volume's UUID (`accounts.sudoers`), `diskutil unmount
+<uuid>` and `diskutil mount -mountPoint /var/agent-workvm <uuid>`, through `sudo -n`. What it found and did is a
+`Placed`; the caller (`service.VolumeCheck`) logs it and raises the alarm while the volume stays away.
 
 macOS facts (verified = read in the man pages of macOS 27 or run on the build device; assumed = not run):
 - verified (diskutil(8), DEVICES): a device is a disk identifier, device node, mount point or UUID - not a volume
@@ -34,7 +40,7 @@ import plistlib
 import re
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
@@ -42,6 +48,7 @@ from agent_runner.workvm.accounts import COMMAND_TIMEOUT, DISKUTIL, HOME_ROOT, V
 
 FSTAB = "/etc/fstab"
 FSTAB_MODE = 0o644
+SUDO = "/usr/bin/sudo"
 _DEVICE_RE = re.compile(r"^disk[0-9]+(?:s[0-9]+)+$")
 _UUID_RE = re.compile(r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$")
 
@@ -63,6 +70,20 @@ class Repair:
     """`present` or `added`."""
     mount: str
     """`ok` or `remounted`."""
+    uuid: str = field(default="", compare=False)
+    """The volume's UUID: `workvm install` writes the daemon's mount commands for it (`accounts.sudoers`)."""
+
+
+@dataclass(frozen=True)
+class Placed:
+    """What `keep_in_place` found: the volume hangs at its mount point (`ok`), else why not (`problem`: `missing`,
+    `not_mounted` or `unreadable`) and where it hangs (`mountpoint`, empty while unmounted); `remount` names what the
+    daemon did: None (nothing to do or nothing it may do), `remounted` or `remount_failed`."""
+
+    ok: bool
+    problem: str | None = None
+    mountpoint: str = ""
+    remount: str | None = None
 
 
 def same_place(mountpoint: str, wanted: str = HOME_ROOT) -> bool:
@@ -180,4 +201,34 @@ def repair(run: Run, read_file: ReadFile, write_file: WriteFile, *, fstab: str =
             if run(argv, COMMAND_TIMEOUT).returncode != 0:
                 raise RunnerError("workvm_volume", "mount")
         mount = "remounted"
-    return Repair(fstab="present" if updated is None else "added", mount=mount)
+    return Repair(fstab="present" if updated is None else "added", mount=mount, uuid=volume.uuid)
+
+
+def daemon_commands(uuid: str, mountpoint: str = HOME_ROOT) -> tuple[list[str], list[str]]:
+    """The two commands the runner account may run as root (`accounts.sudoers`): unmount the volume of `uuid` and mount
+    it at `mountpoint` - by UUID, so the rule names this one volume and nothing else (diskutil(8): a UUID is a device).
+    A UUID of another form is refused (`workvm_volume uuid`): it would widen the rule."""
+    if not _UUID_RE.fullmatch(uuid):
+        raise RunnerError("workvm_volume", "uuid")
+    return [DISKUTIL, "unmount", uuid], [DISKUTIL, "mount", "-mountPoint", mountpoint, uuid]
+
+
+def keep_in_place(run: Run = run_command) -> Placed:
+    """The daemon's look at the volume (unprivileged): in place, or mounted back at `HOME_ROOT` through `sudo -n` and
+    `daemon_commands` (unmounted first when it hangs elsewhere) and looked at again. A volume that is missing or a
+    listing it cannot read is only reported: there is nothing to mount."""
+    try:
+        found = find(run)
+    except RunnerError:
+        return Placed(ok=False, problem="unreadable")
+    if found is None:
+        return Placed(ok=False, problem="missing")
+    if same_place(found.mountpoint):
+        return Placed(ok=True, mountpoint=found.mountpoint)
+    unmount, mount = daemon_commands(found.uuid)
+    for argv in [unmount, mount] if found.mountpoint else [mount]:
+        if run([SUDO, "-n", *argv], COMMAND_TIMEOUT).returncode != 0:
+            return Placed(ok=False, problem="not_mounted", mountpoint=found.mountpoint, remount="remount_failed")
+    if in_place(run):
+        return Placed(ok=True, mountpoint=HOME_ROOT, remount="remounted")
+    return Placed(ok=False, problem="not_mounted", mountpoint=found.mountpoint, remount="remount_failed")

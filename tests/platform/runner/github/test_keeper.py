@@ -1181,11 +1181,11 @@ def test_a_merged_row_takes_its_note_from_the_merge_commit() -> None:
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     row = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
-    message = keeper.MESSAGE.format(base="develop", branch="feature") + "\n\nMigration numbers: develop took x.\n"
+    message = keeper.MESSAGE.format(base="develop", number=7) + "\n\nMigration numbers: develop took x.\n"
     client: Any = Commits(message)
     assert asyncio.run(keeper.recall(client, found, pull, row)) == "Migration numbers: develop took x."
     assert client.asked == ["GET /repos/o/r/git/commits/" + "d" * 40]
-    for plain in (keeper.MESSAGE.format(base="develop", branch="feature"), None):
+    for plain in (keeper.MESSAGE.format(base="develop", number=7), None):
         other: Any = Commits(plain)
         assert asyncio.run(keeper.recall(other, found, pull, row)) == ""
     gone: Any = Refusing(GitHubError("not_found", status=404))  # a force push dropped the merge commit

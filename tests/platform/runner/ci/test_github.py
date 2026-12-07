@@ -347,6 +347,16 @@ def test_a_status_is_written_on_the_head() -> None:
         asyncio.run(app.status(repository, SHA, state="neutral", context="agent/unit", description="x"))
 
 
+def test_a_status_text_with_a_vendor_name_is_refused_with_its_own_reason() -> None:
+    """ADR-657: the client refuses the status before it is sent; the controller's log names `vendor_names`."""
+    double = _github()
+    app = _app(double)
+    repository = config().repositories[0]
+    with pytest.raises(GitHubUnavailable, match="vendor_names"):
+        asyncio.run(app.status(repository, SHA, state="failure", context="agent/unit", description="Cla" + "ude"))
+    assert double.statuses == []
+
+
 def test_the_installation_token_is_kept_until_shortly_before_it_expires() -> None:
     double = _github()
     double.expires_at = "2027-01-15T08:20:00Z"  # NOW + 1200 s (NOW is 2027-01-15T08:00:00Z)

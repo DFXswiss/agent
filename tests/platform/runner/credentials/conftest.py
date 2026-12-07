@@ -1,5 +1,5 @@
 """Fixtures of the RUN-09 suites: a migrated store (the kit lives in `credentials/kit.py`) and the test rig of
-`reconcile/rig.py` (`test_still_acting.py`)."""
+`reconcile/rig.py` for the suites that read the verified log (`test_still_acting.py`)."""
 
 from __future__ import annotations
 

@@ -74,12 +74,12 @@ def test_the_keepers_merge_commit_of_an_app_leaves_author_committer_and_signatur
     async def main() -> str:
         async with mock_client(answer) as client:
             signer = keeper.Signer(BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com", None, person)
-            return await keeper.merge_commit(client, REPO, PULL, found, signer, migrations="Renamed 0007.")
+            return await keeper.merge_commit(client, REPO, PULL, found, signer, migrations="Renamed 0007.", number=7)
 
     assert asyncio.run(main()) == E
     [created] = [body for method, path, body in sent if path.endswith("/git/commits") and method == "POST"]
     assert created == {
-        "message": keeper.MESSAGE.format(base="main", branch="feature")
+        "message": keeper.MESSAGE.format(base="main", number=7)
         + "\n\nRenamed 0007.\n\nCo-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n",
         "tree": expected,
         "parents": [A, B],  # the branch head, then the base tip it merges in
