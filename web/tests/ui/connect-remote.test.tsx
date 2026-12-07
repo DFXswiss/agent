@@ -51,7 +51,7 @@ const row = (agentId: string, state: string, remote?: boolean) => ({
   revoked_at: null,
   replaces: null,
   ...(remote === undefined ? {} : { remote }),
-  // the hub's mark of the main orchestrator (KONZEPT E-57): the one confirmed or active row
+  // the hub's mark of the main orchestrator (KONZEPT E-58): the one confirmed or active row
   main: state === 'active' || state === 'confirmed',
 });
 

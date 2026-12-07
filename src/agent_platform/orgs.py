@@ -857,7 +857,7 @@ def wg_placement(
     """The workgroup's default device and VM for new tasks: shown without options, set with `--device [--vm]`,
     cleared (automatic choice) with `--auto`; `--vm-per-task on|off` marks a test workgroup whose every task runs in a
     fresh VM of its own (ADR-112) - alone it keeps the default device as it is. Printed with the hub's
-    `effective_placement` (the default as new tasks get it) and `default_stale` (KONZEPT E-57: the hub decides)."""
+    `effective_placement` (the default as new tasks get it) and `default_stale` (KONZEPT E-58: the hub decides)."""
     if not is_uuid7(wg) or (auto and device is not None):
         raise PlatformError("invalid_argument")
     _placement_ids(device, vm)

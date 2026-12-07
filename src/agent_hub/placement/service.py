@@ -6,7 +6,7 @@
   `deleted`) of that workgroup on that device: else `409 placement_invalid`.
 - `effective_default(connection, wg)`: the workgroup default while it still holds - a default whose device is no
   longer a candidate is ignored (None, automatic), one whose VM is gone counts as the device alone. This rule is the
-  hub's alone (KONZEPT E-57): `view` serves it as `effective_placement` with `default_stale` (the stored default no
+  hub's alone (KONZEPT E-58): `view` serves it as `effective_placement` with `default_stale` (the stored default no
   longer holds as stored) on `GET /v1/workgroups/{wg}` and `GET`/`PUT /v1/workgroups/{wg}/placement`; clients show it.
 - `for_new_task(connection, wg, requested)`: the choice of `POST /v1/tasks` (checked); `AUTOMATIC` (`placement:
   "automatic"`) is None - the scheduler chooses, the workgroup default does not apply; without a choice the effective

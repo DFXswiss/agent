@@ -5,7 +5,7 @@
 //   that move with it. Malformed: null (nothing shown). A hold reason this client does not know is kept as `unknown`,
 //   so a held VM never reads as "moves by itself". `checkpoint_impossible` (HOT-24) names a session that can never be
 //   saved on this VM; its `checkpoint_at` is the save it would continue from after a switch by hand (null: fresh).
-//   The hub derives the rest (KONZEPT E-57, `agent_hub.vmswitch.service.shown`), this client computes none of it:
+//   The hub derives the rest (KONZEPT E-58, `agent_hub.vmswitch.service.shown`), this client computes none of it:
 //   `status` - `switching`, `moves` (waiting without holds: it moves at the next pass) or `held` (an unknown value
 //   reads as `held`, so a VM never reads as "moves by itself") - and `without_state`, the sessions a switch by hand
 //   continues without the state of the old VM with the save each continues from.

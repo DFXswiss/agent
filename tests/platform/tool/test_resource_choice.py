@@ -283,7 +283,7 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_wg_placement_prints_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
-    """KONZEPT E-57 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
+    """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
     the web client renders): a stored default whose VM is gone prints the hub's `effective_placement` - the device
     alone - and `default_stale`; the tool decides neither."""
     fixture = json.loads(DERIVED.read_text())

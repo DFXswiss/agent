@@ -365,7 +365,7 @@ def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, publ
 
 
 def test_a_confirmed_agent_past_its_deadline_is_no_main_orchestrator(hub: HubHarness) -> None:
-    """KONZEPT E-57: `main` of `GET /v1/me/agents` is the hub's; a confirmed agent never claimed shows `expired` past
+    """KONZEPT E-58: `main` of `GET /v1/me/agents` is the hub's; a confirmed agent never claimed shows `expired` past
     its deadline and is no main orchestrator."""
     user, _identity = user_with_identity(hub)
     agent = stored_agent(hub, user, state="confirmed", expires_in=timedelta(seconds=30))
@@ -378,7 +378,7 @@ def test_a_confirmed_agent_past_its_deadline_is_no_main_orchestrator(hub: HubHar
 
 
 def test_the_shared_fixture_names_the_main_orchestrator_as_the_hub_does() -> None:
-    """KONZEPT E-57 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the web client renders and
+    """KONZEPT E-58 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the web client renders and
     the agent tool prints as well): every row's `main` is the hub's rule for its state."""
     fixture = json.loads(MAIN.read_text())["agents"]
     assert [store.is_main(row["state"]) for row in fixture] == [row["main"] for row in fixture] == [True, False]

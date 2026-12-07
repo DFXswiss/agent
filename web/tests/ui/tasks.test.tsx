@@ -192,7 +192,7 @@ describe('composer', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    // "Automatic" over the default goes with the request itself: one request, no follow-up (KONZEPT E-57)
+    // "Automatic" over the default goes with the request itself: one request, no follow-up (KONZEPT E-58)
     expect(t.client.of('POST /v1/tasks')[1]!.body).toMatchObject({ placement: 'automatic' });
     expect(puts()).toHaveLength(0);
   });
@@ -217,7 +217,7 @@ describe('composer', () => {
     expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
   });
 
-  it('preselects the default as the hub applies it, not as stored (KONZEPT E-57)', async () => {
+  it('preselects the default as the hub applies it, not as stored (KONZEPT E-58)', async () => {
     const t = await taskWorld();
     // the shared fixture (the hub tests produce it, the agent tool prints it): the stored VM is gone
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);

@@ -133,7 +133,7 @@ async function agentRow(s: Scene, id: string, state: string, extra: Record<strin
     last_used_at: null,
     revoked_at: null,
     replaces: null,
-    // the hub's mark of the main orchestrator (KONZEPT E-57): the one confirmed or active row
+    // the hub's mark of the main orchestrator (KONZEPT E-58): the one confirmed or active row
     main: state === 'active' || state === 'confirmed',
     ...extra,
   };

@@ -8,7 +8,7 @@
   `switch_requested_by`) and the device is woken (hint `reconcile`, after the commit); a current VM (`upgrade` NULL)
   stores nothing. Either way the write is audited (`vm.switch_requested {vm_id, device_id, requested}`). The answer
   is the preview: the VM's status as reported (`shown`), `requested` and `requested_at`.
-- `shown(upgrade)`: the switch status as the device reported it with what the hub derives from it (KONZEPT E-57:
+- `shown(upgrade)`: the switch status as the device reported it with what the hub derives from it (KONZEPT E-58:
   clients show these, they compute nothing): `status` - `switching`, `moves` (waiting without holds: it moves at the
   next pass) or `held` - and `without_state`, the sessions a switch by hand continues without the state of the old VM
   (a `checkpoint_impossible` hold with its session, HOT-24) with the save each continues from (`checkpoint_at`, null:

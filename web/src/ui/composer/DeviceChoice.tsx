@@ -1,7 +1,7 @@
 // The composer's device choice (06-web.md section 4.1, ADR-075 section 6): "Device: Automatic" or one of the devices
 // assigned to the workgroup (`GET /v1/workgroups/{wg}`), and for a chosen device "Any VM" or one of the workgroup's
 // live VMs there with its sessions ("vm-1a2b3c4d · 3 of 16 sessions"). Preselected with the workgroup's default as the
-// hub applies it (`effective_placement`: a default whose device is no longer a candidate is automatic, KONZEPT E-57).
+// hub applies it (`effective_placement`: a default whose device is no longer a candidate is automatic, KONZEPT E-58).
 // Without any device the choice is not shown.
 import { useEffect, useId, useState } from 'react';
 import { sessionsPerVm } from '../../core/org/devices';

@@ -812,7 +812,7 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
 def is_main(shown: str) -> bool:
     """The agent of this shown state is the user's main orchestrator (module docstring: at most one `confirmed` or
     `active` agent; a confirmed one past its claim deadline shows `expired` and is none). The hub's rule alone (KONZEPT
-    E-57): clients read `main` of `GET /v1/me/agents`."""
+    E-58): clients read `main` of `GET /v1/me/agents`."""
     return shown in ("confirmed", "active")
 
 

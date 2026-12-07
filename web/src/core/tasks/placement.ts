@@ -3,7 +3,7 @@
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
 //   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default as new tasks
 //   get it (`effective_placement`, the composer's preselection): the hub decides whether a stored default still holds
-//   (KONZEPT E-57), this client never re-checks it. Display data only: the hub decides and checks every choice (`403
+//   (KONZEPT E-58), this client never re-checks it. Display data only: the hub decides and checks every choice (`403
 //   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a VM that is no live VM of the
 //   workgroup on it); keys are never derived from it.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
@@ -51,7 +51,7 @@ export interface WorkgroupDevice {
 /** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `effective`: the default as new tasks get it
  * (`effective_placement`, null: automatic); `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its
  * own (ADR-112; false from an older hub); `servesEffective`: the answer carried `effective_placement` (a hub that
- * takes `placement: "automatic"`, KONZEPT E-57; false from an older hub). */
+ * takes `placement: "automatic"`, KONZEPT E-58; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
   readonly effective: Placement | null;

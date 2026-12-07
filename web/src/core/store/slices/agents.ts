@@ -2,7 +2,7 @@
 // `core/agents/list.ts` last loaded them from `GET /v1/me/agents` – state, times, the agent each one replaced, and name
 // and computer opened from the sealed label (null when the label does not open: an unknown agent). The list is the
 // hub's, never the `?agent=` hint of a pairing. A user has one main orchestrator at a time (concept idea 34): the entry
-// the hub marks `main` (`mainOrchestrator`; the hub's rule alone, KONZEPT E-57); confirming a new one replaces it.
+// the hub marks `main` (`mainOrchestrator`; the hub's rule alone, KONZEPT E-58); confirming a new one replaces it.
 import type { AgentLabel } from '../../crypto/agent';
 import type { Slice, Store, StoreState } from '../store';
 

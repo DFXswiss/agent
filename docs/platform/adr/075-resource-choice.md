@@ -404,7 +404,7 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
   ignored (automatic), never an error. The hub alone applies this rule and serves its result as `effective_placement`
-  with `default_stale` next to the stored `placement` (addendum E-57); clients show it and never check a default.
+  with `default_stale` next to the stored `placement` (addendum E-58); clients show it and never check a default.
 - The choice is stored with the task (`hub.task.placement_device_id`, `placement_vm_id`) and holds for all of its main
   sessions: the scheduler only considers that device (and, with a VM, only that VM's room); a chosen device that is
   offline or full means waiting for it, with the reasons `placement_offline` / `placement_full` and the action
@@ -465,9 +465,9 @@ whose reports lag cannot make the hub loop faster than once a minute; the task s
 ## Deviation from DESIGN.md
 None beyond ADR-001.
 
-## Addendum E-57 (2026-12-04): the hub serves the effective default and takes "automatic"
+## Addendum E-58 (2026-12-04): the hub serves the effective default and takes "automatic"
 
-Owner's rule E-57 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
+Owner's rule E-58 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
 gehört." The web client checked a stored default against the devices and VMs it had loaded (the rule of section 6),
 and "Automatic" over a workgroup default needed a second request (`PUT /v1/tasks/{task}/placement` after
 `POST /v1/tasks`).

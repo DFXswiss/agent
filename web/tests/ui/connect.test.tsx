@@ -60,7 +60,7 @@ async function oldAgent(identity: Identity, userId: string, current: 'known' | '
     last_used_at: null,
     revoked_at: null,
     replaces: null,
-    main: true, // the hub's mark of the main orchestrator (KONZEPT E-57)
+    main: true, // the hub's mark of the main orchestrator (KONZEPT E-58)
   };
 }
 

@@ -66,7 +66,7 @@ describe('workgroup screen', () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
     let stored: unknown = { device_id: 'gone', vm_id: null };
-    // the hub's `effective_placement`: the stored default whose device is gone counts as automatic (KONZEPT E-57)
+    // the hub's `effective_placement`: the stored default whose device is gone counts as automatic (KONZEPT E-58)
     let effective: unknown = null;
     let release: () => void = () => undefined;
     const devices = [
@@ -176,7 +176,7 @@ describe('workgroup screen', () => {
     const since = '2026-11-25T10:00:00.000Z';
     const s1 = '01930000-0000-7000-8000-0000000000a1';
     const s2 = '01930000-0000-7000-8000-0000000000b2';
-    // the hub's `status` and `without_state` go along with every status (KONZEPT E-57): the page derives neither
+    // the hub's `status` and `without_state` go along with every status (KONZEPT E-58): the page derives neither
     const status = (fields: Record<string, unknown>) => ({
       golden_version: 'g2',
       golden_built_at: since,

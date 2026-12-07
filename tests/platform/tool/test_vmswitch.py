@@ -64,7 +64,7 @@ def test_preview_shows_the_status_of_the_vm(tool: Tool, hub: HubFake, account: U
 
 
 def test_preview_prints_the_status_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
-    """KONZEPT E-57 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
+    """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
     the web client renders): the preview prints the hub's `status` and `without_state` as served, computing neither."""
     wg = _wg(hub, account)
     fixture = json.loads(DERIVED.read_text())

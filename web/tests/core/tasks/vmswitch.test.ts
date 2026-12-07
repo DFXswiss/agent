@@ -1,5 +1,5 @@
 // U-WEB-core-vm-switch (KOR-70, ADR-093 sections 3 and 5; HOT-24): the switch status of an outdated workgroup VM as
-// `GET /v1/workgroups/{wg}` reports it with the hub's `status` and `without_state` (KONZEPT E-57: read, never
+// `GET /v1/workgroups/{wg}` reports it with the hub's `status` and `without_state` (KONZEPT E-58: read, never
 // computed here), the outdated VMs of the devices and the request by hand.
 import { describe, expect, it } from 'vitest';
 import { actionErrorCode } from '../../../src/core/org/batch';

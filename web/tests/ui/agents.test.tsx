@@ -96,7 +96,7 @@ describe('AgentsSection', () => {
         state: 'active',
         label_ct: await sealLabel(kem, AGENT, USER, { name: 'Claude Code', host: 'Mac' }),
         replaces: THIRD,
-        main: true, // the hub names the main orchestrator (KONZEPT E-57)
+        main: true, // the hub names the main orchestrator (KONZEPT E-58)
       },
       {
         ...base,
@@ -186,7 +186,7 @@ describe('AgentsSection', () => {
       held_identity: false,
       gen: null,
       revoked_reason: null,
-      main: agent_id === AGENT, // the hub's mark of the main orchestrator (KONZEPT E-57)
+      main: agent_id === AGENT, // the hub's mark of the main orchestrator (KONZEPT E-58)
       ...extra,
     });
     agents = [
@@ -221,7 +221,7 @@ describe('AgentsSection', () => {
     expect(screen.getByTestId('agents.dialog.body')).toHaveTextContent('it is removed from every organization');
     expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
-    // a row in state active that the hub does not mark `main` is no main orchestrator: no "Disconnect" (KONZEPT E-57),
+    // a row in state active that the hub does not mark `main` is no main orchestrator: no "Disconnect" (KONZEPT E-58),
     // and "Disconnect all" asks about the main orchestrator alone (an own-identity agent: no word about a copy)
     expect(within(items[1]!).getByTestId('agents.item.state')).toHaveTextContent('Active');
     expect(within(items[1]!).queryByTestId('agents.item.disconnect')).toBeNull();

@@ -65,7 +65,7 @@ describe('the devices of a workgroup', () => {
       default_stale: true,
     }));
     const found = await loadWorkgroupDevices(t.context, t.wg);
-    // the hub's effective default, never the stored one (KONZEPT E-57)
+    // the hub's effective default, never the stored one (KONZEPT E-58)
     expect(found.effective).toEqual({ device_id: 'd1', vm_id: null });
     expect(found.servesEffective).toBe(true);
     expect(found.devices).toEqual([

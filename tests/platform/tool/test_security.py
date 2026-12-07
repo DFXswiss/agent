@@ -99,7 +99,7 @@ def test_agents(tool: Tool, hub: HubFake, account: User) -> None:
     assert (rows[other]["label"], rows[other]["this"], rows[other]["main"]) == (None, False, True)
     hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, {"agents": [{"agent_id": 1}, "x"]})
     assert tool.run("agents", "list")[1]["agents"] == []
-    # KONZEPT E-57 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the hub tests produce and
+    # KONZEPT E-58 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the hub tests produce and
     # the web client renders): the tool prints the hub's `main` and decides nothing itself
     fixture = json.loads(MAIN.read_text())
     hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, fixture)

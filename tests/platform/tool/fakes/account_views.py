@@ -262,7 +262,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "last_used_at": None,
                 "revoked_at": None,
                 "replaces": None,
-                "main": is_main(row.state),  # the hub's own rule (KONZEPT E-57)
+                "main": is_main(row.state),  # the hub's own rule (KONZEPT E-58)
             }
             for row in hub.agents.values()
             if row.user == request.user and row.label_ct is not None

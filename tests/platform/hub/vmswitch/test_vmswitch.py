@@ -74,7 +74,7 @@ def test_the_reported_status_is_stored_shown_kept_and_cleared(outbox: Outbox) ->
 
 
 def test_the_hub_derives_the_status_and_the_sessions_without_state(outbox: Outbox) -> None:
-    """`status` and `without_state` (KONZEPT E-57, `vmswitch.service.shown`): switching, moves (waiting without holds)
+    """`status` and `without_state` (KONZEPT E-58, `vmswitch.service.shown`): switching, moves (waiting without holds)
     or held; without state the `checkpoint_impossible` holds that name a session, with their save (null: fresh). The
     workgroup view and the switch preview serve the same."""
     vm = new_vm()
@@ -103,7 +103,7 @@ def test_the_hub_derives_the_status_and_the_sessions_without_state(outbox: Outbo
 
 
 def test_the_shared_fixture_holds_what_the_hub_serves(outbox: Outbox) -> None:
-    """E-57 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
+    """E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
     agent tool prints as well): the switch status the fixture's device reported is served with exactly the fixture's
     `status` and `without_state`."""
     vm_row = json.loads(DERIVED.read_text())["devices"][0]["vms"][0]

@@ -78,7 +78,7 @@ describe('loadAgents', () => {
     expect(remoteOrchestrator(null)).toBeNull();
   });
 
-  it('takes the main orchestrator from the hub, never from the states (KONZEPT E-57)', async () => {
+  it('takes the main orchestrator from the hub, never from the states (KONZEPT E-58)', async () => {
     // the shared fixture: the hub tests produce it, the agent tool prints the same `main`
     const w = await agentWorld(() => main);
     await loadAgents(w.context);

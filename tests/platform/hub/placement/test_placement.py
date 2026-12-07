@@ -91,7 +91,7 @@ def served(desk: Desk) -> list[dict[str, Any]]:
 
 
 def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
-    """The default as new tasks get it is the one the reads serve as `effective_placement` (KONZEPT E-57): the hub
+    """The default as new tasks get it is the one the reads serve as `effective_placement` (KONZEPT E-58): the hub
     decides it once, `default_stale` says that the stored default no longer holds as stored."""
     other = desk.scene.other_device.id
     found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/placement").json()
@@ -152,7 +152,7 @@ def test_automatic_repeated_over_a_chosen_device_is_a_conflict(desk: Desk) -> No
 
 
 def test_the_shared_fixture_holds_what_the_hub_serves(desk: Desk) -> None:
-    """E-57 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
+    """E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
     agent tool prints as well): a default whose VM is gone is served as the fixture's - the device alone, stale."""
     fixture = json.loads(DERIVED.read_text())
     other = desk.scene.other_device.id

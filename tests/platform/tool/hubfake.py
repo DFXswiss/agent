@@ -888,7 +888,7 @@ class HubFake:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
     def _placement_answer(self, wg: str) -> Json:
-        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-57). The
+        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-58). The
         double does not model candidacy: a test names what still holds of a stored default in `effective_placements`
         (absent: all of it)."""
         stored = self.placements.get(wg)

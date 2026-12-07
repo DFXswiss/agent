@@ -128,7 +128,7 @@ deleted, a workgroup default (`wg_placement.vm_id`) or task choice (`task.placem
 The web shows on the workgroup screen per outdated VM "New version waits" with the holds ("Session … is working since
 …") or "moves when the sessions are paused", and the CLI `agent-platform wg vm-switch --wg W --vm V --preview`
 prints the same. Which of these applies (`upgrade.status`) and which sessions a switch by hand continues without the
-old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-57); the clients compute neither.
+old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-58); the clients compute neither.
 
 ### 4. What the user notices
 The restore note of the moved session (`restored_line`, place `golden`): "This is your own earlier conversation of
@@ -480,9 +480,9 @@ its session paused would be ended by `limactl stop`.
   cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
   failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
 
-## Addendum E-57 (2026-12-04): the hub serves the switch status and the sessions without state
+## Addendum E-58 (2026-12-04): the hub serves the switch status and the sessions without state
 
-Owner's rule E-57 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
+Owner's rule E-58 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
 gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at the next pass or is
 held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
 

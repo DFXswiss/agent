@@ -664,7 +664,7 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
   preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-57). The choice goes into `POST /v1/tasks` as
+  the client never checks a stored default itself, KONZEPT E-58). The choice goes into `POST /v1/tasks` as
   `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one request).
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
@@ -1329,7 +1329,7 @@ no migration on the hub.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
-`upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-57); admins get "Switch now"
+`upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
 reads "Session … cannot be saved on this VM: its guest refuses to export the conversation and files, for example
 because it is older (since …).
