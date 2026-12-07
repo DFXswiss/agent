@@ -25,7 +25,9 @@ Status: Accepted (2026-12-03)
    judges with `pull`) may show the sections; a comment keeps the team rule of ADR-382 unchanged.
 2. **Which sections.** Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with` is the same
    section as `Depends on`. A section starts at a line that is no list item (`- Depends on: #12.` with any bullet
-   is text of the section or summary it is in) and reads, without heading marks (also a closing `##`),
+   is text of the section or summary it is in), does not continue a list item or a block quote (a wrapped or lazy line
+   is the item's or quote's text; a `#` or HTML heading ends them) and is not indented by four spaces or a tab below a
+   paragraph line (it continues that paragraph), and reads, without heading marks (also a closing `##`),
    emphasis and tags (`text_rules._text`), as its name in any case, optionally followed by `:` and text:
    `## Production impact`, `## Depends on ##`, `**Depends on**`, `_Depends on_`, `<h3>Depends on</h3>`, a setext
    heading, `Depends on:` and `Production impact: none - docs only` all start one; a sentence that merely begins with
@@ -36,15 +38,15 @@ Status: Accepted (2026-12-03)
    summary, as before ADR-702. A closed `<details>` inside a `<details open>` hides its content but does not end the
    section, whose open block stays visible. After the first section no other heading may be visible
    (`section_unknown`): a `#` heading, an HTML heading `<h1>` to `<h6>`, or a setext heading (a line of `=` or `-`
-   directly below a paragraph line). Below a blank line, a `#` or HTML heading, code, a list item or a block quote -
-   also below a line that continues the item or quote, wrapped or lazy, as CommonMark reads it - such a line is a
-   thematic break or text and counts as a line, and so does one indented by four spaces or a tab, which continues the
-   paragraph above. A line of `=` or `-` directly below a section's own paragraph heading (`**Depends on**`, also
-   continued over lines) is that heading's underline and counts nothing; below a section's own `#` or HTML heading it
-   counts as a line. Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a
-   section has
-   no summary (`summary_missing`, as before); a section before a summary that follows later is `summary_missing` with
-   the fix to move the summary above the sections.
+   directly below a paragraph line). Below a blank line, a `#` or HTML heading, a thematic break (also a spaced one,
+   `- - -`, which is no list item), code, a list item or a block quote - also below a line that continues the item or
+   quote, wrapped, lazy or as the item's next paragraph after a blank line, as CommonMark reads it - such a line is a
+   thematic break or text and counts as a line. A line indented by four spaces or a tab below a paragraph line - also
+   one with `#` marks - continues that paragraph and counts as a line. A line of `=` or `-` directly below a section's
+   own paragraph heading (`**Depends on**`, also continued over lines) is that heading's underline and counts nothing;
+   below a section's own `#` or HTML heading it counts as a line. Nor may an `EN:` / `DE:` label (`summary_labels`). A
+   text whose only visible text is a section has no summary (`summary_missing`, as before); a section before a summary
+   that follows later is `summary_missing` with the fix to move the summary above the sections.
 4. **How long.** Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
    (ADR-382 section 3: each non-blank visible line at least one sentence; the heading line counts only the text after
    its `:`); more is `section_too_long`. Six is the template's longest section (five bullets of one sentence) plus one,
@@ -82,4 +84,8 @@ shape).
   underlined, is read as code and counted the same way, and so is a heading that does not start its line (`text
   <h2>Notes</h2>`, `- ## Notes`, `> ## Notes`). A section heading written as an HTML heading over several lines
   (`<h2>`, the name, `</h2>`) starts the section at its name line: the `<h2>` line before it counts as a summary line
-  (after another section it is `section_unknown`), and the `</h2>` line counts into the section.
+  (after another section it is `section_unknown`), and the `</h2>` line counts into the section. The gate reads a list
+  item's next paragraph by its indent alone (two spaces or a tab after a blank line), not by the item's content
+  column, and an indented line below a list item as that item's text; a `#` line indented by four spaces below a `#`
+  heading is code in CommonMark but is refused here as a heading. These cases are rare and err on the strict side or
+  within a section's bound.
