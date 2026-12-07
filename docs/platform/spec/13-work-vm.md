@@ -503,7 +503,8 @@ machine-id at first boot (cloud-init new instance-id).
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
   neu"), keeps its disk and starts again in its own slot on the next call or request; the slot pass of the daemon
-  task frees slots whose VM is gone, no longer runs or whose sessions all ended.
+  task frees slots whose VM is gone, no longer runs or whose sessions all ended (held while the volume of the slot
+  homes is away, §6.1).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
   `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
@@ -520,12 +521,13 @@ machine-id at first boot (cloud-init new instance-id).
   job's script and was replaced by a larger one, §2.1). Runs still `running` at teardown are recorded with
   state `lost`. The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
-  it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry.
+  it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry; it is held while the volume of the slot
+  homes is away (§6.1).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
   task VM when no other session of the task is active – unless a job still runs in it. On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
-  `credit_exhausted`). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
+  `credit_exhausted`; not while the volume of the slot homes is away, §6.1). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
   new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
@@ -750,8 +752,12 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result). After a restart every
   run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
-  `executing` (`timeout`): a run is never executed twice. The log stays (ADR-087 §5): the daemon task `workvm` first
-  takes the live VMs, then reconciles the runs, then deletes the VMs it took (a VM obtained meanwhile stays). For a run
+  `executing` (`timeout`): a run is never executed twice. A run of this daemon (`active`) is never taken for such a
+  leftover. While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing
+  (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again
+  every round. The log stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs,
+  and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile
+  stays). For a run
   whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and
   complete output are kept as in a run's `finally` (log of kind `log`, `ref` = the run ID, at most 300 s), the result
   and the final event carry `log`, `tail` and `summary`, and only then the VM is deleted (`restart`). A VM that is
