@@ -50,7 +50,7 @@ The AI session talks **only** to the local database. Scripts perform every actio
 | A38 | The complete central process is [docs/a38.md](docs/a38.md) plus [docs/a38-guard.md](docs/a38-guard.md). An adopter keeps only `.github/a38.json`, its integration, and a contributing pointer; plugins use short central pointers. `agent a38` runs and validates the existing report format, while `agent pr-guard` checks live author evidence without executing PR code. Private trusted-base opt-in may provide local code-gate equivalence; public/default GitHub CI, independent required GitHub-only checks, review gates, technical merge restrictions, and human merge remain unchanged. |
 | Merge | The client never merges. A human merges. |
 | Repos | Public MIT: `DFXswiss/agent` (client), `DFXswiss/agent-core` (hub). |
-| Website host | `agent.dfx.swiss` (development: `dev.agent.dfx.swiss`). Singular product name. |
+| Website host | `agent.dfx.swiss` (production, branch `main`); `stg-agent.dfx.swiss` (STG, branch `staging`); `dev-agent.dfx.swiss` (DEV, branch `develop`). A host name is `<environment>-<service>.<zone>`, never with a dot between environment and service. Singular product name. |
 | License | MIT. |
 | Product scope | General session store and bus. Rules in this document are the client contract. |
 
@@ -170,7 +170,7 @@ The hub reads the file from the deployed tree. After merge, the new roster appli
 
 ## 7. Website and pairing
 
-`https://agent.dfx.swiss` (and `https://dev.agent.dfx.swiss`) is one origin: HTML dashboard + API + sync. No second API hostname.
+Each environment is one origin of its own (`https://agent.dfx.swiss`, `https://stg-agent.dfx.swiss`, `https://dev-agent.dfx.swiss`): HTML dashboard + API + sync. No second API hostname.
 
 **Sign-in** is GitHub OAuth (`read:user` only). After login the browser is the team dashboard. Planned replacement: key-pair sign-in without a third-party identity (§24.2).
 

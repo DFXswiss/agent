@@ -1,0 +1,163 @@
+# ADR-758: Three environments, each follows its branch by itself
+
+Status: Accepted (2026-12-07; decisions of the owner). Supersedes in part ADR-618 (who starts a release and which
+commit an environment runs: its section 3 and the Consequences bullet on release automation), ADR-692 (which pull
+request is the release pull request that is not held) and ADR-061 (one release pull request `develop` -> `main`).
+
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: The platform has three environments, and each follows one branch of this repository by itself: `develop` → DEV (`dev-agent.dfx.swiss`), `staging` → STG (`stg-agent.dfx.swiss`), `main` → production (`agent.dfx.swiss`). A merge into a branch is the release of its environment, with no manual step and no approval after it. A change moves along `develop` → `staging` → `main` only through the two release pull requests, which only the release automation opens. Each environment has its own hub, database, keys and runner devices; DEV and STG never hold anything of production.
+
+The owner, 2026-12-07 (in translation): the branches are feature → `develop` → `staging` → `main`; `develop` deploys
+DEV only, `staging` STG only, `main` production; deployments are fully automatic, without a manual step or an approval
+between the merge and the rollout; the release pull requests come only from the release automation, never by hand and
+never from an agent; a host name has no dot between environment and service. (Numbered after its pull request,
+`adr/README.md`.)
+
+## Context
+
+[ADR-618](618-platform-release-in-minutes.md) made a release one command: an operator chose a commit of `develop` and
+shipped it to the one hub and its runner devices. That leaves three things the owner's decisions rule out: a person
+between the merge and the rollout, production running commits of `develop`, and no environment in which a commit runs
+before production gets it. The repository had one release pull request (`develop` -> `main`), which a person or an
+agent could also open by hand, and its pull request suites ran for `develop` only.
+
+## Decision
+
+### 1. Three environments, one branch each
+
+| Environment | Branch | Public origin |
+|---|---|---|
+| DEV | `develop` | `https://dev-agent.dfx.swiss` |
+| STG | `staging` | `https://stg-agent.dfx.swiss` |
+| production | `main` | `https://agent.dfx.swiss` |
+
+A host name is `<environment>-<service>.<zone>`, never a name with a dot between environment and service: a
+certificate for `*.<zone>` covers it, and no second level of names has to be delegated.
+
+An environment is a hub with its own database, its own configuration and its own runner devices. Nothing is shared
+between two environments (section 4). An environment runs commits of its branch only.
+
+### 2. A merge is the release
+
+Each environment follows the head of its branch by itself: on its host a timer reads the head of the branch, and when
+it differs from the commit the hub runs, it builds the hub image of that commit and switches to it (section 5 names
+the steps and what a failure of each means). Nobody starts a release, and nothing waits for an approval after the
+merge; the decision to release is the merge of the pull request into the branch. A commit whose release turned red is
+marked on the host and not tried again; the next commit of the branch is the next attempt.
+
+The release command of ADR-618 section 3 (one call of an operator for the hub and every device) is no longer the way
+a release starts. What ADR-618 decides about a release itself stays: the hub's way back follows the risk of the
+release (section 1: a restore point only with a pending migration), a runner device is prepared while it serves and
+switched with a drain (section 2), and a release touches only the components it changes (section 4).
+
+### 3. The release path and its pull requests
+
+A change reaches `develop` through its own pull request with both reviews (CONTRIBUTING.md). From there it moves
+along `develop` -> `staging` -> `main` only through the two **release pull requests**:
+
+- `.github/workflows/auto-release-pr.yaml` keeps both open: after every push to `develop` or `staging` it opens the
+  pull request of each pair whose head branch has commits the base lacks and that has none open.
+- Nobody else opens them: not a person on GitHub, and not an agent with `gh pr create` or the platform's
+  `github.create_pull_request`. `.github/workflows/platform-release-source.yml` fails every pull request into
+  `staging` whose head is not `develop` of this repository, and every one into `main` whose head is not `staging` of
+  this repository. Whether that check is required for a merge is a branch protection setting of the repository, set
+  by its administrators.
+- Merging a release pull request is a person's decision; nobody merges into `main` except the owner. The merge is
+  the last act of a person: the environment of the base branch releases by itself (section 2).
+- A release pull request is not held for Review 1 (`scripts/review_hold.py`, `release_pairs`) and is outside the A38
+  scope (`.github/pr-guard.json`, `a38.exclude`): every commit of it was reviewed in its own pull request to
+  `develop`. `develop` -> `main` is no release pull request any more; it would skip STG.
+- The pull request suites and the suites of a push (`test.yml`, `platform-static.yml`, `platform-web.yml`,
+  `platform-runner.yml`) run for `staging` and `main` as for `develop`.
+
+### 4. Nothing of production in DEV or STG
+
+DEV and STG never use a secret, a key or data of production. Each environment has its own:
+
+- `AGENT_HUB_PUBLIC_URL`: the origin of the table in section 1. Its host is the WebAuthn RP ID, so a passkey of one
+  environment is no passkey of another, and an account exists per environment.
+- `AGENT_HUB_SIGNING_KEY` and `AGENT_HUB_HUB_KEY_ID`: a hub key of its own, with a key ID that names the environment.
+- `AGENT_HUB_PLATFORM_ROOT_KEY`: a platform root key of its own, generated for the environment; the operator CLI is
+  enrolled per environment. The production root key signs nothing in DEV or STG.
+- database, roles and backups of its own; no dump, restore point or export of production is loaded into DEV or STG.
+- a web build of its own: the platform root key is compiled into the web client (`VITE_PLATFORM_ROOT_KEY`), so the
+  hub image is built per environment with that environment's key and never moved from one environment to another.
+- every registration at a third party that holds a secret or names an origin: the GitHub Apps of the device flow and
+  of CI, model provider keys and operator subscriptions - one per environment.
+- its own runner devices: a device is paired with exactly one hub and holds that hub's pinned key, so it serves one
+  environment.
+
+[hub-operation.md §2](../runbooks/hub-operation.md#2-configuration-agent_hub_-fail-closed) lists what an operator
+registers for a new environment.
+
+The hub and the web client take their origin, keys and database from that configuration; the domain-separation
+labels of the protocol (`agent.dfx.swiss/...`) are constants of the protocol and the same everywhere, so the
+separation of two environments rests on their keys, hosts and databases alone. Places that still name production
+and are not per environment yet (none of them carries a secret or data):
+
+- `src/agent_runner/ci/setup.py` (`APP_URL`): the homepage of a CI app's manifest is the production origin.
+- `src/agent_platform/guide.md`: the agent guide names `https://agent.dfx.swiss` as the hub unless the user names
+  another, so a session of DEV or STG must be told its hub.
+- display names: the passkey dialog (`RP_NAME`), the installed web app and its notifications, the title of the SSH
+  signing key at GitHub and messages of the local agent say `agent.dfx.swiss` in every environment.
+
+### 5. The hub of an environment: steps of an automatic release
+
+In this order, for the head commit of the environment's branch; the running hub serves until step 5:
+
+1. **Source and image** of the commit, built beside the running hub. Red: nothing changed; the commit is marked.
+2. **Plan**: `agent-hub migrate --plan --list` from the new image (owner connection, read-only). It prints `plan
+   <applied> <pending>` and the pending versions. Red (exit 1 with `failed <step>`: an applied migration the image does
+   not have, a changed checksum, no owner connection): nothing changed; the commit is marked. The image is older than
+   the database or its migrations were edited - a fix in the repository, never on the host.
+3. **Restore point**, only when the plan has a pending migration: a physical copy of the running database
+   (ADR-618 section 1). Red: nothing changed; the commit is marked. Without a restore point a release with a
+   migration does not go on, in every environment whose data must survive a failed migration - production always.
+   Without a pending migration no backup is taken.
+4. **Stop** the running hub: exactly one hub process per database (hub-operation.md §1).
+5. **Migrate**: `agent-hub migrate` from the new image. It prints `applied <n>` or `unchanged <n>`; every pending
+   file is applied in one transaction. Red (`failed <step>`): the transaction is rolled back, the schema is the old
+   one; start the previous image and mark the commit. No restore is needed.
+6. **Start** the hub of the new image and **check** it: `GET /v1/health`, and the checks of the stack. Red without a
+   migration in step 5: start the previous image on the same database. Red after a migration was applied: the
+   previous image refuses the newer schema, so the way back restores the restore point of step 3 and starts the
+   previous image; writes since step 3 are lost (ADR-504 section 8). The commit is marked in both cases.
+
+A marked commit is not tried again. The environment stays on its previous commit until the branch has a new head.
+
+### 6. Runner devices follow the hub of their environment
+
+A runner device belongs to exactly one environment (section 4). It follows the release of that environment without
+a person: the device itself fetches the commit its environment's hub runs and releases to it with
+`scripts/release/runner_update.py` (ADR-618 section 2, all phases, each only for the component the commit changes:
+no runner change, no restart). Three rules:
+
+- The device follows **the hub, not the branch**: its target is the commit the hub of its environment runs. So the
+  hub is always first (hub-operation.md §1), and a commit whose hub release turned red never reaches a device.
+- The device **pulls**. No host of an environment holds a key to its devices, and nothing outside a device starts
+  its release. This is the signed pull deployment ADR-618 left open as its deviation from
+  [E-50](../KONZEPT.md#e-50).
+- A device release that turns red takes the device's way back (ADR-618 section 2); the device marks the commit and
+  does not try it again.
+
+Not built yet: the timer on a device that does this, and how the hub publishes its commit to its devices. Until it
+is, the devices of an environment are released with `runner_update.py` as ADR-618 section 3 describes, after the
+hub. Which devices belong to DEV and to STG is a decision of the owner, taken outside this repository.
+
+## Consequences
+
+- Production runs what `main` holds, and only what ran on STG before: `staging` contains it, and STG followed
+  `staging`.
+- A red release needs no person to keep the environment up: the previous commit keeps running. It needs a person, or
+  a session, to bring the fix as a new commit along the same path.
+- A migration reaches production only after it ran on the DEV and the STG database. Their data differ from
+  production's; a migration that depends on data is checked there only as far as their data go.
+- An account, a passkey, an organization, a device pairing and an operator enrollment exist per environment. Nothing
+  moves from one environment to another except commits.
+- The host side (the timer, the three hosts, DNS, certificates, the registrations of section 4) is outside this
+  repository, in the operator's infrastructure repository.
+- Open, as named in section 6: the device timer and the device assignment to DEV and STG. Open as well: the branch
+  protection that makes `platform-release-source` a required check of `staging` and `main`, and - until the release
+  automation opens a pull request with an identity whose events start workflows - the first run of that check on a
+  release pull request comes with the next push to its head branch, not with its opening.

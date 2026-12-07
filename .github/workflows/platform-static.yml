@@ -11,10 +11,11 @@ name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
-# develop always runs it.
+# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
+# release pull requests and every push to them run the same gate.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, staging, main]
     paths:
       - "src/**"
       - "scripts/**"
@@ -25,7 +26,7 @@ on:
       - ".agent/migrations.json"
       - ".github/workflows/platform-static.yml"
   push:
-    branches: [develop]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
 # and its comments

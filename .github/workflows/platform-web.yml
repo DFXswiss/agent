@@ -9,9 +9,11 @@ name: platform-web
 
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
 # builds against, the test vectors and the agent guide its tests load (#621), or this workflow; develop always runs it.
+# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
+# every push to them run the same gate.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, staging, main]
     paths:
       - "web/**"
       - "contracts/**"
@@ -19,7 +21,7 @@ on:
       - "src/agent_platform/guide.md"
       - ".github/workflows/platform-web.yml"
   push:
-    branches: [develop]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
 # and its comments

@@ -428,7 +428,9 @@ Review 1 comment of exactly that head exists ([ADR-692](../adr/692-pull-request-
 until then the job or step `review 1` (`scripts/review_hold.py gate`, run from a checkout of the default branch)
 fails, the jobs behind it that the change needs are skipped or fail at their first step, the required checks
 (`pytest`, `combine`) fail, and `platform-review-hold.yml` re-runs the held runs once the comment exists. Pushes, the
-release pull request `develop` -> `main` and every run while `platform-review-hold.yml` is not active are not held.
+release pull requests `develop` -> `staging` and `staging` -> `main`
+([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) and every run while `platform-review-hold.yml`
+is not active are not held.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
