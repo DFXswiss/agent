@@ -1614,7 +1614,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-03
 - **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
-  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM (seit
+  der Änderung vom 2026-12-04 unten: an die Pane jeder Session des Tasks, auch eines Unteragenten): die
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
   der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
@@ -1655,6 +1656,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
+  eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
+  an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
+  starten“: ein Klick öffnet das Terminal auf dem Mac der Person, angehängt an Claude Code dieser Session, ohne
+  weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
+  einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
+  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
+  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
+  Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
+  sagt ein Hinweis, wo man es erlaubt. Solange ein Terminal an der Pane eines
+  Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
+  gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
+  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
+  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann? Das wäre mega.
+
+  und
+
+  > das bitte als Button einbauen. Auf agent.defense.sys kann ich eine Session, also einen Task auswählen. Zu jedem Task
+  > möchte ich die Sessions sehen und dann bei der Session gibt es sowas wie Tmux starten als Button und da kann ich
+  > draufdrücken und dann startet das vollautomatisch.
+
+  und auf die Aussage, dass das heute nur für die Hauptsession geht:
+  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten. Aber warum? Ein Unteragent
+  > wird ja auch ganz normal als Claude Code gestartet.
+
+  Umgesetzt in [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Change of 2026-12-04“.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
@@ -2066,6 +2093,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
+| [E-50](#e-50) Token der lokalen CLI-Brücke | Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff. Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE` | Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket |
 | [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |

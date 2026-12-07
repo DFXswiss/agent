@@ -347,6 +347,13 @@ def test_moderation(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert ok(bob_tool, "community", "status")["muted"] is True
     assert fails(bob_tool, "community", "post", "--text", "more")["hub_error"] == "community_muted"
     assert fails(tool, "community", "mute", "--user", account.id)["hub_error"] == "forbidden"
+    # a moderator is never muted: granted the role, bob's stored mute binds nobody and is not listed; revoked, it is
+    state(hub).moderators.add(bob.id)
+    assert ok(tool, "community", "mutes")["mutes"] == []
+    assert ok(bob_tool, "community", "status")["muted"] is False
+    state(hub).moderators.discard(bob.id)
+    assert [row["user"] for row in ok(tool, "community", "mutes")["mutes"]] == [bob.id]
+    assert ok(bob_tool, "community", "status")["muted"] is True
     assert ok(tool, "community", "unmute", "--user", bob.id)["muted"] is False
     # the hub names what the moderator may do on another user's message
     assert [m["actions"] for m in ok(tool, "community", "messages")["messages"]] == [["remove", "mute"]]

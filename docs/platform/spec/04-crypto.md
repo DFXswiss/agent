@@ -207,7 +207,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
+`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
+`cloudflare_pages`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API token for Pages
+deployments with its account, the owner's list of projects and the release (ADR-524; only the device opens it, for
+`cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -1096,6 +1099,9 @@ author is never covered by the grace period – readers accept any epoch they ho
 the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
 (hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
+The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
+`author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification
+(§6.2) authors nothing with its earlier keys, its history included (CRY-02 no. 8).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
 needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at receipt); a member that is also support writes when either right holds.
@@ -1153,7 +1159,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Attacker | Protection | Residual risk |
 |---|---|---|
 | Passive hub operator / database theft | All content encrypted; codes, PRF, scope keys never reach the hub | Metadata of §7; traffic analysis; from attestation and slot uploads a likely guess which users have no recovery code (ADR-055) |
-| Active hub: inject member, swap keys, forge wraps, forge events | Clients verify log against founder key; `inv_sig` binds invitee keys to the code; wrap info binds recipient/epoch/scope; wraps and events signed; a platform device's own join (ADR-471) needs that device's certified key, and its device is excluded wherever the verifier's platform log gives the org no platform access | Withholding data; storing an honest platform device's join in an org without platform access (the device is excluded there, gets no key and is unassigned by the next admin batch with the rotation of R; it joins again only once the org has platform access); serving an old log (L9 detects rollback per client; cross-client fork detection via `lh`); serving another recovery slot makes the settings show "a code exists" (ADR-055) |
+| Active hub: inject member, swap keys, forge wraps, forge events | Clients verify log against founder key; `inv_sig` binds invitee keys to the code; wrap info binds recipient/epoch/scope; wraps and events signed; a platform device's own join (ADR-471) needs that device's certified key, and its device is excluded wherever the verifier's platform log gives the org no platform access | Withholding data; storing an honest platform device's join in an org without platform access (the device is excluded there, gets no key and is unassigned by the next admin batch with the rotation of R; it joins again only once the org has platform access); serving an old log (L9 detects rollback per client; cross-client fork detection via `lh`); serving another recovery slot makes the settings show "a code exists" (ADR-055); naming another member with explicit access to the workgroup as the owner of a session, so that a writer's instruction acts with that member's GitHub identity and model credentials - the device checks the named owner's access, not the signed author of the task (ADR-628, Consequences; open decision of the owner) |
 | Hub serves malicious JavaScript | strict CSP without inline script, SRI for all assets including lazily loaded chunks (`06-web.md` §10.2), reproducible build with published hashes (`06-web.md` §10), root key compiled into the build; from ADR-563 `'wasm-unsafe-eval'` lets the same-origin scripts compile WebAssembly – the OPAQUE module travels inside a content-hashed JS chunk that SRI covers, so it is as trusted as every other script of the build | Not fully solvable for web E2EE; documented in the UI's "Security" page |
 | Intercepted invitation code | single use, expiry, revocation, accept visible in the log and the member list | First user of the code wins; channel must be confidential |
 | Active hub or another admin: forced admission (ADR-060) | identities only from root-anchored or invitation-anchored keys (§4.8), the admitter's own anchor in every `admit`, no credential key for orgs without consent, notification and immediate leave | The operator could certify a false identity for an account registered before ADR-060 (the certification of existing accounts rests on the hub's records at that moment unless `--code` is used); the holder of a platform invitation code could have the account of that invitation admitted with keys of its choice together with the hub; an admitter learns the admitted user's display name once it opens the org |

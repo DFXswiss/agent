@@ -126,6 +126,10 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): why the last resume began, the turn of a
+        # subagent's last accepted prompt
+        "resume_reason",
+        "prompt_turn",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -471,6 +475,11 @@ TABLES = {
         "delivered_at",
         "accepted_at",
         "ended_at",
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): the result of an instruction by transcript turn
+        "turn_floor",
+        "turn_ceiling",
+        "ceiling_message",
+        "result_message",
     ],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],

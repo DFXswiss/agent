@@ -29,6 +29,7 @@ RUNNER_ONLY = {
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/crypto/agents/__init__.py",
     "src/agent_runner/crypto/contexts/__init__.py",
+    "src/agent_runner/crypto/methods/__init__.py",
 }
 RUNNER_ONLY_TESTS = {
     f"tests/platform/runner/crypto/{name}"

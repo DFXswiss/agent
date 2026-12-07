@@ -640,7 +640,8 @@ def register(tree: Tree) -> None:
         "show",
         _show,
         "a pull request: every task and session that worked on it with their roles, and its state (the one the"
-        " platform keeps while it is current, else read through a device)",
+        " platform keeps while it is current - a kept conflict is read through a device all the same -, else read"
+        " through a device)",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
         words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
         " involved who subagent review conflict check",
