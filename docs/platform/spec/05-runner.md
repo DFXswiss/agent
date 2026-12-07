@@ -943,9 +943,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   count=`). The slots of all leftovers are listed first; a deletion follows one fresh look at the volume per pass
   and only when no look found it away since the listing began, and a VM deleted because its instance is gone only
   when its slot listed again after that look lacks it too and one more fresh look after those second listings - all
-  of them taken at once before the first deletion - finds the volume stayed in place (a look that raised holds every
-  leftover), else the VM stays a leftover for the next round (`deletion_held step=reconcile ...
-  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1); the orphans follow
+  of them taken at once right after the look, whichever leftover's deletion asks for it first (also an older run or
+  browser VM's), so no deletion of any kind stands between the look and the second listings - finds the volume stayed
+  in place (a look that raised holds every leftover), else the VM stays a leftover for the next round
+  (`deletion_held step=reconcile ...
+  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`, 13 §6.1); left
+  open is an unmount and a mount back by something else both between the beginning of the second listings and the
+  look after them; the orphans follow
   a look of their own.
 - **Slot pass** (task `workvm`, every minute after the idle pass; held while the volume of the slot homes is away,
   `slot_pass_held`, 13 §6.1): per slot `limactl list` (a slot whose listing fails
@@ -954,10 +958,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - instance missing → deleted (`failed`; its open runs `lost`) - only after one fresh look at the volume per pass,
     taken once every slot is listed, finds it in place, no look found it away since the listing began and the slot
     listed again after that look lacks the instance too and one more fresh look after those second listings - every
-    such slot listed at once before the first deletion - finds the volume stayed in place; else nothing is deleted
-    this round (`deletion_held step=slot_pass ...
-    cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1; a look that
-    raised holds every VM of the pass, logged once);
+    such slot listed at once right after the look, before any deletion of the pass - finds the volume stayed in place;
+    else nothing is deleted this round (`deletion_held step=slot_pass ...
+    cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`, 13 §6.1; a
+    look that raised holds every VM of the pass, logged once);
   - `starting` without a request that starts it → deleted (`failed`);
   - `running`/`stopping` but the instance does not run → `stopped` (`workvm.state` `stopped`, reason `failed`; disk
     kept); a run or browser VM is deleted instead (its owner obtains a new one);

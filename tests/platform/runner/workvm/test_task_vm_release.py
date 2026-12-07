@@ -750,15 +750,14 @@ def test_an_unmount_and_remount_by_something_else_stops_no_vm_with_a_running_job
     assert world.away_at == -math.inf
 
 
-@pytest.mark.parametrize(("remounts", "cause"), [(False, "volume_not_in_place"), (True, "volume_was_away")])
-def test_an_unmount_again_before_the_second_listing_holds_the_slot_pass(
-    world: World, remounts: bool, cause: str
-) -> None:
+@pytest.mark.parametrize("remounts", [False, True])
+def test_an_unmount_again_before_the_second_listing_holds_the_slot_pass(world: World, remounts: bool) -> None:
     """Review 1 of #604 (third time): two VMs in slots 0 and 1, the volume unmounted and mounted back by something else
     around the first listing, and unmounted again just before the second listing after the look. Before, the second
     listing of slot 1 came only after the VM of slot 0 was deleted on an empty second listing, and both went
-    (`instance_missing`, `job_lost`). Now both slots are listed again at once and one more look after them holds both;
-    the next round settles as usual."""
+    (`instance_missing`, `job_lost`). Now both slots are listed again at once right after the look, and the look after
+    them found the volume away (also when it mounted it back): every deletion on that evidence is held; the next round
+    settles as usual."""
     child = session(CHILD, parent_id=SESSION)
     live_session(world, SESSION)
     live_session(world, CHILD)
@@ -778,9 +777,9 @@ def test_an_unmount_again_before_the_second_listing_holds_the_slot_pass(
     slots, held, kept, looks, again = world.run(body)
     assert slots == {0, 1}
     assert (held, kept, looks, again) == ([], {"task": "running", "session": "running"}, 2, [])
-    first, second = held_lines(world, "slot_pass")
-    assert first.endswith(f" cause={cause}")
-    assert second.endswith(" cause=volume_was_away")  # the look after the second listings found it away
+    lines = held_lines(world, "slot_pass")
+    assert len(lines) == 2
+    assert all(line.endswith(" cause=volume_was_away") for line in lines)  # the look after the second listings
     assert not any("slot_released" in line or "job_lost" in line for line in world.logs)
 
 
@@ -842,9 +841,79 @@ def test_an_unmount_again_before_the_second_listing_holds_the_start_reconciliati
     assert held == (False, 2, {"task": "running", "session": "running"})
     assert done is True
     assert states(world) == {"task": "running", "session": "running"}  # taken up again, not deleted
-    first, second = held_lines(world, "reconcile")
-    assert first.endswith(" cause=volume_not_in_place")
-    assert second.endswith(" cause=volume_was_away")  # the look after the second listings found it away
+    lines = held_lines(world, "reconcile")
+    assert len(lines) == 2
+    assert all(line.endswith(" cause=volume_was_away") for line in lines)  # the look after the second listings
+
+
+def test_no_deletion_of_an_older_leftover_comes_between_the_look_and_the_second_listings(world: World) -> None:
+    """Review 1 of #604 (fourth time, the probe): an older run VM, which the start reconciliation never takes up, is
+    judged before the task VM. Something else unmounts the volume around the first listing and mounts it back before
+    the look; it unmounts the volume again during the deletion of the run VM and mounts it back before every later
+    look. Before, the run VM's deletion took the look and the second listings came only at the task VM, on the empty
+    listing of that unmount: both were deleted. Now the second listings and the look after them come right after the
+    pass's look, before the run VM goes, and they name the task VM's instance: it is held and taken up next round."""
+    order: list[str] = []
+
+    def listed(world: World) -> None:
+        order.append("listed")
+        if "looked" not in order:  # unmounted by something else around the first listing
+            world.unmount(remounts=False)
+
+    def looked(world: World) -> None:
+        order.append("looked")
+        world.mount()  # mounted back by something else before the look: in place, no away time
+
+    def deleted(world: World, name: str) -> None:
+        order.append(f"lima_delete {name}")
+        world.unmount(remounts=False)  # unmounted again during the deletion
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        run = await vms.obtain(session(), scope="run", size="standard")
+        world.now = START + timedelta(seconds=1)  # the task VM is the younger one
+        await vms.request(session(), {})
+        left = await records.live(vms.deps.db)
+        world.on_list, world.on_look, world.on_delete = listed, looked, deleted
+        await vms.reconcile(left)
+        held = (vms.reconciled, [vm.scope for vm in await vms.left_over()], states(world))
+        world.on_list = world.on_look = world.on_delete = None
+        world.mount()
+        await vms.reconcile(await vms.left_over())
+        return run, left, held, vms.reconciled
+
+    run, left, held, done = world.run(body)
+    assert [vm.scope for vm in left] == ["run", "task"]  # the run VM is judged first
+    first = ["listed"] * len({vm.slot for vm in left})
+    assert order[: 2 * len(first) + 3] == [*first, "looked", *first, "looked", f"lima_delete {run.lima_name}"]
+    assert held == (False, ["task"], {"run": "deleted", "task": "running"})
+    assert done is True
+    assert states(world) == {"run": "deleted", "task": "running"}  # taken up again, not deleted
+    (line,) = held_lines(world, "reconcile")
+    assert line.endswith(" cause=instance_present")
+    assert not any("cause=instance_missing" in line for line in world.logs)
+
+
+def test_a_slot_not_listed_again_right_after_the_look_holds_the_deletion(world: World) -> None:
+    """Fail closed: a missing instance whose slot was not listed again right after the pass's look (the look taken
+    before the pass named the slot) is never taken for gone - a later listing could follow a deletion."""
+
+    async def body(vms: WorkVms) -> tuple[bool, bool, list[str]]:
+        task_vm = await vms.request(session(), {})
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
+        assert vm is not None
+        listed: list[str] = []
+        world.on_list = lambda _world: listed.append("list")
+        world.instances.clear()
+        evidence = manager_module.Evidence(looked=True, in_place=True)  # no second listing taken
+        unlisted = await vms.instance_gone("slot_pass", vm, evidence)
+        evidence.relisted = {vm.slot + 1: frozenset()}  # another slot only
+        return unlisted, await vms.instance_gone("slot_pass", vm, evidence), listed
+
+    assert world.run(body) == (False, False, [])
+    lines = held_lines(world, "slot_pass")
+    assert len(lines) == 2
+    assert all(line.endswith(" cause=not_relisted") for line in lines)
+    assert states(world) == {"task": "running"}
 
 
 @pytest.mark.parametrize(("remounts", "cause"), [(False, "volume_not_in_place"), (True, "volume_was_away")])

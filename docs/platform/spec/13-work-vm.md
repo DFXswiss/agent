@@ -333,7 +333,8 @@ state file while it waits and asks systemd once, for its answer.
   credit passes of the reconcile step (work VMs stop, browser sessions close). These holds read the answer of the
   round's look. Every deletion a pass decides because something is absent waits for a fresh look (log
   `runner.workvm deletion_held step=<pass> ...
-  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`): an instance the slot pass
+  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`): an instance
+  the slot pass
   does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
   `deleting`, the orphans of the sweep and the reconciliation, a VM the idle pass would stop and the VM of a test run
   the test runs' reconciliation would delete because its job list cannot be read (the run stays `running`). It is
@@ -346,16 +347,19 @@ state file while it waits and asks systemd once, for its answer.
   the inode of its root, so nothing at the mount point tells it apart either. So the absence is confirmed on the
   volume itself after the look: an instance a listing lacked goes only when its slot, listed again after the look,
   lacks it too - held `instance_present` when it names the instance, `relist_failed` when that listing fails for any
-  reason (the slot pass and the leftovers of the start reconciliation whose instance is missing). Every slot that
-  lacked an instance is listed again at once (each in a thread, outside the VM locks) before the pass deletes the
-  first VM on it, so no deletion stands between the look and a later slot's second listing. A job list that failed is
+  reason, `not_relisted` when its slot was not listed again right after the look (the slot pass and the leftovers of
+  the start reconciliation whose instance is missing). Every slot that lacked an instance is listed again at once
+  (each in a thread, outside the VM locks) right after the pass's look, in the same step that takes it, whichever
+  deletion of the pass asks for the look first - also the deletion of a run, browser, login or CI VM or of a row left
+  `starting` or `deleting`, which is not decided on its instance: no deletion of any kind stands between the look and
+  the second listings, in every pass. A job list that failed is
   asked again after the look, and a job it names keeps the VM (the idle pass) or the run's log (the test runs'
   reconciliation). Something else may unmount the volume again after the look: so one more fresh look follows the
   second listings and a job list that fails again, and it holds them (`volume_not_in_place`, `volume_was_away` when a
   look found the volume away since the second listing or the second job list began, `look_failed`). A row left
   `deleting` and an orphan are not decided on an absent instance and need no second listing. What stays open is an
-  unmount and a mount back by something else both between the beginning of the second listing (or job list) and the
-  look after it; the next round decides again on a new listing.
+  unmount and a mount back by something else both between the beginning of the second listings (or of the job list
+  asked again) and the look after them; the next round decides again on a new listing.
   The looks fail closed: the evidence counts as "not in place" until a look returned, and a look that raised holds
   every such deletion decided on that evidence (`look_failed`, logged once): the whole pass for the slot pass, the
   start reconciliation and the sweep, that VM or run for the idle pass and the test runs' reconciliation, which

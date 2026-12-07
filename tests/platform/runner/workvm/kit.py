@@ -151,7 +151,10 @@ class FakeLima:
 
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
         self._check("delete")
-        return self.world.instances.pop(name, None) is not None
+        existed = self.world.instances.pop(name, None) is not None
+        if self.world.on_delete is not None:
+            self.world.on_delete(self.world, name)
+        return existed
 
     def get(self, name: str) -> Instance | None:
         status = self.world.instances.get(name)
@@ -508,6 +511,8 @@ class World:
     """Called before every Lima listing (`FakeLima.list`)."""
     on_look: Callable[[World], None] | None = None
     """Called before every fresh look (`Deps.volume_look`)."""
+    on_delete: Callable[[World, str], None] | None = None
+    """Called with the instance's name after every Lima deletion (`FakeLima.delete`)."""
     on_shell: Callable[[World], None] | None = None
     """Called before every `workvm-job` call of a VM (`FakeHelper`)."""
     hidden: dict[str, str] = field(default_factory=dict)
