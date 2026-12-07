@@ -2755,7 +2755,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the `subagent.request`): it decides the child's reads, its operations' `triggered_by` and its personal connections.
   This hand-over is local; to a child on another device (below) the parent's device routes the instruction through
   the hub instead (outbox item `child_prompt`, step `routed`), the child's device hands it over one per turn and
-  answers step `accepted`, and the executor succeeds once the hub lists it accepted.
+  answers step `accepted` (or step `refused` with a code when it can never hand it over), and the executor succeeds
+  once the hub lists it accepted, or fails with that code once the hub lists it refused.
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
   (stopped by the runner of the parent's device; a child on another device ends when the hub lists it `stopping`,
   which it does when the parent ends or for a routed stop), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
@@ -2781,11 +2782,14 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   ends its booking at the hub; `subagent.instruct` and `subagent.stop`
   pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
   (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
-  device, a stop once the hub lists the child `stopping` or ended; the child's `session.output`/`session.hook` events
-  come through the inbox, end its turns, ping the parent and answer `get_subagent_result` as above. The child's device
-  starts a child listed with `parent_elsewhere` from its listed request and hands over its listed instructions one per
-  turn with the parent's sender line, each read from the parent's `operation.params` and answered with step
-  `accepted`; from then on it is a child like any other there. It ends with its parent: the hub lists it `stopping`
+  device (`remote_children[].accepted`) and fails with the listed code once the hub lists it refused
+  (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended; the child's
+  `session.output`/`session.hook` events come through the inbox, end its turns, ping the parent and answer
+  `get_subagent_result` as above. The child's device starts a child listed with `parent_elsewhere` from its listed
+  request and hands over its listed instructions one per turn with the parent's sender line, each read from the
+  parent's `operation.params` and answered with step `accepted`; an instruction it can never hand over - the child
+  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
+  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there. It ends with its parent: the hub lists it `stopping`
   when the parent ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
