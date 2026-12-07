@@ -20,27 +20,35 @@ audits of a `gone` task name it only as their target (`audit_body`) and the hub 
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
 (`listed`), while one of its sessions has not ended, while one of its work, browser or test VMs, a workgroup VM made
 for it (ADR-112) or a dedicated Mac is live, while one of its operations runs, while a context checkpoint of it is due
-or not uploaded, while usage of its sessions is not written to the outbox, and while a pull-request link or
-involvement of its operations is not registered at the hub. Ending those is the work of the existing paths (the
-reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint and its upload run, the
-registrations retry); the wipe only waits for them. A precondition that still holds `HOLD_MAX_S` after the device first
-saw the task closed counts as a failed attempt (`held_<gate>`).
+or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint or log the hub refused, for a quota
+or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage of its
+sessions is not written to the outbox, and while a pull-request link or involvement of its operations is not
+registered at the hub. Ending those is the work of the existing paths (the reconcile step `workvm` deletes the task's
+VMs at once, the sessions stop, the checkpoint and its upload run, the registrations retry); the wipe only waits for
+them. It also waits (`guest`, step 2) while a guest still holds a session of the task: its workgroup VM is stopped, its
+guest does not know the purge yet, or the guest asks to be asked again. A precondition that still holds `HOLD_MAX_S`
+after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any other.
 
 **What goes**, in this order, so a failure leaves the IDs the next attempt needs:
 
 1. The task's IDs (`collect`): the task, its sessions (every session row of the task and every session a row of the
    task names), its operations, its checkpoints and logs (`runner.context_object`) and its events (prompts, read
    events, operation results, platform prompts), and the workgroup VM each session ran on.
-2. The session directories in the guests of those workgroup VMs (`purge`, `taskwipe.guest`).
+2. The session directories and journal rows in the guests of those workgroup VMs (`purge`, `taskwipe.guest`). A
+   session a guest could not purge yet (`guest_left`) holds the attempt (`guest`) before anything else goes; a VM
+   that is deleted took the session with its disk.
 3. Every entry directly below each root (`<home>/tmp/`, the per-operation scratch, and `<home>/contexts/`, the
    checkpoint cache) whose name holds one of the IDs (`remove_files`), counted (paths, bytes) before it is removed and
    checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. This runs in the bulk-file
    pool (`bulkio.run`), never on the event loop.
-4. In one transaction: every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of
-   whose `uuid` columns, or `text` columns named `*_id` or `*_key`, holds one of the IDs (`delete_rows`; the table list
-   is read from the catalog, so a table added later is covered without a change here); the row of `task_wipe`; and the
-   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`,
-   `guest_left`, `attempts`, `reason` null) - never a path, a name or content.
+4. In one transaction: every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
+   columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to)
+   holds one of the IDs (`delete_rows`; the table list is read from the catalog, so a table added later is covered
+   without a change here). A column that only refers to another object (a notice's `ref`, the checkpoint a session
+   was restored from, a duplicate's original) is never matched: a row of an open task that names the closed one
+   stays. Then the row of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok` and the counts
+   only (`rows`, `entries`, `bytes`, `guest`, `guest_left` - 0, the attempt waited for them -, `attempts`, `reason`
+   null) - never a path, a name or content.
 
 **Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
 (`reason`: the runner error code, the error number's name or `error`), `attempts` grows and the next attempt waits
@@ -55,9 +63,7 @@ reach the hub; the same retention once pushed), the content-addressed blob store
 a repository (`contexts.gitpart`, `contexts.gittree`, bounded by their own retention), the GitHub archives
 (`<home>/github-archives`, `github.archives`: one kept tarball per token, repository and commit, shared by every task
 that reads that commit with that token and trimmed least recently used at 8 GiB - no record says which task used one),
-the daemon log (IDs and codes only, rotated) and the session directories of a guest that does not know the
-purge yet or whose VM is stopped (`guest_left`; ADR-539 removes them within an hour of their final state on the guest's
-next run, at the latest after seven days).
+the daemon log (IDs and codes only, rotated) and the rows of open tasks that refer to the closed one (step 4).
 """
 
 from __future__ import annotations
@@ -90,6 +96,23 @@ HOLD_MAX_S = 86_400.0
 SKIPPED_TABLES = frozenset({"task_wipe", "schema_version", "outbox_held"})
 """Never touched by the wipe: its own record, the migrations, and the sealed items held for a newer key epoch, which
 must still reach the hub (they leave with the outbox's retention once pushed)."""
+OWNER_COLUMNS = frozenset(
+    {
+        "id",
+        "task_id",
+        "dedicated_task_id",
+        "session_id",
+        "session_key",
+        "operation_id",
+        "object_id",
+        "event_id",
+        "prompt_id",
+    }
+)
+"""The columns that identify a row or the task, session, operation, checkpoint or event it belongs to: a row whose
+owner column holds one of the task's IDs is the task's. Every other column (a reference such as `ref`,
+`restored_object_id`, `duplicate_of`, `child_session_id`, `parent_id`, `wake_ref`, an author or actor) is never
+matched."""
 SWEEP_S = 600.0
 """How often the device asks the hub for the state of the tasks it holds rows of without a listed session."""
 SWEEP_BATCH = 20
@@ -120,7 +143,15 @@ GATES: tuple[tuple[str, str], ...] = (
         "SELECT 1 FROM runner.operation WHERE task_id = %(task)s AND state IN ('received', 'accepted', 'executing')",
     ),
     ("checkpoint", "SELECT 1 FROM runner.context_session WHERE task_id = %(task)s AND due_at IS NOT NULL"),
-    ("upload", "SELECT 1 FROM runner.context_object WHERE task_id = %(task)s AND state = 'sealed'"),
+    (
+        "upload",
+        # not uploaded yet, a log the hub refused, or a refused checkpoint without a newer one the hub holds: the local
+        # copy is the only one and is never deleted silently
+        "SELECT 1 FROM runner.context_object o WHERE o.task_id = %(task)s AND (o.state = 'sealed'"
+        " OR (o.state = 'refused' AND (o.kind <> 'context' OR NOT EXISTS (SELECT 1 FROM runner.context_object n"
+        " WHERE n.task_id = o.task_id AND n.kind = 'context' AND n.state = 'committed'"
+        " AND (n.created_at, n.object_id) > (o.created_at, o.object_id)))))",
+    ),
     ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
     ("pr_link", f"SELECT 1 FROM runner.context_pr_link WHERE state = 'pending' AND operation_id IN {_OPERATIONS}"),
     (
@@ -129,6 +160,9 @@ GATES: tuple[tuple[str, str], ...] = (
     ),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
+GUEST_GATE = "guest"
+"""The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
+(stopped, an older guest, or the guest asks to be asked again; `taskwipe.guest`)."""
 
 
 class WipeFailed(Exception):
@@ -291,7 +325,8 @@ async def collect(conn: AsyncConnection[Any], task_id: str) -> Ids:
 
 
 def _id_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
-    """The columns of a table that can hold an ID of a task (module docstring, step 4)."""
+    """The columns of a table that can hold an ID of a task at all (the coverage check of the tests: such a table is
+    either wiped or named as holding no task's data)."""
     return [
         (name, kind)
         for name, kind in cols.items()
@@ -299,9 +334,16 @@ def _id_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
     ]
 
 
+def owner_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The columns of a table that say whose a row is (`OWNER_COLUMNS`, module docstring step 4). A reference to
+    another object (`ping.ref`, `context_session.restored_object_id`, `operation.duplicate_of`, ...) never makes a
+    row the task's: the row of an open task that names the closed one stays."""
+    return [(name, kind) for name, kind in _id_columns(cols) if name in OWNER_COLUMNS]
+
+
 def naming(table: str, cols: Mapping[str, str]) -> sql.Composed | None:
-    """`FROM runner.<table> WHERE <one of its ID columns holds one of %(ids)s>`, None for a table without one."""
-    found = _id_columns(cols)
+    """`FROM runner.<table> WHERE <one of its owner columns holds one of %(ids)s>`, None for a table without one."""
+    found = owner_columns(cols)
     if not found:
         return None
     predicate = sql.SQL(" OR ").join(
@@ -570,6 +612,8 @@ class Wiper:
         async with self.pool.connection() as conn:
             ids = await collect(conn, task_id)
         guest, guest_left = await self.purge(ids.vms)
+        if guest_left:
+            raise _Held(GUEST_GATE)
         paths, size = await bulkio.run(remove_files, self.roots, ids.all)
         if await bulkio.run(files_naming, self.roots, ids.all):
             raise WipeFailed("files_left")

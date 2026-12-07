@@ -5,5 +5,5 @@
   "guest": 0,
   "guest_left": 0,
   "attempts": 1,
-  "reason": "Permission denied: /Users/runner"
+  "reason": "Permission denied: /srv/example/tmp/op-01930014-0000-7000-8000-000000000032"
 }

@@ -1335,17 +1335,37 @@ class SessionManager:
                 self._write_meta(session_id, {**meta, "stopped_at": now})
             return meta, now
 
-    def purge(self, session_id: str) -> bool:
+    def purge(self, session_id: str) -> str | None:
         """Remove what is left of the ended session at once (ADR-735: the runner wipes its closed task), whether or not
-        the host holds its final state - the host closed the task and keeps what it holds; ``StateError
-        state_conflict`` for a session that has not ended, ``not_found`` for an unknown one; False when its user could
-        not be removed (the runner asks again)."""
+        the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
+        meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
+        ``pending``, ``prompt_registry``, ``ping``, ``session``) and the draft pull-request state of its task
+        (``guest_meta`` ``draft_pr:<task>``). ``StateError state_conflict`` for a session that has not ended,
+        ``not_found`` for an unknown one (also once purged). None when everything went, else why the runner must ask
+        again: ``journal_unacked`` while the runner has not acknowledged a journal record of the session (nothing is
+        removed: the records still have to reach the host), ``user_left`` when its user could not be removed."""
         session = self.context.state.session(session_id)
         if session is None:
             raise StateError("not_found")
         if session.state not in FINAL_STATES:
             raise StateError("state_conflict")
-        return self._remove(session)
+        journal = self.context.journal
+        with journal.transaction() as db:
+            unacked = db.execute(
+                "SELECT 1 FROM journal WHERE session_id = ? AND acked_at IS NULL LIMIT 1", (session_id,)
+            ).fetchone()
+        if unacked is not None:
+            return "journal_unacked"
+        task_id = self.task_id(session_id)  # before `_remove` takes the meta file
+        if not self._remove(session):
+            return "user_left"
+        with journal.transaction() as db:
+            for table in ("journal", "pending", "prompt_registry", "ping"):
+                db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            if task_id is not None:
+                db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
+            self.context.state.forget_session(session_id, db)
+        return None
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
