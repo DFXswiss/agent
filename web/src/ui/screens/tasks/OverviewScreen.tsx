@@ -109,18 +109,24 @@ function SituationFilter({
   );
 }
 
-/** The browser filters of the table the list applies as well (list mode), each named, with a button to clear it. */
+/**
+ * The browser filters of the table the list applies as well (list mode), each named, with a button to clear it; with
+ * `onClearNotUnique` also "Only not unique" (on in the list, or in the table while no unique column shows its box).
+ */
 function ActiveFilters({
   filters,
   name,
   onClear,
+  onClearNotUnique,
 }: {
   readonly filters: readonly ColumnFilter[];
   readonly name: (column: string) => string;
   readonly onClear: (filter: ColumnFilter) => void;
+  readonly onClearNotUnique: (() => void) | null;
 }) {
   const { t } = useI18n();
-  if (filters.length === 0) return null;
+  if (filters.length === 0 && onClearNotUnique === null) return null;
+  const notUniqueName = t('ticketing.table.duplicates');
   const value = (filter: ColumnFilter): string => {
     switch (filter.kind) {
       case 'text':
@@ -162,6 +168,24 @@ function ActiveFilters({
             </button>
           </li>
         ))}
+        {onClearNotUnique !== null && (
+          <li
+            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
+            data-testid="tasks.active-filters.item"
+            data-column="notUnique"
+          >
+            <span>{notUniqueName}</span>
+            <button
+              type="button"
+              className="min-h-11 min-w-11 underline"
+              aria-label={t('ticketing.filters.clear-named', { name: notUniqueName })}
+              onClick={onClearNotUnique}
+              data-testid="tasks.active-filters.clear"
+            >
+              {t('ticketing.filters.clear')}
+            </button>
+          </li>
+        )}
       </ul>
     </div>
   );
@@ -421,6 +445,11 @@ export function OverviewScreen() {
       : NO_COLUMNS;
   // the columns whose filter the table shows in its header (none in the list)
   const headerColumns: ReadonlySet<string> = mode === 'table' ? new Set(shownColumns(table, fields)) : NO_COLUMNS;
+  // a shown unique text column carries the box "Only not unique" in its header (`TableView`); else it is named above
+  const uniqueShown = [...headerColumns].some((column) => {
+    const field = fieldOf(column);
+    return field !== null && fields.some((def) => def.id === field && def.unique === true);
+  });
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
@@ -647,6 +676,7 @@ export function OverviewScreen() {
           return fields.find((def) => def.id === field)?.name ?? t('ticketing.field.unknown');
         }}
         onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
+        onClearNotUnique={table.notUnique && !uniqueShown ? () => setTable({ ...table, notUnique: false }) : null}
       />
       {mode === 'list' ? (
         <TaskTable

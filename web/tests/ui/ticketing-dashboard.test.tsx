@@ -402,6 +402,10 @@ describe('the dashboard of ADR-455', () => {
     chooseView(DOUBLED);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect([...titles()].sort()).toEqual(['Rotate certificates', 'Rotate keys']));
+    // it never narrows unseen: named above the list with its own button to clear it
+    const notUniqueEntry = () =>
+      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.column === 'notUnique');
+    expect(notUniqueEntry()).toHaveTextContent('Only not unique');
     // the table gives the same rows
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() =>
@@ -412,6 +416,17 @@ describe('the dashboard of ADR-455', () => {
           .sort(),
       ).toEqual([A, C].sort()),
     );
+    // the default columns show no unique column (no box in a header): still named above the table
+    expect(notUniqueEntry()).toBeDefined();
+    // a shown unique column carries the box in its header: not named twice
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const keyItem = () =>
+      screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === `field:${UNIQUE}`)!;
+    fireEvent.click(within(keyItem()).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(screen.getByTestId('table.filter.duplicates')).toBeChecked());
+    expect(notUniqueEntry()).toBeUndefined();
+    fireEvent.click(within(keyItem()).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(notUniqueEntry()).toBeDefined());
     // without a topic filter too: A is not unique through C, a task of its topic that is not loaded in this list
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: '' } });
     await waitFor(() => expect(screen.getAllByTestId('table.row').map((item) => item.dataset.task)).toEqual([A]));
@@ -425,6 +440,10 @@ describe('the dashboard of ADR-455', () => {
     );
     await waitFor(() => expect(screen.queryAllByTestId('tasks.row.title')).toHaveLength(0));
     expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
+    // its own button clears only "Only not unique": every task is back
+    fireEvent.click(within(notUniqueEntry()!).getByTestId('tasks.active-filters.clear'));
+    await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
+    expect(notUniqueEntry()).toBeUndefined();
   });
 
   it('manages the labels of the organization', async () => {
