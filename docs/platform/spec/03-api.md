@@ -722,6 +722,17 @@ and the device reads of subscriptions (right `device_eligible`, ADR-470 §4); on
 platform key, these platform devices get the user's credential-change notices like the eligible devices. Writes, device
 requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 and §5 (rule [E-58](../KONZEPT.md#e-58)): from step
+> P5 a second key family, the central platform key (04-crypto.md §4.15), has certificates and wraps of its own, stored
+> the same way and wrapped only for platform devices named in a root-signed central certificate; credential keys are
+> sealed for it and no longer for the platform key above. From step P6 the hub refuses every wrap of either family and
+> every `cred` wrap for a platform device without a central certificate, deletes those it holds and the sealed rows of
+> the epochs of the platform key above once the central family covers them, and refuses such a device the credential
+> reads and notices of this section. From step P1 the hub can route the device requests and operations that need a
+> credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`, `github.pull_status`, the GitHub
+> operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 they go only there. This
+> section describes the state built today.
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one
@@ -1161,7 +1172,7 @@ acting user it is rejected at once and uses nobody's connection, HOT-14); the MC
 with `github_not_connected` ("The person who gave this instruction did not connect GitHub within 15 minutes."). At most 3 held operations
 per session (more are rejected at once) and at most one `waiting` event per session per 60 s. `github.request_connection` lets a session ask for the connection without another type: held
 while the acting user is not connected and the device may receive that connection (a `cred` reader of the user, or a
-certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once.
+certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once. Target of ADR-538 (rule E-58): from step P4 these operations run on a central executor only (§4.16 note).
 
 Held for access (KOR-65, rule E-29, ADR-077): a repository-level pre-check that GitHub refuses for access - `404`, or
 a `403` for an organisation's OAuth App restriction, its ban of classic tokens or SAML single sign-on - is held the
