@@ -245,7 +245,7 @@ def plan(watch: Watch, clauses: list[str], params: list[Any]) -> str:
 
 
 def test_the_time_window_has_its_indexes(watch: Watch) -> None:
-    """A window in the past is found by `at` (migration 0082_audit_time_window), not by walking every newer row."""
+    """A window in the past is found by `at` (migration 0083_audit_time_window), not by walking every newer row."""
     now = watch.now()
     for hour in range(24 * 60, 0, -1):  # sixty days of the org's audit, one row an hour
         add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour))
