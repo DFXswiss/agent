@@ -54,9 +54,7 @@ MAX_ENTRIES = 100
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    user = acting.identity_user(request.operation)
-    if user is None:
-        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
+    user = identity.person(request.operation)
     try:
         found = await identity.resolve(request)
     except (CheckFailed, HubTransportError):
@@ -111,9 +109,11 @@ async def _named(ctx: OperationContext, user: str, identity_id: str, accounts: s
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:
-    session, user = ctx.session, acting.identity_user(ctx.operation)
-    if user is None:
-        raise OperationFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
+    session = ctx.session
+    try:
+        user = identity.person(ctx.operation)
+    except CheckFailed as refused:
+        raise OperationFailed(refused.code, message=refused.message) from None
     current = ctx.data.get("github_identity")
     book = await identity.loaded(ctx.context)
     # FIX-03: every owner's list is read at the hub on each call, so a record added since the cache was filled is

@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in); amended by
 [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-65](../KONZEPT.md#e-65) point 2C): a process
 analysis reads only its own workgroup and the organization level like every session - the figure reads of other
-workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup
+workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the central executor answers the read tools of a session on a platform device, checks every row of the answer and seals it under the session key, not the runner (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)

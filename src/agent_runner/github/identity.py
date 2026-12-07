@@ -147,13 +147,13 @@ NOT_READER = (
     "The task owner's own GitHub connection can never reach this device: the verified membership logs do not make it"
     " a reader of the owner's credentials, so waiting does not help. The causes and the owner's repair: the owner is"
     " no member of an organization this device serves; the owner has no own access to a workgroup it serves (an"
-    " admin's inherited read does not count: explicit access is needed); an admin admitted the owner without the"
-    " owner's own join (the owner joins again with their own invitation); the agent that joined an organization for"
-    " the owner was replaced or disconnected and the owner has not confirmed that organization since (the owner"
-    ' confirms it by name with `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app'
-    " under Settings > Connected agents > Organizations to confirm; the catch-up then gives this device the owner's"
-    " credentials)."
-    " Until then a company account enabled for this workgroup can act (`github.list_identities`)."
+    " admin's inherited read does not count, also not the owner's own as an admin: the owner gives themselves or asks"
+    " an admin for explicit access); an admin admitted the owner without the owner's own join (the owner joins again"
+    " with their own invitation); the agent that joined an organization for the owner was replaced or disconnected and"
+    " the owner has not confirmed that organization since (the owner confirms it by name with"
+    ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
+    " agents > Organizations to confirm; the catch-up then gives this device the owner's credentials). Until then a"
+    " company account enabled for this workgroup can act (`github.list_identities`)."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
@@ -724,9 +724,7 @@ async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | No
 async def resolve(request: PrecheckRequest) -> Resolved:
     """The identity of a `github.*` operation (module docstring); `CheckFailed` otherwise."""
     context, operation, session = request.context, request.operation, request.session
-    user = acting.identity_user(operation)
-    if user is None:
-        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
+    user = person(operation)
     async with store_session(context.pool) as conn:
         picked = await selection.choices(conn, session)
         wg_default, org_default = await selection.defaults(conn, session.org_id, session.wg_id)

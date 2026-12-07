@@ -124,7 +124,7 @@ class Operation:
     it decides nothing (KONZEPT E-65, ADR-636). None: nobody known."""
     actor_typed: bool
     """The turn the operation came from was typed into the pane (stamped at the receipt, migration
-    `0076_operation_actor_typed`): `actor_id` is then the attached writer, a guess for the audit (ADR-636 point 5)."""
+    `0077_operation_actor_typed`): `actor_id` is then the attached writer, a guess for the audit (ADR-636 point 5)."""
     age: float
     """Seconds since the row was written (store clock)."""
     owner_id: str | None = None

@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-25); sections 4 and 6 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
 (2026-12-05, [E-65](../KONZEPT.md#e-65)): "automatic" is the task owner's released account; a `triggered_by` outside
 the organization is accepted (H2a no longer refuses it), `on_behalf_of` then names nobody in every step and for a
-child, while the audit detail keeps the reported value (`agent_hub.operations.steps.on_behalf_of`)
+child, while the audit detail keeps the reported value (`agent_hub.operations.steps.on_behalf_of`).
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): "automatic" is the task owner's own GitHub account.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 31](../KONZEPT.md#k-idee-31), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19), [A15](../KONZEPT.md#a-15)

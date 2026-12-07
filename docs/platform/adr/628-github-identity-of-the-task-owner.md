@@ -4,7 +4,8 @@ Status: Accepted (2026-12-04); amended by [ADR-636](636-the-agent-acts-as-the-ag
 [E-65](../KONZEPT.md#e-65)): decision 2 no longer holds - a turn without an acting user (typed text, prompts of several
 people) acts with the task owner's identities like every turn of the task (`NO_ACTOR` and `not_actor` are gone, the
 reasons are `no_owner` and `not_owner`) -, and the owner's own records act only where the owner released them to the
-workgroup and while the owner still writes in it; the rounds of decision 4 need the owner alone
+workgroup and while the owner still writes in it (checked at every operation, not only when the session starts, so the
+last sentence of the Consequences no longer holds); the rounds of decision 4 need the owner alone
 (`credentials.acting.writing_owner`, skip `owner_gone`)
 
 - [KONZEPT](../KONZEPT.md): [E-64](../KONZEPT.md#e-64), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37)

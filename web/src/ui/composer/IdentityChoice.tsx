@@ -1,12 +1,13 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113, ADR-628): "Automatic" (the workgroup's or organization's
-// default when it is enabled for the workgroup, else the task owner's primary account, else the operator's) or one of
+// default when it is enabled for the workgroup, else the task owner's primary account where the owner released it to
+// the workgroup (ADR-636), else the operator's) or one of
 // the identities the task may choose, as the hub lists them for the workgroup (`choices`, E-58) – the viewer's own
 // accounts and the company accounts of the organization enabled for the workgroup. `ownerId` is the task's owner
 // (absent: a new task, whose creator is its owner); for a task of another owner the hub's `usable_others` apply, which
 // hold no own account of the viewer (ADR-628), so a writer of another person's task never sees one the hub would refuse. Shown only when there is
 // a choice, or with `always` (a task with a stored choice, which stays listed as the current value when it is not
 // offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
-// a line says that GitHub actions always use the task owner's own account. With a company account chosen a line says
+// a line says that GitHub actions always use the task owner's released own account. With a company account chosen a line says
 // what that means: the company account commits and opens the pull request, the person who gave the instruction is
 // named as co-author (when that person has an own GitHub account).
 import { useId } from 'react';

@@ -828,6 +828,7 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
     assert "Settings > Connected agents > Organizations to confirm" in message
     assert "an admin's inherited read does not count" in message
+    assert "also not the owner's own as an admin" in message
     assert message.startswith("The task owner's own GitHub connection")  # the owner's, whoever instructs (ADR-636)
     assert "rotate --force" not in message
     assert "use the agent tool once" not in message

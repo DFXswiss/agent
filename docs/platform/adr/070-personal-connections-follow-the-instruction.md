@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-65](../KONZEPT.md#e-65)): an
 operation uses the task owner's released connection, never the connection of the person who gave the instruction; that
-person is named only in the audit
+person is named only in the audit.
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): a GitHub operation acts only with an identity of the task or of the task owner; ADR-636 keeps that, adds the release to the workgroup and no longer requires a known person of the turn.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 
