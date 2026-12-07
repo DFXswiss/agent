@@ -2,7 +2,8 @@
 // released, the hub writes the audit row `task.moved` with the source and the target device, the reason
 // (`device_short`) and whether a cut turn is repeated there (`cut`, section 6) – metadata only
 // (`contracts/audit/task.moved.json`); the row's session is the released one, also when its end created no next
-// session (the target is then the stored one). The task page shows the newest move as a note ("Moved to <device>
+// session (the target is then the stored one). Never for the source device, and none without a stored target when no
+// next session is created (03-api.md section 4.6.3, ADR-631 addendum item 4). The task page shows the newest move as a note ("Moved to <device>
 // because <device> had no room") while that released session is the task's current main session or the one right
 // before it (`movedHere`). The rows come from the
 // organization's audit filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads
@@ -17,7 +18,7 @@ export const MOVE_ACTION = 'task.moved';
 export const MOVE_REASONS: readonly string[] = ['device_short'];
 
 export interface TaskMove {
-  /** The next main session the move placed on `toDevice`. */
+  /** The released session: the main session the move took off `fromDevice` (the row's session). */
   readonly sessionId: string | null;
   readonly fromDevice: string;
   readonly toDevice: string;

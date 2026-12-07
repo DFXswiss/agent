@@ -7,8 +7,12 @@
 // its end, also when the end created no next session (the session is still the task's current main session, the
 // target the stored one), and stays while the next main session runs on the row's target (`movedHere`; a follow-up the
 // scheduler placed elsewhere, even back on the source device, shows none). A main session that repeats a cut turn
-// (`failover_of` with `cut` on its row, `core/sessions/failover.ts`) whose audit row cannot be read gets the same note without the device names; `DeviceFailureNotice` shows no device
-// failure for it. Nothing is shown without a move.
+// (`failover_of` with `cut` on its row, `core/sessions/failover.ts`) whose audit row cannot be read gets the same note
+// without the device names - unless the session named by `failover_of` ran on the same device as the current one: a cut
+// turn may be repeated on the short device again (ADR-631 section 6 step 4), and the hub writes no `task.moved` for the
+// source device, so the note then says that the cut turn is repeated on this device, without a move (as the runner's
+// restore note, 05-runner.md section 6.6). `DeviceFailureNotice` shows no device failure for it. Nothing is shown
+// without a move or a cut.
 import { useEffect, useState } from 'react';
 import { deviceFailure } from '../../../core/sessions/failover';
 import { loadTaskMove, movedHere, previousMain, type TaskMove } from '../../../core/sessions/moves';
@@ -42,6 +46,11 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
     };
   }, [app, row.org_id, row.task_id, row.state_at, sessionState, round]);
   const failure = deviceFailure(entry);
+  const failoverOf = failure?.failoverOf ?? null;
+  const sourceDevice = useStore(
+    (state) => (failoverOf === null ? null : (state.tasks.sessions[failoverOf]?.row.device_id ?? null)),
+    app.store,
+  );
   const device = entry?.row.device_id ?? null;
   const move = found !== null && movedHere(found, main, previous, failure?.failoverOf ?? null, device) ? found : null;
   if (move !== null)
@@ -62,6 +71,18 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
       </p>
     );
   if (failure === null || !failure.cut) return null;
+  if (device !== null && sourceDevice === device)
+    return (
+      <p
+        className="text-xs text-gray-600"
+        role="status"
+        data-testid="task.cut-here"
+        data-of={failoverOf!}
+        data-reason="device_short"
+      >
+        {t('resume.cut.here')}
+      </p>
+    );
   return (
     <p
       className="text-xs text-gray-600"

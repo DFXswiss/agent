@@ -1117,6 +1117,39 @@ describe('task page', () => {
     );
   });
 
+  it('notes a cut turn repeated on the same device without a move (ADR-631 section 6 step 4)', async () => {
+    const t = await taskWorld();
+    const cutOne = '0190f000-0000-7000-8000-0000000000b1';
+    const repeat = '0190f000-0000-7000-8000-0000000000b2';
+    const row = taskRow(t, { state: 'working', main_session_id: repeat }) as TaskRow;
+    putTasks(t.store, [row]);
+    // the hub writes no task.moved for the source device
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+    const ended = { session_id: cutOne, state: 'stopped', state_reason: 'device_short', device_id: FROM };
+    putSession(t.store, sessionRow(t, ended) as never, [], 0);
+    const again = {
+      session_id: repeat,
+      state: 'working',
+      device_id: FROM,
+      failover_of: cutOne,
+      cut: true,
+      created_at: '2026-11-21T12:10:00.000Z',
+    };
+    putSession(t.store, sessionRow(t, again) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    const note = screen.getByTestId('task.cut-here');
+    expect(note).toHaveAttribute('data-of', cutOne);
+    expect(note).toHaveTextContent(
+      'The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device',
+    );
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // on another device the repeat is a move again
+    act(() => putSession(t.store, sessionRow(t, { ...again, device_id: TO }) as never, [], 0));
+    expect(screen.queryByTestId('task.cut-here')).toBeNull();
+    expect(screen.getByTestId('task.move')).toHaveTextContent('Moved to a device with room');
+  });
+
   it('shows the move in German', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'working' }) as TaskRow;

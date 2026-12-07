@@ -849,8 +849,9 @@ both devices named as the page names devices (`useDeviceNames`, the header's pla
 | `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verschoben, weil {from} keinen Platz hatte" |
 | `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
 | none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – …" |
+| none readable, current main session with `failover_of` and `cut: true` on the device the session named by `failover_of` ran on | no move (`data-testid="task.cut-here"`): a cut turn may be repeated on the short device again (ADR-631 §6 step 4) and the hub writes no `task.moved` for the source device - "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move" / "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen" (as the runner's restore note, 05-runner.md §6.6) |
 
-Nothing is shown without a move. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
+Nothing is shown without a move or a cut. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
 when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
 none, with the stored target (none without one) - so the note shows right after that end, while the ended session is
 still the task's main session. A follow-up within `MOVE_COOLDOWN` (30 min) of that end (`ended_at > now -

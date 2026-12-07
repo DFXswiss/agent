@@ -1,8 +1,8 @@
 """U-HUB-outbox (ADR-631 contracts): the item `child_prompt` of a child whose parent runs on another device.
 
-The base handler (`agent_hub.outbox.handlers_child_prompt`) checks the device time and the pushing device - for
-`routed` the device of the operation's session, for `accepted` and `refused` the device of the child; the operations
-area routes and answers after it (`agent_hub.operations.remote`, ADR-631 step 4, whose cases are
+The base handler (`agent_hub.outbox.handlers_child_prompt`) checks the device time, the operation (for every step) and
+the pushing device - for `routed` the device of the operation's session, for `accepted` and `refused` the device of the
+child; the operations area routes and answers after it (`agent_hub.operations.remote`, ADR-631 step 4, whose cases are
 `tests/platform/hub/operations/test_remote_children.py`). Here the "child" is a session of another task on the other
 device, no child of the parent: step 4 refuses each item, and nothing changes.
 """
@@ -91,6 +91,18 @@ def test_an_item_is_taken_only_from_the_device_its_step_names(outbox: Outbox) ->
         _prompt(outbox, 3, instruct, new_id(), "routed"),
     ) == [(1, "rejected", "forbidden"), (2, "rejected", "not_found"), (3, "rejected", "not_found")]
     assert [row["item_kind"] for row in outbox.rejected_audit()] == ["child_prompt"] * 6
+
+
+def test_an_answer_of_the_child_for_an_unknown_operation_is_not_found(outbox: Outbox) -> None:
+    _parent, _instruct_id, child = _parent_and_child(outbox)
+    other = outbox.scene.other_device
+    refused = _prompt(outbox, 2, new_id(), child, "refused")
+    refused["body"]["code"] = "not_found"  # type: ignore[index]
+    assert outbox.statuses(_prompt(outbox, 1, new_id(), child, "accepted"), refused, device=other) == [
+        (1, "rejected", "not_found"),
+        (2, "rejected", "not_found"),
+    ]
+    assert [row["item_kind"] for row in outbox.rejected_audit()] == ["child_prompt"] * 2
 
 
 def test_an_item_that_breaks_the_contract_or_its_time_is_refused(outbox: Outbox) -> None:

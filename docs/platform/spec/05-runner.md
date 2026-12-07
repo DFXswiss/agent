@@ -2755,7 +2755,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the `subagent.request`): it decides the child's reads, its operations' `triggered_by` and its personal connections.
   This hand-over is local; to a child on another device (below) the parent's device routes the instruction through
   the hub instead (outbox item `child_prompt`, step `routed`), the child's device hands it over one per turn and
-  answers step `accepted`, and the executor succeeds once the hub lists it accepted.
+  answers step `accepted` (or step `refused` with a code when it can never hand it over), and the executor succeeds
+  once the hub lists it accepted, or fails with that code once the hub lists it refused.
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
   (stopped by the runner of the parent's device; a child on another device ends when the hub lists it `stopping`,
   which it does when the parent ends or for a routed stop), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
@@ -2782,17 +2783,20 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
   `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
-  succeeds once the hub lists it accepted by the child's device and fails with the code of a step `refused` of that
-  device (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended. The child's
-  `session.output`, `session.hook` and `session.status` events come through the inbox: the child's device marks the
-  start of each instruction's turn with a `session.status` event (`working`, reason `instruction_accepted`, its
-  `instruction_id`), and the first `Stop`/`StopFailure` after that mark in the child's event order ends that
-  instruction's turn, pings the parent and answers `get_subagent_result` as above; a child that ends before pings
-  the parent for its open instruction. The child's device starts a child listed with `parent_elsewhere` from its
-  listed request and hands over its listed instructions one per turn with the parent's sender line, each read from the
-  parent's `operation.params` and answered with step `accepted`, or with step `refused` and the code when the hand-over
-  fails for good (a retryable failure is tried again at the next reconcile); from then on it is a child like any other
-  there. It ends with its parent: the hub lists it `stopping` when the parent ends.
+  succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
+  listed code once the hub lists it refused by a step `refused` of that device (`remote_children[].refused`), a stop
+  succeeds once the hub lists the child `stopping` or ended. The child's `session.output`, `session.hook` and
+  `session.status` events come through the inbox: the child's device marks the start of each instruction's turn with a
+  `session.status` event (`working`, reason `instruction_accepted`, its `instruction_id`), and the first
+  `Stop`/`StopFailure` after that mark in the child's event order ends that instruction's turn, pings the parent and
+  answers `get_subagent_result` as above; a child that ends before pings the parent for its open instruction. The
+  child's device starts a child listed with `parent_elsewhere` from its listed request and hands over its listed
+  instructions one per turn with the parent's sender line, each read from the parent's `operation.params` and answered
+  with step `accepted`; an instruction it can never hand over - the hand-over fails for good, for example the child
+  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
+  code (the first answer counts) and goes on with the next one; a retryable failure is tried again at the next
+  reconcile. From its start on it is a child like any other there. It ends with its parent: the hub lists it
+  `stopping` when the parent ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 
