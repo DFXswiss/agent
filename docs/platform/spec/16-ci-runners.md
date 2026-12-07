@@ -1423,7 +1423,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
+   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). No line of the output
+   goes to GitHub. A status
    GitHub did not take is posted again on the next tick (10 s).
    **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
@@ -1434,7 +1435,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
    taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
    that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
-   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
+   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
+   every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
@@ -1484,7 +1486,10 @@ every acceptance). Each change of a check's state as the page shows it (`held` w
 `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
 encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
 end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
-`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`):
+the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`. The status of a definition that does
+not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with
+`unknown_op` (an older runner, whose page would stay empty), until the controller restarts. The
 log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
 `j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
 was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the

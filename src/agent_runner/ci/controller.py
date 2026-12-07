@@ -49,9 +49,9 @@ Every `TICK_S` seconds (`advance`), for every check:
   restarted controller joins a check that still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
-  the task (`task_url`); the check is audited `ended` with the state, the reason, the size, the duration and the VM.
-  The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
-  (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
+  the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
+  and the VM. The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no
+  longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
@@ -61,8 +61,8 @@ only when every check passed, and `error` "superseded by a newer head" when its 
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
-commit is gone) is dropped (`ci.leftover_dropped reason=<expired|full|kind>`). Its link is the task's, as for every
-status.
+commit is gone) is dropped (`ci.leftover_dropped reason=<expired|full|kind>`). Its link is the head's page, as for
+every status of a check.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
@@ -74,7 +74,10 @@ the head's task with `ref` = the run; the web shows these on the task's tab "CI"
 `<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the encrypted log of each ended check. Reports carry
 names, states, closed reasons and times; never the command or a line of output. A final report waits while the runner
 still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
-`ENDING_KEEP_S`. A report that fails changes no check and no status.
+`ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
+aggregate `agent/ci`, in each setting of `statuses` - links to that page (`target`); once the runner answered that it
+takes no reports (`unknown_op`), to the task, since the page would stay empty. The status of an invalid definition
+(step 3, no checks) links to the task.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
@@ -530,14 +533,18 @@ class Controller:
             if superseded and repository.per_check:
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
-                        repository, head.sha, state="error", context=run.check.context, description=aggregate.SUPERSEDED
+                        repository,
+                        head.sha,
+                        state="error",
+                        context=run.check.context,
+                        description=aggregate.SUPERSEDED,
+                        target_url=self.target(head),
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it (`_flush`)
-            link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
-            item = Leftover(repository, head.sha, aggregate.CONTEXT, *last, link, self.clock())
+            item = Leftover(repository, head.sha, aggregate.CONTEXT, *last, self.target(head), self.clock())
             self.leftovers.append(item)
             if len(self.leftovers) > LEFTOVER_MAX:
                 self._drop(self.leftovers[0], "full")
@@ -796,21 +803,24 @@ class Controller:
         """Report the head's checks for its page (`_report`) first, then post every status of the head that GitHub does
         not have yet (module docstring): per check while the repository's `statuses` names them, the aggregate
         `agent/ci` while it names that. So the run's first event is normally on its way before a status can name its
-        page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3)."""
+        page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3). The
+        statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
+        head without checks (an invalid definition) links to the task."""
         await self._report(head)
         link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
+        page = self.target(head)
         if head.repository.per_check:
             for run in head.runs:
                 if run.want is not None and run.want != run.posted:
                     state, description = run.want
-                    if await self._status(head, run.check.context, state, description, link):
+                    if await self._status(head, run.check.context, state, description, page):
                         run.posted = run.want
         if head.repository.aggregated and head.runs:
             summary = head.summary()
-            if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, link):
+            if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, page):
                 head.summary_posted = summary
 
     def _drop(self, item: Leftover, reason: str) -> None:
@@ -848,6 +858,14 @@ class Controller:
         """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL meant for the head's
         aggregated status; None without an owner or without `task_url`."""
         return None if head.attribution is None else self.config.page(head.attribution.owner.task_id, head.run)
+
+    def target(self, head: Head) -> str | None:
+        """The target URL of the statuses of the head's checks, per check and aggregate: the head's page (`page_of`)
+        while the runner takes reports; the task's link once it answered that it does not (`reports`, an older runner
+        whose page would stay empty); None without an owner or without `task_url`."""
+        if head.attribution is None:
+            return None
+        return self.page_of(head) if self.reports else self.config.link(head.attribution.owner.task_id)
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:

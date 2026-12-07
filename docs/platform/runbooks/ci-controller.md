@@ -277,9 +277,12 @@ no live log. Who may read the task reads the page; nobody else.
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest.
-- **The aggregated status** `agent/ci` (one status per head, when that is deployed) links to the head's page; the
-  controller computes the address with `CiConfig.page` (`page_of`). Without `task_url` in the configuration there is
-  no link.
+- **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
+  in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
+  (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
+  not fit (the head has no checks, so no page), and every status after the runner answered `report` with
+  `unknown_op` (an older runner; its page would stay empty) until the controller restarts. Without `task_url` in the
+  configuration there is no link.
 
 ## 7. Verify
 
@@ -303,7 +306,8 @@ no live log. Who may read the task reads the page; nobody else.
   pull request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
-  fit), each linked to the task.
+  fit), each linked to the head's page `<task_url>?tab=ci&run=<run>` (the definition error to the task, §6 "The link of
+  the commit statuses").
 - For a repository with a release rule whose head branch is ahead: an open pull request `Release: <head> -> <base>`
   exists (opened by a person or by the app's bot), the log shows `ci.release_opened ...` once when the app opened it,
   and `agent_ci_release_pulls_total{outcome="opened"}` counts the pull requests the app opened since the start.
@@ -342,10 +346,16 @@ adds one status (`agent/ci`) and removes none.
 
 Preconditions before any repository is switched to `aggregate`:
 
-- The per-check detail page on agent.dfx.swiss is live. Until then the link of `agent/ci` opens the task page, and a
-  failed check shows only its name in the description of `agent/ci`, with no log behind it.
+- The per-check detail page is live (ADR-691, "The page of a head's checks" above). Its code is on `develop`; the
+  precondition is met once it is deployed: the hub first (it must accept the event `ci.check`; an older hub refuses
+  each report with `kind_not_allowed`), then the runner and the controller of every pool device that serves the
+  repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
+  task, not to the page). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
+  checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
+  `agent/ci`, with no log behind it.
 - The merge gate requires `agent/ci`, not `agent/<name>`: open pull request #574 binds the gate to `agent/<name>` per
   check and must be changed to require `agent/ci` first, or a switched repository merges nothing through the gate.
+  This is still open.
 
 Then switch a repository to `aggregate` in this order:
 
