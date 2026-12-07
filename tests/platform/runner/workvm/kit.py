@@ -272,6 +272,8 @@ class FakeHelper:
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
+        if self.world.on_shell is not None:
+            self.world.on_shell(self.world)
         if command in self.world.helper_fail:
             return self.world.helper_fail[command]
         if command == "list":
@@ -506,6 +508,8 @@ class World:
     """Called before every Lima listing (`FakeLima.list`)."""
     on_look: Callable[[World], None] | None = None
     """Called before every fresh look (`Deps.volume_look`)."""
+    on_shell: Callable[[World], None] | None = None
+    """Called before every `workvm-job` call of a VM (`FakeHelper`)."""
     hidden: dict[str, str] = field(default_factory=dict)
     """The instances out of sight while the volume is unmounted (`unmount`)."""
     holds: bool | None = None
@@ -579,6 +583,27 @@ class World:
         else:
             unmounted(self)
         self.on_look = mounted_back
+
+    def unmounted_again(self, *, at_list: bool = True, remounts: bool = False) -> None:
+        """After `remounted_by_something_else`: once the look mounted the volume back and said "in place", something
+        else unmounts it again - just before the next Lima listing (`at_list`, the second listing), else just before the
+        next `workvm-job` call (the job list asked again fails); with `remounts` the next fresh look mounts it back
+        (and records the away time)."""
+        mounted_back = self.on_look
+        assert mounted_back is not None
+
+        def unmounted(world: World) -> None:
+            world.on_list = world.on_shell = None
+            world.unmount(remounts=remounts)
+
+        def look(world: World) -> None:
+            mounted_back(world)
+            if at_list:
+                world.on_list = unmounted
+            else:
+                world.on_shell = unmounted
+
+        self.on_look = look
 
     def run[T](self, body: Callable[[WorkVms], Coroutine[Any, Any, T]]) -> T:
         async def main() -> T:

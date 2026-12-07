@@ -911,8 +911,9 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
   away (13 §6.1, HOT-25). A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
   place and no look found it away since the list was asked for, and only when the job list asked again after that look
-  names no running job (`deletion_held step=idle_pass ... cause=volume_not_in_place|volume_was_away|look_failed`, 13
-  §6.1; a look that raised holds that VM).
+  names no running job - a list that fails again counts as none only when one more fresh look after it finds the
+  volume in place and no look found it away since it was asked (`deletion_held step=idle_pass ...
+  cause=volume_not_in_place|volume_was_away|look_failed`, 13 §6.1; a look that raised holds that VM).
 - **Stopped VMs**: the next tool call or `workvm.request` of the session starts it again with its disk (`created`
   again, `created:false`). It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
   only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
@@ -941,7 +942,9 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
   count=`). The slots of all leftovers are listed first; a deletion follows one fresh look at the volume per pass
   and only when no look found it away since the listing began, and a VM deleted because its instance is gone only
-  when its slot listed again after that look lacks it too (a look that raised holds every leftover), else the VM stays
+  when its slot listed again after that look lacks it too and one more fresh look after those second listings - all
+  of them taken at once before the first deletion - finds the volume stayed in place (a look that raised holds every
+  leftover), else the VM stays
   a leftover for the next round (`deletion_held step=reconcile ...
   cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1); the orphans follow
   a look of their own.
@@ -951,7 +954,9 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   sweep's) and not being started, stopped or deleted right now:
   - instance missing → deleted (`failed`; its open runs `lost`) - only after one fresh look at the volume per pass,
     taken once every slot is listed, finds it in place, no look found it away since the listing began and the slot
-    listed again after that look lacks the instance too; else nothing is deleted this round (`deletion_held
+    listed again after that look lacks the instance too and one more fresh look after those second listings - every
+    such slot listed at once before the first deletion - finds the volume stayed in place; else nothing is deleted
+    this round (`deletion_held
     step=slot_pass ... cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|look_failed`, 13 §6.1;
     a look that raised holds every VM of the pass, logged once);
   - `starting` without a request that starts it → deleted (`failed`);

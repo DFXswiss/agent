@@ -85,12 +85,18 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      hangs at the mount point (device and inode of its root) does not see it either: the same APFS volume mounted back
      keeps its device node and the root inode 2, so it was dropped. Instead the absence is confirmed on the volume
      itself after the look (`WorkVms.instance_gone`): an instance a listing lacked goes only when its slot, listed
-     again after the look (once per slot and pass, in a thread), lacks it too (`cause=instance_present` when it names
-     the instance, `cause=relist_failed` when that listing fails for any reason - the slot pass and the leftovers of
-     the start reconciliation whose instance is missing); a job list that failed is asked again after the look, and a
-     job it names keeps the VM (the idle pass) or the run's log (the test runs' reconciliation). A row left `deleting`
-     and an orphan are not decided on an absent instance and need no second listing. What stays open is an unmount
-     after the second listing; the next round's look finds it. The looks fail closed: until a look returned the
+     again after the look, lacks it too (`cause=instance_present` when it names the instance, `cause=relist_failed`
+     when that listing fails for any reason - the slot pass and the leftovers of the start reconciliation whose
+     instance is missing). Every slot that lacked an instance is listed again at once (each in a thread, outside the VM
+     locks) before the pass deletes the first VM on it - before, a later slot's second listing waited for the
+     deletions of the earlier slots' VMs, and an unmount meanwhile emptied it (Review 1 of #604). A job list that
+     failed is asked again after the look, and a job it names keeps the VM (the idle pass) or the run's log (the test
+     runs' reconciliation). One more fresh look follows the second listings and a job list that fails again
+     (`WorkVms.volume_left_since`) and holds them when the volume went again meanwhile (`cause=volume_not_in_place`,
+     `cause=volume_was_away` when a look found it away since that read again began, `cause=look_failed`). A row left
+     `deleting` and an orphan are not decided on an absent instance and need no second listing. What stays open is an
+     unmount and a mount back by something else both between the beginning of the second listing (or job list) and
+     the look after it; the next round decides again on a new listing. The looks fail closed: until a look returned the
      evidence counts as "not in place", and a look that raised holds every deletion decided on that evidence
      (`cause=look_failed`, logged once): the whole pass for the slot pass, the start reconciliation and the sweep, that
      VM or run for the idle pass and the test runs' reconciliation - before, the next VM of the pass found the

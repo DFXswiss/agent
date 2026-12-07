@@ -650,7 +650,8 @@ class TestRuns:
         homes in place, or a look found it away since the list was asked for (`WorkVms.volume_gone`, HOT-25) - without
         the slot homes the list fails, the run's log would be lost and the deletion of its VM count as done while its
         disk stays. A look that raised holds this run only (its evidence is its own). When the look lets it go, the job
-        list is asked again (`_job_again`) before the VM goes."""
+        list is asked again (`_job_again`) before the VM goes, and held too when that list fails again while the volume
+        went again meanwhile."""
         vm = None if workvm_id is None else await records.get(self.store.db, workvm_id)
         if vm is None or vm.state != "running":
             return "", None
@@ -660,7 +661,9 @@ class TestRuns:
         except WorkVmError:
             if await self.workvms.volume_gone("runs_reconcile", f"run_id={run.run_id}", evidence):
                 return None
-            job_id = await self._job_again(vm, run)
+            held, job_id = await self._job_again(vm, run)
+            if held:
+                return None
         try:
             if job_id is None:
                 return "", None
@@ -672,14 +675,22 @@ class TestRuns:
         finally:
             await self.workvms.delete(vm, reason="restart")
 
-    async def _job_again(self, vm: WorkVm, run: Run) -> str | None:
-        """The run's job asked again after the look that found the volume in place, because the list failed before it:
-        the volume may have been unmounted and mounted back by something else meanwhile (`WorkVms.volume_gone`). A list
-        that fails again names no job: the VM does not answer, no output to keep."""
+    async def _job_again(self, vm: WorkVm, run: Run) -> tuple[bool, str | None]:
+        """Held, and the run's job asked again after the look that found the volume in place, because the list failed
+        before it: the volume may have been unmounted and mounted back by something else meanwhile
+        (`WorkVms.volume_gone`). A list that fails again names no job - the VM does not answer, no output to keep - only
+        when a fresh look after it finds the volume in place and no look found it away since it was asked
+        (`WorkVms.volume_left_since`): something else may have unmounted the volume again after the first look. Else
+        the run is held with its VM (logged `deletion_held step=runs_reconcile`)."""
+        began = time.monotonic()
         try:
-            return await self._job_of(vm, run)
+            return False, await self._job_of(vm, run)
         except WorkVmError:
-            return None
+            cause = await self.workvms.volume_left_since(began)
+        if cause is None:
+            return False, None
+        self.store.log(f"runner.workvm deletion_held step=runs_reconcile run_id={run.run_id} cause={cause}")
+        return True, None
 
     async def _job_of(self, vm: WorkVm, run: Run) -> str | None:
         """The run's job in its VM: the newest job with the run's command; None when there is none. `WorkVmError` when

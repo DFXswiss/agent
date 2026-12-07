@@ -861,6 +861,36 @@ def test_after_a_restart_a_run_whose_job_list_failed_during_a_remount_by_somethi
     assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
 
 
+@pytest.mark.parametrize(("remounts", "cause"), [(False, "volume_not_in_place"), (True, "volume_was_away")])
+def test_after_a_restart_a_run_whose_job_list_fails_again_during_a_second_unmount_keeps_its_vm_and_log(
+    world: World, remounts: bool, cause: str
+) -> None:
+    """Review 1 of #604 (third time): something else unmounted the volume again after the look mounted it back, so the
+    job list asked again failed too. Before, that read as "no job": the run ended without its log and its VM went with
+    the disk still on the volume. Now one more look after it holds the run with its VM; the next round keeps the log."""
+    world.scripts["forever"] = (PYTEST_FAIL, "running", None)
+
+    async def body(vms: WorkVms) -> tuple[int | None, tuple[str, str], int, int | None]:
+        vm = await left_running(vms)
+        runs = runs_for(vms)
+        world.remounted_by_something_else(at_list=False)
+        world.unmounted_again(at_list=False, remounts=remounts)
+        held = await runs.reconcile()
+        current = await records.get(vms.deps.db, vm.id)
+        assert current is not None
+        kept, looks = (current.state, run_rows(world)[0]["state"]), world.volume_looks
+        world.mount()
+        return held, kept, looks, await runs.reconcile()
+
+    held, kept, looks, done = world.run(body)
+    assert (held, kept, looks, done) == (None, ("running", "running"), 2, 1)
+    assert f"runner.workvm deletion_held step=runs_reconcile run_id={RUN_ID} cause={cause}" in world.logs
+    (row,) = run_rows(world)
+    assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)  # kept once the volume was back
+    (vm,) = vm_rows(world)
+    assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
+
+
 # -- output ----------------------------------------------------------------------------------------------------------
 
 
