@@ -343,6 +343,15 @@ def test_without_an_allow_list_every_repository_passes(op_type: str) -> None:
     assert SETTINGS.restricted
 
 
+def test_an_upstream_outside_the_allow_list_is_refused() -> None:
+    # every repository a request names is on the list when it is set, also the upstream of a rebase
+    outside = with_("github.rebase", upstream="other/repo")
+    failed = refused("github.rebase", outside)
+    assert (failed.code, failed.message) == ("repo_not_allowed", checks.NOT_ALLOWED)
+    assert checks.check(request("github.rebase", outside, settings=DEFAULTS))["upstream"] == "other/repo"
+    assert checks.check(request("github.rebase", with_("github.rebase", upstream="EXAMPLE-ORG/example-REPO")))
+
+
 def test_the_allow_list_is_compared_lower_case() -> None:
     checks.check(request("github.comment", with_("github.comment", repo="EXAMPLE-ORG/example-REPO")))
 
