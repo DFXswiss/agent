@@ -284,6 +284,7 @@ SECTIONS = (
 def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn: str) -> None:
     github = GitHub()
     github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+    github.files["docs/CONTRIBUTING.md@develop"] = contents(AGENT_RULES)  # the base of pull request 1
 
     async def body(env: Env) -> None:
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
@@ -293,6 +294,11 @@ def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn
         )
         assert (other.code, other.pointers) == ("params_invalid", ["/params/body"])
         assert str(other.message).startswith("comment_rules=section_unknown: The heading Notes is visible")
+        # the text of an existing pull request is judged the same way
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        notes = EN_DE_SUMMARY + "\n" + SECTIONS + "## Notes\n"
+        changed = await refusal(env, "github.update_pull_request", comment(notes))
+        assert str(changed.message).startswith("comment_rules=section_unknown:")
         # a comment has no sections: the team rule binds it as before
         failed = await refusal(env, "github.comment", comment(ONE_SENTENCE + "\n\n" + SECTIONS))
         assert str(failed.message).startswith("comment_rules=summary_too_long:")

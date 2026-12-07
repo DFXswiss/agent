@@ -140,6 +140,8 @@ _THEMATIC = re.compile(r"^([-*_])[ \t]*(?:\1[ \t]*){2,}$")
 _ITEM_TEXT = re.compile(r"^(?: {2,}|\t)")
 """The indent of a list item's next paragraph after a blank line (`- A.`, a blank line, `  more`)."""
 _LIST_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+_ORDERED = re.compile(r"^(\d{1,9})[.)]")
+"""The number of an ordered list item: only `1.` may interrupt a paragraph."""
 _HTML_HEADING = re.compile(r"^<h[1-6]\b", re.IGNORECASE)
 _REPO_RULE = re.compile(
     r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
@@ -351,10 +353,15 @@ MISSING = Broken(
 )
 UNCLOSED = Broken(
     "details_unclosed",
-    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary (and a pull"
-    " request text's sections, ADR-702) in closed <details>; close every <details> with </details> and open every"
-    " one.",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary in closed"
+    " <details>; close every <details> with </details> and open every one.",
 )
+PULL_UNCLOSED = Broken(
+    "details_unclosed",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary and its sections"
+    " (ADR-702) in closed <details>; close every <details> with </details> and open every one.",
+)
+"""`UNCLOSED` for a pull request text, which may also show its sections."""
 
 
 def _missing(rule: Rule) -> Broken:
@@ -390,6 +397,22 @@ def _unknown(heading: str) -> Broken:
         "section_unknown",
         f"The heading {heading[:LABEL_LIMIT] or '<hN>'} is visible after a section, but {_SECTIONS} (ADR-702);"
         " move it and its text into <details><summary>Details</summary> ... </details>.",
+    )
+
+
+def _underlined(text: str) -> Broken:
+    return Broken(
+        "section_unknown",
+        f"The line of - or = under {text[:LABEL_LIMIT]} makes it a heading after a section, but {_SECTIONS}"
+        " (ADR-702); put a blank line above the line of - or = or remove it.",
+    )
+
+
+def _label_after_sections() -> Broken:
+    return Broken(
+        "summary_labels",
+        f"An EN: or DE: label is visible after a section, but the labeled summary comes first and {_SECTIONS}"
+        " (ADR-702); move the label and its text above the first section.",
     )
 
 
@@ -441,7 +464,7 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
-        return [UNCLOSED]
+        return [PULL_UNCLOSED if pull else UNCLOSED]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
     else:
@@ -481,7 +504,7 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
         line = raw.strip()
         line_above, above = above, line
         block_above = _carried(raw, line_above, block, last)
-        block = _block(line, block_above)
+        block = _block(line, block_above, line_above)
         if line == _HIDDEN:
             current, above, block, last = None, "", "", ""
             continue
@@ -502,9 +525,9 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
         elif block_above == _START and _UNDERLINE.match(line):
             continue  # the setext underline of the section's own paragraph heading
         elif counted and _LABELED.match(line):
-            found.append(_labels(rule))
+            found.append(_label_after_sections())
         elif counted and _heading(raw, line_above, block_above):
-            found.append(_unknown(_text(line_above if _UNDERLINE.match(line) else line)))
+            found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
         elif current is not None:
             counted[current] += sentences([line])
         else:
@@ -524,21 +547,32 @@ def _text(line: str) -> str:
     return _UNDERSCORE.sub(r"\1", text).strip()
 
 
-def _block(line: str, block: str) -> str:
+def _block(line: str, block: str, above: str = "") -> str:
     """The block a stripped visible `line` belongs to for the setext rule, given the `block` of the line
-    above: `_LIST` for a list item and the lines that continue it, `_QUOTE` for a block quote and the lines
-    that continue it, the block above for another paragraph line (`_START` continues a section's own
-    paragraph heading), "" for a blank line, a heading, a rule - also a spaced one, `- - -` - or code
-    (`without_code` made every code line the word `code`)."""
+    above and that line (`above`): `_LIST` for a list item and `_QUOTE` for a block quote whose text is a
+    paragraph, and the lines that continue it; the block above for another paragraph line (`_START`
+    continues a section's own paragraph heading) and for an ordered item other than `1.` directly below a
+    paragraph line, which continues that paragraph; "" for a blank line, a heading, a rule - also a spaced
+    one, `- - -` - or code (`without_code` made every code line the word `code`), and for an item or quote
+    that is empty or holds a heading or a rule, which no line continues lazily."""
     if not line or line == "code" or _HEADING.match(line) or _HTML_HEADING.match(line):
         return ""
     if _UNDERLINE.match(line) or _THEMATIC.match(line):
         return ""
-    if _LIST_ITEM.match(line):
-        return _LIST
+    item = _LIST_ITEM.match(line)
+    if item:
+        number = _ORDERED.match(line)
+        if number and int(number.group(1)) != 1 and _paragraph(above) and block not in (_LIST, _QUOTE):
+            return block
+        return _LIST if _lazy(line[item.end() :]) else ""
     if line.startswith(">"):
-        return _QUOTE
+        return _QUOTE if _lazy(line[1:]) else ""
     return block
+
+
+def _lazy(text: str) -> bool:
+    """True when the text of a list item or block quote is a paragraph, which the next line may continue."""
+    return _paragraph(text.strip())
 
 
 def _carried(raw: str, above: str, block: str, last: str) -> str:
