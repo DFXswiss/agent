@@ -40,7 +40,12 @@ SECRET = TOKEN.split(":", 1)[1]
 NOW = 1_800_000_000.0
 BOT = {"id": 123456789, "is_bot": True, "first_name": "Orchestrator", "username": "example_orchestrator_bot"}
 Answer = httpx.Response | type[httpx.RequestError]
-TRANSPORT_ERRORS: list[type[httpx.RequestError]] = [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError]
+TRANSPORT_ERRORS: list[type[httpx.RequestError]] = [
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadTimeout,
+    httpx.RemoteProtocolError,
+]
 
 
 class Telegram:
