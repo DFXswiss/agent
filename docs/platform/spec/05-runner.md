@@ -309,8 +309,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 4. Assignments: compute added/removed workgroups → VM actions (§3.5).
 5. Sessions: for every desired session not running locally in the desired state → act (§6); for local sessions
    not in the desired set → stop.
-6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`);
-   carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
+6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
+   when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
 
@@ -394,7 +394,7 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 
 ### 2.4 Inbound verification (mandatory before acting)
 
-Events: E1–E6 + author right at `lh`; device-relevant kinds only. Log entries: L1–L10. Wraps: W1–W3. Credential
+Events: E1–E6 + author right at `lh` (for a `prompt` also in the verified head at receipt); device-relevant kinds only. Log entries: L1–L10. Wraps: W1–W3. Credential
 records: author signature, author is the owner or a device eligible for the owner's `CK`. Device requests:
 user signature (identity key from a verified log of a shared org), addressed to this device, not expired.
 Anything failing verification is ignored, audited (`audit` outbox item, action `runner.inbound_rejected`, result
