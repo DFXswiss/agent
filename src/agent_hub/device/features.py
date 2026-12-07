@@ -44,6 +44,11 @@ profile to a task while an active device assigned to a workgroup of the org has 
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
 
+`log.agents_alongside` (ADR-432): the runner verifies agents added `alongside` (several agents per user). The hub
+refuses a batch with such an entry while an active device of the org has not announced it, and a batch that adds a
+device (other than by its own `accept`) to an org whose log already holds one (`agent_hub.orgs.append`,
+`409 peer_outdated`): an older runner would stop at the unknown member.
+
 `log.trust` (ADR-082 section 9.1 as amended): the runner verifies the membership-log entry `trust` (a user's explicit
 confirmation of its membership); the hub refuses to append it while an active device of the org has not announced it,
 like `log.support`.
@@ -83,6 +88,8 @@ LOG_POLICY = "log.policy"
 (ADR-079)."""
 LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
+LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
+"""The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
 LOG_TRUST = "log.trust"
 """The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"

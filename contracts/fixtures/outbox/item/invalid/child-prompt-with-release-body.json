@@ -1,0 +1,10 @@
+{
+  "origin_seq": 15,
+  "item_kind": "child_prompt",
+  "body": {
+    "session_id": "0193002a-0000-7000-8000-00000000002a",
+    "outcome": "busy",
+    "at": "2026-12-04T16:30:00.000Z",
+    "requested_at": "2026-12-04T20:00:00.000Z"
+  }
+}

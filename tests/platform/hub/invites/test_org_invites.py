@@ -359,7 +359,7 @@ def test_list_serves_the_inviters_status_of_each_invitation(
     draft = world.public_org()
     untouched = create_invitation(draft)
     opened = create_invitation(draft)
-    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": opened.invite_id}).status_code == 200
+    assert world.hub.anon.post("/v1/invites/lookup", json=opened.lookup_body).status_code == 200
     registered = create_invitation(draft)
     registered_actor(browser, registered.invite_id)
     settled = create_invitation(draft)

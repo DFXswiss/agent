@@ -27,6 +27,7 @@ ANNOUNCED = (
     "log.policy",
     "log.support",
     "log.trust",
+    "log.agents_alongside",
     "vm.choice",
     "github.ways",
     "github.identities",

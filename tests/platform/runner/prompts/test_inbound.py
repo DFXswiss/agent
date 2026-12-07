@@ -360,3 +360,39 @@ def test_after_a_wipe_an_older_prompt_left_out_of_the_delivered_list_is_not_repl
         assert await pk.audit_codes() == ["prompt_stale"]
 
     run(rig, body)
+
+
+@pytest.mark.parametrize("adopted_first", [True, False])
+def test_after_a_wipe_a_delivered_prompt_of_a_removed_author_still_makes_an_older_one_stale(
+    rig: Rig, adopted_first: bool
+) -> None:
+    """The delivered prompt is not kept for delivery again (its author was removed since), but its adopted row gets
+    its task and place, whether the hub's delivered list or the pull comes first."""
+    world = standard_world()
+    spec = world.orgs[ORG]
+    spec.log.add("remove", "alice", subject=pid("bob"))  # 5
+    spec.log.add("rotate", "alice", scope="wg", scope_id=WG, epoch=2)  # 6
+    world.wraps.append(wrap_for("alice", "wg", WG, 2))
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        p3 = add_prompt(env, 3, "p3")
+        p5 = add_prompt(env, 5, "p5", author="bob", lh=3)  # bob writes the default workgroup at 3
+        delivered = {"pending_prompts": [], "delivered_prompt_event_ids": {sid: [p5]}}
+        if adopted_first:
+            await pk.deliverer.apply_desired(delivered)
+            await pull(env)
+        else:
+            await pull(env)
+            await pk.deliverer.apply_desired(delivered)
+        async with env.pool.connection() as conn:
+            assert await queue.event(conn, p5) is None
+        assert ((await pk.row(p5)).task_id, (await pk.row(p5)).scope_seq) == (TASK, 5)
+        await pk.route(sid, 3, p3)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        assert (await pk.row(p3)).state == "refused"
+        assert await pk.audit_codes() == ["author_not_writer", "prompt_stale"]
+
+    run(rig, body, world)
