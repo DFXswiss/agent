@@ -36,6 +36,7 @@ import {
   editTaskFields,
   inputValue,
   loadTaskFields,
+  stripped,
   withLabelChanges,
   withValue,
 } from '../../../core/tasks/fields';
@@ -702,12 +703,50 @@ function ColumnFilterInput({
   }
   // every other column is a text field: a part of its text, any case
   return (
+    <TextFilter
+      label={t('ticketing.table.filter-named', { name })}
+      value={current?.kind === 'text' ? current.text : ''}
+      onChange={(text) => set({ column, kind: 'text', text })}
+      testId={testId}
+    />
+  );
+}
+
+/**
+ * The text filter of a column: the input keeps what is typed (also blanks alone, which set no filter – the stored set
+ * filter would drop them and swallow a leading blank), the stored filter is only the set one; a filter changed elsewhere
+ * (a view applied, a reset, a clear above) is shown again.
+ */
+function TextFilter({
+  label,
+  value,
+  onChange,
+  testId,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (text: string) => void;
+  readonly testId: string;
+}) {
+  const [raw, setRaw] = useState(value);
+  // the stored text this input expects after its own last change (state derived during render: no effect)
+  const [expected, setExpected] = useState(value);
+  if (value !== expected) {
+    setExpected(value);
+    setRaw(value);
+  }
+  return (
     <input
       type="search"
       className={INPUT}
-      aria-label={t('ticketing.table.filter-named', { name })}
-      value={current?.kind === 'text' ? current.text : ''}
-      onChange={(event) => set({ column, kind: 'text', text: event.target.value })}
+      aria-label={label}
+      value={raw}
+      onChange={(event) => {
+        const text = event.target.value;
+        setRaw(text);
+        setExpected(stripped(text) === '' ? '' : text);
+        onChange(text);
+      }}
       data-testid={testId}
     />
   );

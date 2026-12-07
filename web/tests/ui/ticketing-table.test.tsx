@@ -817,6 +817,25 @@ describe('the table view', () => {
     expect(screen.getByTestId('table.filter.created.max')).toHaveAttribute('type', 'date');
   });
 
+  it('keeps a typed leading blank in a text filter and stores only a set filter', async () => {
+    const { t } = await world();
+    const seen = mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const input = () => screen.getByTestId(`table.filter.${fieldColumn(F.id)}`);
+    // a blank alone sets no filter, but stays in the input: the next letter follows it
+    fireEvent.change(input(), { target: { value: ' ' } });
+    expect(input()).toHaveValue(' ');
+    expect(seen.config.filters).toEqual([]);
+    fireEvent.change(input(), { target: { value: ' 002' } });
+    expect(input()).toHaveValue(' 002');
+    expect(seen.config.filters).toEqual([{ column: fieldColumn(F.id), kind: 'text', text: ' 002' }]);
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([B]));
+    // emptied: no filter, every row back
+    fireEvent.change(input(), { target: { value: '' } });
+    expect(seen.config.filters).toEqual([]);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+  });
+
   it('shows "All" for a stored filter of another kind and "All" of yes/no removes only that filter', async () => {
     const { t } = await world();
     const title = { column: 'title', kind: 'text' as const, text: 'o' };
