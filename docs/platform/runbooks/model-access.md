@@ -50,7 +50,8 @@ Billing must be active (a price list in force, [credit.md](credit.md)), so that 
    its own); `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) and `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) – the
    keys in total and the live keys per organization. Restart the runner. A `day_limit` at the start of a day with
    nothing granted means the day's record in the runner's store is unreadable: delete the row
-   `dfx_key_granted` of `runner.sync_state`. An organization device refuses to start with this variable.
+   `dfx_key_granted` of `runner.sync_state`. An organization device refuses to start with
+   `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`.
 3. On the hub, optional: `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) – the headroom per key; the hub divides each
    organization's balance over its keys and never gives a key more than this. Restart the hub after a change.
 
