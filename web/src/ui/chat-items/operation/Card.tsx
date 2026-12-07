@@ -3,7 +3,7 @@
 // <name>" for the person whose instruction it followed from (`triggered_by`, ADR-083), a short subject from the
 // decrypted parameters, the result links and values (PR URL, commit SHA, comment URL, branch, subagent session, issue,
 // login), "Renamed by session" for `task.set_title`, on the Operations tab a test run's summary with "Open log"
-// (`test.run`, ADR-080; in the conversation the run's own card shows it, rule E-58, ADR-642 section 3), the
+// (`test.run`, ADR-080; in the conversation the run's own card shows it, rule E-59, ADR-642 section 3), the
 // error code with the device's sentence of a failed operation (it names the one next step, e.g. when a rule of the
 // GitHub account refuses a commit; plain React text from the verified result), and "Duplicate of …" linking the
 // original. Listed issues and pull requests show number (linked), title,
@@ -304,7 +304,7 @@ export function CardBody({
   readonly wg: string;
   readonly task: string;
   /** The line of a `test.run` operation's run: false in the conversation, where the run's own card shows it with its
-   *  log (rule E-58, ADR-642); the tab "Operations" keeps it. */
+   *  log (rule E-59, ADR-642); the tab "Operations" keeps it. */
   readonly run?: boolean;
 }) {
   const { t, error } = useI18n();

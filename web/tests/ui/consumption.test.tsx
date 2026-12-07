@@ -65,7 +65,7 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value')).toHaveTextContent(
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
     );
-    // the charges are on the tab "Costs" only (rule E-58, ADR-642)
+    // the charges are on the tab "Costs" only (rule E-59, ADR-642)
     expect(screen.queryByTestId('consumption.charged')).toBeNull();
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(

@@ -4,11 +4,12 @@
   newest `REVIEWS_SHOWN`; bodies cut to the contract's length), and the platform verdicts this device knows for the
   pull request (the newest `VERDICTS_SHOWN`; `truncated` when either list had more) within the session's reach (its
   task for reach `task`, its workgroup otherwise; `reviews.store`).
-- `github.get_checks`: `GET …/commits/{ref}/check-runs` and `GET …/commits/{ref}/status` of the commit `ref` names:
-  every check run `{name, status, conclusion}` and the newest status per context `{context, state}` (at most
-  `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a status failed (a conclusion
-  other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else `pending` while one is not
-  finished, else `success`, and `none` without any.
+- `github.get_checks`: `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
+  an `invalid_response`, so no run beyond the first page is ever missed, ADR-692) and `GET …/commits/{ref}/status` of
+  the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
+  `{context, state}` (at most `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a
+  status failed (a conclusion other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else
+  `pending` while one is not finished, else `success`, and `none` without any.
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.github import access, app, ops, push
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -126,14 +127,18 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
 
 
 async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
-    """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (two requests; also
-    the gate of `github.merge` and the `checks` of a brief `github.get_pull_request`)."""
-    runs_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100})
+    """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (a request per hundred
+    check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
+    `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
+    `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
+    page is read: a failed run on a later page must not leave the state `success`."""
+    found_runs = await github.items(
+        f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
+    )
     status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status")
-    found_runs = ops.obj(runs_answer.data).get("check_runs")
     combined = ops.obj(status_answer.data)
     found_statuses = combined.get("statuses")
-    if not isinstance(found_runs, list) or not isinstance(found_statuses, list):
+    if not isinstance(found_statuses, list):
         raise ops.invalid()
     runs = [
         {

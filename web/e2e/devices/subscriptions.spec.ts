@@ -10,9 +10,9 @@
 // opened directly, shows the person, the tokens and the estimated share of the measured 5-hour window, then the week
 // and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
-// "Fable" – checked as text only (E-46); with the preview of the next 7 days (ADR-091 §3d): its switch, its sentence,
-// its milestones, its marked values in the tooltip, the legend and the data table, and its value at now equal to the
-// figure of the list.
+// "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
+// axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
+// the data table, and its value at now equal to the figure of the list.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -152,7 +152,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
   expect(above).toBeTruthy();
   // the own subscription is in "DFX Workspace": its line is that category's total
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 29.5% free');
-  // the preview of the next 7 days (ADR-091 §3d), on by default: the sentence above the chart, the milestones below –
+  // the preview (ADR-091 §3d), on by default: the sentence above the chart, the milestones of the next 7 days below –
   // 5 hours free again in 3 hours (100 % × 50 % → 50 %), everything at 100 % when the week resets in 6 days
   const toggle = history.getByTestId('subscriptions.preview.switch');
   await expect(toggle).toBeChecked();
@@ -169,35 +169,42 @@ test('"net free" over time stands at the top: a line per category and provider, 
   const phone = info.project.name.startsWith('mobile');
   if (phone) {
     // a sparkline of every line, labelled with its value at now (the list's figure, never a foreseen one) and the
-    // preview's caption, with its dashed preview and the dot where the line reaches 100 %
+    // preview's caption, with its dashed preview; the preview is as long as the range (24 h), "now" in the middle of
+    // the 120 wide sparkline – the week resets after it, so no dot at 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
     await expect(spark).toHaveText('DFX Workspace · Claude: 29.5% (now) · Preview · without further use');
     await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
-    await expect(spark.locator('circle')).toHaveCount(1);
+    await expect(spark.locator('line')).toHaveAttribute('x1', '60');
+    await expect(spark.locator('circle')).toHaveCount(0);
   } else {
-    // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; at the right end the
-    // preview, marked as such
+    // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; "now" in the middle of
+    // the axis, at the right end the preview 24 hours later, marked as such (the 5 hours free again: 50 %)
     const canvas = history.getByTestId('monitoring.chart.canvas');
     await expect(canvas).toBeVisible();
     await expect(canvas).toContainText('DFX Workspace · Claude · preview');
     const over = canvas.locator('.u-over');
     const box = (await over.boundingBox())!;
-    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
     const tooltip = history.getByTestId('monitoring.chart.tooltip');
+    await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2);
+    await expect(tooltip).toContainText('· now');
+    await expect(tooltip).toContainText('DFX Workspace · Claude: 29.5%');
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
     await expect(tooltip).toContainText('· preview');
-    await expect(tooltip).toContainText('DFX Workspace · Claude: 100%');
+    await expect(tooltip).toContainText('DFX Workspace · Claude: 50%');
   }
-  // the exact values in the data table, newest first: the end of the preview, the 6 days, the 3 hours, now – the
-  // figure the list shows –, then the steps measured; the steps before the measurement are gaps
+  // the exact values in the data table, newest first: the end of the preview 24 hours after now, the 3 hours, now –
+  // the figure the list shows –, then the steps measured in the 24 hours before now and the step that holds the left
+  // end of the axis (one step fewer once the clock passed the end of the read range); the steps before the
+  // measurement are gaps
   await history.getByTestId('monitoring.chart.table-toggle').click();
   const rows = history.getByTestId('monitoring.chart.table.row');
-  await expect(rows).toHaveCount(288 + 4);
+  await expect(rows.nth(2)).toHaveAttribute('data-kind', 'now');
+  expect([288 + 3, 289 + 3]).toContain(await rows.count());
   await expect(rows.first()).toHaveAttribute('data-kind', 'preview');
   await expect(rows.first()).toContainText('· preview');
-  await expect(rows.first()).toContainText('100%');
-  await expect(rows.nth(2)).toContainText('50%');
-  await expect(rows.nth(3)).toHaveAttribute('data-kind', 'now');
-  await expect(rows.nth(3)).toContainText('29.5%');
+  await expect(rows.first()).toContainText('50%');
+  await expect(rows.nth(1)).toContainText('50%');
+  await expect(rows.nth(2)).toContainText('29.5%');
   expect(await layoutProblems(page)).toEqual([]);
   // off: the chart is the course alone (the table stays open)
   await toggle.uncheck();

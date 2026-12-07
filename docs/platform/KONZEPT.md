@@ -800,7 +800,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
   noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
-  [E-58](#e-58)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
+  [E-59](#e-59)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3).
 
@@ -820,7 +820,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
   hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
-  [E-58](#e-58)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
+  [E-59](#e-59)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
   (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
   Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
 
@@ -1704,16 +1704,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-58"></a>
+<a id="e-59"></a>
 
-### E-58 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
+### E-59 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
 
 - **Datum:** 2026-12-04
 - **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein

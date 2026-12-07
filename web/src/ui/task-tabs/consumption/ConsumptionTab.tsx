@@ -13,7 +13,7 @@
 // never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
 // reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
 // never measured says "not measured", never 0. The real charges of the task (its total and per session) are on the tab
-// "Costs" only (rule E-58, ADR-642: until then this tab repeated them). Every session row also names
+// "Costs" only (rule E-59, ADR-642: until then this tab repeated them). Every session row also names
 // the Claude subscriptions that served it with their figures (ADR-103 section 5, `ui/subscriptions/served.ts`).
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';

@@ -96,7 +96,7 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
   return (
     <>
       {/* every subscription of the user with what is left, the own one included, is on the overview of the category
-          "AI subscriptions" only (rule E-58, ADR-642): here a link to it, never a second rendering */}
+          "AI subscriptions" only (rule E-59, ADR-642): here a link to it, never a second rendering */}
       <Link
         to="/subscriptions"
         className="flex min-h-11 items-center self-start underline"

@@ -1,4 +1,4 @@
-// U-WEB-one-place (rule E-58, ADR-642, REVIEW.md "Every view in one place"): every view of a thing in the web client
+// U-WEB-one-place (rule E-59, ADR-642, REVIEW.md "Every view in one place"): every view of a thing in the web client
 // exists in exactly one place; elsewhere at most a link to it. This check keeps the navigation tree and the rule:
 // - every route is a page of exactly one navigation entry (its place in the tree), or one of the named pages outside
 //   the main navigation;

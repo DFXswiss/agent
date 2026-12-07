@@ -1,5 +1,5 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68), the overview of the category "AI subscriptions" and
-// the one place of the subscriptions in the app (rule E-58, ADR-642): every subscription once (06-web.md section 12.3b,
+// the one place of the subscriptions in the app (rule E-59, ADR-642): every subscription once (06-web.md section 12.3b,
 // 2026-12-02), in two categories by its use (`sections`: "DFX Workspace" – the ones sessions may use – and "View only"
 // – "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 // subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
@@ -10,8 +10,9 @@
 // left first. The table that showed the same subscriptions a second time is gone: what only it showed is on the third
 // level. At the very top, above the categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section
 // 3c, 2026-12-02): one line per category and provider, each the total the categories below show, following the switch
-// "Fable", with the preview of the next 7 days (ADR-091 section 3d: how each line recovers without further use, and
-// when it reaches 50, 75 and 100 % free). Only the user reads it (the data are the user's own, `loadSubscriptions`).
+// "Fable", with the preview as long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers
+// without further use, and when it reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are
+// the user's own, `loadSubscriptions`).
 // "Log in now" opens the login dialog of KOR-69 (ADR-090 section 2: the login runs on a platform device, the user opens
 // the link and pastes the code); "Add subscription" leads to the page "Manage subscriptions", the one place of its form
 // (ADR-642). A subscription is never "not readable" (2026-12-01):
@@ -163,7 +164,7 @@ export function SubscriptionsScreen() {
         </>
       )}
       {rows !== null && (
-        // adding one or several is the form of the page "Manage subscriptions", its one place (rule E-58, ADR-642)
+        // adding one or several is the form of the page "Manage subscriptions", its one place (rule E-59, ADR-642)
         <Link
           className="inline-flex min-h-11 items-center self-start underline"
           to="/subscriptions/manage"
