@@ -23,12 +23,14 @@ import { colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from
 export const HEIGHT = 200;
 
 /** The point the cursor at `seconds` stands on: in a bar chart the bar it is in (`barIndex`), else as `stepIndex`. */
-export const pointIndex = (
+export function pointIndex(
   x: ArrayLike<number>,
   seconds: number,
   props: Pick<ChartProps, 'bars' | 'preview'>,
   closest: number,
-): number => (props.bars === undefined ? stepIndex(x, seconds, props.preview, closest) : barIndex(x, seconds, closest));
+): number {
+  return props.bars === undefined ? stepIndex(x, seconds, props.preview, closest) : barIndex(x, seconds, closest);
+}
 
 function tooltipPlugin(
   current: { readonly current: ChartProps },
@@ -142,7 +144,7 @@ export const xRange = (preview: ChartProps['preview'], min: number, max: number,
 };
 
 /** A series of a bar chart: filled bars from each point on (`ChartProps.bars`), in the colour of its position. */
-const barSeries = (label: string, index: number, value: uPlot.Series['value']): uPlot.Series => ({
+const barSeries = (label: string, index: number, value: NonNullable<uPlot.Series['value']>): uPlot.Series => ({
   label,
   stroke: colorOf(index),
   fill: colorOf(index),

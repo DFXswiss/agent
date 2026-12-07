@@ -45,11 +45,10 @@ export function barKey(key: string, current: number | null, count: number): numb
  *  number of bars, so 90 days of hours are no list of 2161 elements. */
 export function sparkBars(values: readonly (number | null)[], max: number, width: number, height: number): string {
   const step = width / Math.max(values.length, 1);
-  return values
-    .flatMap((value, index) => {
-      if (value === null || value <= 0) return [];
-      const top = (height - (value / max) * height).toFixed(1);
-      return [`M${(index * step).toFixed(1)} ${height} V${top} H${((index + 1) * step).toFixed(1)} V${height} Z`];
-    })
-    .join(' ');
+  const bars = values.flatMap((value, index) => {
+    if (value === null || value <= 0) return [];
+    const top = (height - (value / max) * height).toFixed(1);
+    return [`M${(index * step).toFixed(1)} ${height} V${top} H${((index + 1) * step).toFixed(1)} V${height} Z`];
+  });
+  return bars.join(' ');
 }

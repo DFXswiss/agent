@@ -26,9 +26,9 @@ const iso = (at: number) => new Date(at).toISOString();
 const at = (text: string) => Date.parse(text);
 const ZONE = process.env.TZ;
 
+// the zone of the process comes back after each test (the CI runners' zone is UTC when none is set)
 afterEach(() => {
-  if (ZONE === undefined) delete process.env.TZ;
-  else process.env.TZ = ZONE;
+  process.env.TZ = ZONE ?? 'UTC';
 });
 
 /** A fixed offset of `minutes` east of UTC (as `getTimezoneOffset` counts it: the negative). */
