@@ -42,16 +42,16 @@ Each run first repeats the quota reads of the `429` checks the usage endpoint di
 run.
 
 **Refused access** (HOT-26, `renew`; ADR-092 section 5, ADR-081 section 4 point 7): a main session whose access the
-provider refused (`401` after a renewal revoked the former token, `model.revocation`) holds its prompts from that
-record on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
+provider refused (`401` after a renewal revoked the former token, `model.revocation`) holds its prompts from that record
+on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
 (`model.gateways.refresh`: the renewed record or file of the same subscription, else another usable file of the
 operator's pool by the rules of ADR-052) and, as soon as a valid access is there (`revocation.renewed`), hands it the
 renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. The
-sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn and
-its typed flag (`acting.continue_turn`, audit `session.continued`; HOT-51 point 7): the continued turn names that
-person in the audit only, its connections follow the task (the owner's released records, KONZEPT E-58, ADR-636).
-Towards a hub with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives
-the task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
+sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn and its
+typed flag (`acting.continue_turn`, audit `session.continued`; HOT-51 point 7): the continued turn names that person in
+the audit only, its connections follow the task (the owner's released records, KONZEPT E-58, ADR-636). Towards a hub
+with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives the
+task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
 within `revocation.WAIT_S`, or when the session ended, the refusal is given up: the error stays visible as before and
 the held prompts are delivered. The session is never suspended for it and no `runner.model_pause` row is written.
 
