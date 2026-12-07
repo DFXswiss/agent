@@ -192,6 +192,13 @@
 # ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
 # for the reset once it is used up. The panel "GitHub quota" of the devices
 # dashboard shows which type of work used it.
+#
+# agent-runner-github-identity-foreign (critical, 0m). A GitHub step or round
+# of a task chose another person's own GitHub account and was refused
+# (ADR-628): increase of agent_runner_github_identity_foreign_total within 15
+# minutes. One refusal is enough; nothing reached GitHub with that account. The
+# runner log line runner.alert github_identity_foreign names the operation, the
+# task, the session and the source of the choice.
 
 apiVersion: 1
 

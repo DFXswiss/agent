@@ -36,6 +36,7 @@ UIDS = [
     "agent-runner-self-check-failed",
     "agent-runner-agent-start-timeout",
     "agent-runner-reads-slow",
+    "agent-runner-github-identity-foreign",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
