@@ -42,6 +42,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  HoursChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -102,7 +103,11 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the files a composer is about to send – a part of each composer',
   },
   Chart: {
-    modules: ['src/ui/screens/monitoring/EntityCharts.tsx', 'src/ui/subscriptions/FreePreview.tsx'],
+    modules: [
+      'src/ui/screens/monitoring/EntityCharts.tsx',
+      'src/ui/subscriptions/FreePreview.tsx',
+      'src/ui/subscriptions/HoursChart.tsx',
+    ],
     reason: 'the chart building block (it shows the series it is given)',
   },
   ToggleGroup: { modules: [], reason: 'the switch building block between two views of a page (it shows no data)' },
