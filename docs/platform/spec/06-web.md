@@ -488,7 +488,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
   the step that holds now, so its point is the total the categories show; a record used up until a release that has
   passed by then is usable again –; a step in which no subscription of a line was measured in the step or at most 30
-  minutes before its end (now for the current step) is a gap. Read when shown, when
+  minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
+  when shown, when
   the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button

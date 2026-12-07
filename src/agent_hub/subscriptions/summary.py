@@ -49,8 +49,9 @@ the 7 days.
 **Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
 `agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
 (now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
-bisection, `measured`; `course_charts` computes both variants from one lookup per step), null for a step in which no
-subscription of the line was measured in the step or at most `STALE_MS` before its end. The route reads in its
+bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
+where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
+in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
 transaction (`read`) and computes afterwards (`compute`).
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is

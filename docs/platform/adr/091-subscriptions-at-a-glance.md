@@ -218,7 +218,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    is the figure the page shows. So the chart follows "Fable" without a second series. A step in which no
    subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
    rounds) before its end,
-   now for the current step – is a gap, never a line over a time in which nothing was measured. The
+   now for the current step – is a gap, never a line over a time in which nothing was measured; so is a step that
+   starts after the hub's now (a span may reach beyond it), which has no measurement yet. The
    ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
    90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
    chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of

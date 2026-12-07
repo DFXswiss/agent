@@ -561,7 +561,7 @@
           "anyOf": [
             {
               "type": "object",
-              "description": "per line its total at the end of each step of the span (now for the step that holds now), `x` the start of each step; null for a step in which no subscription of the line was measured in the step or at most 30 minutes before its end",
+              "description": "per line its total at the end of each step of the span (now for the step that holds now), `x` the start of each step; null for a step in which no subscription of the line was measured in the step or at most 30 minutes before its end, and for a step that starts after the hub's now",
               "properties": {
                 "since": {
                   "$ref": "../common.json#/$defs/time"

@@ -734,7 +734,8 @@ def test_the_course_of_200_subscriptions_over_90_days_takes_little_time() -> Non
     found = summary.compute(summary.Inputs(rows, Course(records, {})), query, now)
     elapsed = time.perf_counter() - started
     assert len(found["general"]["history"]["x"]) == 361
-    assert elapsed < 1.5
+    # about 1 s here; it took 2.2-2.7 s before the figures were kept per row (the bound leaves room for a slow runner)
+    assert elapsed < 2.0
 
 
 def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
