@@ -2462,7 +2462,9 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 > operation of this section that needs a credential (the GitHub operations, `mail.find` of §12.2, `dfx.debug` of
 > §12.3) is executed by the central executor for sessions on platform devices, never with a credential opened on a
 > runner device of the platform; the runner keeps the operations that act on VMs and carries only ciphertext for the
-> workspace transfers of `github.checkout` and `github.commit`. Devices of an organization are the recorded exception
+> workspace transfers of `github.checkout`, `github.bundle` and `github.merge_base` (central executor to the guest's
+> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor); a guest without a boot key
+> keeps the old path until its VM moves to a golden of P3 or later (ADR-538 §4). Devices of an organization are the recorded exception
 > of ADR-538 §6 until open decision D-538-1. This section describes the state built today.
 
 Pipeline for every `request_operation`:
@@ -2983,6 +2985,11 @@ for it. The relay also stops once the verified log no longer shows the organizat
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
 ### 17.7 The hosted orchestrator across a pause and a VM switch (ADR-320 §4)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-59](../KONZEPT.md#e-59), step P4): the
+> guest seals the orchestrator's state to the central executor, which opens it for the move and seals it to the boot
+> key of the new VM's guest; the runner stores and carries only that ciphertext and no longer seals it under `CK`
+> (`runner.orchestrator_state` is emptied with the strip). The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
 a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is

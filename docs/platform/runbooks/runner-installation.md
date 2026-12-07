@@ -247,6 +247,10 @@ lose model access.
    to a platform device without a central certificate; the hub has deleted the sealed `CK` rows of every epoch of the
    platform key of ADR-470 whose `CK` the central family holds, and refuses that device's credential reads and change
    notices. `agent-hub platform key` lists no wrap for a runner device.
+5. Every VM of the device runs a guest of P3 or later, which has the boot key of ADR-538 §3: `agent-runner doctor`
+   reports `guest_stand` as `supported` with the minimum stand of P3, and `agent-runner status` lists no VM of an
+   older stand (replace such a VM with `agent-runner vm replace` once it is idle). A session on an older guest would
+   lose its model access and its operations after the strip.
 
 **Steps** (administrator account unless noted; `<runner account>`, `<runner home>` and `<venv>` as in §1–§3):
 
@@ -261,7 +265,8 @@ lose model access.
    `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `MAC_MDM_COMMAND` with
    the MDM credential its connector reads): `doctor` cannot see these files once their settings are gone.
 2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
-   running sessions are suspended with `device_restart` and resume on the central relay with their next prompt).
+   running sessions are suspended with `device_restart` and resume on the central relay with their next prompt; their
+   guests have a boot key by precondition 5).
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
    on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the

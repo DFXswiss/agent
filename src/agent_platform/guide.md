@@ -670,7 +670,8 @@ of this computer (`gh auth token`; none: `github_login_missing`), and `github co
 already has: the GitHub CLI login (`gh auth token | agent-platform github connect --token -`) or a personal access
 token (a fine-grained one limited to the repositories the agents need is recommended). The token is read from stdin
 only, never from the command line; it goes only into the request sealed to the execution device, which checks it at
-GitHub and stores it encrypted. The result names the login, the scopes and `source: token`, or a `failure` such as
+GitHub and stores it encrypted (target of rule E-59, ADR-538: that device is the central executor of the platform,
+never a runner device). The result names the login, the scopes and `source: token`, or a `failure` such as
 `token_refused` (revoked, expired or unknown), `scope_missing` (no `repo` scope) or `sso_required` (authorize the token
 for the organization's SSO at GitHub first). Use a token only when your user asks for it. `github disconnect` says
 whether the devices revoke the token at GitHub (`revoked_at_github`); a token the platform did not mint stays valid
@@ -737,7 +738,8 @@ only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 c
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs). Nothing is
 released by default: a session can read a mailbox only once it is released to the workgroup of its task, and only
 while its owner has access to that workgroup. `mailbox list` names a hub mirror of the release that differs from the
-sealed one (`mirror`); the sealed one decides.
+sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
+rule E-59 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

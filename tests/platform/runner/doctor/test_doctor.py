@@ -784,8 +784,15 @@ STORE_ROWS = {
     "operator_github_user": "INSERT INTO runner.operator_github_user (user_hmac) VALUES (%s)",
     "mailbox_seen": "INSERT INTO runner.mailbox_seen (id, owner_id, version) VALUES (gen_random_uuid(), %s, 1)",
     "operator_origin": "INSERT INTO runner.operator_origin (session_id) VALUES (%s)",
+    "orchestrator_state": (
+        "WITH o AS (INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+        " VALUES (gen_random_uuid(), gen_random_uuid(), 'registered', now()) RETURNING session_id, pairing_id)"
+        " INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at)"
+        " SELECT session_id, pairing_id, gen_random_uuid(), 1, '\\x00'::bytea, %s, now() FROM o"
+    ),
 }
-"""A row of four credential tables (`checks.CREDENTIAL_TABLES`) of different columns."""
+"""A row of five credential tables (`checks.CREDENTIAL_TABLES`) of different columns; the state of an orchestrator
+needs its orchestrator row, which is no credential table."""
 UUID_VALUED = frozenset({"mailbox_seen", "operator_origin"})
 
 
