@@ -1372,7 +1372,7 @@ holds in every browser; the top nodes follow the best placed task each holds, al
 since) reads the tree again after two seconds, at most once every 30 seconds. The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
-to the task.
+to the task. View type of the UI health report: `starts`.
 
 ### 5.4 Operations tab
 
