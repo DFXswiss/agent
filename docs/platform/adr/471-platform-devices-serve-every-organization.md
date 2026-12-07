@@ -135,8 +135,9 @@ chose are unchanged.
 *Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
 CPU comes before the RAM - a device whose CPU load with its starts in flight is over its bound after every other one,
 then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
-free RAM in whole session VMs as above. Both steps are measured from the best device among those that tie on the keys
-before them (last resort, catching up, CPU over, memory short), not among all candidates.*
+free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
+before it (last resort, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
+candidates.*
 
 ### 5. Visible
 

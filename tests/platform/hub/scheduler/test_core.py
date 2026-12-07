@@ -486,6 +486,15 @@ CPU_TABLE: list[tuple[str, list[Candidate], str]] = [
         ],
         A,
     ),
+    (
+        "a device a CPU step behind does not move the RAM step",
+        [
+            busy(A, 50, vm="running", host_free=100 * GIB),
+            busy(B, 52, host_free=105 * GIB),
+            busy(C, 90, host_free=200 * GIB),
+        ],
+        A,
+    ),
 ]
 
 

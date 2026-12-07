@@ -49,7 +49,8 @@ the level (a running VM of the workgroup first), slots, VM memory, device ID. Th
 
 What jitters is held off by steps, not by a time average: the headroom counts in steps of 20 points measured from the
 best device - the device with the most headroom among those that tie on the keys before the step (last resort,
-catching up, CPU over, memory short; section 1), so a device that already lost on such a key, such as an idle small
+catching up, CPU over, memory short; section 1; the RAM step likewise among those that also share the CPU step), so a
+device that already lost on such a key, such as an idle small
 device short of memory, never moves the steps of the others. A device within 20 points of the best one ranks alike
 with it, and there the RAM and the level decide (a running VM of the workgroup, no new VM elsewhere), as with the RAM
 step of ADR-471. One session moves a device of 36 cores by about 2 points, so a device in the best step leaves it only
@@ -78,10 +79,11 @@ because the hub sends the session there already.
 6. free host RAM below the best device's in steps of 8 GiB (ADR-471);
 7. level, free slots, free VM memory, device ID - unchanged.
 
-The best device of keys 5 and 6 is taken among the candidates that tie on keys 1-4 (`core._group`), not among all of
-them: the steps only ever compare such devices. For the RAM step of ADR-471 this changes the reference when a device
-that is the last resort, catching up, over its CPU bound or short of memory has the most free RAM; before, such a
-device could split two devices within a few GiB of each other into two steps.
+Each step is measured from the best device among the candidates that tie on every key before it, not among all of
+them (`core._keyed`): key 5 within those that tie on keys 1-4 (`core._group`), key 6 within those that tie on keys 1-5.
+A step only ever compares such devices. For the RAM step of ADR-471 this changes the reference when a device that is
+the last resort, catching up, over its CPU bound, short of memory or a CPU step behind has the most free RAM; before,
+such a device could split two devices within a few GiB of each other into two steps, and a new VM started for them.
 
 A runner that does not report its load and bound counts as on its bound (headroom 0, not over); one without `cpus`
 adds nothing for its starts. A device a person chose (`placement`) is the only candidate, so the order does not apply;

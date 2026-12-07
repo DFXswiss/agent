@@ -28,14 +28,15 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   starting will add, `SESSION_LOAD_PCT` per session) measured from the device with the most of it in steps of
   `CPU_STEP_PCT` points, then the free RAM of the real host measured from the device with the most of it, in whole
   session VMs (`SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the level decides there; a runner
-  that does not report `memory_free_mib` counts as having none). Both steps are measured from the best device among
-  those that tie on the keys before them (last resort, catching up, CPU over, memory short: `_group`), so a device that
-  already lost on such a key never moves the steps of the others. Then (level, most free slots, most free VM memory
-  budget, smallest device ID); the first one wins. A runner that does not report its CPU load and bound counts as on
-  its bound (headroom 0, not over). Every placement names the facts of the chosen device and, for every other usable
-  device, the first key it lost on (`Placement.detail`, the hub's placement log). Before that order, a device whose
-  inbox is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope,
-  so a new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
+  that does not report `memory_free_mib` counts as having none). Each step is measured from the best device among
+  those that tie on every key before it (the CPU step: last resort, catching up, CPU over, memory short; the RAM step:
+  these and the CPU step), so a device that already lost on an earlier key never moves the step of the others. Then
+  (level, most free slots, most free VM memory budget, smallest device ID); the first one wins. A runner that does not
+  report its CPU load and bound counts as on its bound (headroom 0, not over). Every placement names the facts of the
+  chosen device and, for every other usable device, the first key it lost on (`Placement.detail`, the hub's placement
+  log). Before that order, a device whose inbox is still catching up on the workgroup's scope
+  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
+  goes after every device with room (levels 1-3) and before the level-4
   devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
   skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
   would only start later. Estimates:
@@ -363,49 +364,53 @@ KEY_NAMES = (
     "vm_memory",
     "device_id",
 )
-"""The names of the keys of the scheduler order (`_keys`), as the placement log names them."""
+"""The names of the keys of the scheduler order (`_keyed`), as the placement log names them."""
 
 
 def _group(item: Candidate, fit: Fit) -> tuple[bool, bool, bool, bool]:
-    """The first four keys of the order (last resort, catching up, CPU over, memory short): the steps of CPU and RAM
-    only ever compare devices that tie on them, so each such group measures its steps from its own best device."""
+    """The first four keys of the order (last resort, catching up, CPU over, memory short)."""
     return (fit.level == LAST_RESORT, item.catching_up, item.cpu_over, item.capacity.memory_short)
 
 
-def _keys(item: Candidate, fit: Fit, best_cpu: int, best_ram: int) -> tuple[Any, ...]:
-    """The sort key of a usable candidate (module docstring; the names are `KEY_NAMES`); `best_cpu` and `best_ram` are
-    the most CPU headroom and free host RAM within the candidate's group (`_group`)."""
-    return (
-        *_group(item, fit),
-        # steps of CPU headroom below the best device of the group (ADR-626): within one step the RAM and the level
-        # decide
-        (best_cpu - item.cpu_headroom_pct()) // CPU_STEP_PCT,
-        # whole session VMs less free RAM than the best device of the group (ADR-471): within one VM the level decides
-        (best_ram - item.capacity.host_free_mib) // SPACE_STEP_MIB,
-        fit.level,
-        -fit.slots_free,
-        -item.capacity.free_memory_mib,
-        item.device_id,
-    )
+def _best(values: Iterable[tuple[tuple[Any, ...], int]]) -> dict[tuple[Any, ...], int]:
+    """The largest value per group: the reference a step is measured from."""
+    best: dict[tuple[Any, ...], int] = {}
+    for group, value in values:
+        best[group] = max(best.get(group, value), value)
+    return best
 
 
 def _keyed(candidates: Iterable[Candidate]) -> list[tuple[tuple[Any, ...], Candidate, Fit]]:
-    """The usable candidates with their sort key and fit, in scheduler order."""
+    """The usable candidates with their sort key (module docstring; the names are `KEY_NAMES`) and fit, in scheduler
+    order. Each step is measured from the best device among those that tie on every key before it, so a device that
+    already lost on an earlier key never moves the step of the others: the CPU step within the devices that tie on the
+    first four keys (`_group`), the RAM step within those that tie on these and the CPU step as well."""
     found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
-    usable = [(item, fit) for item, fit in found if fit.level > 0]
-    best_cpu: dict[tuple[bool, ...], int] = {}
-    best_ram: dict[tuple[bool, ...], int] = {}
-    for item, fit in usable:
-        group = _group(item, fit)
-        best_cpu[group] = max(best_cpu.get(group, item.cpu_headroom_pct()), item.cpu_headroom_pct())
-        best_ram[group] = max(best_ram.get(group, item.capacity.host_free_mib), item.capacity.host_free_mib)
-    return sorted(
+    usable = [(item, fit, _group(item, fit)) for item, fit in found if fit.level > 0]
+    best_cpu = _best((group, item.cpu_headroom_pct()) for item, _fit, group in usable)
+    # steps of CPU headroom below the best device (ADR-626): within one step the RAM and the level decide
+    stepped = [
+        (item, fit, (*group, (best_cpu[group] - item.cpu_headroom_pct()) // CPU_STEP_PCT))
+        for item, fit, group in usable
+    ]
+    best_ram = _best((head, item.capacity.host_free_mib) for item, _fit, head in stepped)
+    rows = [
         (
-            (_keys(item, fit, best_cpu[_group(item, fit)], best_ram[_group(item, fit)]), item, fit)
-            for item, fit in usable
-        ),
-        key=lambda row: row[0],
-    )
+            (
+                *head,
+                # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
+                (best_ram[head] - item.capacity.host_free_mib) // SPACE_STEP_MIB,
+                fit.level,
+                -fit.slots_free,
+                -item.capacity.free_memory_mib,
+                item.device_id,
+            ),
+            item,
+            fit,
+        )
+        for item, fit, head in stepped
+    ]
+    return sorted(rows, key=lambda row: row[0])
 
 
 def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:

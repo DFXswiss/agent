@@ -347,8 +347,8 @@ of one core per session the hub placed there that does not work yet (states `req
 `resuming`, every workgroup), divided by `cpus`; a device short of memory (the memory half of the capacity warning
 below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
-the most of it, in steps of one session VM (8 GiB) - both steps measured from the best device among those that tie on
-the keys before them (last resort, catching up, CPU over, memory short); the level; the most `vm_slots_free`; the most
+the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
+every key before it (last resort, catching up, CPU over, memory short, and for the RAM step the CPU step); the level; the most `vm_slots_free`; the most
 free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
 bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
 resort and not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
