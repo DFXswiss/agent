@@ -569,8 +569,9 @@ machine-id at first boot (cloud-init new instance-id).
   boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
-  refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so
-  the hub places new sessions on another device while this one has a queue.
+  refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
+  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
+  queue; its warning then names the queue (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).
@@ -627,9 +628,10 @@ session puts there itself is its own business (addendum 1).
 - Session panel "Work VM" (stage d, `WorkvmPanel`, between the session header and its tabs, also on phones): the
   state of the session's VM – `none`, `starting` (a `workvm.request` operation row of the session is open and no VM
   of the session runs: countdown to the 10 s target with ring and digits, "delayed" after it), `running`, `deleted`
-  with its reason –, size (CPU, RAM, disk), the runtime of this VM (ticking every second while it runs), a note on
-  how it ends, and the session's runs (latest `workvm.run` per job, newest first, with state, exit code, duration and
-  the stored output tail) in a collapsed list. An implicit request (`workvm_exec` without a VM) has no operation
+  with its reason –, size (CPU, RAM, disk), the runtime of this VM (ticking every second while it runs) and a note on
+  how it ends. The session's runs and test runs are the `workvm.run` and `test.run` items of its chat, their one place
+  on the page ([ADR-642](../adr/642-every-view-in-one-place.md): until then the panel listed them a second time in a
+  collapsed list). An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
@@ -648,7 +650,7 @@ session puts there itself is its own business (addendum 1).
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
-  full log; the work VM panel lists the session's runs. The log viewer fetches chunks on demand (`GET
+  full log; the session's chat lists its runs (ADR-642). The log viewer fetches chunks on demand (`GET
   /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`), opens them with the workgroup key, shows a window of lines
   and downloads the whole log as a file; it never renders the whole log at once. A `starting` event counts down like an
   open `workvm.request`; `stopped` is shown as "stopped – starts again on the next use".
@@ -688,7 +690,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
   by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
   repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
-- Full suite before Review 1 (E-57, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
+- Full suite before Review 1 (E-59, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
   `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
   no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);

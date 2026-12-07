@@ -245,4 +245,10 @@ export function AgentsSection() {
   );
 }
 
-export const section: SettingsSection = { id: 'agents', order: 20, titleKey: 'agents.title', Component: AgentsSection };
+export const section: SettingsSection = {
+  id: 'agents',
+  page: 'account',
+  order: 20,
+  titleKey: 'agents.title',
+  Component: AgentsSection,
+};

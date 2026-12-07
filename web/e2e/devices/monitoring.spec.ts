@@ -13,6 +13,7 @@ import { addAuthenticator } from '../helpers/authenticator.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+import { openPage } from '../helpers/nav.ts';
 
 const GIB = 1024 ** 3;
 const device = (page: Page, id: string) => page.locator(`[data-testid="monitoring.device"][data-device="${id}"]`);
@@ -75,7 +76,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await seedUsage(user.device, user.session);
   await seedRollups(user.device, [{ entity_kind: 'device', entity_id: user.device, age_h: 72, cpu_ratio_avg: 3 }]);
 
-  await page.getByTestId('shell.nav.monitoring').click();
+  await openPage(page, 'monitoring');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
   const item = device(page, user.device);
   await expect(item.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'true');
@@ -140,8 +141,9 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(table).toContainText('1.25 cores');
   await expect(charts.locator('[data-chart="network"]')).toContainText('Received');
   await expect(charts.getByTestId('monitoring.range.source')).toHaveText('Raw samples, one point per 15 s');
+  // the client asks for the range, the hub answers its window (30-minute steps from the rollups)
   const weekly = page.waitForRequest(
-    (request) => request.url().includes('/v1/monitoring/series') && request.url().includes('step=1800'),
+    (request) => request.url().includes('/v1/monitoring/series') && request.url().includes('range=7d'),
   );
   await charts.getByTestId('monitoring.range.7d').click();
   await weekly;
@@ -159,7 +161,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await newDevice();
   await page.getByTestId('shell.nav.home').click();
   await expect.poll(() => urls.at(-1) ?? '').not.toContain('monitoring=1');
-  await page.getByTestId('shell.nav.monitoring').click();
+  await openPage(page, 'monitoring');
   await expect(item.getByTestId('monitoring.device.capacity-low')).toBeVisible();
   await expect(item.getByTestId('monitoring.device.online')).toHaveAttribute('data-online', 'false');
   await expect(page.getByTestId('monitoring.capacity-warning')).toContainText('1 device');
@@ -181,7 +183,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   ]);
 
   // the monitoring page shows the device, not the session, and one link with the number of unassigned entries
-  await page.getByTestId('shell.nav.monitoring').click();
+  await openPage(page, 'monitoring');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));
   await expect(device(page, user.device)).toBeVisible();
   const link = page.getByTestId('monitoring.unassigned.link');
@@ -238,7 +240,7 @@ test('a member of another org sees the shared device but none of its VMs and ses
   const bobVm = await seedVm(ada.device, bobSession.session_id);
   await seedSamples(ada.device, [{ entity_kind: 'vm', entity_id: bobVm }]);
 
-  await other.getByTestId('shell.nav.monitoring').click();
+  await openPage(other, 'monitoring');
   await expect(other).toHaveURL(new RegExp(`/o/${bob.org}/monitoring$`));
   const shared = device(other, ada.device);
   await expect(shared.getByTestId('monitoring.device.cpu')).toContainText('0.50 cores');

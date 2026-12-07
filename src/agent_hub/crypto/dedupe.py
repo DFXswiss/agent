@@ -16,6 +16,7 @@ the runner (Python) and the web client (TypeScript) produce the same tag for the
 | `subagent.request` | `session` (parent), `prompt` = sha256_hex(UTF-8 purpose || 0x00 || UTF-8 prompt) |
 | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
+| `github.rerun` | `repo`, `run_id`, `run_attempt` (read by the pre-check), `jobs` = `failed` or `all` (ADR-552) |
 
 Repository names are lowercased, branch names lose a leading `refs/heads/`, SHAs are lowercased. A branch or ref
 name that is not printable ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes (canonical JSON is ASCII-only).
@@ -80,6 +81,14 @@ def _session(params: Mapping[str, object]) -> str:
     return field_checks.uuid(params.get("session"))
 
 
+def _jobs(params: Mapping[str, object]) -> str:
+    """`failed` for `failed_only` true or left out, `all` for false (a re-run of the whole run)."""
+    value = params.get("failed_only", True)
+    if not isinstance(value, bool):
+        fail("header_invalid")
+    return "failed" if value else "all"
+
+
 _BUILDERS: dict[str, Callable[[Mapping[str, object]], dict[str, object]]] = {
     "github.checkout": lambda p: {"repo": _repo(p), "ref": _sha(p, "ref"), "session": _session(p)},
     "github.create_branch": lambda p: {"repo": _repo(p), "branch": _branch(p, "branch")},
@@ -119,6 +128,12 @@ _BUILDERS: dict[str, Callable[[Mapping[str, object]], dict[str, object]]] = {
         "repo": _repo(p),
         "number": require_int(p.get("number"), 1),
         "head_sha": _sha(p, "head_sha"),
+    },
+    "github.rerun": lambda p: {
+        "repo": _repo(p),
+        "run_id": require_int(p.get("run_id"), 1),
+        "run_attempt": require_int(p.get("run_attempt"), 1),
+        "jobs": _jobs(p),
     },
 }
 DEDUPE_TYPES = frozenset(_BUILDERS)

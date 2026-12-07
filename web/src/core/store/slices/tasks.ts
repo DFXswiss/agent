@@ -55,6 +55,9 @@ export interface TaskRow {
    * merged; absent otherwise and from an older hub.
    */
   readonly no_pr_at?: string;
+  /** The step a person may take while the task waits for a place to run (contracts/changes/ATTENTION-STATE.md):
+   *  assign a device, or let the platform choose; absent for every other task. */
+  readonly waiting_action?: 'assign' | 'automatic';
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

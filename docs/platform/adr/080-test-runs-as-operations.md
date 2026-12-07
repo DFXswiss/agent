@@ -128,8 +128,9 @@ Status: Accepted (2026-11-24)
   the countdown as for `workvm.request`.
 - Event `test.run` (scope `wg`, author the device): written when a run starts (`running`) and when it ends, with the
   result fields plus `operation_id`, `kind`, `command` (≤ 4096 characters), `cwd`, `size`, `started_at`, `ended_at`.
-  Web: chat card "Tests: 3 failed – open log", the operation card, the session's runs in the work VM panel, a windowed
-  log viewer with download. `agent-platform test list|show|log`.
+  Web: chat card "Tests: 3 failed – open log", the operation card, a windowed log viewer with download (the list of
+  the session's runs in the work VM panel is gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the
+  session's chat lists them). `agent-platform test list|show|log`.
 
 ## Consequences
 - The hub learns no content: run results and logs are encrypted; the hub stores the operation record, sealed chunks

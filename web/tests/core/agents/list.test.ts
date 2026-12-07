@@ -169,13 +169,16 @@ describe('revoking', () => {
 });
 
 describe('agentChanges', () => {
-  const note = (id: string, kind: string, ref: string | null) => ({
+  // the hub's detail of the row (rule E-58); the client reads no reference
+  const note = (id: string, kind: string, action: string | null) => ({
     notification_id: id,
     kind,
     org_id: null,
     wg_id: null,
     task_id: null,
-    ref,
+    ref: null,
+    detail: action === null ? null : { action, agent: OTHER, target: AGENT },
+    target: { kind: 'settings' },
     created_at: T,
     read_at: null,
   });
@@ -183,11 +186,11 @@ describe('agentChanges', () => {
   it('counts the notifications of a remote pairing or a revoked agent (ADR-067 section 4.4)', () => {
     expect(agentChanges({})).toBe(0);
     const rows = {
-      a: note('a', 'agent.account_change', `agent_paired_remote::${AGENT}`),
-      b: note('b', 'agent.account_change', `agent_revoked:${OTHER}:${AGENT}`),
-      c: note('c', 'agent.account_change', `passkey_removed:${OTHER}:x`),
+      a: note('a', 'agent.account_change', 'agent_paired_remote'),
+      b: note('b', 'agent.account_change', 'agent_revoked'),
+      c: note('c', 'agent.account_change', 'passkey_removed'),
       d: note('d', 'agent.account_change', null),
-      e: note('e', 'whiteboard.entry', 'agent_paired_remote::x'),
+      e: note('e', 'whiteboard.entry', 'agent_paired_remote'),
     };
     expect(agentChanges(rows)).toBe(2);
   });

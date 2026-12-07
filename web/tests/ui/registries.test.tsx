@@ -41,6 +41,13 @@ describe('settings sections (src/ui/settings/sections/<area>/)', () => {
 
   it('refuses malformed sections', () => {
     expect(() => settingsSections({ './x/index.tsx': { section: { id: 'x', order: 1 } } })).toThrow('section');
+    // every section names one of the pages (ADR-642)
+    const Component = () => null;
+    const shaped = { id: 'x', order: 1, titleKey: 'x.title', Component };
+    expect(() => settingsSections({ './x/index.tsx': { section: shaped } })).toThrow('section');
+    expect(() => settingsSections({ './x/index.tsx': { section: { ...shaped, page: 'elsewhere' } } })).toThrow(
+      'section',
+    );
   });
 });
 

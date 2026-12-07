@@ -39,5 +39,19 @@
   "offline.announce": "You are offline",
   "remote-agent": "One of your orchestrators runs on another computer ({host}), connected {time}.",
   "remote-agent.unknown-host": "unknown computer",
-  "remote-agent.disconnect": "Disconnect"
+  "remote-agent.disconnect": "Disconnect",
+  "category.work": "Tasks",
+  "category.ai": "AI subscriptions",
+  "category.org": "Organization",
+  "category.watch": "Monitoring and audit",
+  "category.account": "Account",
+  "page.tasks": "All tasks",
+  "page.subscriptions": "Overview",
+  "page.usage": "Who used how much",
+  "page.manage": "Manage subscriptions",
+  "page.access": "Model access",
+  "page.account": "Account and security",
+  "page.preferences": "Preferences",
+  "page.connections": "Connections",
+  "link.subscriptions": "Go to your AI subscriptions"
 }

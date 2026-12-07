@@ -21,6 +21,7 @@ import {
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
 import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
+import { record } from '../attention/rows';
 import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
@@ -65,6 +66,32 @@ describe('loadTasks', () => {
     expect(t.client.calls).toHaveLength(2);
     expect(await loadTasks(t.context, t.wg, null)).toHaveLength(1);
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
+  });
+
+  it('takes the attention record each row carries into the attention store, never into the task row', async () => {
+    const t = await taskWorld();
+    const other = 'o2';
+    const rows = [
+      { ...taskRow(t, { task_id: 'a' }), attention: record('a', { category: 'done', reason: 'idle' }) },
+      // a row of another organization keeps its own org
+      {
+        ...taskRow(t, { task_id: 'b', org_id: other }),
+        attention: record('b', { category: 'working', reason: 'working' }),
+      },
+      // another task's record, a malformed one and none at all are left out
+      { ...taskRow(t, { task_id: 'c' }), attention: record('x') },
+      { ...taskRow(t, { task_id: 'd' }), attention: { task_id: 'd' } },
+      { ...taskRow(t, { task_id: 'e' }), attention: null },
+      taskRow(t, { task_id: 'f' }),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => page(rows));
+    const loaded = await loadTasks(t.context, t.wg, null);
+    expect(loaded.map((row) => row.task_id)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    for (const row of loaded) expect(row).not.toHaveProperty('attention');
+    const attention = t.store.getState().attention;
+    expect(Object.keys(attention.rows).sort()).toEqual(['a', 'b']);
+    expect(attention.rows.a!.agent_state).toBe('result');
+    expect(attention.orgs).toEqual({ a: t.org, b: other });
   });
 
   it('refreshes the first page after a reconnect and keeps the further pages already loaded (KOR-11)', async () => {

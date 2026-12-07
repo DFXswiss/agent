@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-involvement-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/pr-involvement request",
+  "description": "Body of POST /v1/workgroups/{wg}/pr-involvement (03-api.md section 4.6, ADR-650): a person asked a task of the workgroup to work on the pull request; the client's ID of the row, the tag and the sealed body under the workgroup's current epoch (origin user:<person>).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "tag": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "sealed": {
+      "$ref": "objects.json#/$defs/pr_link_sealed"
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "role": {
+      "const": "asked"
+    }
+  },
+  "required": [
+    "id",
+    "epoch",
+    "tag",
+    "sealed",
+    "task_id",
+    "role"
+  ],
+  "additionalProperties": false
+}

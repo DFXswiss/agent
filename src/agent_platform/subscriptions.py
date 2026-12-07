@@ -23,8 +23,12 @@ measure only). The token is created on the device and never printed here.
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile.
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
-  `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
-  first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
+  `subscription_id`, `name`, `note` (and `email`) to the device the hub prefers for the purpose `subscription_login`
+  (`subscription_parallel` for a login side by side, `subscription_screen` with `--vnc`; `GET /v1/me/devices`, the
+  default workgroup first, online only; rule E-58: the hub chooses, the tool shows). Without one `no_device` with
+  `reason`: `device_offline` when a device can serve the purpose but none is online (the web's "no device"),
+  `device_outdated` when no device can serve it, `device_not_assigned` without any device or when the verified logs
+  do not confirm the chosen one; the answer is the
   authorization link to open in the user's browser; the result names it as `next` with the command that sends the
   code (`claude login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
   credential and needs no browser.
@@ -65,8 +69,8 @@ measure only). The token is created on the device and never printed here.
   `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
-`subscriptions.parallel` (else `no_device`, `reason: device_outdated`); every `claude.login` to such a device names its
-subscription as the plaintext `slot`, so logins of different subscriptions do not replace each other:
+`subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
+device names its subscription as the plaintext `slot`, so logins of different subscriptions do not replace each other:
 - `subscriptions add` with `--mailbox-host`, `--mailbox-user`, `--mailbox-email` and the password on stdin
   (`--mailbox-password-stdin`, never on the command line), `--org` (use) or the registration (`--register-name`,
   `--birth-date`, `--consent terms|age|marketing`, only what the user gave) first creates the record without a token
@@ -133,7 +137,6 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 
 KIND = "claude_subscription"
-FEATURE = "subscriptions"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
@@ -155,8 +158,10 @@ ESTIMATE_NOTE = (
     "estimated_percent is an estimate: the provider measures the quota per subscription only; each person's share of"
     " the tokens on the subscription in the window times the measured use of the window"
 )
-PARALLEL = "subscriptions.parallel"
-"""The device keys logins by slot, reads the record's mailbox and knows `account`, `verify`, `click` and `relay`."""
+LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parallel", "subscription_screen"
+"""The purposes of `GET /v1/me/devices` for a login (03-api.md section 4.1; the hub computes which device `can`:
+`subscriptions`, with `subscriptions.parallel` - the device keys logins by slot, reads the record's mailbox and knows
+`account`, `verify`, `click` and `relay` - and with `vnc` as well)."""
 CONSENTS = ("terms", "age", "marketing")
 DATE_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
 ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account"})
@@ -410,31 +415,23 @@ def overview(account: Account) -> dict[str, Any]:
 
 
 def _device(account: Account, device: str | None, *, parallel: bool = False, screen: bool = False) -> Target:
-    """The named device, else an online one that announced `subscriptions` (with `parallel`: also
-    `subscriptions.parallel`; with `screen`: also `vnc`), preferring one that runs logins side by side (module
-    docstring)."""
-    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
-    able: dict[str, tuple[bool, bool]] = {}
-    for row in rows:
-        features = row.get("features")
-        if not isinstance(row.get("device_id"), str) or not isinstance(features, list) or FEATURE not in features:
-            continue
-        if (parallel and PARALLEL not in features) or (screen and vnc.FEATURE not in features):
-            continue
-        online, side = able.get(row["device_id"], (False, False))
-        able[row["device_id"]] = (online or row.get("online") is True, side or PARALLEL in features)
-    if device is not None:
-        wanted = uuid_argument(device)
-        if wanted not in able:
-            raise PlatformError("no_device", reason="device_outdated")
-        candidates = [wanted]
-    else:
-        candidates = sorted(able, key=lambda item: (not able[item][0], not able[item][1], item))
-    for candidate in candidates:
-        keys = device_keys(account, candidate)
-        if keys is not None:
-            return candidate, keys, able[candidate][1]
-    raise PlatformError("no_device", reason="device_outdated" if rows else "device_not_assigned")
+    """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
+    `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`; the default
+    workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
+    with `device_not_assigned` (no device at all, or the verified logs do not confirm the chosen one),
+    `device_offline` (a device can serve the login but none is online: the web's "no device") or `device_outdated`
+    (no device can serve it, or the named one cannot)."""
+    purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
+    rows, preferred = devicereq.for_purpose(account, purpose, wg=devicereq.home_wg(account))
+    able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`devicereq.for_purpose`)
+    chosen = preferred if device is None else uuid_argument(device)
+    serves = chosen is not None and purpose in able.get(chosen, [])
+    found = devicereq.confirmed(account, chosen) if serves else None
+    if found is None:
+        offline = device is None and any(purpose in can for can in able.values())
+        reason = "device_not_assigned" if serves or not rows else "device_offline" if offline else "device_outdated"
+        raise PlatformError("no_device", reason=reason)
+    return found[0], found[1], PARALLEL_LOGIN in able[found[0]]
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:

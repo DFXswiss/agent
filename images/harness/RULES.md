@@ -335,6 +335,14 @@ Operation types and parameter examples:
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
   `{"type": "github.list_commits", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `github.get_job_logs` – the failed jobs of GitHub Actions runs with the steps that failed and the parts of their logs
+  around the failures (error annotations, tracebacks, failed tests, the lines before an exit code or a time limit);
+  name one run (`run_id`), or the newest runs of a pull request's head (`number`) or of a ref (`ref`), and optionally
+  part of a job's name (`job`); `cut` and `truncated` say when something was left out:
+  `{"type": "github.get_job_logs", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `github.rerun` – re-run a finished GitHub Actions run of a pull request of this task: its failed jobs, or every job
+  with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
+  `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -369,7 +377,12 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
-  request from a fork wait for the repository's approval. Never run them in a work VM instead.
+  request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of
+  DFXswiss/agent is no failure of the change (section "The full test suite runs only after Review 1").
+- Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
+  re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
+  logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
+  the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## The full test suite runs only after Review 1
@@ -390,6 +403,10 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
+- DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692): until that comment exists, the check
+  `review 1` and the jobs of the run fail with "waiting for the defect-free Review 1 comment of this head". Such a
+  failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold` starts the
+  run again by itself.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

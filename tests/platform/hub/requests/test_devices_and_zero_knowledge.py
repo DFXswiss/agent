@@ -41,6 +41,7 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
         "online": True,
         "last_seen_at": "2026-11-21T11:59:55.123Z",
         "features": ["github.device_flow", "github.ways", "log.admit"],
+        "can": ["github_sign_in"],
     }
     assert by_id[scene.other_device.id]["features"] == []
     assert by_id[scene.other_device.id]["online"] is False

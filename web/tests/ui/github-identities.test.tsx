@@ -259,7 +259,9 @@ const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.o
 
 describe('company accounts', () => {
   it('is in the navigation and shows members the accounts without controls', async () => {
-    expect(nav).toEqual([{ id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav' }]);
+    expect(nav).toEqual([
+      { id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav', category: 'org' },
+    ]);
     const { t, hub } = await setup({ member: true });
     company(hub, COMPANY);
     hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
@@ -430,7 +432,7 @@ describe('company accounts', () => {
     let fail = true;
     t.client.on('GET /v1/me/github-identities', () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { identities: [], defaults: [] };
+      return { identities: [], defaults: [], choices: [] };
     });
     companyPage(t);
     expect(await screen.findByTestId('company-github.load-failed')).toBeVisible();
@@ -611,6 +613,7 @@ describe('workgroup default', () => {
     ]);
     setLog(t.store, t.org, t.world.log!);
     t.client.on(`GET /v1/scopes/${readOnly}/events`, () => ({ events: [], next_after: null }));
+    hub.workgroups.push(readOnly);
     if (chosen)
       hub.defaults = [{ scope: 'wg', scope_id: readOnly, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
     mount(t, wgRoutes as never, `/o/${t.org}/w/${readOnly}/settings`);

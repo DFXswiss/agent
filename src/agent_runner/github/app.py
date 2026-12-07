@@ -6,9 +6,11 @@ one, else its App ID as text (`App.issuer`). The CI controller (`agent_runner.ci
 the company identity share it, and `mint` exchanges a JWT for an installation token.
 
 **The App form of a `github` record** (`contracts/credentials/github.json#/$defs/app_form`): `source: "app"`, `login`
-`<slug>[bot]`, `user_id` of the bot user, `app {app_id, client_id?, slug, private_key, installations[{id, account}]}`;
-no `token`, no `signing_key`. `app_of(body)` reads it (None for any other body or a body that does not fit); only a
-record owned by an organization may use it (`identity.company_app`).
+`<slug>[bot]`, `user_id` of the bot user, `scopes` `[]`, `created_at`, optional `name`, `app {app_id, client_id?, slug,
+private_key, installations[{id, account}]}`; no other field (no `token`, no `signing_key`). `app_of(body)` reads it:
+None for any other body and for every body the schema refuses (`tests/platform/contracts/test_github_app_form.py`
+runs every case of the contract through both); only a record owned by an organization may use it
+(`identity.company_app`).
 
 **Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and
 never written, logged or passed on):
@@ -119,12 +121,19 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
     "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
+    # the runs, jobs and logs of GitHub Actions; a pull request's head or a ref's commit adds a read (`ACTIONS_HEAD`)
+    "github.get_job_logs": {**META, "actions": "read"},
+    # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
+    "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
     "github.read_contents": CONTENTS,
 }
+ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
+"""What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
+`number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
 """What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
 TEXT = frozenset({"contents"})
@@ -225,6 +234,14 @@ ID_MAX = 2**53 - 1
 """The largest ID of the contract (`common.json#/$defs/positive`: an integer JSON numbers keep exactly)."""
 APP_KEYS = frozenset({"app_id", "client_id", "slug", "private_key", "installations"})
 """The fields of the record's `app` object (`contracts/credentials/github.json`, `app_form`); no other is taken."""
+BODY_KEYS = frozenset({"source", "login", "user_id", "scopes", "created_at", "name", "app"})
+"""The top-level fields of the App form; no other is taken (a `token` or `signing_key` makes no App)."""
+TIME_RE = re.compile(
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
+)
+"""`created_at`: `common.json#/$defs/time`."""
+NAME_RE = re.compile(r"^[ -;=?-~]{1,255}$")
+"""`name`: the App's display name, printable ASCII without angle brackets."""
 
 
 def _positive(value: object) -> bool:
@@ -250,9 +267,26 @@ def is_app(body: Mapping[str, Any]) -> bool:
     return body.get("source") == SOURCE
 
 
+def _top_fits(body: Mapping[str, Any]) -> bool:
+    """The top level of the App form apart from `login`, `user_id` and `app`: only its fields, `scopes` exactly `[]`,
+    `created_at` a contract time, `name` (optional) a display name."""
+    created, name = body.get("created_at"), body.get("name", "-")
+    return (
+        is_app(body)
+        and set(body) <= BODY_KEYS
+        and isinstance(body.get("scopes"), list)
+        and body["scopes"] == []
+        and isinstance(created, str)
+        and TIME_RE.fullmatch(created) is not None
+        and isinstance(name, str)
+        and NAME_RE.fullmatch(name) is not None
+    )
+
+
 def app_of(body: Mapping[str, Any]) -> App | None:
-    """The App of a body in the App form, None for any other body or one that does not fit the form."""
-    if not is_app(body) or "token" in body or "signing_key" in body or body.get("scopes", []) != []:
+    """The App of a body in the App form, None for any other body and for every body the schema's `app_form` refuses
+    (`contracts/credentials/github.json`; also a `login` that is not the bot of `app.slug`)."""
+    if not _top_fits(body):
         return None
     raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
     if not isinstance(raw, dict) or not set(raw) <= APP_KEYS or not isinstance(login, str):
@@ -271,7 +305,7 @@ def app_of(body: Mapping[str, Any]) -> App | None:
         or not 64 <= len(key) <= 8192
         or not PEM_RE.fullmatch(key)
         or installations is None
-        or (client_id is not None and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
+        or ("client_id" in raw and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
     ):
         return None
     return App(app_id, slug, key, installations, login, user, client_id)
@@ -328,11 +362,14 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
-    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`)."""
+    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`),
+    `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
     if op_type == "github.get_pull_request" and params.get("brief") is True:
         return BRIEF
+    if op_type == "github.get_job_logs":
+        return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
     if op_type in ("github.create_pull_request", "github.update_pull_request") and isinstance(params.get("body"), str):
         return TEXT
     body = params.get("body")

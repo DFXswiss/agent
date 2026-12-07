@@ -1389,7 +1389,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
                 "timeout_seconds": 3600, "cwd": "."}]}
    ```
 
-   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}` (status context `agent/<name>`), `command` up to 4096
+   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
+   status context `agent/<name>`), `command` up to 4096
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
    3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
@@ -1399,7 +1400,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
-   ([E-57](../KONZEPT.md#e-57), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
+   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
@@ -1415,15 +1416,30 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
-   test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
    does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
+   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). No line of the output
+   goes to GitHub. A status
    GitHub did not take is posted again on the next tick (10 s).
+   **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
+   one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
+   comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
+   `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
+   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
+   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
+   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
+   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
+   every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
+   repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
+   `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
+   `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
    (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
@@ -1463,6 +1479,28 @@ Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.g
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
+
+**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)). GitHub gets states only; the detail of every check
+is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
+every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
+`queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
+encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
+end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`):
+the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`. The status of a definition that does
+not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with
+`unknown_op` (an older runner, whose page would stay empty), until the controller restarts. The
+log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
+`j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
+was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
+command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
+a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
+device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
+and no status. A running check is reported once more when its VM is ready (its start); a final report waits while the
+area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
+15 minutes. A restarted controller follows
+a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
+replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
@@ -1560,7 +1598,8 @@ Name: "agent CI" is the default name of the manifest; app names are unique on Gi
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
 `name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
 configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
-statuses keep their context `agent/<name>` of the check, whatever the app is called.
+statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` per check, by the repository's
+`statuses` (§18.1 step 6) - whatever the app is called.
 
 ### 18.5 Stages
 | Stage | Content | Exit |
@@ -1692,12 +1731,14 @@ for Review 1; without a rule it is still not checked.
   the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
   default `<base>/metrics`, 0755).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,size=][,release=<head>><base>]...`, the fixed task of each, D-12; `release=`
-  repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair
-  that does not fit), `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing
-  `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the
-  whole entry of its repository, so a later install with `--repository` and without `release=` drops the rule, and
-  one without `--repository` keeps the repositories and their rules.
+  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...`, the fixed task
+  of each, D-12; `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules
+  of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit),
+  `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing `client_id`, `app_id`,
+  `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
+  repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
+  puts the repository back on the default `both` (§18.1 step 6), and one without `--repository` keeps the
+  repositories and their rules.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
   all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
