@@ -26,7 +26,8 @@ limit or when the used value exceeds it), the available share of the memory insi
 null without it), and `stale_at` (the moment it turns stale, `ts` plus `STALE_SECONDS`, so a reader that
 counts the age on its own clock greys it without a rule of its own); they are computed when a sample is read, never
 stored, so a sample stored before them gets them as well. Sessions carry the share of the context window their newest
-request used (`context_share`, null without a usage row or a window). Devices carry presence and the capacity fields of
+request used (`context_share`, null without a usage row or a window; the one rule of it,
+`agent_hub.consumption.totals.context_share`, KONZEPT E-58). Devices carry presence and the capacity fields of
 the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the host is really short, ADR-364 - with
 what is short, `capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`) and, once their runner proposed one,
 `name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one) and their
@@ -62,6 +63,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -356,14 +358,6 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
     return found
 
 
-def context_share(usage: Mapping[str, Any] | None) -> float | None:
-    """The share of the context window the session's newest request used (`context_used_tokens` over
-    `context_window_tokens`); None without a usage row or without a window."""
-    if usage is None or usage["context_window_tokens"] <= 0:
-        return None
-    return float(usage["context_used_tokens"]) / float(usage["context_window_tokens"])
-
-
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
     view = org_view(connection, org, user, now, online_seconds)
@@ -411,7 +405,11 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "vm_id": session_vm,
                 "latest": latest,
                 "usage": counted,
-                "context_share": context_share(counted),
+                "context_share": (
+                    None
+                    if counted is None
+                    else context_share(counted["context_used_tokens"], counted["context_window_tokens"])
+                ),
                 "stale": is_stale(latest, now),
             }
         )
