@@ -47,8 +47,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   follows); then `timeout` (`retryable:true`).
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
-  session holds it - a job of another live session, a tool call in progress, or a job the runner did not start
-  (one from before its restart) while another live main session of the task exists; checked under the VM's lock -
+  session holds it - a job of another live session, a tool call in progress, or, while another live main session of
+  the task exists, a job the runner did not start (one from before its restart) or a job list it cannot read; checked
+  under the VM's lock -
   and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
   cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
   running when its VM is deleted or stopped ends `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming
@@ -315,7 +316,8 @@ state file while it waits and asks systemd once, for its answer.
   daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
   once a minute while it is in place, every 10 s while it is away) does not hang at `/var/agent-workvm` and logs
   `runner.workvm volume_missing` at the start.
-  Every round of its task it looks at the volume and mounts it back itself when it was unmounted while the device
+  Every round of its task it takes a fresh look at the volume (never the cached answer, which serves the starts and
+  may be up to a minute old) and mounts it back itself when it was unmounted while the device
   runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
   `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log `runner.workvm volume_remounted` /
   `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
@@ -328,7 +330,12 @@ state file while it waits and asks systemd once, for its answer.
   once the volume is back, before the work VM reconciliation deletes their VMs), the idle pass, the idle pass of the
   platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
   image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
-  credit passes of the reconcile step (work VMs stop, browser sessions close). The one exception is the boundary
+  credit passes of the reconcile step (work VMs stop, browser sessions close). These holds read the answer of the
+  round's look; every deletion a pass decides because something is absent takes a fresh look first and is held while
+  the volume is away (log `runner.workvm deletion_held step=<pass> ... cause=volume_not_in_place`): an instance the
+  slot pass does not find, a leftover of the start reconciliation (it stays for the next round), a row the sweep finds
+  `deleting`, the orphans of the sweep and the reconciliation, and a VM the idle pass would stop because its job list
+  cannot be read. The one exception is the boundary
   guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
   passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An

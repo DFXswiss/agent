@@ -486,7 +486,12 @@ class World:
     now: datetime = START
     boundary: bool = True
     volume: bool = True
-    """`Deps.volume_ok`: the volume of the slot homes hangs at its mount point."""
+    """The volume of the slot homes hangs at its mount point: `Deps.volume_look` (a fresh look) and, unless
+    `cached_volume` is set, `Deps.volume_ok`."""
+    cached_volume: bool | None = None
+    """`Deps.volume_ok` answers this when set: the cached answer of an earlier look (`service.VolumeCheck`)."""
+    volume_looks: int = 0
+    """The fresh looks taken (`Deps.volume_look`)."""
     holds: bool | None = None
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
@@ -551,6 +556,10 @@ class World:
             return bool(world.holds)
 
         async def volume_ok() -> bool:
+            return world.volume if world.cached_volume is None else world.cached_volume
+
+        async def volume_look() -> bool:
+            world.volume_looks += 1
             return world.volume
 
         async def free_memory_mib() -> int:
@@ -584,6 +593,7 @@ class World:
             boundary_ok=boundary_ok,
             boundary_holds=None if self.holds is None else boundary_holds,
             volume_ok=volume_ok,
+            volume_look=volume_look,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,

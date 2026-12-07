@@ -545,7 +545,12 @@ class VolumeCheck:
     unreadable> mountpoint=<where it hangs|->` and `alert` (`VolumeAlarm`: audit row); `runner.workvm volume_restored`
     once it is back. Meanwhile the check and the remount are repeated every `retry` seconds (`manager.VOLUME_POLL`, the
     interval a start waits in) instead of `ttl`, and a failed remount is logged once per absence. One look at a time
-    (`lock`): starts waiting for the volume and the daemon round never mount it twice at once."""
+    (`lock`): starts waiting for the volume and the daemon round never mount it twice at once.
+
+    The cached answer (`__call__`, at most `ttl` old) serves the starts and the holds of the passes; `fresh` always
+    looks (a look begun before the call does not count): the daemon round (`WorkVms.volume_pass`) and every deletion
+    decided because an instance or a job list is absent (`WorkVms.volume_gone`) - a cached "in place" may be up to
+    `ttl` old, and in that time Lima lists no instance and every VM would look gone (review of HOT-25)."""
 
     def __init__(
         self,
@@ -564,6 +569,8 @@ class VolumeCheck:
         self.log = log
         self.alert = alert
         self.checked_at = -ttl
+        self.looked_from = -ttl
+        """When the last look began: a fresh look counts only when it began after the caller asked."""
         self.ok = False
         self.alerted = False
         self.lock = asyncio.Lock()
@@ -573,11 +580,23 @@ class VolumeCheck:
         return time.monotonic() - self.checked_at >= ttl
 
     async def __call__(self) -> bool:
+        """The cached answer, looked at again once it is due."""
+        return await self._answer(asked=None)
+
+    async def fresh(self) -> bool:
+        """A look begun after this call: never the cached answer."""
+        return await self._answer(asked=time.monotonic())
+
+    def _stale(self, asked: float | None) -> bool:
+        return self._due() if asked is None else self.looked_from < asked
+
+    async def _answer(self, *, asked: float | None) -> bool:
         if self.self_mode:
             return True
-        if self._due():
+        if self._stale(asked):
             async with self.lock:
-                if self._due():  # a concurrent caller may have looked (and mounted) while this one waited
+                if self._stale(asked):  # a concurrent caller may have looked (and mounted) while this one waited
+                    self.looked_from = time.monotonic()
                     placed = await asyncio.to_thread(volume.keep_in_place, self.run)
                     self.checked_at = time.monotonic()
                     self.ok = placed.ok
@@ -683,6 +702,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
+    volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
     deps = Deps(
         db=db,
         settings=settings,
@@ -709,7 +729,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         capture=Capturer(context, shell_for),
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
-        volume_ok=VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context)),
+        volume_ok=volume_check,
+        volume_look=volume_check.fresh,
         alert=Alarm(context),
         slow_start=SlowStartAlarm(context),
     )

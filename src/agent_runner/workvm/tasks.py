@@ -7,7 +7,8 @@ slot back), the pressure pass (idle work VMs give way while the host's really fr
 ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
 of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
 its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
-first looks at the volume (`volume_pass`: mounted back when it was unmounted, the alarm while it stays away). Every
+first takes a fresh look at the volume (`volume_pass`: mounted back when it was unmounted, the alarm while it stays
+away); every deletion a pass decides because something is absent looks again first (`WorkVms.volume_gone`). Every
 pass of this task that stops or deletes VMs is held while the volume is away (`WorkVms.volume_away`): the
 reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep, the idle pass, the pressure
 pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that no

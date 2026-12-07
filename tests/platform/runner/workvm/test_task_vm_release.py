@@ -384,6 +384,134 @@ def test_a_job_list_that_cannot_be_read_keeps_the_task_vm(world: World) -> None:
     assert states(world) == {"task": "running"}
 
 
+def test_an_unreadable_job_list_after_a_restart_holds_the_task_vm_while_another_main_session_lives(
+    world: World,
+) -> None:
+    """Review 2: after a restart the daemon knows no run, so an unreadable job list held nothing and a release deleted
+    the VM under the jobs of another live main session. Now the unreadable list itself holds it then (as a job the
+    daemon does not know); without another live main session the VM goes."""
+    live_session(world, OTHER)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        task_vm = await vms.request(session(), {})
+        await job(vms, session(OTHER))
+        vms.runs.clear()  # the restart
+        world.helper_fail["list"] = ShellResult(255, b"", False)
+        refused = await vms.release(session(), {})
+        live_session(world, OTHER, state="stopped")
+        released = await vms.release(session(), {})
+        return task_vm, refused, released
+
+    task_vm, refused, released = world.run(body)
+    assert refused == {"released": False, "workvm_id": task_vm["workvm_id"], "in_use": True}
+    assert f"runner.workvm release_refused workvm_id={task_vm['workvm_id']} session_id={SESSION} cause=in_use" in (
+        " ".join(world.logs)
+    )
+    assert released == {"released": True, "workvm_id": task_vm["workvm_id"]}
+
+
+def stale(world: World) -> None:
+    """The volume went after a look said "in place": the cached answer still says so, a fresh look does not, and Lima
+    lists no instance without the slot homes."""
+    world.cached_volume = True
+    world.volume = False
+
+
+def test_the_slot_pass_deletes_no_vm_on_a_stale_look_at_the_volume(world: World) -> None:
+    """Review 2 of HOT-25: the holds read a look up to `VOLUME_TTL` old. A slot pass in that window found no instance
+    and deleted every VM as `instance_missing` with its jobs; now the missing instance is judged after a fresh look."""
+    live_session(world, SESSION)  # the VM is needed: only the missing instance could delete it
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        task_vm = await vms.request(session(), {})
+        await job(vms, session())
+        kept = dict(world.instances)
+        world.instances.clear()
+        stale(world)
+        held = await vms.slot_pass()
+        world.instances.update(kept)
+        world.volume, world.cached_volume = True, None
+        return held, [task_vm["workvm_id"]]
+
+    held, (vm_id,) = world.run(body)
+    assert held == []
+    assert states(world) == {"task": "running"}
+    assert f"runner.workvm deletion_held step=slot_pass workvm_id={vm_id} cause=volume_not_in_place" in world.logs
+    assert not any("slot_released" in line or "job_lost" in line for line in world.logs)
+
+
+def test_the_start_reconciliation_deletes_no_leftover_on_a_stale_look_at_the_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[bool, int, bool]:
+        await vms.request(session(), {})
+        left = await records.live(vms.deps.db)
+        kept = dict(world.instances)
+        world.instances.clear()
+        stale(world)
+        await vms.reconcile(left)
+        held = vms.reconciled
+        remaining = len(await vms.left_over())
+        world.instances.update(kept)
+        world.volume, world.cached_volume = True, None
+        await vms.reconcile(await vms.left_over())
+        return held, remaining, vms.reconciled
+
+    assert world.run(body) == (False, 1, True)  # the leftover stays for the next round, then is taken up
+    assert states(world) == {"task": "running"}
+    assert any(line.startswith("runner.workvm deletion_held step=reconcile workvm_id=") for line in world.logs)
+
+
+def test_the_sweep_deletes_nothing_on_a_stale_look_at_the_volume(world: World) -> None:
+    """A row left `deleting` would be marked deleted while its disk stays, and an instance without a row would be
+    taken for an orphan: both wait for a fresh look that finds the volume, then go."""
+    orphan = "wp-t-wvm-00000000"
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        task_vm = await vms.request(session(), {})
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.workvm SET state = 'deleting' WHERE id = %s", (task_vm["workvm_id"],))
+        world.instances[orphan] = "Stopped"
+        world.slot_of[orphan] = 0
+        stale(world)
+        held = await vms.sweep()
+        world.volume, world.cached_volume = True, None
+        return held, await vms.sweep()
+
+    held, swept = world.run(body)
+    assert held == 0
+    assert swept == 2  # the row and the orphan, once the volume is seen in place
+    assert "runner.workvm deletion_held step=sweep orphans=1 cause=volume_not_in_place" in world.logs
+    assert any(line.startswith("runner.workvm deletion_held step=sweep workvm_id=") for line in world.logs)
+    assert orphan not in world.instances
+
+
+def test_the_idle_pass_stops_no_vm_whose_job_list_fails_on_a_stale_look_at_the_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        await vms.request(session(), {})
+        world.now = START + timedelta(hours=1)  # idle long enough
+        world.helper_fail["list"] = ShellResult(255, b"", False)
+        stale(world)
+        held = await vms.idle_pass()
+        world.volume, world.cached_volume = True, None
+        return held, await vms.idle_pass()
+
+    held, stopped = world.run(body)
+    assert (held, len(stopped)) == ([], 1)
+    assert any(line.startswith("runner.workvm deletion_held step=idle_pass workvm_id=") for line in world.logs)
+    assert states(world) == {"task": "stopped"}
+
+
+def test_the_daemon_round_looks_at_the_volume_afresh(world: World) -> None:
+    """`volume_pass` never answers from the cache: the passes of the round read its look."""
+    world.cached_volume = True
+    world.volume = False
+
+    async def body(vms: WorkVms) -> bool:
+        return await vms.volume_pass()
+
+    assert world.run(body) is False
+    assert world.volume_looks == 1
+
+
 def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_it_ended(world: World) -> None:
     live_session(world, OTHER, state="stopped")
     other = session(OTHER)

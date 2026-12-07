@@ -638,6 +638,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     # the volume of the slot homes is checked at its mount point (HOT-25)
     assert isinstance(deps.volume_ok, service.VolumeCheck)
     assert deps.volume_ok.self_mode is False
+    assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -791,6 +792,36 @@ def test_concurrent_looks_mount_the_volume_once() -> None:
     mounts = [call for call in disk.calls if "mount" in call and "-mountPoint" in call]
     assert len(mounts) == 1
     assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
+
+
+def test_a_fresh_look_never_answers_from_the_cache() -> None:
+    """Review of HOT-25: the cached "in place" can be `ttl` old - the volume gone meanwhile, the next call still said
+    True without looking. A fresh look (`fresh`: the daemon round and every deletion on absence) always looks, updates
+    the cached answer, and the self mode needs none."""
+    disk = Disk(accounts.HOME_ROOT, refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+    assert asyncio.run(check()) is True
+    disk.mountpoint = ""  # unmounted meanwhile
+    assert asyncio.run(check()) is True  # the cached answer, no look
+    assert len(disk.calls) == 1
+    assert asyncio.run(check.fresh()) is False
+    assert asyncio.run(check()) is False  # the fresh look updated the cache
+    assert asyncio.run(service.VolumeCheck(True, disk).fresh()) is True
+
+
+def test_concurrent_fresh_looks_share_a_look_begun_after_they_asked() -> None:
+    """Fresh looks asked together wait for the lock: the first looks, the two that asked while it looked do not take
+    that look (it began before they asked) but share the next one, begun after both asked."""
+    disk = Disk(accounts.HOME_ROOT)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+
+    async def together() -> list[bool]:
+        return list(await asyncio.gather(check.fresh(), check.fresh(), check.fresh()))
+
+    assert asyncio.run(together()) == [True, True, True]
+    assert len(disk.calls) == 2
+    assert asyncio.run(check.fresh()) is True
+    assert len(disk.calls) == 3
 
 
 def test_the_volume_alarm_failure_is_logged_not_raised() -> None:
