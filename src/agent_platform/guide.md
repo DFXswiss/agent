@@ -394,6 +394,8 @@ agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --ap
 # --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>; the headers of
 # the list may stay as they are (Name is the title, Zuständig the person), or --map "Kürzel=ID" names a column's target
 # a row without a key value is an error (key_empty); a run that failed half way is completed by running it again
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --title-max <n>
+# each title longer than n characters is the row's warning title_long (warnings), never an error
 ```
 
 Saved views keep the dashboard's filters, columns and sort on the hub (private, or `--shared` with the organization):
