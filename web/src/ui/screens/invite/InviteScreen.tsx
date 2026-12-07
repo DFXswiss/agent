@@ -22,7 +22,7 @@ import { APP_START } from '../login/StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { createOrg, displayName, preparePrivateOrg } from '../../../core/account/genesis';
 import { signIn } from '../../../core/account/login';
-import { codeToInviteId, lookupInvite, register } from '../../../core/account/register';
+import { codeToSecrets, lookupInvite, register } from '../../../core/account/register';
 import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
 import { formatEventTime } from '../../../core/i18n';
@@ -75,9 +75,9 @@ export function InviteScreen() {
       setStep({ step: 'parsing' });
       try {
         if (!invite.valid) throw new HubError('pairing_mismatch', 0);
-        const id = await codeToInviteId(code);
+        const secrets = await codeToSecrets(code);
         setStep({ step: 'lookup' });
-        const lookup = await lookupInvite(app.anon, id);
+        const lookup = await lookupInvite(app.anon, secrets);
         const found = invite.pairing === null ? null : await lookupPairing(app.anon, invite.pairing, origin);
         if (live) setExpectedCode(found?.agentCode ?? null);
         if (live) setStep(afterLookup(lookup));

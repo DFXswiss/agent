@@ -4,10 +4,14 @@
 - `keep(...)`: the inbox hands every verified `operation.result` event (any device of the workgroup; E1-E5 with the
   author device assigned to the workgroup at `lh`) to this store. The header's `ref` must name the operation of the
   body and the body must be a final result (`succeeded` with `result`, or `failed`/`rejected`/`denied`/`expired` with
-  an `error`), else it is refused (`result_invalid`). One event per operation (the first one wins).
-- `original_outcome(conn, storage_key, operation_id, wg_id=..., op_type=...)`: the final outcome of an operation of
-  the same workgroup from the local row when it ran on this device (same type; `succeeded`/`failed`), else from its
-  stored `operation.result` event of that workgroup (opened into memory); None while neither is final or known.
+  an `error`, optionally `dedupe_tag`), else it is refused (`result_invalid`). One event per operation (the first one
+  wins).
+- `original_outcome(conn, storage_key, operation_id, wg_id=..., tag=...)`: the final outcome of an operation of the
+  same workgroup with the requesting operation's dedupe tag (`tag`), from the local row when it ran on this device
+  (`succeeded`/`failed`), else from its stored `operation.result` event of that workgroup whose `dedupe_tag` is `tag`
+  (opened into memory); None while neither is final or known, and for a request without a tag. The tag is keyed with
+  the workgroup key and covers the type and the type's dedupe fields (04-crypto.md section 4.10), so the original is
+  the request the hub matched, never another one it names.
 - `task_commits(...)` / `own_commits(...)`: the commits a task created on any device of its workgroup - this device's
   rows, and the results of the operations the hub registered for the task on another device (a session that moved
   devices), opened from the same stored events (`github.push`, `github.rebase`).
@@ -25,6 +29,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.crypto.encoding import is_b64u
 from agent_runner.operations import records
 from agent_runner.operations.stored import open_stored
 from agent_runner.orgs.db import session as store_session
@@ -34,6 +39,9 @@ INVALID = "result_invalid"
 ERROR_STATUSES = frozenset({"failed", "rejected", "denied", "expired"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _CODE_RE = re.compile(r"^[a-z][a-z_]{0,63}$")
+_TAG_CHARS = 43
+"""A dedupe tag is the b64u text of 32 bytes (`contracts/common.json#/$defs/b64u_32`)."""
+_OPTIONAL = frozenset({"connection_of", "dedupe_tag"})
 
 
 @dataclass(frozen=True)
@@ -50,7 +58,10 @@ def outcome_of(body: Mapping[str, Any]) -> Outcome | None:
     connection = body.get("connection_of")
     if "connection_of" in body and not (isinstance(connection, str) and _UUID_RE.fullmatch(connection)):
         return None
-    keys = set(body) - {"connection_of"}
+    tag = body.get("dedupe_tag")
+    if "dedupe_tag" in body and not (isinstance(tag, str) and len(tag) == _TAG_CHARS and is_b64u(tag)):
+        return None
+    keys = set(body) - _OPTIONAL
     if status == "succeeded" and isinstance(result, dict) and keys == {"operation_id", "status", "result"}:
         return Outcome("succeeded", result=result)
     well_formed = isinstance(error, dict) and isinstance(error.get("code"), str) and _CODE_RE.fullmatch(error["code"])
@@ -100,12 +111,15 @@ def _local(row: records.Operation) -> Outcome | None:
 
 
 async def original_outcome(
-    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, op_type: str
+    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, tag: str | None
 ) -> Outcome | None:
     """Only an original of the same workgroup counts (a guest receives plaintext of its own workgroup only, 00 §3
-    B4), and a local original only of the same type; anything else the hub names is ignored."""
+    B4), and only one with the requesting operation's dedupe tag, local or remote; anything else the hub names is
+    ignored."""
+    if tag is None:
+        return None
     row = await records.get(conn, operation_id)
-    if row is not None and (row.wg_id != wg_id or row.type != op_type):
+    if row is not None and (row.wg_id != wg_id or row.dedupe_tag != tag):
         return None
     if row is not None:
         found = _local(row)
@@ -119,7 +133,9 @@ async def original_outcome(
     if stored is None:
         return None
     body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
-    return None if body is None else outcome_of(body)
+    if body is None or body.get("dedupe_tag") != tag:
+        return None
+    return outcome_of(body)
 
 
 async def task_commits(
@@ -192,21 +208,24 @@ async def task_pulls(
 ) -> set[tuple[str, int]]:
     """The pull requests of the task as `(repo in lower case, number)` (`github.rerun`, ADR-552): every pull request a
     `github.create_pull_request` of the task opened or found open (`existing`, the pull request a person or another
-    device opened) on this device - a succeeded operation, or a duplicate whose original succeeded (`original_outcome`)
-    - and, with `hub`, those of its operations the hub registered on another device of the workgroup (a session that
-    moved devices; the repository from the pull request's `url` of the signed result, `_attested_results`). A hub that
-    does not answer adds nothing (fail closed)."""
+    device opened) on this device - a succeeded operation, or a duplicate whose original of its workgroup with its
+    dedupe tag succeeded (`original_outcome`) - and, with `hub`, those of its operations the hub registered on another
+    device of the workgroup (a session that moved devices; the repository from the pull request's `url` of the signed
+    result, `_attested_results`). A hub that does not answer adds nothing (fail closed)."""
     found: set[tuple[str, int]] = set()
     async with store_session(pool) as conn:
         cur = await conn.execute(
-            "SELECT params->>'repo', state, result, duplicate_of::text FROM runner.operation WHERE task_id = %s"
-            " AND type = %s AND (state = 'succeeded' OR (state = 'duplicate' AND duplicate_of IS NOT NULL))",
+            "SELECT params->>'repo', state, result, duplicate_of::text, wg_id::text, dedupe_tag FROM runner.operation"
+            " WHERE task_id = %s AND type = %s"
+            " AND (state = 'succeeded' OR (state = 'duplicate' AND duplicate_of IS NOT NULL))",
             (task_id, PULL_TYPE),
         )
-        for repo, state, stored, duplicate_of in await cur.fetchall():
+        for repo, state, stored, duplicate_of, row_wg, tag in await cur.fetchall():
             result = stored
             if state == "duplicate":
-                original = await original_outcome(conn, storage_key, duplicate_of, wg_id=wg_id, op_type=PULL_TYPE)
+                # the same rule as the pipeline's (`_original`): the original counts only in the duplicate's workgroup
+                # and with its dedupe tag, so it is the request the hub matched, never another one it names
+                original = await original_outcome(conn, storage_key, duplicate_of, wg_id=row_wg, tag=tag)
                 result = None if original is None else original.result
             number = None if result is None else result.get("number")
             if type(number) is int:

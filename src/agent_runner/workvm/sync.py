@@ -53,6 +53,10 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   or changed against the workspace, `deleted` = workspace files dropped, `skipped` = refused VM members + excluded
   entries + listed files missing from the archive; a file whose execute bit alone changed counts in `files`. The result
   obeys the guest import's limits (`MAX_ENTRIES` members, `MAX_BYTES`).
+* `merge_from_vm(..., only=name)` merges the pack of one requested file (`workvm-job packfile`, a browser download or
+  screenshot): the pack must hold exactly the regular file `name` and nothing else - no other file, no directory (also
+  no member `.` or `./`), no excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`)
+  before anything is written.
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -397,12 +401,25 @@ def known_keys(previous: Mapping[str, str] | None) -> list[str] | None:
 
 def plan_push(previous: Mapping[str, str] | None, export: Export) -> PushPlan:
     """The files to push and to delete against the manifest of the last mirror (None: nothing mirrored yet). A file
-    whose execute bit alone changed is changed as well: the push writes it again with its new mode."""
+    whose execute bit alone changed is changed as well: the push writes it again with its new mode. A path the guest
+    skipped (unreadable, a link, a special file - itself or a directory above it) is not gone from the workspace: it
+    is never deleted in the VM and keeps its entry of the last mirror (HOT-60; before, a file that could not be read
+    for a moment was deleted in the VM)."""
     before = previous or {}
     manifest = {path: mirror_value(entry) for path, entry in export.manifest.items()}
     changed = sorted(path for path, value in manifest.items() if before.get(path) != value)
-    deleted = sorted(path for path in before if path not in manifest)
-    return PushPlan(changed, deleted, manifest, [path for path in changed if path in export.omitted])
+    skipped = {str(item["path"]) for item in export.skipped}
+    kept = {path: sha for path, sha in before.items() if path not in manifest and _below_any(path, skipped)}
+    deleted = sorted(path for path in before if path not in manifest and path not in kept)
+    return PushPlan(changed, deleted, {**kept, **manifest}, [path for path in changed if path in export.omitted])
+
+
+def _below_any(path: str, roots: set[str]) -> bool:
+    """`path` is one of `roots` or lies below one of them."""
+    if not roots:
+        return False
+    parts = path.split("/")
+    return any("/".join(parts[:index]) in roots for index in range(1, len(parts) + 1))
 
 
 def _check_prefix(prefix: str) -> str:
@@ -515,6 +532,8 @@ class _Pack:
     skipped: int = 0
     executable: set[str] | None = None
     """The listed files the helper packed as executable; None from a helper before HOT-62 (no modes)."""
+    root: int = 0
+    """Members named `.` or `./` after the manifest (of any type); the merge ignores them, `only` refuses them."""
 
 
 def _executable(data: dict[str, Any], listed: set[str]) -> set[str] | None:
@@ -569,6 +588,7 @@ def _scan_pack(path: Path | str) -> _Pack:
                 pack.excluded = set(listed_excluded)
                 continue
             if member.path is None:
+                pack.root += 1
                 continue
             refused = member.kind == "other" or tarsafe.protected(member.path)
             if refused or (member.kind == "file" and member.path not in listed):
@@ -613,6 +633,15 @@ def _vm_executable(path: str, pack: _Pack, workspace: Export) -> bool:
     return entry is not None and entry.executable
 
 
+def _check_only(pack: _Pack, only: str | None) -> None:
+    """With `only`, the pack must hold exactly that one file: no other file, no directory (also not the root), no
+    excluded or skipped entry, the listed file present (module docstring)."""
+    if only is None:
+        return
+    if set(pack.files) != {only} or pack.dirs or pack.root or pack.excluded or pack.excluded_dirs:
+        raise _invalid("manifest_invalid")
+
+
 def merge_from_vm(
     workspace_tar_path: Path | str,
     vm_tar_path: Path | str,
@@ -620,12 +649,15 @@ def merge_from_vm(
     out_path: Path | str,
     *,
     now: Callable[[], float] = time.time,
+    only: str | None = None,
 ) -> MergeResult:
-    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring)."""
+    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring); with `only` the
+    pack must hold exactly that one file."""
     workspace, offsets = _scan_export(workspace_tar_path)
     if workspace.omitted:
         raise _invalid("content_mismatch")
     pack = _scan_pack(vm_tar_path)
+    _check_only(pack, only)
     mirrored = pushed or {}
     vm_dirs = set(pack.dirs)
     for item in pack.files:

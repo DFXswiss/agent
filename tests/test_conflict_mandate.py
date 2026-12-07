@@ -668,6 +668,7 @@ def test_checks_and_result_use_the_verified_base_sha(
     lines = tick(store, worker_cfg, runner=fake, lane_runner=fake.lane)
     assert any("pushed" in line for line in lines)
     assert fake.check_calls[0]["env"]["AGENT_CONFLICTS_BASE"] == "b" * 40
+    assert fake.check_calls[0]["inherit_environment"] is False
     assert "- Base: `develop " + "b" * 40 + "`" in fake.pr_comments[0]["body"]
     state_path = (
         tmp_path / "work" / ".conflicts-control" / "worker-session" / "example__project" / "pr-42-c7" / "state.json"

@@ -403,9 +403,12 @@ exists on GitHub, without Git, a lane, or a comment.
    `origin/<base>` sha as before the checks, and verifies every commit in the
    recomputed range as signed. A failing check's complete output is masked
    before its bounded tail is selected for publication. The check child
-   inherits the device environment
-   without the ambient GitHub token variables and with an empty unconfigured
-   GitHub profile, plus the
+   starts from the allow-listed check environment (`CHECK_ENV_KEEP` in
+   `src/agent_cli/coordinator_exec.py`, listed in
+   [issue-coordinator.md](issue-coordinator.md): process basics, locale,
+   `AGENT_HOME`, the A38 runner's settings, the local Docker endpoint and the
+   names in `AGENT_CHECK_ENV_KEEP`) with an empty unconfigured GitHub profile,
+   plus the
    `AGENT_CONFLICTS_HEAD`, `AGENT_CONFLICTS_BASE`, `AGENT_CONFLICTS_REPO`,
    `AGENT_CONFLICTS_PR`, `AGENT_CONFLICTS_SESSION`, and
    `AGENT_CONFLICTS_WORKTREE` variables. `AGENT_CONFLICTS_BASE` is the sha of
@@ -587,9 +590,9 @@ the same blocker and posts exactly one comment.
 `check_argv` is trusted operator configuration. It lives in
 `$AGENT_HOME/conflicts.json`, which only the operator writes, and the script
 runs that command as written. It is not, however, a command of this feature:
-it executes code of the pull request under review with the worker's
-environment minus the ambient GitHub token variables and with an empty
-unconfigured GitHub profile. Isolating that execution (container, sandbox,
+it executes code of the pull request under review with the allow-listed check
+environment of step 8 and an empty unconfigured GitHub profile, as the user
+of the worker. Isolating that execution (container, sandbox,
 separate user) is the operator's responsibility, and this feature does not
 provide it. The repository-state comparison of step 8 detects Git metadata
 that the checks changed, and the pre-push verification in step 9 rejects a

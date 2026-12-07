@@ -34,11 +34,23 @@ Quality judges the diff against these files, read at the base revision. Logic ju
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says. A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it. Zero defects means no such violation remains.
 
-## One presentation per page (web client)
+## Every view in one place (web client)
 
-A change to a page of the web client that shows the same information twice on that page is a defect: a second
-rendering of the same data, such as a card list and a table of the same rows. The rule is
-[06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information).
+This is a hard rule of the owner ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61)). Every view of a thing in the web
+client exists in exactly one place of the app. A view is an overview, a list, a figure or a form. Elsewhere the app
+shows at most a link to that place, such as "Go to your AI subscriptions". Each of these is a defect:
+
+- A change renders a view of a thing in a second place: a second route, page, settings section, card, tab or panel
+  that shows the same data. This holds across pages, not only on one page.
+- A change renders the same information twice on one page, such as a card list and a table of the same rows
+  ([06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information)).
+- A change puts things on one page that do not belong together instead of giving them their category or subcategory
+  in the navigation tree ([ADR-642](docs/platform/adr/642-every-view-in-one-place.md)).
+- A change moves or removes a route and the old address does not lead to the new place.
+- A change adds a view or a link to a view and does not add it to the check `web/tests/ui/one-place.test.tsx` in the
+  same change. The check lists every view with its one place and every allowed link.
+
+A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
 ## Text only (E-46)
 
@@ -59,8 +71,9 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   and its follow-up #501, #261 and its follow-up #267).
 - **A continuation without its acting user.** A continuation the runner writes itself for a turn it interrupted (a
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
-  [03-api.md](docs/platform/spec/03-api.md); none when that turn had none) for rights, credentials and audit alike. Its
-  instruction still comes from the platform, not from a person (#280, #312).
+  [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
+  session's workgroup when the continuation is stored) for rights, credentials and audit alike. Its instruction still
+  comes from the platform, not from a person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
 - **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or
@@ -80,6 +93,10 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   relies on (screen redraws, redirects, keychain answers, pool sizes) (#236, #271, #293, #313).
 - **A background import without a catch.** A dynamic `import()` the web client starts without awaiting it has no
   rejection handler (#368).
+
+## A runner device is only hardware (E-62)
+
+A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Test coverage
 

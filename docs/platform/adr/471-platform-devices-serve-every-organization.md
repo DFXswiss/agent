@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-02). Amends ADR-075 §3 and §5 (a platform device is no longer assigned only by an admin; the
 order of the devices) and ADR-079 §3 a (platform access no longer waits for an admin's assignment).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the central executor joins like a platform device; runner devices stop receiving the keys (§4a, P7).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-11](../KONZEPT.md#e-11), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no

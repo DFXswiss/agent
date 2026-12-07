@@ -142,9 +142,12 @@ describe('bottom navigation', () => {
     fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
     const sheet = screen.getByTestId('shell.more');
     expect(sheet).toHaveAttribute('role', 'dialog');
-    expect(within(sheet).getByTestId('shell.more.members')).toHaveAttribute('aria-current', 'page');
+    // the top level of the navigation tree (ADR-642): the category "Organization" leads to its first page, members
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('href', `/o/${ids.org}/members`);
+    expect(within(sheet).queryByTestId('shell.more.members')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
-    expect(within(sheet).queryByTestId('shell.more.tasks')).toBeNull();
+    expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
     fireEvent.click(within(sheet).getByTestId('shell.more.settings'));
     expect(harness.router.state.location.pathname).toBe('/settings');
@@ -152,6 +155,23 @@ describe('bottom navigation', () => {
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     fireEvent.click(screen.getByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
+    // a category is the current item on each of its pages, not only on its first one (ADR-642 section 2)
+    expect(screen.getByTestId('shell.bottom.tasks')).not.toHaveAttribute('aria-current');
+    await act(async () => harness.router.navigate(`/o/${ids.org}/devices`));
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.more.settings')).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByTestId('shell.more.close'));
+    // the settings are current on each page of the account
+    await act(async () => harness.router.navigate('/settings/connections'));
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.more.security')).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByTestId('shell.more.close'));
+    await act(async () => harness.router.navigate(`/o/${ids.org}/pulls`));
+    expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));
     const workgroup = await screen.findByTestId('shell.sidebar.workgroup');
