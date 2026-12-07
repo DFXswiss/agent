@@ -54,7 +54,9 @@ const CONFLICT_BADGE: Readonly<Record<string, string>> = {
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
-function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
+/** A task by its verified title, linked to its page ("Task: <title>"); also the tasks of a shared subscription on "My
+ *  subscriptions" (ADR-703). */
+export function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
   const text =

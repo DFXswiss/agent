@@ -94,6 +94,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
 
 17. **Add.** `begin_add` is the hook of `register.begin` (HUB-03 decision 6). The options exclude the active passkeys.
     The hub cannot see whether the identity is unlocked (04-crypto.md 5.6 "with unlocked identity" is a browser rule).
+    It opens the ceremony only after a fresh assertion of an active passkey of the caller (04-crypto.md 5.6; HUB-03
+    decision 6).
 18. **Remove.** Only an active passkey of the caller (`404 not_found` for foreign, unknown, removed or non-canonical
     IDs – no oracle). The user's active passkeys are locked `FOR UPDATE` first, so parallel removals keep one
     (`403 last_passkey`). The removal sets `removed_at`, deletes the `passkey:<id>` bundle slot and ends the browser

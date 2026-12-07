@@ -8,7 +8,10 @@ or `failed` (with the reason for the operator). Two erasers exist:
 - method `restore`: `restore.DfuRestore`, the DFU restore from the controller - also the emergency path when an MDM
   erase fails on a box cabled for it.
 
-`detail` is a short text for the operator (at most `DETAIL_LIMIT` characters).
+`detail` is a short text for the operator (at most `DETAIL_LIMIT` characters). `confirmed` says that the erase's
+source confirmed the erase (ADR-325 section 7): the MDM acknowledged `EraseDevice` and saw the box enroll again after
+it, or the DFU restore ended with exit status 0. It can come with any state (an erase confirmed whose set-up then
+fails is still an erase); the box's own answers never set it.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ DETAIL_LIMIT = 200
 class Status:
     state: str
     detail: str
+    confirmed: bool = False
 
 
 class Eraser(Protocol):

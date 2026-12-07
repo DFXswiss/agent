@@ -70,7 +70,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credential-delete | settings/credentials | `credentials delete --kind` | done |
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
 | quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
-| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
+| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, without its owner, with the user's own use and tasks; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (`shared`; token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
 | subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
 | subscriptions-preview | screens/subscriptions, the switch "Preview as long as the range" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free within 7 days; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason: it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
@@ -115,7 +115,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | org-create | screens/home | `org create` | done |
 | attention-view | screens/home | `status --attention --org` | done |
 | attention-list | screens/home | `task list --org --state --mine --limit` | done |
-| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md) | `status --overview --org` | done |
+| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md) | `status --overview --org` | done |
 | home-overview-list | screens/home (a number of the overview: exactly its tasks, `?show=working\|waiting\|no_agent`; the states `working`, `waiting`, `no-agent` of the tool) | `task list --org --state` | done |
 | agents-by-person | screens/home (switch "By situation \| By person", ADR-095 section 5: one row per person, a person's paged main agents with name, handle, state, GitHub identity and subagents) | `agents people --org --after --limit`, `agents list --org --owner --before --limit`, `task list --wg --by-person` | done |
 | agent-tree | screens/home (a main agent's tree on demand: handles, purposes, states, GitHub identities, ADR-095 sections 5 and 6) | `agents show --task` | done |
@@ -337,6 +337,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
 | `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
 | `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
+| `GET /v1/me/attention/summary` | home-overview |
+| `GET /v1/me/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor, task-history |

@@ -46,7 +46,7 @@ developing itself.
   session to run and, unless its agent is active already, approves it (§2). A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
 - ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary
-  key `user_id`, unique `task_id`; since `0086_hosted_orchestrator_tasks` it only names the user's newest one for the
+  key `user_id`, unique `task_id`; since `0088_hosted_orchestrator_tasks` it only names the user's newest one for the
   previous hub code, the rows per task are in `hub.hosted_orchestrator_task`), written in
   the transaction that creates the task. A second one is `409 id_conflict` while the first task is not closed; a closed
   one is replaced. Outside the user's private organization `409 orchestrator_unavailable` (`not_private`); never
@@ -59,7 +59,7 @@ developing itself.
   of them replaces it. Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are
   audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) became a
   list in the second step of ADR-432 (§7, built): `hub.hosted_orchestrator_task` has one row per task (migration
-  `0086_hosted_orchestrator_tasks`), a second and every
+  `0088_hosted_orchestrator_tasks`), a second and every
   further one is created next to the others (no `409 id_conflict`), `GET /v1/me/orchestrator` adds the list
   `orchestrators`, and the page lists them with "New orchestrator", "Open" and "Close" instead of finding or creating
   exactly one; the start described above runs for the one the person chose.

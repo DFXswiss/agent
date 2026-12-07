@@ -785,13 +785,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verbleibende Kontingent aller seiner Modell-Abos auf einen Blick – je Anbieter eine aufklappbare Zeile mit Zeit bis
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
   eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
-  Rechner des Nutzers läuft dafür nichts. Sichtbar ist das nur für den Inhaber. Die Zeile je Anbieter zeigt den
-  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26).
+  Rechner des Nutzers läuft dafür nichts. Seine eigenen Abos sieht nur ihr Inhaber. Die Zeile je Anbieter zeigt den
+  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
+  Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
+  eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
   will nichts local laufen lassen, soll alles zentral“ · „wie entsteht der balken oben mit den 99% ? ist das korrekt
-  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte)
+  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte) · „Scope: every subscription the
+  user's sessions MAY use (operator pool and org shares), not only those used in the current window. The headline "net
+  free" / "usable now x of y" counts them too. Own subscriptions stay visibly separate from foreign ones“ und „Per
+  foreign subscription show: a label or stable short ID (no owner email, never a token), remaining 5-hour and weekly
+  quota with reset times, which of the user's tasks/sessions use it, and the user's estimated share“ (2026-12-03, zu
+  den Abos fremder Inhaber, auf denen die Sessions des Nutzers laufen)
 - **Bezug:** ergänzt [§4 Punkt 4](#k-4-b4) und [§7](#k-7); die zentrale Anmeldung und Messung regelt [E-31](#e-31).
 - **Umsetzung:** gebaut – [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68: Karte auf der Startseite, Seite
   „Meine Abos“) auf den Messungen von [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69).
@@ -805,7 +813,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
-  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
+  [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
+  `agent-platform subscriptions list`).
 
 <a id="e-31"></a>
 
@@ -2027,6 +2037,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
+| [E-50](#e-50) Release der Plattform-Geräte ([ADR-618](adr/618-platform-release-in-minutes.md)) | Der Release-Befehl des Betreibers erreicht jedes Plattform-Gerät über SSH als Administrator mit `sudo` ohne Passwort. Dieser Zugang (Schlüssel, sudoers-Regel) wird einmal je Gerät bei der Installation eingerichtet ([runbooks/runner-installation.md](runbooks/runner-installation.md) §3 Schritt 5); der Schlüssel, die Geräteliste und die Einstellungen des Release liegen beim Release-Befehl auf dem Arbeitsplatz des Betreibers, nicht auf agent.dfx.swiss. Ein Release selbst braucht keinen Handgriff auf einem Gerät | Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): das Gerät holt sein Release selbst; Paket noch nicht vergeben |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
 | [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber keine Operation ausführen ([ADR-320](adr/320-hosted-orchestrator.md) §3) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |

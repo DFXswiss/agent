@@ -128,3 +128,11 @@ privilege. The grant is now a property of the device's install profile, not of t
 *What changes for decision 6:* its rule now applies only where `GUEST_OPERATOR_ROOT` is `on`; the analysis of what
 the grant adds and who gets it stays true for those devices. On every other device the runner account's rights in a
 running guest are again those before decision 6.
+
+## Addendum (2026-12-07): two sudo rules for the volume of the work VMs
+The list of the runner account's only sudo rules in decision 6 ("its only sudo rules are …") is longer since the
+HOT-25 addendum of 2026-12-04 (`docs/platform/decisions/HOT-25.md`): on a device with work VM slots the sudoers rule
+of `workvm install` (`accounts.sudoers`) also lets the runner account run as root exactly `diskutil unmount <UUID>`
+and `diskutil mount -mountPoint /var/agent-workvm <UUID>`, both only for the UUID of the device's own `AgentWorkVM`
+volume, so the daemon mounts that volume back when macOS unmounted it. Neither command reaches into a guest VM; the
+analysis of decision 6 is otherwise unchanged.

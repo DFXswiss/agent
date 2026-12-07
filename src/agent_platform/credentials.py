@@ -26,7 +26,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
-from agent_runner.github.app import app_of, is_app
+from agent_runner.github.app_form import app_of, is_app
 
 KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
 RULES_MAX_CHARS = 20000

@@ -342,6 +342,21 @@ def confirm_remote(real: RealHub, who: Person, pairing_id: str, code: str) -> st
     return agent_format.format_code(agent_format.return_code(secret, pairing_id, who.id))
 
 
+def online(real: RealHub, device: Actor) -> None:
+    """The device holds its live channel: a presence row with a fresh heartbeat. The hub prefers only an online device
+    for a sign-in (`GET /v1/me/devices?purpose=...`, 03-api.md section 4.1), and the tool sends its request to that
+    one."""
+    now = real.harness.clock()
+    real.fleet.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED"
+        ".last_heartbeat_at",
+        device.id,
+        now,
+        now,
+    )
+
+
 def run_ok(tool: Tool, *argv: str, stdin: str = "") -> dict[str, Any]:
     code, document = tool.run(*argv, stdin=stdin)
     assert (code, document["ok"]) == (0, True), document

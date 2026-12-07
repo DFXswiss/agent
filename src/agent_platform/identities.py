@@ -87,7 +87,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
-from agent_runner.github.app import SLUG_RE, app_of, is_app
+from agent_runner.github.app_form import SLUG_RE, app_of, is_app
 
 KIND = "github"
 OPERATOR = SOURCES[2]

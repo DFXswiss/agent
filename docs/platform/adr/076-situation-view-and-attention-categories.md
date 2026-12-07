@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24)
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
+Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -117,7 +118,9 @@ task out of `needs_decision` in the same transaction that stores the prompt.
 - Reading is paged at the hub: `GET /v1/orgs/{org}/attention?category=…` returns at most 100 rows per page with a cursor,
   ordered by `since ASC, task_id ASC` for `needs_decision` (longest waiting first) and `since DESC, task_id DESC`
   otherwise, over the workgroups the caller reads (index on `org_id, category, since,
-  task_id`); `GET /v1/orgs/{org}/attention/summary` returns the counters. The web client renders windowed lists
+  task_id`); `GET /v1/orgs/{org}/attention/summary` returns the counters (with `open_total`, every open task), and
+  `GET /v1/me/attention/summary` those of every org of the caller and their sums (HOME-TOTALS: the hub sums, the web
+  client and the agent tool show the sums). The web client renders windowed lists
   (the building blocks of the chat bundling, HOT-05) and loads a subagent tree only when an entry is opened (the tree of
   `GET /v1/tasks/{task}`, at most 100 sessions, the rest counted). A volume test covers thousands of tasks and deep
   subagent trees.
