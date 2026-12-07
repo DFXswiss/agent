@@ -42,6 +42,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  HoursChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -106,6 +107,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
+      'src/ui/subscriptions/HoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
@@ -184,7 +186,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the pool of operator subscriptions the active organization may draw on, for every member; the overview ' +
       '`/subscriptions` lists the token files only for a holder of the role `operator`, as the subscriptions they ' +
-      'keep across their organizations',
+      "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
+      'have no record ID)',
   },
 };
 
@@ -201,7 +204,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     'src/ui/screens/notifications/useOpen.ts',
   ],
-  '/subscriptions/usage': ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+  '/subscriptions/usage': [
+    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
+  ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',

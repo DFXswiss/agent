@@ -8,7 +8,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import {
-  DEFAULT_HISTORY_RANGE,
   type History,
   HISTORY_RANGES,
   historyChart,
@@ -74,13 +73,18 @@ export function FreeChart({
   rows,
   fable,
   now,
+  rangeId,
+  onRange,
 }: {
   readonly rows: readonly SubscriptionRow[];
   readonly fable: boolean;
   readonly now: number;
+  /** The range of the switch (`DEFAULT_HISTORY_RANGE` at first): the page keeps it, the bars of the token use per
+   *  hour follow it (`HoursChart`). */
+  readonly rangeId: string;
+  readonly onRange: (id: string) => void;
 }) {
   const { t } = useTexts();
-  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const range = historyRange(rangeId);
   const { read, error, reload } = useHistory(range.id);
   // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
@@ -118,7 +122,7 @@ export function FreeChart({
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={setRangeId} testId="subscriptions.history.range" />
+        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.history.range" />
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"

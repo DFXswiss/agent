@@ -28,18 +28,25 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   starting will add, `SESSION_LOAD_PCT` per session) measured from the device with the most of it in steps of
   `CPU_STEP_PCT` points, then the free RAM of the real host measured from the device with the most of it, in whole
   session VMs (`SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the level decides there; a runner
-  that does not report `memory_free_mib` counts as having none). Each step is measured from the best device among
-  those that tie on every key before it (the CPU step: last resort, catching up, CPU over, memory short; the RAM step:
-  these and the CPU step), so a device that already lost on an earlier key never moves the step of the others. Then
-  (level, most free slots, most free VM memory budget, smallest device ID); the first one wins. A runner that does not
-  report its CPU load and bound counts as on its bound (headroom 0, not over). Every placement names the facts of the
-  chosen device and, for every other usable device, the first key it lost on (`Placement.detail`, the hub's placement
-  log). Before that order, a device whose inbox is still catching up on the workgroup's scope
-  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
-  goes after every device with room (levels 1-3) and before the level-4
-  devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
-  skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
-  would only start later. Estimates:
+  that does not report `memory_free_mib` counts as having none). Each step is measured from the best device among those
+  that tie on every key before it (the CPU step: last resort, work starts wait, catching up, CPU over, memory short; the
+  RAM step: these and the CPU step), so a device that already lost on an earlier key never moves the step of the others.
+  Then (level, most free slots, most free VM memory budget, smallest device ID); the first one wins. A runner that does
+  not report its CPU load and bound counts as on its bound (headroom 0, not over). Every placement names the facts of
+  the chosen device and, for every other usable device, the first key it lost on (`Placement.detail`, the hub's
+  placement log). Before that order, a device whose inbox is still catching up on the workgroup's scope
+  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events) goes
+  after every device with room (levels 1-3) whose work starts do not wait and before a device whose work starts wait and
+  the level-4 devices. It is still chosen when no other device with room has work starts that do not wait: no waiting
+  reason is given for it, because the pull skips the epochs the device never held (`agent_hub.device.pull`) and its
+  catch-up is short, while a waiting task would only start later. Before both, a device that cannot start a work VM now
+  (`Candidate.work_waits`: its VM start queue, VM-QUEUE, fresh by `agent_hub.scheduler.load.fresh_queues`, holds a work
+  start that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it) goes after every other device with
+  room (levels 1-3), also after one still catching up, over its CPU bound or short of memory, and before the level-4
+  devices (the second key): the session's work VMs run on its device (13-work-vm.md), so they would wait there as well.
+  It is still chosen when every device with room is such a device, without a waiting reason - the order changes, never
+  whether a session is placed. This holds until ADR-631 moves tasks off a device that is short of room (the complete
+  answer, which also covers the tasks already there). Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
@@ -88,6 +95,10 @@ sessions and 26 work VMs at a load of 0.97 per core on 36 cores, 0.74 cores per 
 that is placed but not yet `working` adds nothing to the reported load yet, so the hub counts it with this figure."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
+WORK_WAIT_SECONDS = 60
+"""A work start that waited longer than this in a device's VM start queue shows that the device cannot start a work VM
+now (`Candidate.work_waits`): the runner's `SLOW_QUEUE_SECONDS`, after which it raises `runner.alert workvm_start_wait`,
+and ADR-631's bound of a short device."""
 DEVICE_OFFLINE = "device_offline"
 CAPACITY_EXHAUSTED = "capacity_exhausted"
 CREDIT_EXHAUSTED = "credit_exhausted"
@@ -382,7 +393,10 @@ class Candidate:
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
     catching_up: bool = False
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
-    device with room goes first."""
+    device with room whose work starts do not wait goes first."""
+    work_waits: bool = False
+    """The device's VM start queue holds a work start that waits longer than `WORK_WAIT_SECONDS` (module docstring):
+    another device with room goes first."""
     starting: int = 0
     """Sessions of every workgroup placed on this device that do not work yet (`agent_hub.scheduler.load.STARTING`,
     without a main session waiting at its terminal for the person, `agent_hub.scheduler.load.starting`): starts in
@@ -476,6 +490,7 @@ Decision = Placement | NoPlacement
 
 KEY_NAMES = (
     "last_resort",
+    "work_waits",
     "catching_up",
     "cpu_over",
     "memory_short",
@@ -489,9 +504,9 @@ KEY_NAMES = (
 """The names of the keys of the scheduler order (`_keyed`), as the placement log names them."""
 
 
-def _group(item: Candidate, fit: Fit) -> tuple[bool, bool, bool, bool]:
-    """The first four keys of the order (last resort, catching up, CPU over, memory short)."""
-    return (fit.level == LAST_RESORT, item.catching_up, item.cpu_over, item.capacity.memory_short)
+def _group(item: Candidate, fit: Fit) -> tuple[bool, bool, bool, bool, bool]:
+    """The first five keys of the order (last resort, work starts wait, catching up, CPU over, memory short)."""
+    return (fit.level == LAST_RESORT, item.work_waits, item.catching_up, item.cpu_over, item.capacity.memory_short)
 
 
 def _best(values: Iterable[tuple[tuple[Any, ...], int]]) -> dict[tuple[Any, ...], int]:
@@ -506,7 +521,7 @@ def _keyed(candidates: Iterable[Candidate]) -> list[tuple[tuple[Any, ...], Candi
     """The usable candidates with their sort key (module docstring; the names are `KEY_NAMES`) and fit, in scheduler
     order. Each step is measured from the best device among those that tie on every key before it, so a device that
     already lost on an earlier key never moves the step of the others: the CPU step within the devices that tie on the
-    first four keys (`_group`), the RAM step within those that tie on these and the CPU step as well."""
+    first five keys (`_group`), the RAM step within those that tie on these and the CPU step as well."""
     found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
     usable = [(item, fit, _group(item, fit)) for item, fit in found if fit.level > 0]
     best_cpu = _best((group, item.cpu_headroom_pct()) for item, _fit, group in usable)
