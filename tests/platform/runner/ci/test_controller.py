@@ -16,8 +16,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.area import NOT_READY
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     ENDING_KEEP_S,

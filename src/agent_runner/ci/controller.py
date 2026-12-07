@@ -592,8 +592,8 @@ class Controller:
     # -- checks ----------------------------------------------------------------------------------------------------
 
     async def advance(self) -> None:
-        """Report again what heads that ended still owe (`ending`), start queued checks while there is capacity and their
-        head has its Review 1 comment, read the running ones, post the statuses."""
+        """Report again what heads that ended still owe (`ending`), start queued checks while there is capacity and
+        their head has its Review 1 comment, read the running ones, post the statuses."""
         ending: list[tuple[Head, float]] = []
         for head, since in self.ending:
             if await self._report(head):
