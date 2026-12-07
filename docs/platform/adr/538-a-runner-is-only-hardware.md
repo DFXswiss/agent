@@ -41,7 +41,11 @@ request, `adr/README.md`.)
     `mail.find` (`mail/`), `dfx.debug` (`dfxdebug/`), `credential.check` and `mailbox.check` (`login/requests.py`), the
     revocation at GitHub (`github/revoke.py`) and the branch keeper's GitHub reads (`github/keeper.py`);
   - on a Mac controller, calls the MDM's API with the operator's credential through the connector `MAC_MDM_COMMAND`
-    (`mac/mdm.py`, `mac/service.py`, `agent-runner mac devices`; ADR-325 §6a).
+    (`mac/mdm.py`, `mac/service.py`, `agent-runner mac devices`; ADR-325 §6a);
+  - on a pool device with the CI controller `agent-ci`, holds the private key of the GitHub App "agent CI" in a key
+    file of the controller's account (`app.key_file`, `<base>/app.pem`; `ci/repos.py`), mints installation tokens with
+    it and calls GitHub: open pull requests, definitions, head tarballs, statuses, release pull requests (`ci/github.py`,
+    `github/app.py`; spec 16 §18).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
 
@@ -89,6 +93,7 @@ sentence names devices of an organization itself, that sentence holds.
 | `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records sealed to the platform key (the step (c) of ADR-470 §6), authored by the operator. The DFX key issuer runs in the central executor. |
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
+| The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads | Executed by the central executor (section 4). |
 
@@ -128,9 +133,16 @@ sentence names devices of an organization itself, that sentence holds.
 
 - What a runner carries for a session – prompts, results, journal records, checkpoints, workspace archives and
   snapshots – is sealed end to end between the guest of the VM and the party that reads it (the person's client, the
-  central executor), with the guest's key of the current boot and the keys of the organization that the central
-  executor seals to that key. The runner keeps no scope key of an organization or workgroup; it forwards opaque items
-  and their metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+  central executor), with the guest's key of the current boot and the key the central executor seals to that key.
+  That key is at most the current epoch of the workgroup key of the VM's own workgroup (a workgroup VM serves one
+  workgroup, ADR-075 §4) - never the organization key, never another workgroup's key, never an older epoch the
+  session does not need; where a session needs less (one session's content), the central executor seals a key per
+  session instead. The runner keeps no scope key of an organization or workgroup; it forwards opaque items and their
+  metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+- **Boundary B4** ([00-overview.md](../spec/00-overview.md) §3, [PLATFORM-DESIGN.md](../PLATFORM-DESIGN.md)): until
+  P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner. With P7 it holds, in
+  memory and for the current boot only, the one workgroup key (or session key) above; B4 changes accordingly and gets
+  a note there.
 - **Where the central executor gets the organization keys.** It receives them exactly as a certified platform device
   receives them today: it joins every organization with platform access by itself
   ([ADR-471](471-platform-devices-serve-every-organization.md)) and gets the organization and workgroup keys over the
@@ -242,7 +254,9 @@ sentence names devices of an organization itself, that sentence holds.
   The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
   credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the MDM client
-  of the Mac controller (`mac/mdm.py` `CommandMdm`, the command `agent-runner mac devices`), the `login`
+  of the Mac controller (`mac/mdm.py` `CommandMdm`; the command `agent-runner mac devices` stays and asks the central
+  executor), the GitHub part of the CI controller (`ci/github.py`, the App key file `<base>/app.pem` and its entry
+  `app.key_file` in the controller's configuration), the `login`
   extra in the install profile and the download of Claude Code for the host (`install/hosttools.py`); the
   `claude-code` entry of the signed manifest of the own-device package (ADR-074), whose update removes the copy it
   installed, goes with the decision of D-538-1. A store migration deletes
@@ -256,7 +270,8 @@ sentence names devices of an organization itself, that sentence holds.
   `PATH`, the `login` extra and its Chromium in the runner home, every credential table of the store with a row, and a
   store that exists but cannot be read (`store:unknown`); it warns while anything is left and fails from the release of
   step P6 on. It cannot see a file once its setting is gone, a Chromium elsewhere, a login program outside the service
-  `PATH` or the settings of a plist that cannot be read: the strip procedure checks those by hand.
+  `PATH`, the settings of a plist that cannot be read or the App key file of the CI controller (named in the
+  controller's own configuration, not in a runner setting): the strip procedure checks those by hand.
 
 ### 7. Rollout – the central path first, the runner devices last
 
@@ -274,8 +289,8 @@ path is removed only after every running session moved over by itself.
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
-5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect` and the MDM calls of the Mac controllers
-   run centrally.
+5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers and
+   the GitHub calls of the CI controller run centrally.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
@@ -284,12 +299,15 @@ path is removed only after every running session moved over by itself.
    person's `CK` once, and every existing runner device of the platform is stripped with the runbook (devices of an
    organization: section 6, D-538-1)
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
-8. **P7 sealed content** (section 4a): the guest's boot key, the organization keys sealed to it by the central
-   executor, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
+8. **P7 sealed content** (section 4a): the guest's boot key, the one workgroup key (or session key) sealed to it by
+   the central executor, boundary B4 changed accordingly, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
    its scope keys of organizations and workgroups. Running sessions move at their next start or restore.
 
 ### 8. Threat model
 
+- *Compromised guest* (from P7): it reads what its workgroup's sessions read anyway, and with the key of section 4a
+  the content of its own workgroup sealed under that epoch - no other workgroup, no organization key, no credential
+  and no session grant of another VM; the key lives in memory for the boot. Before P7 the guest holds no key (B4).
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
@@ -349,6 +367,8 @@ path is removed only after every running session moved over by itself.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
   asks it for the erase of its box (section 2).
+- [spec 16 §18](../spec/16-ci-runners.md) (decision D-4 of 2026-11-30): the GitHub App "agent CI" and its calls move
+  from the CI controller on the pool device to the central executor (section 2).
 - [ADR-370](370-github-quota.md): the GitHub quota is counted and measured by the central executor that runs the
   operations and the branch keeper's reads.
 - [ADR-681](681-github-app-company-identity.md): the central executor holds the App's private key and mints the

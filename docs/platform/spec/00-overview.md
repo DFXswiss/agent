@@ -76,7 +76,7 @@ fixture or commit names internal host names, IP addresses or secrets.
 > the operations with a credential, the model credential injection and every call to an outside service with a
 > credential move from the runner device of the platform to the central executor, a principal of the platform on a
 > host it operates; the runner device keeps the VMs and carries sealed data only. The picture, the RUN row of §2 and
-> the boundary B6 of §3 describe the state built today; the remaining deviation is in
+> the boundaries B4 and B6 of §3 describe the state built today; the remaining deviation is in
 > [KONZEPT part D](../KONZEPT.md#d-offen). Devices of an organization: ADR-538 §6, D-538-1.
 
 ## 2. Components
@@ -100,7 +100,7 @@ fixture or commit names internal host names, IP addresses or secrets.
 | B1 Browser ↔ Hub | browser (after passkey + identity unlock) | hub | E2E encryption (`04-crypto.md`), client-side membership-log verification, signed events. The hub can withhold or delay data but cannot read, forge or inject. |
 | B2 Runner ↔ Hub | runner (device keys) | hub | same as B1; runner verifies the membership log and every author signature before acting on an event (prompt, setting, assignment). |
 | B3 Hub ↔ Internet | hub | everybody | signed requests, passkey ceremonies, rate limits, input limits, strict CSP. |
-| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. |
+| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. Target of ADR-538 §4a (E-58, step P7): the runner no longer reads that plaintext; the guest holds in memory, for the current boot, the one key of its own workgroup (or of a session) that the central executor seals to its boot key, never an organization key. |
 | B5 Guest agent ↔ session sandbox | guest agent (`platform` user) | Claude Code session | Two independent layers (`05-runner.md` §4): Claude Code managed settings + HTTP hooks, and OS sandbox (UID, systemd, Landlock, noexec, nftables). Sessions reach only `127.0.0.1:7700`. |
 | B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. Target of ADR-538 (E-58): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1). |
 | B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`) | agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser) | hub | as B1: the tool verifies logs, wraps and the platform log itself and pins the hub key at pairing (`11-agent-access.md` §8.3); the identity reaches it only sealed with a secret the hub never sees. The user trusts the agent like an unlocked browser of their own: it can do everything the user can. |

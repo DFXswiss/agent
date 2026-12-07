@@ -38,8 +38,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key, and
   `store:unknown` when a store exists but cannot be read (so `clean` always means the tables were looked at). It warns
   until the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere, a login
-  program outside that `PATH` or the settings of a plist that cannot be read (read like a missing plist); the strip
-  procedure checks those by hand (runner-installation.md section 7).
+  program outside that `PATH`, the settings of a plist that cannot be read (read like a missing plist) or the App key
+  file of the CI controller (named in its own configuration); the strip procedure checks those by hand
+  (runner-installation.md section 7).
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).

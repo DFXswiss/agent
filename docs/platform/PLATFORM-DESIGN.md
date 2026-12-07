@@ -59,7 +59,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 | B1 browser ↔ hub | browser | end-to-end encryption, client-side log verification, signed events; the hub can withhold, not read or forge |
 | B2 runner ↔ hub | runner | same as B1; the runner verifies the log and every author signature before acting |
 | B3 hub ↔ internet | hub | signed requests, passkey ceremonies, rate limits, input limits, strict CSP |
-| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys |
+| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys (target of ADR-538 §4a, step P7: the guest holds in memory, for the current boot, the one key of its own workgroup or of a session that the central executor seals to its boot key, never an organization key) |
 | B5 guest agent ↔ session | guest agent | managed settings + hooks, and the OS sandbox; sessions reach only `127.0.0.1:7700` with a peer-bound token |
 | B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks; target of ADR-538: the central executor holds this side, not the runner device of the platform |
 

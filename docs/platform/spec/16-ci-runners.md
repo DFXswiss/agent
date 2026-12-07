@@ -1365,6 +1365,13 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-58](../KONZEPT.md#e-58), step P4): the
+> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
+> on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
+> results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
+> state built today.
+
 ### 18.1 Flow (built in R2)
 Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
 of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under

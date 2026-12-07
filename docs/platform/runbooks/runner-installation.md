@@ -231,8 +231,8 @@ lose model access.
 **Preconditions** (all of them, checked by the operator):
 
 1. The central executor is live and answers subscription logins, renewal and quota measurement (P2); new sessions and
-   renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug`, GitHub connect and the MDM
-   calls of the Mac controllers run centrally (P4); P5 is done: the central platform key (ADR-538 §5) is certified and wrapped for the central
+   renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug`, GitHub connect, the MDM
+   calls of the Mac controllers and the GitHub calls of the CI controller run centrally (P4); P5 is done: the central platform key (ADR-538 §5) is certified and wrapped for the central
    executors only - its list of wraps names no runner device -, the persons' `CK` are sealed for it, the operator
    secrets are re-sealed for it, and nobody seals a `CK` for an epoch of the platform key of ADR-470 any more (the
    desired state tells the runner devices; the central executor and the clients run the release of P5). No runner
@@ -263,8 +263,10 @@ lose model access.
 2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
    running sessions are suspended with `device_restart` and resume on the central relay with their next prompt).
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
-   files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file and
-   on a Mac controller the MDM connector with the credential it reads (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
+   files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
+   on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the
+   App key file `<base>/app.pem` of `agent-ci` together with its `app.key_file` entry in the controller's
+   configuration ([ci-controller.md](ci-controller.md)) (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
