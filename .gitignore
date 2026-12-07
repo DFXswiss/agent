@@ -26,3 +26,7 @@ src/agent_hub/static/*
 !src/agent_hub/static/.keep
 !web/build/
 !web/tests/build/
+
+# The OPAQUE binding (native/opaque): its cargo build and the wheel cache of platform-runner.yml
+native/opaque/target/
+.opaque-wheel/

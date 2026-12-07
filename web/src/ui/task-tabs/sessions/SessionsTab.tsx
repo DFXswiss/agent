@@ -5,9 +5,11 @@
 // `ui/screens/devices/labels.ts`), model and usage (tokens and cost of the session, slice `usage`), "Cancelled
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
-// (session chat, children, browser). The tab is the start tree of the task (ADR-715, rule E-61: its one place): every
-// row also shows when the session started and how many subagents it started; above the tree a link leads to "Who
-// started whom" of the organization (`/o/:org/starts`, the same view at the scope of the organization).
+// (session chat, children, browser). Below each session that has not ended is its button "tmux starten"
+// (`TmuxButton`, KONZEPT E-56 change of 2026-12-04): the Terminal of the person's Mac attached to that session. The tab
+// is the start tree of the task (ADR-715, rule E-61: its one place): every row also shows when the session started and
+// how many subagents it started; above the tree a link leads to "Who started whom" of the organization
+// (`/o/:org/starts`, the same view at the scope of the organization).
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
 // `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's
@@ -51,6 +53,7 @@ import { RoleBadge } from '../../profiles/RoleBadge';
 import { IdentityName } from '../../settings/sections/github/identities';
 import { Purpose } from '../../screens/session/children/Purpose';
 import '../../../core/i18n/lazy/mainagent';
+import { TmuxButton } from './TmuxButton';
 
 /** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
@@ -279,6 +282,7 @@ function Node({ item }: { readonly item: Item }) {
         <TriggeredBy org={org} user={node.entry.row.triggered_by} testId="session.triggered-by" />
       </Link>
       <NodeFacts node={node} taskIdentity={item.taskIdentity} />
+      <TmuxButton task={node.entry.row.task_id} session={id} state={node.entry.row.state} />
     </>
   );
 }

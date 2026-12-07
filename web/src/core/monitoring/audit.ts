@@ -41,6 +41,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'ci.handover_cancelled',
   'ci.handover_reported',
   'ci.job',
+  'cloudflare.pages',
   'community.delete',
   'community.key_create',
   'community.key_reject',

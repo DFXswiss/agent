@@ -616,6 +616,24 @@ def _scan_pack(path: Path | str) -> _Pack:
     return pack
 
 
+@dataclass(frozen=True)
+class Packed:
+    """A checked pack tar for an operation that reads the files themselves (`cloudflare.pages_deploy`, ADR-524)."""
+
+    files: dict[str, tuple[int, str, int]]
+    """path -> (size, SHA-256, offset of the data in the archive)."""
+    left_out: list[str]
+    """Sorted: what the helper excluded or the check skipped (links, special files, protected or git-ignored entries,
+    `.git`; a directory ends with `/`)."""
+
+
+def read_pack(tar_path: Path | str) -> Packed:
+    """Check a pack tar (the rules of `from_vm` above) and name its files and what it left out."""
+    pack = _scan_pack(tar_path)
+    left_out = sorted(pack.excluded | {directory + "/" for directory in pack.excluded_dirs})
+    return Packed(dict(pack.files), left_out)
+
+
 def _covered(path: str, pack: _Pack) -> bool:
     """Whether the VM side excluded or skipped `path` (itself or a directory above it)."""
     if path in pack.excluded or path in pack.excluded_dirs:

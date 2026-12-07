@@ -82,6 +82,12 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-552
     "github.get_job_logs": ({"repo", "number"}, set()),
     "github.rerun": ({"repo", "run_id"}, set()),
+    # CFP-01 (ADR-524)
+    "cloudflare.pages_deploy": (
+        {"project", "branch", "commit_hash", "commit_message", "dir"},
+        {"functions", "digest", "smoke_path"},
+    ),
+    "cloudflare.pages_rollback": ({"project", "deployment_id"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",
