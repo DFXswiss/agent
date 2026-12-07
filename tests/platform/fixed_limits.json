@@ -1039,8 +1039,10 @@
   },
   "src/agent_runner/operations/checks.py": {
    "ISSUE_TITLE_MAX": "size",
+   "JOB_FILTER_MAX": "size",
    "MAX_CO_AUTHORS": "answer",
    "MAX_DECISIONS": "answer",
+   "MAX_GITHUB_ID": "integer",
    "MAX_LABELS": "answer",
    "MAX_NUMBER": "integer",
    "MAX_PAGE": "time",
@@ -2315,7 +2317,12 @@
    "/$defs/result_test_run/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/result_workvm_request/properties/cpus/maximum": "integer",
    "/$defs/result_workvm_request/properties/disk_gib/maximum": "integer",
-   "/$defs/result_workvm_request/properties/memory_mib/maximum": "size"
+   "/$defs/result_workvm_request/properties/memory_mib/maximum": "size",
+   "/$defs/actions_job/properties/excerpts/items/properties/line/maximum": "integer",
+   "/$defs/actions_job/properties/excerpts/maxItems": "size",
+   "/$defs/actions_job/properties/steps/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/jobs/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/runs/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
