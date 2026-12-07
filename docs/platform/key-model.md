@@ -160,6 +160,7 @@ open what it could open before, never what is written after the rotation.
 | Session VM (guest) | its own workgroup's content that the runner hands over, the model credential of running sessions in memory; with KOR-45 also what it read from other workgroups ([§8](#8-reading-across-workgroups)); with KOR-57 on DFX hardware the orchestrator session's own agent key and everything its user can read | the session works on it |
 | Work, test and browser VM | what the session copies into it (no keys, no platform credentials) | [E-08](KONZEPT.md#e-08), [E-09](KONZEPT.md#e-09) |
 | Model provider, GitHub | prompts and code the session sends | inherent, the user's choice of access |
+| Telegram (the user's own bot of the hosted orchestrator) | the texts of the orchestrator's conversation in the chats the user linked, both ways; the bot token stays in the `CK`-sealed `telegram_bot` record and the executing device's memory | the user's choice after the notice that bot chats are not end-to-end encrypted ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)); no new key, no new key holder |
 | Hub | nothing confidential ([§7](#7-what-the-hub-sees)) | [§5 point 2](KONZEPT.md#k-5-b2) |
 
 Assigning a device to a workgroup (or, with KOR-41, to the whole organization) therefore gives **that device** the

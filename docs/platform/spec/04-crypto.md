@@ -198,7 +198,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
+`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
+`telegram_bot`}.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -209,7 +210,13 @@ into every new session of the user; ADR-344 – no secret, but user content the 
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
 `prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
 provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it). Authors: the
+devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
+bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
+the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
+`user_id` once, added by the device that answers a `telegram.link` (§4.5) and removed by the owner; `notice_confirmed_at`
+when the owner confirmed that Telegram chats are not end-to-end encrypted; the token is opened only on the executing
+device, never in a session, a VM or a log). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 
@@ -234,7 +241,7 @@ from it is stored, logged or sealed anywhere else; installation tokens live in t
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`. Responses use the same format, encrypted to the user
@@ -1046,6 +1053,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Shared sessions (ADR-083): which person triggered an operation, a session and a consumption item (`triggered_by`, IDs only), the daily consumption sum per person, which prompt came through the author's agent, withdrawal requests of prompts (event ID, author, times, outcome) | audit ("triggered by"), consumption per person, the visible queue |
 | Session reads (ADR-089 §4): which session read which workgroup, task or level, when, with which result, on the instruction of which person (`read.session.<tool>` audit with `read_wg_id`, `triggered_by`; IDs only); the subagent limits of the hub (operator settings, ADR-088) | audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4 |
 | Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end | routing of device requests |
+| The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the bot's numeric ID (`bot_id`, the token's public prefix, `hub.telegram_bot_use`), its state (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`) with the time and the reporting device, the counters `refused` and `blocked`; the device request kind `telegram.link` (which user asked which device, when). Never the token, the bot's name, a linked account or chat, the link code or its hash (HPKE inside the request) or a text: Telegram texts are sealed `prompt` and session events like every other | one bot per user, the status in the settings |
 | Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`) | checks H2b of the hub, the device state, the session tree |
 | Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
@@ -1092,6 +1100,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Malicious org member with write access | rights enforced at hub and verified by every reader; full audit | Abuse within granted rights |
 | Model provider / OpenRouter upstreams | user-chosen access; OpenRouter key guardrail (ZDR/allow-list) recorded per request (`provider` audit) | Upstream sees prompts in plaintext (inherent) |
 | GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere | Token valid until revoked at GitHub |
+| Telegram channel of the hosted orchestrator (ADR-706) | only accounts the user linked by a one-time code (hash compared on the device in constant time, 5 attempts, 10 minutes) reach the orchestrator, only from a private chat; their texts become prompts signed by the user's agent; the token only in the `CK`-sealed record and the executing device's memory, never in a URL-bearing log or error; one bot per user at the hub | Telegram sees every text of the chat (not end to end encrypted; the user confirms the notice); whoever controls a linked Telegram account instructs the orchestrator as the user until the account is removed; a leaked token reads the bot's updates and writes into the linked chats until revoked at BotFather (`conflict` and `token_revoked` are reported) |
 
 ## 10. Test vectors (`contracts/vectors/`)
 

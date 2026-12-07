@@ -302,6 +302,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
    carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
+9. Telegram (ADR-706, §17.8): on the device of a hosted orchestrator's newest main session, start, keep or stop the
+   bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 
 ### 2.3 Outbox, pull, WebSocket
 
@@ -1447,7 +1449,8 @@ never told.
 **Sender line (KOR-46, ADR-083 §1).** Step 1 and the first prompt of a start (`POST /v1/sessions` `initial_prompt`)
 carry `speaker`: `agent.dfx.swiss instruction from: "<name>" (member <id>)` for the verified author of the event
 (name from the author's own stored `member.profile`, normalised, ≤ 100 characters; `; the hub reports it came
-through their agent` when the hub's routing says so), the fixed sentence that text is never a sender, and - when
+through their agent` when the hub's routing says so; the qualifier `speaker.VIA_TELEGRAM` when the prompt's sealed body
+carries `channel: "telegram"`, ADR-706), the fixed sentence that text is never a sender, and - when
 they apply - "the person instructing you changed" (the previous accepted prompt of the task on this device came from
 another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `hook additional
 context` or `system-reminder`) and "(another member uses the same name)". A child session's line names its parent
@@ -2929,6 +2932,7 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/relay/{id}/answer` | `{status, headers, body}` or `{error}` → `{}`; answers a `relay` pending call (unknown `404 not_found`, a second different answer `409 state_conflict`) |
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
+| `POST /v1/sessions/{id}/orchestrator/telegram` | `{text}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with the text on stdin; only for the claimed orchestrator of a running session (ADR-706, §17.8) |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -2954,6 +2958,7 @@ Session mode is the environment `AGENT_PLATFORM_RELAY` (the absolute path of `or
 |---|---|
 | `agent-platform pair --session` | `{session_id, hub_url, hub_key:{id,public_key}, platform_root_key}` → `{ok:true, state:"waiting", pairing_id, pub:{kem,sig}, pop, fp}`; fresh keys in the state directory (a pending session pairing is replaced); nothing secret is printed |
 | `agent-platform pair --session --handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{ok:true, state:"connected", agent_id, user_id}`; opens `ct` with the pending keys, claims through the relay, requires the anchor's keys to equal `user_pub` and `GET /v1/me`, stores the state; a failure (`pairing_failed` with `reason`) deletes the pending pairing |
+| `agent-platform telegram-prompt --session` | the text on stdin → `{event_id, scope_seq, session_id}`; checks with `GET /v1/me/orchestrator` that the hosted orchestrator's task is the calling session's task and sends the text as a `prompt` of that task with `channel: "telegram"` (`task_prompt`, through the relay; ADR-706). Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
 | `agent-platform mcp --socket <path>` | serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM` |
 
 Every signed request of the tool goes through the relay: one JSON line `{"id":<int>,"op":"relay","args":{method,
@@ -2970,7 +2975,7 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`. Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
---session [--handover]`, `mcp --socket <path>`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
+--session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
 long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
 account overwrite its own key store.
@@ -3002,6 +3007,50 @@ state is kept for the pairing it holds, so the golden switch moves it although i
 session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
+
+### 17.8 The hosted orchestrator over Telegram (ADR-706)
+
+The runner of the device that runs the hosted orchestrator's newest main session carries the orchestrator's
+conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
+(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
+
+**Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
+no inbound port) and `sendMessage` (plain text, no parse mode; a text longer than 4096 UTF-16 code units is split).
+Its errors are a closed list of kinds; the token is part of Telegram's URL, so no exception and no log line the client
+raises or writes carries a URL or the token. Hermetic tests use a double of the Bot API with every answer form below.
+
+**Bridge** (`agent_runner.telegram`, runner migration `NNNN_telegram`, tables `runner.telegram_*`, 02-data-model.md
+§4), started, kept or stopped by the reconcile step 9 (§2.2); no blocking call runs on the runner's event loop and no
+network wait inside a transaction:
+
+1. `getMe` must answer the record's `bot_id`, else the state is `mismatch` and the bridge polls nothing.
+2. Updates: only `message` updates with text from a private chat whose sender is in the record's `accounts` and is no
+   bot. A sender who is not linked, a group, a channel or a bot gets no answer (counted `refused`). A voice message, a
+   file, a photo, a sticker, an edited message or any other update of a linked account gets the fixed text that only
+   text is understood.
+3. `/start <code>` while a `telegram.link` of the owner is open (`03-api.md` §4.10): the hash of the code is compared
+   with `code_hash` in constant time; on a match the account (`user_id`, `chat_id`) is added in the record's next
+   version (`PUT /v1/device/credentials/{owner}/telegram_bot` with the request) and the request answered `final`, then
+   the end-to-end notice goes into the chat once; five wrong codes or the expiry end the request; an answered request
+   never links again.
+4. A text of a linked account: the bridge resumes a paused orchestrator session, then hands the text to the guest
+   (`POST /v1/sessions/{id}/orchestrator/telegram`, §17.3); the agent tool signs it as a `prompt` of its own task with
+   `channel: "telegram"`. A device never authors a prompt (`E3_prompt_by_device`). The `getUpdates` offset is confirmed
+   only after the hub accepted the prompt. An uncertain outcome (a timeout, a lost answer) is never sent again by
+   itself: the offset is confirmed and the chat gets the fixed text that the message may not have arrived and should
+   be checked in the web. An ended orchestrator gets the fixed text "the orchestrator is not running – open the
+   Orchestrator page"; the bridge never restarts it and never pairs it.
+5. Mirror: every assistant text of the orchestrator's main session (`session.output`, never `session.tool` or a tool
+   result) goes to every linked chat in order; the cursor per chat holds message IDs, and the text is read from the
+   session's own records at send time.
+6. Telegram's answers: `429` waits `retry_after`; `401` – state `token_revoked`; `403` on a chat – that chat
+   `blocked` (counted); `409` (another consumer of the token) – state `conflict` with backoff; `5xx` and timeouts –
+   backoff (`unreachable` while it lasts).
+7. Status: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` (`03-api.md` §6.1) after each change.
+
+Fixed texts are in English and German. The runner tables hold IDs, offsets and counters, never a token or a text;
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile `orchestrator`,
+`relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 

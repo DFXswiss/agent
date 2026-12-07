@@ -659,6 +659,16 @@ agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST 
 is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
 instructions.
 
+**Telegram** (ADR-706). The orchestrator's conversation has a second channel: its user's own Telegram bot
+(`telegram_bot` record) and the Telegram accounts the user linked explicitly with a one-time code (`telegram.link`).
+The runner of the device that runs the orchestrator's newest main session polls the bot (`05-runner.md` §17.8); a
+text of a linked account's private chat goes to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), whose
+agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
+"telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the task is its
+session's, and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
+runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
+a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram.
+
 **Model access** (ADR-320, change of 2026-12-04). The orchestrator's main session runs on the platform's pool of the
 first organization of its owner that the pool serves, never on the owner's own subscription
 (`agent_runner.model.hosted`); a quota pause follows the pool's rules and ends by itself at the earliest release.
@@ -672,6 +682,7 @@ state sealed under the owner's `CK` on the device and puts it into the guest of 
 |---|---|---|
 | A script in the user's unlocked tab makes the hosted session the orchestrator without a gesture | only the user's own hosted orchestrator's session, in the user's private organization, on a platform device, with the device's signature checked; the unlocked identity signs everything anyway | the confirmation of intent by a gesture is given up for this session kind (owner's decision) |
 | A device of another org reads the moved state | sealed under the owner's `CK`, kept only on the executing device, never at the hub | `CK`-eligible devices of the owner could open a copy they obtained |
+| Someone else instructs the orchestrator over Telegram (ADR-706) | only explicitly linked Telegram accounts in a private chat; the link needs a one-time code only the signed-in user sees; the prompt is signed by the user's agent in the session and marked as coming over Telegram; a device never authors a prompt | whoever controls a linked Telegram account speaks as the user until the account is removed; Telegram sees the texts (the user confirms the notice) |
 
 ## 12. Rollout and rollback
 

@@ -241,6 +241,9 @@ with `detail.task_id` while the other is not closed), never captured or with `an
 (`400 request_invalid` `/orchestrator`); the task gets the built-in profile `orchestrator`, which is never changed.
 `GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, org_id, wg_id, task_state, created_at, session, agent, status}}`;
 `status` is the state the hub computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a).
+The orchestrator's conversation may also run over the user's own Telegram bot (ADR-706): the record `telegram_bot` and
+`GET /v1/me/telegram` (§4.8), the device request `telegram.link` (§4.10), `PUT /v1/device/telegram/{owner}` (§6.1),
+the guest route `.../orchestrator/telegram` (§7.1) and the prompt body's `channel` (§10).
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with
@@ -472,7 +475,8 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   `wg:write` at `lh`; name from the author's own `member.profile`), composed by the runner and attached by the
   guest to the accepted `UserPromptSubmit` as hook context after the text (05-runner.md §5.4, §6.2). Prompt text is
   never a sender. `via_agent`: the hub received the prompt from the author's agent (audit `event.append` with
-  `agent_id`) - the hub's report, shown as a qualifier.
+  `agent_id`) - the hub's report, shown as a qualifier. A prompt whose sealed body carries `channel: "telegram"`
+  (ADR-706) gets the qualifier that it came over Telegram as well.
 - **Triggered by.** Operations (§8.3), sessions (a main session: the author of the prompt it was created for; a
   child: the triggering person of its `subagent.request`) and consumption items (`usage`, `runtime`) carry
   `triggered_by`; operation and session rows show it, `GET /v1/orgs/{org}/billing` and `GET /v1/tasks/{task}/charges`
@@ -559,8 +563,9 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 |---|---|---|
 | `GET /v1/me/credentials` | user | → `[{kind,version,epoch,updated_at}]` |
 | `GET /v1/me/credentials/{kind}` | user | → record (`04-crypto.md` §4.4) |
-| `PUT /v1/me/credentials/{kind}` | user | `{record,expected_version,account_ref?}` (0 = create) → `{version}`; `409 version_conflict`; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5); `account_ref` only for `claude_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of one of the caller's organizations (HOT-39, ADR-081 §8) |
+| `PUT /v1/me/credentials/{kind}` | user | `{record,expected_version,account_ref?,bot_id?}` (0 = create) → `{version}`; `409 version_conflict`; `bot_id` (ADR-706) required for `telegram_bot` and refused for every other kind (`400 params_invalid`): the bot's numeric ID in plaintext, kept in `hub.telegram_bot_use`; the same `bot_id` stored for another user is `409 id_conflict` with reason `bot_in_use` and nothing is stored; deleting the record removes the row; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5); `account_ref` only for `claude_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of one of the caller's organizations (HOT-39, ADR-081 §8) |
 | `DELETE /v1/me/credentials/{kind}` | user | → `{}`; hard delete; hint `credentials` to all eligible devices (they purge caches) |
+| `GET /v1/me/telegram` **(ADR-706)** | user | → `{telegram: null \| {bot_id, state, state_at, refused, blocked}}`: the status of the user's Telegram bot of the hosted orchestrator as the device reports it (`state` `unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`; `refused` and `blocked` counters), metadata only; `null` without a `telegram_bot` record; read audit `read.me.telegram` |
 
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only, so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078). After the primary record was deleted the old endpoints answer `404` as after a disconnect.
 | `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
@@ -667,10 +672,18 @@ prompt attachment of the task's workgroup (§4.6, `task:write`) and named in a f
 window's open request; the device puts it into the session's workspace for a `write` connection and answers
 `{step:"files", paths}` without `final`, so the chain and its tunnel stay (ADR-544 section "Files into the window").
 
+A `telegram.link {code_hash}` (ADR-706; credential kind `telegram_bot`, one open request per user) asks the device of
+the user's hosted orchestrator's newest main session to link one Telegram account to the user's bot: `code_hash =
+b64u(SHA-256("telegram-link\0" ‖ code))` of a code of 8 Crockford base-32 characters that the browser drew and shows
+with the deep link `https://t.me/<bot>?start=<code>`; the code itself is never sent. The device compares the hash of the
+code of a `/start <code>` in a private chat of the bot in constant time, writes the record's next version with the
+account added (`PUT /v1/device/credentials/{owner}/telegram_bot` with the `request_id`) and answers with `final`; five
+wrong codes or the expiry end it, and an answered request never links again. Such a request expires after 10 minutes.
+
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request. The hub sets the request `answered` when
 a response with header `final:true` arrives (success or error – the outcome is inside the ciphertext);
-`expired` after 15 min without a final response (12 hours for `terminal.attach`). Follow-up requests
+`expired` after 15 min without a final response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`). Follow-up requests
 (`follows` set) are accepted only while the original is `pending` or `delivered`.
 
 ### 4.11 Monitoring and audit
@@ -859,7 +872,8 @@ receive → browser frame: p95 < 300 ms on LAN.
 | `POST /v1/device/operations` | device:session | §8.3 → decision |
 | `POST /v1/device/orchestrator-pairings`, `GET /v1/device/sessions/{session}/orchestrator` | device:session | the keys an orchestrator session drew, with the device's signature `device_sig`, and the session's orchestrator work with the task owner's signed handover (KOR-57, ADR-082 §6; `11-agent-access.md` §4 and §11); `GET /v1/device/state` adds `orchestrators:[{session_id,step:"keys"|"handover",pairing_id}]` |
 | `GET /v1/device/credentials/{owner}/{kind}` | device eligible for owner's CK | → record |
-| `PUT /v1/device/credentials/{owner}/{kind}` | same, only while answering a device request of `owner` | `{record,expected_version,request_id}` → `{version}` |
+| `PUT /v1/device/credentials/{owner}/{kind}` | same, only while answering a device request of `owner` | `{record,expected_version,request_id}` → `{version}`; for `telegram_bot` (a `telegram.link`, ADR-706) the stored `bot_id` of `hub.telegram_bot_use` stays |
+| `PUT /v1/device/telegram/{owner}` **(ADR-706)** | device: only the device of the owner's hosted orchestrator's newest main session (`403 forbidden` otherwise) | `{state, refused, blocked}` → `{}`: the status of the owner's Telegram bot as metadata (`state` `unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`; `refused` and `blocked` counters) into `hub.telegram_bot_use` with `state_at` and the device; `404 not_found` without a `telegram_bot` record |
 | `GET /v1/device/github-identities` | as below | `?owner_id=` → `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}]}` (`app` as in `GET /v1/me/github-identities`, ADR-681): every `github` record of the owner for an eligible device (so a device learns the records of an organization, e.g. the operator's account); `404` otherwise (KOR-47) |
 | `GET /v1/device/github-identities/{id}` | device eligible for the record's owner: the user's `CK` (as above) or, for a company record, an active member device assigned to a workgroup of the organization | → `{owner_id,owner_kind,primary,record}` (KOR-47, ADR-078); clears the device's notice of the owner |
 | `PUT /v1/device/github-identities/{id}` | eligible for the user's `CK`, only while answering a `github.connect` of that user | `{owner_id,record,expected_version,request_id}` → `{version}`; user records only (a company record is written by an admin, `403 forbidden`) |
@@ -1002,6 +1016,7 @@ JSON bodies except tar streams.
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`: the hub revoked this pairing while the session goes on, or the session ended; the guest stops the tool and deletes its keys (`05-runner.md` §17.3) |
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-320 §4, `05-runner.md` §17.7) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-320 §4) |
+| `POST /v1/sessions/{id}/orchestrator/telegram` **(ADR-706)** | `{text}` → `{event_id, scope_seq, session_id}`: a text from a linked Telegram account, handed to the agent tool of the claimed, running orchestrator session (`agent-platform telegram-prompt --session` as `agent-orch`, the text on stdin), which sends it as a `prompt` of its own task with `channel: "telegram"`; only for that session (`05-runner.md` §17.8) |
 | `POST /v1/relay/{id}/answer` | `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2) |
 | `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1,mem_free_bytes?,swap_total_bytes?,mem_psi_some_avg10?,mem_psi_some_avg60?,mem_psi_full_avg10?,mem_psi_full_avg60?,oom_kills?},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}`; the `?` fields of the memory inside the VM only when the guest's kernel has their source (`08-monitoring.md` §1.1) |
 | `POST /v1/profile` | `{process:"control"|"server", mode:"record"|"dump", seconds?, rate?, threads?, gil?, idle?, native?, subprocesses?}` → `{process,mode,pid,format,bytes,sha256,data}`: a py-spy profile of the control or API process for a platform operator (`05-runner.md` §5.6; never local variables; `409 state_conflict` while one of that process runs) |
@@ -1303,7 +1318,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.fields` | `{values,labels}`: at most 50 values, field ID → integer, string (an option ID, a text of 1–500 characters on one line, a date `YYYY-MM-DD`), at most 50 option IDs or boolean; `labels` at most 20 label IDs; the full set every time, the newest event of a task wins; header like a user's `task.meta` (right `wg_write`); not delivered to devices (ADR-455 §2) |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
-| `prompt` | `{text,attachments}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); header `session=""`, `ref=""` (prompts address the task) |
+| `prompt` | `{text,attachments,channel?}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); `channel` (ADR-706) only `"telegram"`: the hosted orchestrator's agent tool wrote the prompt from a text of a linked Telegram account (absent: the web or a tool); header `session=""`, `ref=""` (prompts address the task) |
 | `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`). The local session is removed (ADR-484): `POST /v1/events` refuses the kind and no route takes it; the stored events of ended local sessions stay readable |
 | `whiteboard.entry` | `{level,text}` (Markdown, ≤ 64 KiB) |
 | `whiteboard.edit` | `{text,base_event_id}` |

@@ -1,7 +1,8 @@
 # ADR-320: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
-decision of 2026-12-04, see "Change of 2026-12-04")
+decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram chats
+since ADR-706, see §3)
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
@@ -118,10 +119,17 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
-| ask the user | in its own chat (no operation) | – |
+| ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).
+
+**Telegram (ADR-706, 2026-12-07).** Its own chat has a second channel: the runner of its device mirrors every assistant
+text of its main session to the Telegram chats its user linked explicitly, and a text from such a chat becomes a
+`prompt` of its task that the orchestrator's own agent tool signs (`telegram-prompt --session`, a command line of the
+guest, not of the model) – an instruction of its user like any other, marked as coming over Telegram. Nothing of this
+section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
+to Telegram itself, and connecting a bot or linking an account is its user's step in the web.
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
@@ -179,7 +187,7 @@ the harness brief), not of [KONZEPT.md](../KONZEPT.md):
    agent lane"
 2. The orchestrator makes the implementation decisions itself (exceptions, hosts, providers, build paths and the like)
    and records each with its reason in the prompt of the task it concerns; it asks the owner only for business
-   decisions, in its own chat. Verbatim: „ich verstehe nicht warum du das fragen musst, du bist doch für die umsetzung
+   decisions, in its own chat (which its user may also read and answer over Telegram, ADR-706). Verbatim: „ich verstehe nicht warum du das fragen musst, du bist doch für die umsetzung
    zuständig nicht ich"
 
 Both stay inside section 3: the orchestrator implements by capturing and instructing tasks, never by doing the work.
@@ -269,6 +277,10 @@ Decision:
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
+- Telegram (ADR-706): the hosted orchestrator's conversation gets a second channel – the user's own bot
+  (`telegram_bot` record, `hub.telegram_bot_use`), explicitly linked accounts, inbound texts as prompts its agent tool
+  signs, every assistant text mirrored by the runner. Its rights stay those of §3; the one hosted orchestrator per user
+  (§1) is the bot's one destination.
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the

@@ -1,0 +1,206 @@
+# ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
+
+Status: Accepted (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
+
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
+- Deviates from DESIGN.md: no
+- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the orchestrator's newest main session polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
+
+## Context
+
+The owner's concept (German, summarized faithfully; the quotes are verbatim):
+
+- One central hosted orchestrator per user on agent.dfx.swiss, a product rule of the hosted offer only: „Die Anzahl der
+  Orchestratoren darf technisch nicht begrenzt werden" – users may run any number of their own orchestrators locally
+  or on their own servers – while the platform offers „pro Nutzer genau einen zentralen Hosted Orchestrator".
+- „Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können", over
+  the official Telegram Bot API. Incoming messages belong to the user's existing hosted orchestrator session;
+  „Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
+  Orchestrator-Session für Telegram erstellt."
+- The orchestrator answers and sends on its own „Rückfragen, Statusberichte und Benachrichtigungen"; „Nur ausdrücklich
+  autorisierte Telegram-Accounts dürfen mit dem jeweiligen Orchestrator kommunizieren."
+- „Bot-Zugangsdaten müssen geschützt gespeichert werden und dürfen nicht in Gesprächskontexten oder Logs erscheinen."
+  The link between user, bot and hosted orchestrator is unique; „Eine Trennung der Daten verschiedener Nutzer ist
+  zwingend."
+- „Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben."
+- Step 1 is text only and complete on its own; the orchestrator answers „ausschliesslich als Text". Step 2 adds voice
+  messages (transcribed) and files; the answers stay text. The open technical points (bot setup and linking, webhook
+  or polling, retention, error handling) are decided with the build; „Telegram-Bot-Chats sind nicht
+  Ende-zu-Ende-verschlüsselt".
+
+What exists: the hosted orchestrator (ADR-320) is a task with `orchestrator: true` in the user's private organization;
+its main session runs on a platform device, its agent tool (`agent-platform`, guest account `agent-orch`, no network,
+every hub request through the runner relay, `05-runner.md` §17) holds the user's delegated agent keys. The user speaks
+with it only in the web chat of that task. [ADR-098](098-working-modes.md) §5 made every message of the mode
+`notifications` content-free and refused replies by mail or Telegram as instructions (§ "Alternatives considered").
+The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](../KONZEPT.md#k-5-b2)). The legacy
+`src/agent_cli/telegram_act.py` posts a local status line from an environment-configured bot; it has a different job
+(a local tool's page, no conversation) and is not reused.
+
+## Decision
+
+### 1. One conversation, two channels
+- Telegram is a second channel of the hosted orchestrator's existing conversation: a text from a linked Telegram account
+  becomes an ordinary `prompt` event of the orchestrator's task, and every assistant text of the orchestrator's main
+  session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
+  web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
+  prompts as well.
+- Text only in both directions (step 1): a voice message, a file, a photo, a sticker, a location, an edit of an earlier
+  message or any other update gets one fixed text that only text is understood (English and German) and becomes no
+  prompt. The orchestrator writes only text; tool calls and their results are never mirrored.
+- Proactive messages need nothing new: whatever the orchestrator writes in its session (an answer, a question, a
+  status report after a notice woke it) is assistant text and is mirrored.
+
+### 2. The bot record (credential kind `telegram_bot`)
+- The user creates a bot with Telegram's BotFather and enters its token in the web (§7). The browser seals the record
+  under the user's `CK` like every credential (`04-crypto.md` §4.4): `telegram_bot {token, bot_id, bot_username|null,
+  accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` – `bot_id` is the token's numeric prefix,
+  `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
+  the end-to-end notice (§5). One record per user (not a kind with several records).
+- `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
+  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0084_telegram_bot`):
+  a bot can serve one user only – the same `bot_id` of another user is `409 id_conflict` with reason `bot_in_use`, so
+  two users' data never meet in one bot. A device's write of the record (the link, §3) keeps the stored `bot_id`;
+  deleting the record removes the row.
+- The token is opened only on the executing device, in memory; it never enters a session, a VM, a log line, an error
+  text or the hub. Telegram's API puts the token into the URL path, so the runner's client never lets an exception or a
+  log line carry a URL.
+
+### 3. Linking a Telegram account: an explicit one-time code
+- The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
+  code; the browser draws a code of 8 Crockford base-32 characters (the helpers of the agent pairing) and sends the
+  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user) to
+  the device of the hosted orchestrator's newest main session, sealed to that device (`04-crypto.md` §4.5) with
+  `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser except in the deep
+  link the user opens.
+- The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
+  runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
+  next version with the account (`user_id`, `chat_id`) added and answers the request. Five wrong codes or the expiry
+  end the request; an answered request never links again. A code sent by a group, a channel or a bot never links.
+- Removing an account is a new record version written in the browser; the next reconcile of the device stops
+  answering that account.
+
+### 4. Inbound: the user's agent signs the prompt
+- The runner of the device that runs the hosted orchestrator's newest main session talks to Telegram by long polling
+  (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
+  text at the hub). It takes only `message` updates with text from a private chat whose sender is a linked account
+  and not a bot.
+- For such a text the runner resumes a paused orchestrator session and then hands the text to the guest
+  (`POST /v1/sessions/{id}/orchestrator/telegram {text}`, only for the claimed, running orchestrator session). The guest
+  runs `agent-platform telegram-prompt --session` as `agent-orch` with the text on stdin. The tool checks with
+  `GET /v1/me/orchestrator` that the hosted orchestrator's task is the calling session's task and sends the text as a
+  `prompt` of that task with `channel: "telegram"` (`task_prompt`, through the relay) – signed by the user's agent
+  like every prompt of the user's agent, so the hub marks it `via_agent` and the sender line names the user. The answer
+  `{event_id, scope_seq, session_id}` goes back to the runner.
+- A device never authors a prompt (vector `E3_prompt_by_device`): the runner only carries the text to the tool that
+  holds the user's keys. No new hub write route: `POST /v1/tasks/{task}/prompts` is already in `ORCHESTRATION_WRITES`.
+- The runner confirms the `getUpdates` offset only after the hub accepted the prompt. An uncertain outcome (a timeout,
+  a lost answer) is never sent again by itself: the runner confirms the offset and sends the fixed text that the message
+  may not have arrived and should be checked in the web.
+- The session sees the prompt with the platform's sender line of its user and the qualifier that it came over
+  Telegram (`speaker.VIA_TELEGRAM`); for the session it is the user's instruction like any other.
+
+### 5. Outbound: the mirror, and the end-to-end notice
+- The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
+  text, split at 4096 UTF-16 code units). It keeps a cursor of message IDs per chat (runner migration `NNNN_telegram`,
+  tables `runner.telegram_*`; final names in [05-runner.md](../spec/05-runner.md) §17.8) and reads the text from the
+  session's own records at send time; the runner tables hold no text.
+- Telegram bot chats are not end-to-end encrypted: Telegram's servers see every text of the chat. Before the first
+  connection the web shows that notice in English and German and connects only after the user confirms it
+  (`notice_confirmed_at`); after each new link the bot sends the notice once more into the chat.
+
+### 6. Errors and status (metadata only)
+- Fixed texts (English and German): only text is understood; the orchestrator is not running – open the Orchestrator
+  page (for an ended orchestrator; the bridge never restarts it and never pairs it); the message may not have
+  arrived; the end-to-end notice. A sender who is not linked, a group, a channel or a bot gets no answer at all (counted
+  `refused`).
+- Telegram's answers: `429` waits `retry_after`; `401` – state `token_revoked`; `403` on a chat – that chat `blocked`;
+  `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and timeouts – backoff; a `getMe`
+  answer whose ID is not `bot_id` – state `mismatch`.
+- The device reports the state as metadata: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
+  device of the hosted orchestrator's newest main session; states `unchecked`, `ok`, `token_revoked`, `conflict`,
+  `unreachable`, `mismatch`. The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
+  refused, blocked}}` (read audit `read.me.telegram`).
+
+### 7. The web
+One settings section "Telegram" (`06-web.md` §8.4): the end-to-end notice with its confirmation, the token entry, the
+link code with its deep link, the linked accounts with removal and the status of §6. The chat marks prompts that came
+over Telegram "via Telegram".
+
+### 8. No added working permission
+The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
+guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
+like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
+to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot and linking an account are
+the user's steps in the web; the orchestrator cannot do them.
+
+### 9. Retention
+Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
+counters only. Telegram keeps its own copy of the chat under its own terms (§5).
+
+### 10. One hosted orchestrator per user stays a product rule
+The rule of one hosted orchestrator per user is the product rule of ADR-320 §1 and lives only in `hosted.check_new` and
+`hub.hosted_orchestrator`; the general orchestrator architecture is not limited by it, and the bot belongs to that one
+hosted orchestrator. The rule of one active agent per user (`agent_one_per_user`) is a separate rule and not changed
+here.
+
+## Security
+
+- **Zero knowledge kept.** The hub sees the kind `telegram_bot` with the record's metadata, the plaintext `bot_id`, the
+  state and its counters, and the device request kind `telegram.link` (`04-crypto.md` §7) – never the token, an
+  account, a chat ID, a code, a code hash or a text. Texts travel inside sealed `prompt` and session events as before.
+- **Authorization** is the explicit link of a numeric Telegram account by a one-time code that only the signed-in user
+  sees, compared on the device in constant time, at most 5 attempts and 10 minutes. A message of any other account is
+  dropped without an answer.
+- **The prompt is the user's.** It is signed by the user's own agent inside the orchestrator's session, so every reader
+  checks it as every prompt (E1–E6), and it is marked as coming over Telegram in the sealed body and in the sender line.
+- **Residual risks, stated.** Whoever controls a linked Telegram account can instruct the orchestrator as the user;
+  the user removes the account in the web. Telegram sees the texts in clear; the user is told and confirms. A leaked
+  token lets its holder read the bot's updates and write into the linked chats until the user revokes it at BotFather;
+  the device reports `conflict` when another consumer polls and `token_revoked` after the revocation.
+
+## What this amends
+
+- [ADR-098](098-working-modes.md) §5 (`notifications`: content-free messages, a reply never becomes an instruction) and
+  its rejected alternative "Replies by mail or Telegram as instructions" both stay for the mode `notifications` and for
+  mail. The one exception is the hosted orchestrator's explicitly linked Telegram accounts: their texts become prompts
+  signed by the user's agent, and the orchestrator's texts reach their chats.
+- [ADR-320](320-hosted-orchestrator.md) §3: the orchestrator asks the user in its own chat; that chat is now also
+  mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
+
+## Consequences
+
+- Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
+  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0084_telegram_bot`.
+- Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
+- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
+  reconcile step, the link, the inbound and the mirror; runner migration `NNNN_telegram`).
+- Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
+- Runner prompts: the sender line `VIA_TELEGRAM`.
+- Web: the settings section "Telegram" and the mark "via Telegram".
+- Rollout: hub first. An older runner ignores the record and the request kind (no bridge; the web shows the status
+  `unchecked`). The `prompt` body is a closed object: a reader from before this change refuses a body with `channel`
+  – an older web client shows such a prompt as an unverifiable item, an older runner would not deliver it. The prompt
+  is written only by the bridge on a current device for a session on that same device, so the readers that matter are
+  current; web clients take the new build at the next load.
+- Rollback: the migration is additive; an older hub refuses the `bot_id` field and the new routes, the table and the
+  records stay unused.
+
+## Alternatives considered
+
+- **A webhook to the hub**: the text would arrive at the hub in plaintext, which ADR-098 refused for GitHub webhooks
+  for the same reason; the runner has no inbound port. Long polling from the executing device instead.
+- **A prompt authored by the runner**: a device never authors a prompt (`E3_prompt_by_device`), and the sender would
+  be a device, not the user. The user's agent in the session signs it.
+- **A send tool or operation for the orchestrator**: it would add a working permission the concept forbids; the mirror
+  of the session's own text needs none.
+- **The token in the session VM**: an access lives on the device, never in a session or VM (ADR-098 §7).
+- **Reusing `src/agent_cli/telegram_act.py`**: a local, environment-configured status post of the legacy tool, a
+  different job; nothing of it fits a sealed per-user record or a conversation.
+
+## Follow-up
+Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately.
+
+## Deviation from DESIGN.md
+None beyond ADR-001. DESIGN.md §3 rejects Telegram as the ping transport of the legacy tool; this ADR builds no ping
+transport.

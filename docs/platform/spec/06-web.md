@@ -141,7 +141,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
-| `/settings/connections` | GitHub, mailboxes (§8.1) | user |
+| `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
@@ -1260,7 +1260,8 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
   - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
-    are links (§2.1 rules); below it the prompt's attachments (ATT-01, ADR-109): an image
+    are links (§2.1 rules); a prompt whose body carries `channel: "telegram"` is marked "via Telegram" next to the
+    author (ADR-706, §8.4); below it the prompt's attachments (ATT-01, ADR-109): an image
     (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
     (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
     with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
@@ -1984,6 +1985,30 @@ stored credentials (§8.2) shows the record with its length.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).
+
+### 8.4 Telegram (ADR-706)
+
+One settings section "Telegram" on the page Connections (`/settings/connections`), the one place of the user's
+Telegram bot of the hosted orchestrator:
+
+- **Notice first.** Before a bot is connected the section shows, in English and German, that Telegram bot chats are
+  not end-to-end encrypted (Telegram sees every text of the conversation with the orchestrator) and connects only after
+  the user confirms it; the time is kept in the record (`notice_confirmed_at`).
+- **Token.** A password-type field for the token BotFather gave; the browser takes `bot_id` from its numeric prefix,
+  seals the record `telegram_bot` under the user's `CK` and stores it with `PUT /v1/me/credentials/telegram_bot`
+  (`bot_id` in plaintext beside it). `409 id_conflict` `bot_in_use`: the bot is connected to another account. The token
+  is never shown again; "Remove bot" deletes the record.
+- **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters), sends `telegram.link` with
+  its hash to the device of the hosted orchestrator's newest main session (`03-api.md` §4.10) and shows the code and
+  the deep link `https://t.me/<bot>?start=<code>` with its expiry (10 minutes). The answer of the request says whether
+  the account was linked.
+- **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
+  the record's next version without it.
+- **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
+  `unreachable`, `mismatch`) with its time and the counters of refused messages and blocked chats, each state in words
+  of both languages; the client derives nothing.
+
+The chat marks prompts that came over Telegram (§5.2). Nothing else of the app shows the bot.
 
 ## 9. Monitoring and audit
 
