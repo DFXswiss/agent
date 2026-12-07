@@ -69,8 +69,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from agent_runner.ci.github import app_jwt
 from agent_runner.ci.repos import OWNER
+from agent_runner.github.app import app_jwt
 
 APP_NAME = "agent CI"
 """The app's default name; `--name` gives another one (a name GitHub already knows is taken)."""

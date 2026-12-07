@@ -307,6 +307,7 @@ SPEC_EVENT_MATRIX = [
     ("browser.state", "wg", "device", "device_assigned_wg_session"),
     # ADR-325, 17-dedicated-mac.md section 8
     ("mac.state", "wg", "device", "device_assigned_wg_session"),
+    ("ci.check", "wg", "device", "device_ci_run"),  # ADR-691 (contracts/changes/CI-03.md)
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -318,6 +319,7 @@ SPEC_EVENT_KINDS = (
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
     " rules.org rules.workgroup"  # ADR-478 section 2
+    " ci.check"  # ADR-691
 )
 
 
