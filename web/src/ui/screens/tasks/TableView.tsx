@@ -124,6 +124,8 @@ const SMALL = 'min-h-11 min-w-11 rounded border border-gray-300 px-2 text-xs dis
 const INPUT = 'min-h-11 w-full min-w-0 rounded border border-gray-300 px-1 text-sm';
 /** Columns a person edits in a cell (with `field:` columns). */
 const EDITABLE = new Set(['title', 'status', 'urgency', 'assignee', 'topic', 'github_repo', 'labels']);
+/** Columns whose header is a filter of the dashboard itself (its search, its chosen workgroups), never a browser one. */
+const DASHBOARD_COLUMNS: ReadonlySet<string> = new Set(['title', 'workgroup']);
 const TICKET_OF: Readonly<Record<string, keyof TicketFilterValues>> = {
   status: 'status',
   urgency: 'urgency',
@@ -141,6 +143,11 @@ export interface TableViewProps {
   /** The dashboard's search: the title column's header shows and sets it (the field above is hidden meanwhile). */
   readonly search: string;
   readonly onSearch: (search: string) => void;
+  /** The dashboard's chosen workgroups (none: all), shown and set in the workgroup column's header. */
+  readonly workgroupFilter: readonly string[];
+  readonly onWorkgroupFilter: (wgs: readonly string[]) => void;
+  /** The workgroups the dashboard offers (the choices of the workgroup column's filter). */
+  readonly workgroupOptions: readonly string[];
   readonly githubOrg: string;
   readonly githubRepo: string;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
@@ -525,6 +532,8 @@ function ColumnFilterInput({
   workgroups,
   search,
   onSearch,
+  workgroupValues,
+  onWorkgroups,
 }: {
   readonly column: string;
   readonly config: TableConfig;
@@ -542,6 +551,9 @@ function ColumnFilterInput({
   /** The dashboard's search, shown and set in the title column's header. */
   readonly search: string;
   readonly onSearch: (search: string) => void;
+  /** The dashboard's chosen workgroups, shown and set in the workgroup column's header. */
+  readonly workgroupValues: readonly string[];
+  readonly onWorkgroups: (wgs: readonly string[]) => void;
 }) {
   const { t } = useI18n();
   const name = names.column(column);
@@ -626,12 +638,13 @@ function ColumnFilterInput({
     );
   }
   if (column === 'workgroup') {
+    // the dashboard's choice of workgroups (one control: the select above is hidden while this column is shown)
     return (
       <OptionsFilter
         label={name}
         options={workgroups}
-        values={current?.kind === 'options' ? current.values : []}
-        onChange={(values) => set({ column, kind: 'options', values })}
+        values={workgroupValues}
+        onChange={onWorkgroups}
         testId={testId}
       />
     );
@@ -920,8 +933,13 @@ export function TableView(props: TableViewProps) {
   const userId = useStore((state) => state.me.userId, app.store);
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
+  // the dashboard's own filters stand in their headers (hub filters, the search of the title column, the chosen
+  // workgroups): a browser filter of those columns is never applied besides them
   const filters = useMemo(
-    () => [...labelFilters(props.labelFilter), ...config.filters.filter((filter) => !HUB_COLUMNS.has(filter.column))],
+    () => [
+      ...labelFilters(props.labelFilter),
+      ...config.filters.filter((filter) => !HUB_COLUMNS.has(filter.column) && !DASHBOARD_COLUMNS.has(filter.column)),
+    ],
     [props.labelFilter, config.filters],
   );
   const filtersKey = JSON.stringify(filters);
@@ -1066,8 +1084,8 @@ export function TableView(props: TableViewProps) {
   ).flatMap((item) => item.rows.map((row) => `${item.key}|${row.task_id}`));
   const at = useRowWindow(entries.length, TABLE_ROWS);
   const rendered = new Set(entries.slice(at.first, at.end));
-  // the listed workgroups by their names (the choices of the workgroup column's filter)
-  const workgroupChoices = wgs.map((wg) => ({
+  // the workgroups the dashboard offers, by their names (the choices of the workgroup column's filter)
+  const workgroupChoices = props.workgroupOptions.map((wg) => ({
     id: wg,
     label:
       [...directories.values()].map((directory) => directory.workgroups.get(wg)).find((name) => name !== undefined) ??
@@ -1288,6 +1306,8 @@ export function TableView(props: TableViewProps) {
                     workgroups={workgroupChoices}
                     search={search}
                     onSearch={props.onSearch}
+                    workgroupValues={props.workgroupFilter}
+                    onWorkgroups={props.onWorkgroupFilter}
                   />
                   {duplicates.has(column) && (
                     <label className="flex min-h-11 items-center gap-1 text-xs">

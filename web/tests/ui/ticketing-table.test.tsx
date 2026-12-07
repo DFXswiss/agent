@@ -223,6 +223,7 @@ interface Seen {
   tickets: TicketFilterValues;
   labels: readonly string[];
   search: string;
+  chosen: readonly string[];
 }
 
 function mount(
@@ -245,21 +246,25 @@ function mount(
     tickets: options.tickets ?? NO_FILTERS,
     labels: options.labelFilter ?? [],
     search: '',
+    chosen: [],
   };
   function Harness() {
     const [config, setConfig] = useState<TableConfig>(seen.config);
     const [tickets, setTickets] = useState<TicketFilterValues>(seen.tickets);
     const [labels, setLabels] = useState<readonly string[]>(seen.labels);
     const [search, setSearch] = useState(seen.search);
+    const [chosen, setChosen] = useState<readonly string[]>(seen.chosen);
     seen.config = config;
     seen.tickets = tickets;
     seen.labels = labels;
     seen.search = search;
+    seen.chosen = chosen;
+    const offered = options.wgs ?? [t.wg];
     return (
       <TableView
         org={t.org}
         orgs={[t.org]}
-        wgs={options.wgs ?? [t.wg]}
+        wgs={chosen.length > 0 ? chosen : offered}
         listKey={
           options.hubSorted === true
             ? hubKey(null, tickets, (hubOrder(config.sort) as Order | null) ?? 'activity')
@@ -268,6 +273,9 @@ function mount(
         mine={null}
         search={search}
         onSearch={setSearch}
+        workgroupFilter={chosen}
+        onWorkgroupFilter={setChosen}
+        workgroupOptions={offered}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         labelFilter={labels}
@@ -591,14 +599,16 @@ describe('the table view', () => {
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '' } });
     expect(screen.queryByTestId('table.filter.number.invalid')).toBeNull();
     await waitFor(() => expect(rows()).toHaveLength(2));
-    // the workgroup by its name
+    // the workgroup by its name: the dashboard's chosen workgroups, no browser filter of its own
     fireEvent.click(screen.getByTestId('table.filter.workgroup'));
     const option = screen.getByTestId('table.filter.workgroup.option');
     expect(option.parentElement).toHaveTextContent('Default');
     fireEvent.click(option);
-    expect(seen.config.filters).toEqual([{ column: 'workgroup', kind: 'options', values: [t.wg] }]);
+    expect(seen.chosen).toEqual([t.wg]);
+    expect(seen.config.filters).toEqual([]);
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(option);
+    expect(seen.chosen).toEqual([]);
     // creation and last activity by day
     fireEvent.change(screen.getByTestId('table.filter.created.min'), { target: { value: '2026-11-22' } });
     await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
@@ -793,10 +803,11 @@ describe('the table view', () => {
     fireEvent.click(option(fieldColumn(F.phase), '0190f000-0000-7000-8000-0000000001a1'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(filter(fieldColumn(F.phase)));
-    // the workgroup: one or more of the listed workgroups
+    // the workgroup: one or more of the offered workgroups, the dashboard's chosen ones
     fireEvent.click(filter('workgroup'));
     fireEvent.click(option('workgroup', t.wg));
-    expect(seen.config.filters).toContainEqual({ column: 'workgroup', kind: 'options', values: [t.wg] });
+    expect(seen.chosen).toEqual([t.wg]);
+    expect(seen.config.filters.some((item) => item.column === 'workgroup')).toBe(false);
     expect(filter('workgroup')).toHaveTextContent('1 chosen');
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(option('workgroup', t.wg));

@@ -667,7 +667,7 @@ describe('the dashboard of ADR-455', () => {
     expect([...shown()].sort()).toEqual([A, B]);
   });
 
-  it('keeps the workgroups of a table view visible while the table shows the workgroup column', async () => {
+  it('makes the workgroup column the one choice of workgroups, also for a view applied in the table', async () => {
     const { t } = await world();
     const WIDE = '0190f000-0000-7000-8000-0000000000d3';
     putEvents(t.store, t.org, [
@@ -687,23 +687,39 @@ describe('the dashboard of ADR-455', () => {
     ]);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    // without a chosen workgroup the header of the workgroup column is its only filter
+    // a workgroup chosen above: the workgroup column's header shows it, the select above is left out meanwhile
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(screen.getByTestId('table.columns'));
     const item = (column: string) =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
     fireEvent.click(within(item('workgroup')).getByTestId('table.columns.toggle'));
     await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
-    // the view's workgroups narrow the rows: the choice stays shown with them and clears them
+    expect(screen.getByTestId('table.filter.workgroup')).toHaveTextContent('1 chosen');
+    // cleared in the header: the one choice is cleared (the select above reads it once the column is hidden)
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    fireEvent.click(screen.getByTestId('table.filter.workgroup.option'));
+    expect(screen.getByTestId('table.filter.workgroup')).toHaveTextContent('All');
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
+    // a view applied in the table: its workgroups are that one choice, shown in the column's header
     chooseView(WIDE);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
     await waitFor(() =>
       expect(screen.getAllByTestId('table.header').map((node) => node.dataset.column)).toContain('workgroup'),
     );
-    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
-    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
-    await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
+    expect(screen.queryByTestId('tasks.filter.wg')).toBeNull();
+    expect(screen.getByTestId('table.filter.workgroup')).toHaveTextContent('1 chosen');
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    fireEvent.click(screen.getByTestId('table.filter.workgroup.option'));
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    // saved: no workgroup chosen any more
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'All workgroups' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    const [copy] = await written(t);
+    expect(copy!.filters).not.toHaveProperty('workgroups');
   });
 
   it('says why a view could not be saved', async () => {

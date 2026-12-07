@@ -385,11 +385,8 @@ export function OverviewScreen() {
     setLabels([]);
     setTable({ ...table, filters: [], notUnique: false });
   };
-  // the view's `workgroups`: the table's filter of the workgroup column when it chooses some (its choices are the listed
-  // workgroups, within the chosen ones), else the chosen workgroups – never an empty list for a filter that is set
-  const wgFilter = table.filters.find((item) => item.column === 'workgroup' && item.kind === 'options');
-  const viewWgs =
-    wgFilter?.kind === 'options' && wgFilter.values.length > 0 ? wgFilter.values : picked.map((item) => item.wg);
+  // the view's `workgroups`: the chosen ones (the select above, or the workgroup column's header in the table)
+  const viewWgs = picked.map((item) => item.wg);
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
@@ -564,9 +561,8 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        {/* the workgroup column's own filter reads only the table's filters: while workgroups are chosen here (also by a
-            view), this choice stays visible, so it never narrows the rows unseen */}
-        {(!inHeader.has('workgroup') || picked.length > 0) && (
+        {/* the chosen workgroups: here, or in the workgroup column's header while the table shows it (one control) */}
+        {!inHeader.has('workgroup') && (
           <div className={FIELD}>
             <label htmlFor={wgId} className="text-sm">
               {t('tasks.filter.wg')}
@@ -705,6 +701,9 @@ export function OverviewScreen() {
           mine={mine ? userId : null}
           search={search}
           onSearch={setSearch}
+          workgroupFilter={viewWgs}
+          onWorkgroupFilter={setChosen}
+          workgroupOptions={places.map((item) => item.wg)}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           labelFilter={labels}
