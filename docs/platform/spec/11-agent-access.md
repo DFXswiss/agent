@@ -451,7 +451,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
-`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `claude_account_unreadable`,
+`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `not_orchestrator` (ADR-706,
+`telegram-prompt --session`), `claude_account_unreadable`,
 `subscription_duplicate_account` (HOT-39), `ssh_missing` (ADR-544),
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
 --app-id`).

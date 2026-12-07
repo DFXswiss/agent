@@ -87,18 +87,23 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   and not a bot.
 - For such a text the runner resumes a paused orchestrator session and then hands the text to the guest
   (`POST /v1/sessions/{id}/orchestrator/telegram {text}`, only for the claimed, running orchestrator session). The guest
-  runs `agent-platform telegram-prompt --session` as `agent-orch` with the text on stdin. The tool checks with
-  `GET /v1/me/orchestrator` that the hosted orchestrator's task is the calling session's task and sends the text as a
-  `prompt` of that task with `channel: "telegram"` (`task_prompt`, through the relay) – signed by the user's agent
+  runs `agent-platform telegram-prompt --session` as `agent-orch` with `{session_id, task_id, text}` on stdin (the task
+  as the guest recorded it). The tool checks with `GET /v1/me/orchestrator` that the hub names exactly this task as the
+  user's hosted orchestrator and this session as its newest main session (else `not_orchestrator`, nothing written) and
+  sends the text as a `prompt` of that task with `channel: "telegram"` (through the relay) – signed by the user's agent
   like every prompt of the user's agent, so the hub marks it `via_agent` and the sender line names the user. The answer
-  `{event_id, scope_seq, session_id}` goes back to the runner.
+  `{event_id, scope_seq, session_id}` goes back to the runner. The guest keeps a refusal of the tool's in
+  `detail.cause`: `not_orchestrator` is `409 state_conflict` and `invalid_argument` `400 request_invalid` (no prompt
+  was sent); anything else is `503 unavailable`, an outcome the runner treats as unknown.
 - A device never authors a prompt (vector `E3_prompt_by_device`): the runner only carries the text to the tool that
   holds the user's keys. No new hub write route: `POST /v1/tasks/{task}/prompts` is already in `ORCHESTRATION_WRITES`.
 - The runner confirms the `getUpdates` offset only after the hub accepted the prompt. An uncertain outcome (a timeout,
-  a lost answer) is never sent again by itself: the runner confirms the offset and sends the fixed text that the message
+  a lost answer, the guest's `503 unavailable`) is never sent again by itself: the runner confirms the offset and sends the fixed text that the message
   may not have arrived and should be checked in the web.
-- The session sees the prompt with the platform's sender line of its user and the qualifier that it came over
-  Telegram (`speaker.VIA_TELEGRAM`); for the session it is the user's instruction like any other.
+- The session sees the prompt with the platform's sender line of its user; when the verified body carries
+  `channel: "telegram"` the qualifier `speaker.VIA_TELEGRAM` ("; it came over Telegram from their linked account, as
+  the signed instruction says") replaces "through their agent" (`VIA_AGENT`). For the session it is the user's
+  instruction like any other.
 
 ### 5. Outbound: the mirror, and the end-to-end notice
 - The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain

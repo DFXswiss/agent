@@ -1044,6 +1044,17 @@ your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, re
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
+**Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
+Telegram accounts in the web (settings, "Telegram"); the hosted orchestrator's conversation then also runs there: its
+text answers are mirrored to the linked chats, and a text from such a chat becomes a prompt of its task, marked as
+coming over Telegram. The guest of the orchestrator's session turns that text into the prompt with one command of its
+own, which only the guest runs and which is not available to you or the model (neither on a command line nor through
+`run`):
+
+```sh
+agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text}
+```
+
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:
 

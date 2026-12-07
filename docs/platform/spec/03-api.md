@@ -475,8 +475,9 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   `wg:write` at `lh`; name from the author's own `member.profile`), composed by the runner and attached by the
   guest to the accepted `UserPromptSubmit` as hook context after the text (05-runner.md §5.4, §6.2). Prompt text is
   never a sender. `via_agent`: the hub received the prompt from the author's agent (audit `event.append` with
-  `agent_id`) - the hub's report, shown as a qualifier. A prompt whose sealed body carries `channel: "telegram"`
-  (ADR-706) gets the qualifier that it came over Telegram as well.
+  `agent_id`) - the hub's report, shown as a qualifier. A prompt whose verified body carries `channel: "telegram"`
+  (ADR-706) gets the qualifier that it came over Telegram from the person's linked account instead
+  (`speaker.VIA_TELEGRAM`, which replaces "through their agent").
 - **Triggered by.** Operations (§8.3), sessions (a main session: the author of the prompt it was created for; a
   child: the triggering person of its `subagent.request`) and consumption items (`usage`, `runtime`) carry
   `triggered_by`; operation and session rows show it, `GET /v1/orgs/{org}/billing` and `GET /v1/tasks/{task}/charges`
@@ -1016,7 +1017,7 @@ JSON bodies except tar streams.
 | `POST /v1/sessions/{id}/orchestrator/end` | `{pairing_id}` → `{}`: the hub revoked this pairing while the session goes on, or the session ended; the guest stops the tool and deletes its keys (`05-runner.md` §17.3) |
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-320 §4, `05-runner.md` §17.7) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-320 §4) |
-| `POST /v1/sessions/{id}/orchestrator/telegram` **(ADR-706)** | `{text}` → `{event_id, scope_seq, session_id}`: a text from a linked Telegram account, handed to the agent tool of the claimed, running orchestrator session (`agent-platform telegram-prompt --session` as `agent-orch`, the text on stdin), which sends it as a `prompt` of its own task with `channel: "telegram"`; only for that session (`05-runner.md` §17.8) |
+| `POST /v1/sessions/{id}/orchestrator/telegram` **(ADR-706)** | `{text}` → `{event_id, scope_seq, session_id}`: a text from a linked Telegram account, handed to the agent tool of the claimed, running orchestrator session (`agent-platform telegram-prompt --session` as `agent-orch`, stdin `{session_id, task_id, text}` with the task as the guest recorded it), which sends it as a `prompt` of its own task with `channel: "telegram"`; only for that session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`). A refusal of the tool keeps its code in `detail.cause`: `not_orchestrator` → `409 state_conflict`, `invalid_argument` → `400 request_invalid` (no prompt was sent), anything else → `503 unavailable` (outcome unknown) (`05-runner.md` §17.8) |
 | `POST /v1/relay/{id}/answer` | `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2) |
 | `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1,mem_free_bytes?,swap_total_bytes?,mem_psi_some_avg10?,mem_psi_some_avg60?,mem_psi_full_avg10?,mem_psi_full_avg60?,oom_kills?},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}`; the `?` fields of the memory inside the VM only when the guest's kernel has their source (`08-monitoring.md` §1.1) |
 | `POST /v1/profile` | `{process:"control"|"server", mode:"record"|"dump", seconds?, rate?, threads?, gil?, idle?, native?, subprocesses?}` → `{process,mode,pid,format,bytes,sha256,data}`: a py-spy profile of the control or API process for a platform operator (`05-runner.md` §5.6; never local variables; `409 state_conflict` while one of that process runs) |
