@@ -54,7 +54,8 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
 # guard came to keep at most one waiting run per pull request at the level of the workflow, the legacy suite to run only
 # when a legacy file changed and to cancel the run of an older head or push (`test.yml`), and the platform suite became
 # a required check of the lifecycle for pull requests into develop whose held fork runs the guard approves
-# (`.github/pr-guard.json`, with its job classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
+# (`.github/pr-guard.json`, with its job classification in `.github/a38.json`). These files may change; the rest of
+# the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/a38.json",
