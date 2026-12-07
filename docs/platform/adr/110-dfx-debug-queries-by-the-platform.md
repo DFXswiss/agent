@@ -52,8 +52,8 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
 ### 3. Who may use it (E-31, A15)
 A query uses the sign-in only when, at the pre-check and again at the execution:
 - the session belongs to a task of the sign-in's owner (`session.owner_id`; `rights_denied` when the owner is not
-  known). Who started the turn plays no part (KONZEPT E-58 point 3A, ADR-636, which replaces the earlier rule that
-  only the owner's own instruction used the sign-in): a prompt of any writer of the task, a typed turn and a
+  known). Who started the turn plays no part ([E-58](../KONZEPT.md#e-58) point 3A, ADR-636, which replaces the
+  earlier rule that only the owner's own instruction used the sign-in): a prompt of any writer of the task, a typed turn and a
   continuation of the platform use the owner's released sign-in alike, and the release below is the owner's consent;
   the person of the turn is named in the audit (`operation.actor_id`) only;
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);

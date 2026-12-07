@@ -178,9 +178,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
 ### Decision
 1. **The acting person.** A request is the person's own (browser session), or comes from an agent of that person
    (ADR-056/ADR-082: the principal is already the user, `agents.store.acting_user`). An account of an agent alone
-   (ADR-071) has no person behind it and counts as itself. A session acts as the agent of its task (KONZEPT E-58,
-   ADR-636, which replaces the earlier rule that a session acted for the person of its current instruction): it
-   counts as the task owner, and the person of its instruction (`triggered_by`) is named in the audit only.
+   (ADR-071) has no person behind it and counts as itself. A session acts as the agent of its task
+   ([E-58](../KONZEPT.md#e-58), ADR-636, which replaces the earlier rule that a session acted for the person of its
+   current instruction): it counts as the task owner, and the person of its instruction (`triggered_by`) is named in
+   the audit only.
 2. **Created means responsible.** `POST /v1/tasks` without `assignee_id` stores the acting person as `assignee_id`,
    for a captured task and for a task with an agent alike, so the web, the CLI's `task create` and `task capture`, the
    hosted orchestrator (ADR-320) and every later client get it from the hub, not from each client. A named
