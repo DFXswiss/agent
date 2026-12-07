@@ -82,8 +82,8 @@
   `resume.desired_of`). A working session finishes its turn on its model. A suspend the guest refused is not tried
   again at once for the same model while the session stays idle (`switched`): the prompt goes to it on its model, and
   the idle rule applies. A suspend that did not reach the guest (its VM does not run, or the guest did not answer)
-  decided nothing and is tried again: by the idle rule's next round or by the next prompt. A changed personal default (`PUT /v1/me/settings`) never switches a running
-  session: it applies at its next start or resume.
+  decided nothing and is tried again: by the idle rule's next round or by the next prompt. A changed personal default
+  (`PUT /v1/me/settings`) never switches a running session: it applies at its next start or resume.
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
