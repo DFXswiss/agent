@@ -419,8 +419,9 @@ def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
 
 def mutes(connection: Connection) -> list[dict[str, str]]:
     """The stored mutes that bind, newest first, each under the ID it is stored on: the ID the mute was named
-    through, or the person's first member row when that ID did not join (`set_mute`). A stored mute of a moderator's
-    person binds nobody (`is_muted`) and is left out; it binds, and is listed, again once the role is revoked."""
+    through, or the person's member row with the lowest ID when that ID did not join (`set_mute`). A stored mute of
+    a moderator's person binds nobody (`is_muted`) and is left out while the role lasts; once the role is revoked it
+    binds and is listed again."""
     rows = connection.execute(
         "SELECT m.user_id, m.muted_at FROM hub.community_member m WHERE m.muted_at IS NOT NULL"
         " AND NOT EXISTS (SELECT 1 FROM hub.community_moderator o WHERE o.user_id ="
@@ -435,8 +436,8 @@ def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool,
     every agent of the user, a moderator's agent is not muted, and an unmute through any of them frees them all
     (ADR-082). The member rows of the person are locked first, in a fixed order: two moderators who name the person
     through different IDs at once change it once. The person is a member when any of its IDs joined: a mute named
-    through an ID that did not join is stored on the person's first member row. Returns the user to tell when the
-    state changed (audited), else None."""
+    through an ID that did not join is stored on the person's member row with the lowest ID. Returns the user to tell
+    when the state changed (audited), else None."""
     user = acting_user(connection, target)
     if muted and is_moderator(connection, user):
         raise HubError("forbidden")
