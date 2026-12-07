@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.failover import sweep
@@ -104,6 +105,36 @@ def test_a_reason_belongs_to_a_close(watch: Watch, body: dict[str, Any], status:
 def test_a_reason_of_200_characters_in_any_script_is_kept(watch: Watch) -> None:
     reason = "Wartung über Nacht " + "ä" * 181
     assert close(admin(watch), watch.desk.scene.device.id, reason)["pause"]["reason"] == reason
+
+
+def test_the_database_stores_a_pause_whole_or_not_at_all(watch: Watch) -> None:
+    """Migration `0091_device_placement_pause`: time, operator and reason are set together or all three are NULL."""
+    desk = watch.desk
+    device = desk.scene.device.id
+    at = desk.hub.clock()
+    by = UUID(admin(watch).id)
+    update = (
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s"
+        " WHERE id = %s"
+    )
+    partial: tuple[tuple[Any, Any, Any], ...] = (
+        (at, by, None),
+        (at, None, REASON),
+        (None, by, REASON),
+        (None, None, REASON),
+        (at, None, None),
+        (None, by, None),
+        (at, by, ""),
+        (at, by, "x" * 201),
+    )
+    for stored in partial:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            desk.execute(update, *stored, device)
+    stored_now = "SELECT placement_paused_by, placement_pause_reason FROM hub.device WHERE id = %s"
+    desk.execute(update, at, by, "x" * 200, device)
+    assert desk.rows(stored_now, device) == [(by, "x" * 200)]
+    desk.execute(update, None, None, None, device)
+    assert desk.rows(stored_now, device) == [(None, None)]
 
 
 def test_an_unknown_or_removed_device_is_not_found(watch: Watch) -> None:

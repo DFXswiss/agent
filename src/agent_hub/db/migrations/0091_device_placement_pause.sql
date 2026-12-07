@@ -15,7 +15,7 @@ ALTER TABLE hub.device ADD COLUMN placement_pause_reason text NULL;
 ALTER TABLE hub.device ADD CONSTRAINT device_placement_pause CHECK (
     (placement_paused_at IS NULL AND placement_paused_by IS NULL AND placement_pause_reason IS NULL)
     OR (
-      placement_paused_at IS NOT NULL AND placement_paused_by IS NOT NULL
+      placement_paused_at IS NOT NULL AND placement_paused_by IS NOT NULL AND placement_pause_reason IS NOT NULL
       AND char_length(placement_pause_reason) BETWEEN 1 AND 200
     )
   );
