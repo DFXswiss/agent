@@ -1,4 +1,7 @@
-// Navigation entry of the member screen (06-web.md section 7.1).
+// Navigation entry of the member screen (06-web.md section 7.1): the first page of the category "Organization"
+// (ADR-642).
 import type { NavEntry } from '../../nav';
 
-export const nav: NavEntry[] = [{ id: 'members', order: 60, to: '/o/:org/members', labelKey: 'members.nav' }];
+export const nav: NavEntry[] = [
+  { id: 'members', order: 60, to: '/o/:org/members', labelKey: 'members.nav', category: 'org' },
+];

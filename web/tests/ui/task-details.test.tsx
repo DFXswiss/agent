@@ -87,6 +87,8 @@ async function detailsPage(options: Options = {}) {
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // a hub with the link routes (an older one answers 404, and the panel reads the task to tell: ADR-455 section 9)
+  t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   t.client.on(
     `GET /v1/tasks/${TASK}/charges`,
     options.charges ?? (() => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null })),
@@ -201,12 +203,11 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.github-org')).toHaveTextContent('acme');
     expect(screen.getByTestId('task.fields.github-repo')).toHaveTextContent('acme/web');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
-    // the linked pull requests with their state
+    // the linked pull requests are the tab "Pull requests", their one place (ADR-642): here the way to it
     const pulls = screen.getByTestId('task.details.pulls');
-    expect(pulls).toHaveAccessibleName('Pull requests');
-    const item = await within(pulls).findByTestId('pulls.item');
-    expect(item).toHaveAttribute('data-pull', 'Org/App#7');
-    expect(within(item).getByTestId('pulls.state')).toBeInTheDocument();
+    expect(pulls).toHaveTextContent('Pull requests');
+    expect(pulls).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
   });
 
   it('reads the costs again when the task changes its state and after a reconnect', async () => {
@@ -250,22 +251,20 @@ describe('the tab Details', () => {
     const { t, router, unlock } = await detailsPage({ locked: true });
     const links = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
     // one status line above the tab (the dead-end variant: in this world nobody else holds the key); the sealed pull
-    // requests are not shown and not read yet
+    // requests are not read on this tab (they are the tab "Pull requests")
     const lines = screen.getAllByRole('status').filter((node) => node.dataset.testid === 'unlocking');
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveAttribute('data-status', 'lost');
     expect(lines[0]!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
     expect(links()).toBe(0);
     // the metadata stays: number, agent, fields of the hub
     expect(field('number')).toHaveTextContent('#42');
     expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
-    // the key arrives: the section appears and the pull requests are read now and verified
+    // the key arrives: the line is gone, still no second list of the pull requests here
     unlock();
     expect(screen.queryByTestId('unlocking')).toBeNull();
-    const item = await within(screen.getByTestId('task.details.pulls')).findByTestId('pulls.item');
-    expect(item).toHaveAttribute('data-pull', 'Org/App#7');
-    expect(links()).toBe(1);
+    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    expect(links()).toBe(0);
     // another tab waits for the key instead of its content
     act(() =>
       t.store.update('orgs', (orgs) => ({
@@ -290,13 +289,11 @@ describe('the tab Details', () => {
     await waitFor(() => expect(screen.queryByTestId('task.fields.form')).toBeNull());
     // the same request as the panel always sent: no write path of its own
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`).map((call) => call.body)).toEqual([{ urgency: 'urgent' }]);
-    expect(await within(screen.getByTestId('task.details.pulls')).findByTestId('pulls.unlink')).toBeInTheDocument();
     // the same page for a reader
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'false');
     expect(screen.queryByTestId('task.fields.edit')).toBeNull();
     expect(screen.getByTestId('task.fields.status')).toBeDisabled();
-    expect(screen.queryByTestId('pulls.unlink')).toBeNull();
     expect(screen.queryByTestId('task.menu')).toBeNull();
     // a reader still sees every field
     expect(field('number')).toHaveTextContent('#42');
@@ -403,6 +400,26 @@ describe('the tab Details', () => {
       ),
     );
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
+  });
+
+  it('starts the panel of another task afresh: nothing of the task before is kept (a link followed)', async () => {
+    const { t, router } = await detailsPage();
+    const OTHER_TASK = '0190f000-0000-7000-8000-0000000000b7';
+    const other = taskRow(t, { task_id: OTHER_TASK, number: 43, state: 'working' }) as TaskRow;
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}`, () => ({ task: other, sessions: [], transitions: [] }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/links`, () => ({ links: [] }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/charges`, () => ({ sessions: [], total_micro_usd: 0, next_before: null }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/consumption`, () => consumptionBody(OTHER_TASK));
+    putTasks(t.store, [other]);
+    // "Add link" open on this task
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'invoices' } });
+    expect(screen.getByTestId('task.links.add')).toBeInTheDocument();
+    await act(async () => router.navigate(`/o/${t.org}/t/${OTHER_TASK}?tab=details`));
+    // the other task's panel: its own links read, no form of the task before
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${OTHER_TASK}/links`)).toHaveLength(1));
+    expect(await screen.findByTestId('task.links.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.links.add')).toBeNull();
   });
 
   it('names no state while the hub has no record of the task, and ignores another task’s or a malformed one', async () => {
@@ -534,7 +551,7 @@ describe('the tab Details', () => {
     expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
     expect(field('created-by')).toHaveTextContent('Member');
     expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$0.00');
-    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
   it('shows an unverifiable title with its code', async () => {
@@ -575,7 +592,7 @@ describe('the tab Details', () => {
       'Verbrauch',
     ]);
     await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
-    expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
+    expect(screen.getByTestId('task.details.pulls')).toHaveTextContent('Pull Requests');
     cleanup();
     await detailsPage({
       locale: 'de',
@@ -591,8 +608,7 @@ describe('the tab Details', () => {
     expect(list.className).toContain('grid-cols-1');
     expect(list.className).toContain('sm:grid-cols-2');
     for (const id of ['number', 'title', 'workgroup', 'created-by']) expect(field(id)).toHaveClass('break-words');
-    for (const id of ['task.details', 'task.details.summary', 'task.details.pulls'])
-      expect(screen.getByTestId(id)).toHaveClass('min-w-0');
+    for (const id of ['task.details', 'task.details.summary']) expect(screen.getByTestId(id)).toHaveClass('min-w-0');
   });
 });
 

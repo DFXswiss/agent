@@ -114,6 +114,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "conflict": {
+    "title": "Schon vorhanden",
+    "body": "Ein gleicher Eintrag besteht schon.",
+    "action": "Lade die Seite neu, um ihn zu sehen."
+  },
   "conflict_markers": {
     "title": "Marker übrig",
     "body": "Eine Datei hat Konfliktmarker.",
@@ -432,12 +437,12 @@
   "model_access_unavailable": {
     "title": "Kein Modellzugang",
     "body": "Für diesen Task ist kein nutzbarer Modellzugang eingerichtet.",
-    "action": "Richte in den Einstellungen einen Modellzugang ein."
+    "action": "Richte unter „KI-Abos › Modellzugang“ einen Modellzugang ein."
   },
   "model_not_allowed": {
     "title": "Modell nicht erlaubt",
     "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-    "action": "Wähle in den Einstellungen ein anderes Modell."
+    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",

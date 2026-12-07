@@ -9,11 +9,14 @@
 | `POST /v1/device/requests/{id}/responses` | `device_addressed` |
 
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
-presence and the features it announced on its last live-channel connection (`agent_hub.device.features`; KOR-65: the
-web offers only the GitHub ways a device can run). The rules live in `agent_hub.requests.store`. After the commit a
-new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it replaced an active
-request, so the runner drops the replaced flow), a new response the browser frame `device_response {request_id, seq}`
-to the user's browsers. Reads are read-logged by the pipeline.
+presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
+purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
+purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself). A
+malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` and `pull_status` without `wg`
+too; a task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
+After the commit a new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it
+replaced an active request, so the runner drops the replaced flow), a new response the browser frame
+`device_response {request_id, seq}` to the user's browsers. Reads are read-logged by the pipeline.
 """
 
 from __future__ import annotations
@@ -34,9 +37,9 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests import store
+from agent_hub.requests import purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
 
 router = HubRouter()
@@ -95,15 +98,50 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
             "online": item.device_id in seen and seen[item.device_id] > online_after,
             "last_seen_at": format_time(seen[item.device_id]) if item.device_id in seen else None,
             "features": sorted(announced.get(item.device_id, [])),
+            "can": purposes.can(announced.get(item.device_id, [])),
         }
         for item in items
     ]
 
 
+def _query_id(value: str | None, name: str) -> str | None:
+    """An optional UUID of the query (`request_invalid` naming it when malformed)."""
+    if value is None:
+        return None
+    found = parse_id(value)
+    if found is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return str(found)
+
+
 @router.get("/v1/me/devices", auth="browser", right="user", read_resource="me.devices")
-async def get_my_devices(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_my_devices(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    purpose: str | None = None,
+    org: str | None = None,
+    wg: str | None = None,
+    task: str | None = None,
+) -> dict[str, Any]:
     user, now, window = user_id(principal), context.clock(), context.config.device_online_seconds
-    return {"devices": await _in_transaction(context, lambda connection: my_devices(connection, user, now, window))}
+    if purpose is not None and purpose not in purposes.PURPOSES:
+        raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
+    org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
+    if purpose is None and (org_id, wg_id, task_id) != (None, None, None):
+        raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
+    if purpose == purposes.PULL_STATUS and wg_id is None:
+        raise HubError("request_invalid", detail={"pointers": ["/wg"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        items = my_devices(connection, user, now, window)
+        if purpose is None:
+            return {"devices": items}
+        first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))
+        ordered, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first)
+        return {"devices": ordered, "preferred": preferred}
+
+    return await _in_transaction(context, work)
 
 
 @router.post("/v1/device-requests", auth="browser", right="user")
@@ -124,7 +162,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
         return created, account_change(connection, user, "device_request", now, target=target)
 
     created, notices = await _in_transaction(context, work)
-    publish_rows(notices)
+    await publish_rows_async(context, notices)
     if created.replaced:
         hint(created.row.device_id, "reconcile", {})
     if not created.replayed:

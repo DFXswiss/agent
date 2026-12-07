@@ -6,13 +6,13 @@
 // (a shared platform device shows only its device totals, never another org's VMs or sessions).
 //
 // The entries not assigned to a listed device or VM are not shown here: one quiet link with their number leads to
-// their subpage (`UnassignedScreen`), and it is absent while there are none. Live values, reads and the windowed
+// their subpage (`UnassignedScreen`), and it is absent while there are none. The numbers of the warnings and of that
+// link are the hub's (`summary` of the overview, counted before the session cap). Live values, reads and the windowed
 // list: `view.tsx`.
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
-import { alarmed } from '../../../core/monitoring/memory';
+import { hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
-import { unassignedCount } from './tree';
 import { useUnits } from './units';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
 
@@ -20,12 +20,16 @@ export function MonitoringScreen() {
   const { t } = useI18n();
   const units = useUnits();
   const view = useMonitoringView('assigned');
-  const { org, overview, tree } = view;
-  const low = overview?.devices.filter((item) => item.capacity_low).length ?? 0;
+  const { org, overview } = view;
+  const summary = overview?.summary ?? null;
+  const low = summary?.capacity_low ?? 0;
+  // red while a host itself is short; amber while every listed low device only has its RAM promised or queued for (the
+  // badge of each device names which, CAPACITY-STATE)
+  const red = overview?.devices.some((item) => item.capacity_low && hostShort(item.capacity_reasons)) ?? false;
   // the VMs and work VMs whose memory inside raised an alarm, also while their device is closed (08-monitoring.md
   // section 1.1)
-  const pressed = overview === null ? 0 : alarmed([...overview.vms, ...overview.workvms]).length;
-  const unassigned = tree === null ? 0 : unassignedCount(tree);
+  const pressed = summary?.memory_alarms ?? 0;
+  const unassigned = summary?.unassigned ?? 0;
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -44,7 +48,12 @@ export function MonitoringScreen() {
         )}
       </div>
       {low > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.capacity-warning">
+        <p
+          className={`rounded p-3 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
+          role="status"
+          data-testid="monitoring.capacity-warning"
+          data-tone={red ? 'red' : 'amber'}
+        >
           {t('monitoring.capacity-warning', { count: low })}
         </p>
       )}

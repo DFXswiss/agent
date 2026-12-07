@@ -6,6 +6,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { joinWithCode } from './helpers/members.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
+import { openPage } from './helpers/nav.ts';
 
 test('an admin creates, renames and archives a workgroup @R-2.4 @R-8.2', async ({ page, baseURL, newContext }) => {
   const origin = baseURL!;
@@ -13,7 +14,7 @@ test('an admin creates, renames and archives a workgroup @R-2.4 @R-8.2', async (
   const ada = await onboard(page, { origin, name: 'Ada Admin' });
   const adaUser = await PageUser.open(page, ada.recoveryCode);
   // a second member to grant access to (joined through the API; the member screen's invitation is used)
-  await page.getByTestId('shell.nav.members').click();
+  await openPage(page, 'members');
   await page.getByTestId('members.invite.open').click();
   await page.getByTestId('members.invite.name').fill('Invited person');
   await page.getByTestId('members.invite.submit').click();
@@ -26,7 +27,7 @@ test('an admin creates, renames and archives a workgroup @R-2.4 @R-8.2', async (
   await joinWithCode(bobUser, origin, code, 'Bob Member');
   await expect(page.getByTestId('members.item')).toHaveCount(2);
 
-  await page.getByTestId('shell.nav.workgroups').click();
+  await openPage(page, 'workgroups');
   await expect(page.getByTestId('workgroups.item')).toHaveCount(1);
   const standard = page.getByTestId('workgroups.item').first();
   await expect(standard.getByTestId('workgroups.item.archive')).toHaveCount(0);

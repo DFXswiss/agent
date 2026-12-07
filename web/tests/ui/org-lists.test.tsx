@@ -147,6 +147,8 @@ describe('organization lists at volume', () => {
       invite_id: id,
       kind: 'device',
       state: 'open',
+      status: 'open',
+      accepted_by: null,
       created_at: formatTime(Date.now()),
       expires_at: formatTime(Date.now() + 3_600_000),
       created_by: 'u',
