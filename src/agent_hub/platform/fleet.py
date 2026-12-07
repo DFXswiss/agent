@@ -141,7 +141,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
 def pause_json(at: datetime | None, by: UUID | None, reason: str | None) -> dict[str, Any] | None:
     """The `pause` of a device (`agent_hub.platform.pause`): since when, which platform operator and why it is closed
     for new sessions; None while it is open (the three columns are set together, migration
-    `0088_device_placement_pause`)."""
+    `0090_device_placement_pause`)."""
     if at is None:
         return None
     return {"at": format_time(at), "by": str(by), "reason": reason}

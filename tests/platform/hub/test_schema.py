@@ -143,7 +143,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
-        # migration 0088_device_placement_pause: a platform operator closed the device for new sessions
+        # migration 0090_device_placement_pause: a platform operator closed the device for new sessions
         ("placement_paused_at", TS),
         ("placement_paused_by", U),
         ("placement_pause_reason", T),

@@ -317,7 +317,7 @@ counts as "no limit" (the behaviour before this ADR).
 >
 > - **State at the hub.** `hub.device.placement_paused_at`, `placement_paused_by` (the operator, a user) and
 >   `placement_pause_reason` (one line of 1-200 characters), all three set or all three NULL (migration
->   `0088_device_placement_pause`). Unlike a closed VM (addendum 10) the switch belongs to the device's place in the
+>   `0090_device_placement_pause`). Unlike a closed VM (addendum 10) the switch belongs to the device's place in the
 >   platform, not to a Lima instance on it, so it is stored at the hub, which every placement reads ([E-50](../KONZEPT.md#e-50));
 >   the hub reads it from the database on every placement, so two hubs and a restarted hub agree.
 > - **Who.** Only a user with the platform role `operator` (right `platform:operator`; `inviter`, who may read the
