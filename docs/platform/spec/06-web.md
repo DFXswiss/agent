@@ -866,8 +866,8 @@ wrote that row (without a stored target its row is the first) - the newest row t
 the note shows with it. A follow-up 30 minutes or more after the end is placed by the scheduler as before and writes
 no `task.moved`; the end's row to the stored target stays. The note therefore stays with the new main session only
 while it runs on the newest row's `to_device`; on another device, also back on the source, it is not shown, since the
-task did not move there. The error catalog has `device_short` ("Moved to a device with room"; session end reason, operation
-error code).
+task did not move there. The error catalog has `device_short` ("Ended for a move to a device with room"; session end reason, operation
+error code); it does not claim that a move happened, since a release may end without one.
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 

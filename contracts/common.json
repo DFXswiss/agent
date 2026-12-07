@@ -4609,7 +4609,7 @@
     },
     "ci_handover_out": {
       "type": "object",
-      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
+      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, or before a start cannot read its copy now (restore_failed, context_unavailable), so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
       "properties": {
         "handover_id": {
           "$ref": "#/$defs/uuid"
