@@ -512,10 +512,14 @@ def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
 
 async def _hosted_step(env: Any, desired: Desired, base: selection.Request, found: Walk, *, probe: bool) -> bool:
     """The hosted orchestrator's whole walk: the pool of an organization of its owner, never the owner's own access
-    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session."""
+    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session. A required
+    model the pool's catalog does not allow (`serves`, ADR-641 section 2) leaves the walk without an access: the
+    session is never run on another model."""
     pooled = await hosted.pool_org(env, desired)
     if pooled is None:
         return False
+    if not serves(env, desired, OPERATOR):
+        return True
     found.fitting.append(OPERATOR)
     await _operator_step(env, replace(desired, org_id=pooled), base, found, probe=probe)
     return True

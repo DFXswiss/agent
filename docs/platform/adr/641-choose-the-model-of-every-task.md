@@ -57,7 +57,11 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and
    resumes it first. A working session finishes its turn on its model. A session a person's terminal is attached to is
-   never suspended by the runner (E-56): it gets the new model once its terminal has left and it was suspended. A
+   never suspended by the runner (E-56): it gets the new model once its terminal has left and it was suspended. The
+   same holds for the session of an orchestrator (`runner.orchestrator`, 05-runner.md section 17.6): a suspend would
+   end the orchestrator's keys, so the runner never suspends it for a model, and it gets the new model at its next
+   start or resume. The hosted orchestrator walks only the pool (ADR-320), so a task's model the subscription catalog
+   does not allow leaves it without an access (`model_access_unavailable`), never on another model. A
    cleared model (back to the default) applies the same way: an idle main session that was last resolved on its task's
    model and whose model is not the one its next resolution would give for the person's default is suspended and
    resumed on it - when the runner knows the entry the session was last resolved with (a session it has not resolved
