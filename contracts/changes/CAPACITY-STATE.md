@@ -24,7 +24,7 @@ that is short of memory, and `vm_slots_free = 1` (derived from the room before t
   beside `memory` or `promised` as well, alone when the RAM itself is free); `slots` (a runner that reports no free
   memory). `capacity_low` is true exactly when the list is not empty; it is the same warning as before,
   so the placement order does not change: the hub still ranks a device by its free RAM less its queue
-  (`Capacity.host_free_mib`).
+  (`Capacity.host_free_mib`; ADR-471 and ADR-631 name that figure).
 - Old data: a stored `device.capacity` of a runner before this change has `memory_free_mib` less its queue and none of
   the new counters; the hub reads it as before (`host_free_mib` subtracts no queue, a short figure is `memory`), and the
   next heartbeat of an updated runner replaces it. No sample or history stores these counters.
