@@ -247,7 +247,8 @@ def test_subscriptions_shared_with_the_organization_count(keys: Keys) -> None:
 
 def test_a_subscription_shared_with_the_operators_pool_counts_once_granted(keys: Keys) -> None:
     later = keys.hub.clock() + timedelta(days=2)
-    _further(keys, keys.bill.scene.reader.id, orgs=[], pool=True, windows=[window("weekly:Fable", 100, format_time(later))], read=True)
+    used_up = [window("weekly:Fable", 100, format_time(later))]
+    _further(keys, keys.bill.scene.reader.id, orgs=[], pool=True, windows=used_up, read=True)
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
     _grant_operator_subscriptions(keys)
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(later))
