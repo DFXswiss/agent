@@ -261,6 +261,7 @@ def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) 
         user_id=ALICE,
         actor=v.pid("bot6"),
         sibling_key=lambda author: None,
+        me=lambda: {"orgs": []},  # no verified log names a device: no device is an author either
     )
     assert credentials.read_record(account, "github") == (record, None)  # type: ignore[arg-type]
     # a record a former (revoked) agent of the user wrote has no body either (ADR-082 9.14)
