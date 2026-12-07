@@ -74,7 +74,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
     `auth.recovery {step: "finish"}` with result `denied`. A successful begin is audited `auth.recovery {step:
     "begin"}` (actor anonymous, target the user); the successful registration is audited by HUB-03 with
     `{step: "finish"}`.
-15. **Rate limits.** 5 begins per hour and source address: a sliding window per hub process (like every limit of
+15. **Rate limits.** 5 begins per hour and source address (superseded on 2026-12-04: per source, an IPv4 address or
+    an IPv6 /64 network, `http.pipeline.limit_source`): a sliding window per hub process (like every limit of
     `http/limits.py`), counting every attempt including unknown IDs, kept in the app state (`recovery_limit`).
     20 per day and recovery ID: counted in the database from the proof ceremonies of the user created in the last
     24 h (ceremonies live one day, HUB-03), so it holds across processes; per user equals per recovery ID because a
@@ -85,7 +86,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
 17a. **Review findings kept (low).** A proof ceremony could in theory be finished by `register/finish` if its ID were
     known (HUB-03's `take_ceremony` does not look at `hub_value`); the ID is a UUIDv7 that is never sent, and closing it
     needs a change in `auth/register.py` (HUB-03), listed in the report. The per-source limit is per process and per
-    exact address (IPv6 /64 grouping not done); the per-recovery-ID limit holds across processes. Limit refusals are
+    exact address (IPv6 /64 grouping not done; superseded on 2026-12-04: an IPv6 source counts by its /64 network,
+    `http.pipeline.limit_source`); the per-recovery-ID limit holds across processes. Limit refusals are
     not audited (a refusal rolls back the begin transaction; bounded by the limits themselves).
 
 ## Passkeys (`auth/passkeys_manage.py`)

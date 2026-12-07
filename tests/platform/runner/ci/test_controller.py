@@ -6,8 +6,10 @@ service loop (spec 16 section 18.1). The runner's socket and GitHub are in-memor
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import signal
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,10 @@ NEW = "b" * 40
 DEFINITION = json.dumps(
     {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint", "size": "large"}]}
 ).encode()
+VERSION = hashlib.sha256(DEFINITION).hexdigest()[:12]
+STAMP = f"[{VERSION}] "
+"""The digest of `DEFINITION` in front of every status description of its checks (`definition.stamped`)."""
+SUPERSEDED = f"{STAMP}{aggregate.SUPERSEDED}"
 TASK_URL = "https://agent.test/tasks/{task_id}"
 
 
@@ -108,7 +114,9 @@ class FakeGitHub:
     def __init__(self, spool: Path) -> None:
         self.spool = spool
         self.open: list[Pull] = [Pull(7, SHA, "develop")]
-        self.files: dict[str, bytes | None] = {SHA: DEFINITION, NEW: DEFINITION}
+        self.files: dict[str, bytes | None] = {"develop": DEFINITION}
+        """`.agent/ci.json` by ref (a branch or a head SHA)."""
+        self.asked: list[str] = []
         self.statuses: list[tuple[str, str, str, str, str | None]] = []
         self.fail: dict[str, list[str]] = {}
         self.archives: list[Path] = []
@@ -125,9 +133,10 @@ class FakeGitHub:
         self._fail("open_pulls")
         return list(self.open)
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None:
+    async def definition(self, repository: Repository, ref: str) -> bytes | None:
         self._fail("definition")
-        return self.files.get(sha)
+        self.asked.append(ref)
+        return self.files.get(ref)
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
         self._fail("first_review")
@@ -182,7 +191,12 @@ def _tick(control: Controller, *, poll: bool = True) -> None:
 
 
 def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
-    return [(state, description) for _sha, found, state, description, _url in github.statuses if found == context]
+    """`(state, description)` of a context, the description without the digest of the definition in front."""
+    return [
+        (state, re.sub(r"^\[[0-9a-f]{12}\] ", "", description))
+        for _sha, found, state, description, _url in github.statuses
+        if found == context
+    ]
 
 
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
@@ -190,6 +204,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     asyncio.run(control.poll())
     assert link.ops("pull") == [{"repo": REPO, "number": 7, "org_id": ORG}]  # the hub is asked in this org only
     assert _statuses(github, "agent/unit") == [("pending", "queued")]
+    assert github.statuses[0][3] == f"[{VERSION}] queued"  # under the digest of the base's definition
+    assert {status[3][:15] for status in github.statuses} == {f"[{VERSION}] "}  # per check and aggregate
     page = f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={control.heads[(REPO, 7)].run}"
     assert {status[4] for status in github.statuses} == {page}  # per check and aggregate: the head's page
     archive = github.archives[0]
@@ -202,7 +218,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert started[0] == {
         "owner": PR_OWNER.body(),
         "archive": archive.name,
-        "key": f"{REPO}#7@{SHA}/unit",
+        "key": f"{REPO}#7@{SHA}/{VERSION}/unit",
         "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
     }
     assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
@@ -245,6 +261,35 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert not any(REPO in line or "pytest" in line for line in logs)
 
 
+def test_the_controller_names_its_app_to_the_runner_on_every_tick(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 7: the slug is read at GitHub once (again after a failure) and named to the runner on
+    every tick, which keeps it in memory only; a runner that is away or refuses is asked again on the next tick."""
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    _tick(control, poll=False)
+    assert link.ops("app") == []  # without the read of the slug nothing is named
+    answers: list[str | GitHubUnavailable] = [GitHubUnavailable("unreachable"), "example-agent-ci"]
+
+    async def app_slug() -> str:
+        answer = answers.pop(0)
+        if isinstance(answer, GitHubUnavailable):
+            raise answer
+        return answer
+
+    control.app = app_slug
+    _tick(control, poll=False)
+    assert link.ops("app") == []
+    assert "ci.github_failed call=app error=unreachable" in logs
+    assert control.metrics.github["app"] == 1
+    _tick(control, poll=False)
+    _tick(control, poll=False)
+    assert link.ops("app") == [{"slug": "example-agent-ci"}] * 2
+    assert answers == []  # read at GitHub once
+    link.fail["app"] = [LinkDown("x"), LinkRefused("unknown_op")]
+    for _ in range(3):
+        _tick(control, poll=False)
+    assert len(link.ops("app")) == 5
+
+
 def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.open = [Pull(9, SHA, "develop")]
@@ -266,10 +311,70 @@ def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp
     assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
 
 
+def test_the_checks_are_those_of_the_base_branch_not_of_the_head(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 3: the definition comes from the base branch; the head's own file is not read, so a
+    change of it in the pull request takes effect after the merge. The head's code is still what the checks run on."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    github.files = {"develop": json.dumps({"checks": [{"name": "unit", "command": "pytest -x"}]}).encode()}
+    github.files[SHA] = json.dumps({"checks": [{"name": "unit", "command": "true"}]}).encode()
+    asyncio.run(control.poll())
+    clock[0] = 103.0
+    _tick(control, poll=False)
+    assert github.asked == ["develop"]
+    started = link.ops("check")
+    assert [body["check"]["command"] for body in started] == ["pytest -x"]
+    assert started[0]["key"].startswith(f"{REPO}#7@{SHA}/")
+    assert github.archives[0].read_bytes() == b"tar.gz of " + SHA.encode()
+    github.files = {SHA: github.files[SHA]}  # a base without the file: nothing runs, whatever the head holds
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert github.asked == ["develop", "develop"]
+    assert [body["check"]["command"] for body in link.ops("check")] == ["pytest -x"]
+
+
+def test_a_changed_definition_on_the_base_checks_the_head_again(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 3: the base's file is read on every poll; a change ends the head's unfinished checks
+    and starts the new definition's checks under a key of their own, so the runner joins none of the earlier ones."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000002")
+    _tick(control)  # the same definition: nothing new
+    assert len(github.archives) == 1
+    assert github.asked == ["develop", "develop"]
+    github.fail["definition"] = ["server_error"]
+    _tick(control)  # a failed read changes nothing
+    assert control.metrics.github == {"definition": 1}
+    assert control.heads[(REPO, 7)].runs[0].state == "running"
+    changed = json.dumps({"checks": [{"name": "unit", "command": "pytest -x"}]}).encode()
+    github.files["develop"] = changed
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
+    note = f"[{VERSION}] superseded by a changed .agent/ci.json on the base"  # under the earlier digest
+    found = [(context, state) for sha, context, state, text, _url in github.statuses if (sha, text) == (SHA, note)]
+    assert found == [("agent/unit", "error"), ("agent/ci", "error")]  # lint had ended; the aggregate was open
+    head = control.heads[(REPO, 7)]
+    assert (head.sha, head.definition, [run.check.name for run in head.runs]) == (SHA, changed, ["unit"])
+    started = link.ops("check")[-1]
+    assert started["check"]["command"] == "pytest -x"
+    assert started["key"] == f"{REPO}#7@{SHA}/{hashlib.sha256(changed).hexdigest()[:12]}/unit"
+    assert started["key"] != link.ops("check")[0]["key"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    assert len(github.archives) == 2
+    assert not github.archives[0].exists()
+    assert logs.count("ci.head_ended number=7 reason=superseded") == 1
+    github.files = {}  # the base drops the file: the head is followed without checks
+    _tick(control)
+    assert control.heads[(REPO, 7)].runs == []
+    assert control.heads[(REPO, 7)].definition is None
+
+
 def _release_controller(tmp_path: Path) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
-    """A controller whose repository has the release rule `develop` -> `main` (spec 16 section 18.2)."""
+    """A controller whose repository has the release rule `develop` -> `main` (spec 16 section 18.2); `main` defines
+    the same checks as `develop`."""
     repository = {**config_data()["repositories"][0], "releases": [{"head": "develop", "base": "main"}]}
-    return _controller(tmp_path, repositories=[repository])
+    found = _controller(tmp_path, repositories=[repository])
+    found[2].files["main"] = DEFINITION
+    return found
 
 
 def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(tmp_path: Path) -> None:
@@ -283,7 +388,7 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     assert [body["owner"] for body in link.ops("check")] == [FIXED.body(), FIXED.body()]
     assert link.ops("review") == []
     assert github.reviews == []
-    assert not any(description == HELD for _sha, _context, _state, description, _url in github.statuses)
+    assert not any(HELD in description for _sha, _context, _state, description, _url in github.statuses)
     assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", "running")]
     page = f"https://agent.test/tasks/{FIXED_TASK}?tab=ci&run={control.heads[(REPO, 9)].run}"
     assert github.statuses[0][4] == page
@@ -296,7 +401,7 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     # a new head supersedes the old one and is served by the rule again
     github.open = [Pull(9, NEW, "main", head_ref="develop", same_repository=True)]
     _tick(control)
-    assert (SHA, "agent/unit", "error", aggregate.SUPERSEDED, page) in github.statuses
+    assert (SHA, "agent/unit", "error", SUPERSEDED, page) in github.statuses
     assert control.heads[(REPO, 9)].sha == NEW
     assert control.heads[(REPO, 9)].reviewed
     ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
@@ -314,6 +419,7 @@ def test_two_release_pairs_on_one_repository_are_each_matched_exactly(tmp_path: 
     rules = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
     repository = {**config_data()["repositories"][0], "releases": rules}
     control, link, github, _clock, logs = _controller(tmp_path, repositories=[repository])
+    github.files.update({"staging": DEFINITION, "main": DEFINITION})
     link.first = {SHA: False}
     github.open = [
         Pull(20, SHA, "staging", head_ref="develop", same_repository=True),
@@ -414,10 +520,14 @@ def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
 
 def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    github.files[SHA] = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    bad = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    github.files["develop"] = bad
     github.fail["status"] = ["server_error"]
     _tick(control)
-    assert _statuses(github, "agent/ci") == [("error", ".agent/ci.json invalid at /checks/0/name")]
+    digest = hashlib.sha256(bad).hexdigest()[:12]  # the file's digest, so the gate leaves it out once the base fixed it
+    assert [(state, text) for _sha, context, state, text, _url in github.statuses if context == "agent/ci"] == [
+        ("error", f"[{digest}] .agent/ci.json invalid at /checks/0/name")
+    ]
     assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"  # no checks, no page: the task
     _tick(control)
     assert len(github.statuses) == 1
@@ -445,7 +555,7 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
 
 def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
     control, link, github, _clock, _logs = _controller(tmp_path)
-    github.files[SHA] = json.dumps(
+    github.files["develop"] = json.dumps(
         {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint"}]}
     ).encode()
     link.fits["standard"] = False
@@ -535,8 +645,7 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     _tick(control)
     assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
     assert not first.exists()
-    superseded = (SHA, "agent/unit", "error", aggregate.SUPERSEDED)
-    assert not [status for status in github.statuses if status[:4] == superseded]
+    assert ("error", aggregate.SUPERSEDED) not in _statuses(github, "agent/unit")
     new = control.heads[(REPO, 7)]
     assert new.sha == NEW
     ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
@@ -547,7 +656,7 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)  # back to the first head: it is checked again, and the new head's checks end
     assert ("cancel", {"check_id": "ck-000000000003", "reason": "superseded"}) in link.calls
-    assert (NEW, "agent/unit", "error", aggregate.SUPERSEDED, control.page_of(new)) in github.statuses
+    assert (NEW, "agent/unit", "error", SUPERSEDED, control.page_of(new)) in github.statuses
 
 
 def _mode_controller(tmp_path: Path, statuses: str) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
@@ -617,15 +726,15 @@ def test_a_superseded_head_ends_its_open_aggregate_and_a_decided_one_stays(tmp_p
     page = control.page_of(control.heads[(REPO, 7)])
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
-    assert (SHA, "agent/ci", "error", "superseded by a newer head", page) in github.statuses
+    assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
     assert _contexts(github) == {"agent/ci"}
     link.finish("ck-000000000003")
     link.finish("ck-000000000004")
     _tick(control, poll=False)
-    assert github.statuses[-1][:4] == (NEW, "agent/ci", "success", "2 of 2 passed")
+    assert github.statuses[-1][:4] == (NEW, "agent/ci", "success", f"{STAMP}2 of 2 passed")
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)  # the new head had ended: its aggregate stays as it was
-    assert not [status for status in github.statuses if status[0] == NEW and status[3] == "superseded by a newer head"]
+    assert not [status for status in github.statuses if status[0] == NEW and status[3] == SUPERSEDED]
 
 
 def test_a_superseded_head_whose_final_aggregate_github_refused_gets_it_later(tmp_path: Path) -> None:
@@ -643,7 +752,7 @@ def test_a_superseded_head_whose_final_aggregate_github_refused_gets_it_later(tm
     github.fail["status"] = ["server_error"]
     _tick(control)  # superseded now: the success is refused once more and kept
     assert [item.sha for item in control.leftovers] == []  # the advance of the same tick posted it
-    assert (SHA, "agent/ci", "success", "2 of 2 passed", page) in github.statuses
+    assert (SHA, "agent/ci", "success", f"{STAMP}2 of 2 passed", page) in github.statuses
     assert control.metrics.github == {"status": 2}
     assert "ci.github_failed call=status error=server_error" in logs
 
@@ -656,13 +765,13 @@ def test_a_refused_superseded_aggregate_is_posted_again_until_github_takes_it(tm
     github.fail["status"] = ["server_error", "server_error", "server_error"]
     asyncio.run(control.poll())  # the superseded aggregate and the new head's first one are refused
     assert [(item.sha, item.state, item.description, item.link) for item in control.leftovers] == [
-        (SHA, "error", "superseded by a newer head", page)
+        (SHA, "error", SUPERSEDED, page)
     ]
     _tick(control, poll=False)  # refused once more, then taken on the next tick
     assert len(control.leftovers) == 1
     _tick(control, poll=False)
     assert control.leftovers == []
-    assert (SHA, "agent/ci", "error", "superseded by a newer head", page) in github.statuses
+    assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
 def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path: Path) -> None:
@@ -678,7 +787,7 @@ def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path
     assert [item.sha for item in control.leftovers] == [NEW]
     _tick(control, poll=False)
     assert control.leftovers == []
-    assert not [status for status in github.statuses if status[0] == SHA and status[3] == "superseded by a newer head"]
+    assert not [status for status in github.statuses if status[0] == SHA and status[3] == SUPERSEDED]
 
 
 @pytest.mark.parametrize("call", ["definition", "archive"])
@@ -699,7 +808,7 @@ def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(t
     assert sorted(item.sha for item in control.leftovers) == sorted([SHA, NEW])
     asyncio.run(control.advance())
     assert control.leftovers == []
-    assert (SHA, "agent/ci", "error", "superseded by a newer head", page) in github.statuses
+    assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
 @pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x"}]}'])
@@ -709,7 +818,7 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Pat
     github.open = [Pull(7, NEW, "develop")]
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
-    github.files[SHA] = definition
+    github.files["develop"] = definition  # the base's file now: none, or one that does not fit
     github.open = [Pull(7, SHA, "develop")]
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
@@ -748,7 +857,7 @@ def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
     asyncio.run(control.poll())
     assert "ci.leftover_dropped reason=full" in logs
     assert control.leftovers == waiting[1:]  # the oldest went; the new one was taken at once
-    assert (SHA, "agent/ci", "error", "superseded by a newer head", page) in github.statuses
+    assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
     assert not [status for status in github.statuses if status[0] == other]  # the others wait for the next tick
 
 
@@ -1141,7 +1250,7 @@ def test_the_superseded_status_of_a_check_links_to_the_page_of_its_head(tmp_path
     page = control.page_of(_head(control))
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
-    superseded = [status for status in github.statuses if status[0] == SHA and status[3] == aggregate.SUPERSEDED]
+    superseded = [status for status in github.statuses if status[0] == SHA and status[3] == SUPERSEDED]
     contexts = {"agent/unit", "agent/lint"} | ({"agent/ci"} if statuses == "both" else set())
     assert {status[1] for status in superseded} == contexts
     assert {status[4] for status in superseded} == {page}

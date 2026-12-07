@@ -151,6 +151,11 @@ shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=relea
 row with basis `repository_task` and reason `release_rule`. Whoever can push to `develop` decides what runs in the CI
 VM; the VM holds no secret and the statuses are informational (security review in spec 16 §18.2).
 
+The checks of a release pull request come from `.agent/ci.json` on the rule's base branch (`main`), as for every pull
+request (spec 16 §18.1 step 3): a change of the file on `develop` counts only once the release is merged. Put a valid
+`.agent/ci.json` on the base branch before the first release pull request; while it has none, no check runs
+(`ci.head_without_checks`) and a gated `github.merge` refuses.
+
 When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
 app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the
 checklist in its text. The log shows `ci.release_opened number=<n> commits=<k> task_id=<fixed task id>`, and the next
@@ -361,17 +366,23 @@ Preconditions before any repository is switched to `aggregate`:
   task, not to the page). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
   checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
-- The merge gate requires `agent/ci`, not `agent/<name>`: open pull request #574 binds the gate to `agent/<name>` per
-  check and must be changed to require `agent/ci` first, or a switched repository merges nothing through the gate.
-  This is still open.
+- The merge gate accepts `agent/ci`: for every check of `.agent/ci.json` on the base branch it needs the app's newest
+  `agent/<name>` `success` under the digest of that file, or the app's `agent/ci` `success` under that digest, which
+  stands for every check (spec 16 §18.1 step 7). A repository switched to `aggregate` therefore passes the gate.
+- On a device whose merge gate (`merge_gate` in the runner's `ci/area.json`) names a repository, deploy the controller
+  together with or before the runner. The gate counts only statuses of the app's own account, which the controller
+  names to the runner on every tick (op `app`); a runner of this version next to an older controller refuses every
+  merge of a gated repository (`GATE_NO_APP`), and statuses an older controller posted without a digest never count.
+  A newer controller next to an older runner is harmless: the runner answers `app` with `unknown_op`, which the
+  controller ignores.
 
 Then switch a repository to `aggregate` in this order:
 
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
    required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
-2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate of this
-   version needs no change: it reads the state of all statuses of the head, which `agent/ci` alone carries (a gate
-   that requires `agent/<name>`, as #574 proposes, does need the change of the preconditions).
+2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate needs
+   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every check
+   (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
