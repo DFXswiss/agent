@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-100, ADR-110 §1, ADR-325 §6a, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-387, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -100,7 +100,7 @@ sentence names devices of an organization itself, that sentence holds.
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads, the pull requests' outcome reads (HOT-53) | Executed by the central executor (section 4); for the outcome reads the runner hands the sealed pull-request link of the task to the central executor, which reads the state and reports `POST /v1/device/pr-outcomes` itself (P4). |
-| The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The central executor runs no VM (section 1): it runs the browser with `LOGIN_SANDBOX=process` on its own host (the process sandbox of 05-runner.md §11.3); the scope `login` of the work VMs is removed from runner devices with P6. |
+| The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The central executor runs no VM (section 1): it runs the browser with `LOGIN_SANDBOX=process` on its own host (the process sandbox of 05-runner.md §11.3), with a window on Xvfb and `x11vnc` on its loopback, so the owner's screen of ADR-106 for a check for humans stays: `vnc.open {kind: "login"}` is routed to the central executor; the scope `login` of the work VMs is removed from runner devices with P6. |
 
 ### 3. Model access through the central model relay
 
@@ -137,7 +137,7 @@ sentence names devices of an organization itself, that sentence holds.
   central certificate for sessions on platform devices, with the session's workgroup checked as today.
 - The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-  `github.pull_status`) to a central executor - for sessions on platform devices; devices of an organization are the
+  `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1. Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*` - whose
   MDM call goes to the central executor (section 2) -, task operations). Where a GitHub operation touches a workspace, the runner only carries ciphertext between the central
@@ -201,7 +201,8 @@ sentence names devices of an organization itself, that sentence holds.
   imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
-- Before the strip (step P5 of section 7) new secrets stop going to a key the runner devices hold. No device is
+- Before the strip (step P5 of section 7) no new secret is sealed for a platform key the runner devices hold (they
+  stay W2 recipients of the `cred` scopes until the recipient rule of P6, whose rotation of every `CK` closes that). No device is
   decertified for it: a decertification would need a new invitation and enrollment per runner device (04-crypto.md
   §4.8), would mark every organization of the device `rotation_pending` (ADR-471 §6) and would make every reader drop
   each `CK` a runner device sealed (ADR-470 §3). Instead P5 adds a second key family next to the platform key of
@@ -438,6 +439,10 @@ path is removed only after every running session moved over by itself.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
 - [ADR-079](079-no-approval-as-precondition.md) decision (c): the operator pool is served by the central executor
   from further subscriptions of the operator, not from `OPERATOR_SUBSCRIPTION_DIR` on a runner device.
+- [ADR-106](106-vnc-when-a-human-is-needed.md): the screen of a login is served by the central executor (Xvfb and
+  `x11vnc` in its process sandbox) and `vnc.open {kind: "login"}` is routed to it (section 2).
+- [ADR-387](387-tasks-the-system-books-as-completed.md): the central executor reads and reports the pull requests'
+  outcome for sessions on platform devices (section 4).
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
   asks it for the erase of its box (section 2).
 - [spec 16 §18](../spec/16-ci-runners.md) (decision D-4 of 2026-11-30): the GitHub App "agent CI" and its calls move

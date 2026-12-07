@@ -1,6 +1,7 @@
 # ADR-106: Remote control by VNC when a process needs a human – a real RFB connection to the sandbox's screen, only for the owner's own identity, tunnelled end to end through the hub, opened by the agent tool without a link
 
 Status: Accepted (2026-11-26)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): the screen of a login is served by the central executor, which runs the login's Chromium with a window on Xvfb and `x11vnc` on its own loopback in its process sandbox, and `vnc.open {kind: "login"}` is routed to it; the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2). Browser VMs of sessions keep their screen on the runner device.
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

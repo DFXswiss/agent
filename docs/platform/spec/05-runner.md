@@ -2227,6 +2227,11 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-58](../KONZEPT.md#e-58), step P2):
+> `vnc.open` of `kind` `login` goes to the central executor, which runs the login's Chromium with a window on Xvfb and
+> `x11vnc` on its loopback in its process sandbox; the login VMs leave the runner devices of the platform with P6.
+> `session` and `mac` stay on the runner device. This section describes the state built today.
+
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
