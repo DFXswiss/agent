@@ -1,7 +1,8 @@
 """U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and of `GET /v1/me/subscriptions/history` - every
-subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the
-operator's pool for a granted organization), with its reading without the measuring device, the hub's states, the
-caller's own use per running window and the caller's tasks on it; nothing about the owner or other people."""
+subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner
+are both active members of, or the operator's pool for a granted organization), with its reading without the
+measuring device, the hub's states, the caller's own use per running window and the caller's tasks on it; nothing
+about the owner or other people."""
 
 from __future__ import annotations
 
