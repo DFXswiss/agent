@@ -131,7 +131,10 @@ the third level of a further subscription to `/subscriptions/manage`.
 
 ### 5. Old addresses
 
-Every route that existed keeps working. The former anchors of the settings lead to the page of their section: the
+Every route that existed keeps working, and the hub serves each new page directly like every route of the web client
+(`SPA_ROUTES` of `src/agent_hub/static_routes.py`: a reload or a bookmark of `/settings/preferences`,
+`/settings/connections`, `/subscriptions/manage`, `/subscriptions/access` and `/o/:org/billing` loads with status 200,
+KOR-35). The former anchors of the settings lead to the page of their section: the
 anchor of a section is the ID of its heading, `settings-<id>`, and links also used the bare `<id>`; both forms of
 `/settings#…` redirect to the section's page with the anchor of its heading (`/settings#billing` and
 `/settings#settings-billing` to `/o/<active org>/billing#settings-billing`, `/settings#credentials` to
