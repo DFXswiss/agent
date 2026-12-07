@@ -43,7 +43,8 @@ Status: Accepted (2026-12-03)
    quote, wrapped, lazy or as the item's next paragraph after a blank line, as CommonMark reads it - such a line is a
    thematic break or text and counts as a line. Only a list item or block quote whose text is a paragraph is continued
    by the lines below it; one that is empty or holds a heading or a rule is not (`> ## Q`, `>`, `> ---`) - the line
-   directly below it is still a thematic break or text, but a later paragraph line may carry a heading - and an
+   directly below it is still a thematic break or text, but a later paragraph line may carry a heading, except a list
+   item's indented next paragraph after a blank line, which still belongs to the item - and an
    ordered item other than `1.` directly below a paragraph line is text of that paragraph, as in CommonMark.
    The refusal of a setext heading names the line of `=` or `-` and the fix (a blank line above it, or no such line);
    an `EN:` / `DE:` label after a section gets its own message. A line indented by four spaces or a tab below a

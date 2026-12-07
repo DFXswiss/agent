@@ -667,6 +667,10 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
         assert pulled(f"{one}{opener}\nNotes\n===\n", TEAM) == ["section_unknown"], opener
         # but the line directly below such an item or quote is a thematic break or text, as before
         assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener
+    # an indented paragraph after a blank line still belongs to such a list item, but not to such a quote
+    for underline in ("---", "==="):
+        assert pulled(f"{one}- ## Q\n\n  more\n{underline}\n", TEAM) == [], underline
+        assert pulled(f"{one}> ## Q\n\n  more\n{underline}\n", TEAM) == ["section_unknown"], underline
     # an item or quote of inline code only, or of a line of `=`, is a paragraph the next lines continue
     for opener in ("- `src/x.py`", "> `x`", "> ==="):
         assert pulled(f"{one}{opener}\n---\n", TEAM) == [], opener

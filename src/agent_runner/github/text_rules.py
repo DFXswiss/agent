@@ -128,9 +128,12 @@ _START = "\x00start\x00"
 `Depends on:`) and of the lines that continue it: a setext underline below it belongs to that heading.
 Below a `#` or HTML heading such a line is a thematic break or text and counts as a line."""
 _LIST = "\x00list\x00"
-_CLOSED = "\x00closed\x00"
-"""The block of a list item or block quote that is empty or holds a heading or a rule: the line directly below it
-is no setext underline, and no later line continues it."""
+_CLOSED_ITEM = "\x00closed item\x00"
+_CLOSED_QUOTE = "\x00closed quote\x00"
+"""The blocks of a list item and of a block quote that is empty or holds a heading or a rule: the line directly
+below it is no setext underline, and no later line continues it lazily; an indented paragraph after a blank line
+still belongs to such a list item (`_carried`), not to such a quote."""
+_CLOSED = (_CLOSED_ITEM, _CLOSED_QUOTE)
 _QUOTE = "\x00quote\x00"
 _CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 """The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
@@ -556,7 +559,7 @@ def _block(line: str, block: str, above: str = "") -> str:
     paragraph, and the lines that continue it; the block above for another paragraph line (`_START`
     continues a section's own paragraph heading) and for an ordered item other than `1.` directly below a
     paragraph line, which continues that paragraph; "" for a blank line, a heading, a rule - also a spaced
-    one, `- - -` - or code (`without_code` made every code line the word `code`); `_CLOSED` for an item or
+    one, `- - -` - or code (`without_code` made every code line the word `code`); `_CLOSED_*` for an item or
     quote that is empty or holds a heading or a rule, which no line continues lazily, so the paragraph line
     after it gets ""."""
     if not line or line == "code" or _HEADING.match(line) or _HTML_HEADING.match(line):
@@ -568,10 +571,10 @@ def _block(line: str, block: str, above: str = "") -> str:
         number = _ORDERED.match(line)
         if number and int(number.group(1)) != 1 and _paragraph(above) and block not in (_LIST, _QUOTE):
             return block
-        return _LIST if _lazy(line[item.end() :]) else _CLOSED
+        return _LIST if _lazy(line[item.end() :]) else _CLOSED_ITEM
     if line.startswith(">"):
-        return _QUOTE if _lazy(line[1:]) else _CLOSED
-    return "" if block == _CLOSED else block
+        return _QUOTE if _lazy(line[1:]) else _CLOSED_QUOTE
+    return "" if block in _CLOSED else block
 
 
 def _lazy(text: str) -> bool:
@@ -586,7 +589,7 @@ def _lazy(text: str) -> bool:
 def _carried(raw: str, above: str, block: str, last: str) -> str:
     """The block of the line above the visible line `raw`: `_LIST` for a list item's next paragraph - indented,
     after a blank line `above`, when the last non-blank line belongs to a list item (`last`) - else `block`."""
-    if raw.strip() and not above and last == _LIST and _ITEM_TEXT.match(raw):
+    if raw.strip() and not above and last in (_LIST, _CLOSED_ITEM) and _ITEM_TEXT.match(raw):
         return _LIST
     return block
 
@@ -619,7 +622,7 @@ def _heading(raw: str, above: str, block: str) -> bool:
         return False
     if _HEADING.match(line) or _HTML_HEADING.match(line):
         return True
-    if not _UNDERLINE.match(line) or _INDENTED.match(raw) or block in (_LIST, _QUOTE, _CLOSED):
+    if not _UNDERLINE.match(line) or _INDENTED.match(raw) or block in (_LIST, _QUOTE, *_CLOSED):
         return False
     return _paragraph(above)
 
