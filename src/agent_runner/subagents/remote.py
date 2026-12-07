@@ -18,7 +18,8 @@ never stop, suspend, read or report it.
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended, and an
   instruction whose turn had not ended yet gets its `subagent.finished` ping then, with its stable ping ID; a day after
-  its end (`MAX_ENDED_AGE`) its row and kept events are dropped. Its
+  its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like `runner.session`), so
+  `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
   `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
@@ -100,9 +101,11 @@ KEEP_PARAMS = timedelta(days=1)
 """Kept `operation.params` events of other devices are dropped after this time - never one the hub still lists in the
 `child_prompts` of a child placed here (`reconcile`): an instruction may wait longer than this for its turn."""
 MAX_ENDED_AGE = timedelta(days=1)
-"""On the parent's device a remote child that ended longer ago than this is dropped with its kept events (`reconcile`,
-`runner.remote_child_event` goes with its row): the hub lists an ended child for an hour
-(`agent_hub.operations.remote.RECENT`), and its result stays readable here for a day after its end."""
+"""On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
+this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. The hub lists an ended
+child for an hour (`agent_hub.operations.remote.RECENT`); its final text stays readable here for a day after its end,
+then it is empty."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
@@ -476,10 +479,10 @@ class Remote:
         return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
 
     async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
-        """The states of the remote children from `remote_children`, then the pruning: remote children that ended
-        longer ago than `MAX_ENDED_AGE` with their kept events, and - only against a device state the hub sent - kept
-        `operation.params` events older than `KEEP_PARAMS` that no child placed here lists, and the clocks of children
-        and instructions no longer listed (`_late`)."""
+        """The states of the remote children from `remote_children`, then the pruning: the kept events of remote
+        children that ended longer ago than `MAX_ENDED_AGE` (their rows stay) and their ping keys, and - only against a
+        device state the hub sent - kept `operation.params` events older than `KEEP_PARAMS` that no child placed here
+        lists, and the clocks of children and instructions no longer listed (`_late`)."""
         listed = listing(desired)
         here = placed(desired)
         kept = [prompt.params_event_id for prompts in here.values() for prompt in prompts]
@@ -498,11 +501,16 @@ class Remote:
                 )
                 if state in FINAL:
                     ended.append(child)
-            cursor = await conn.execute(
-                "DELETE FROM runner.remote_child WHERE ended_at < %s RETURNING session_id::text",
+            await conn.execute(
+                "DELETE FROM runner.remote_child_event e USING runner.remote_child c"
+                " WHERE e.session_id = c.session_id AND c.ended_at < %s",
                 (now - MAX_ENDED_AGE,),
             )
-            dropped = {str(row[0]) for row in await cursor.fetchall()}
+            cursor = await conn.execute(
+                "SELECT session_id::text FROM runner.remote_child WHERE ended_at IS NULL OR ended_at >= %s",
+                (now - MAX_ENDED_AGE,),
+            )
+            recent = {str(row[0]) for row in await cursor.fetchall()}
             if desired is not None:
                 await conn.execute(
                     "DELETE FROM runner.child_params WHERE kept_at < now() - make_interval(secs => %s)"
@@ -510,7 +518,7 @@ class Remote:
                     (KEEP_PARAMS.total_seconds(), kept),
                 )
             newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
-        self.pinged = {key for key in self.pinged if key.split(":", 1)[0] not in dropped}
+        self.pinged = {key for key in self.pinged if key.split(":", 1)[0] in recent}
         if desired is not None:
             current = set(here) | {prompt.operation_id for prompts in here.values() for prompt in prompts}
             for clocks in (self.waiting, self.first_pull, self.sighted):

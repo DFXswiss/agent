@@ -22,7 +22,7 @@ from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.desired import Desired
-from agent_runner.subagents import consumers, instructions, remote, turns
+from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.sync.outbox import event_draft
 
 from ..operations.kit import pull
@@ -1022,10 +1022,11 @@ def test_kept_params_the_hub_lists_are_never_dropped_and_missing_ones_are_refuse
     run(rig, body)
 
 
-def test_a_remote_child_that_ended_a_day_ago_is_dropped_with_its_events(rig: Rig) -> None:
-    """Review 2 of #675: `runner.remote_child` and `runner.remote_child_event` never grow without bound on the
-    parent's device; a child that ended longer ago than `MAX_ENDED_AGE` goes with its kept events, a younger end and a
-    running child stay."""
+def test_a_remote_child_that_ended_a_day_ago_keeps_its_row_and_drops_its_events(rig: Rig) -> None:
+    """Review 2 of #675: `runner.remote_child_event` never grows without bound on the parent's device; the kept events
+    of a child that ended longer ago than `MAX_ENDED_AGE` are dropped, a younger end's and a running child's stay. The
+    child's own row stays (ADR-631 section 7.4): `get_subagent_result` answers its final state for good, with an empty
+    `final_text` once the events are gone, never `requested`, and `store.counts` keeps counting it."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1041,14 +1042,36 @@ def test_a_remote_child_that_ended_a_day_ago_is_dropped_with_its_events(rig: Rig
         state(found, remote_children=[listed(child, parent, "stopped"), listed(running, parent, "working")])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
         assert f"{child}:end" in found.controller.remote.pinged
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        async def counted() -> tuple[int, int]:
+            async with env.pool.connection() as conn:
+                return await store.counts(conn, (await _row(found, child)).task_id)
+
+        before = await counted()
         await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '23 hours'")
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
-        assert (await _row(found, child)).state == "stopped"
+        assert (await view())["final_text"] == "Done."
+        assert f"{child}:end" in found.controller.remote.pinged
         await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '2 hours'")
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
-        assert await env.rows("SELECT session_id::text FROM runner.remote_child") == [(running,)]
+        assert sorted(await env.rows("SELECT session_id::text FROM runner.remote_child")) == sorted(
+            [(child,), (running,)]
+        )
         assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == [(running,)]
         assert not any(key.startswith(child) for key in found.controller.remote.pinged)
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "", request)
+        assert await counted() == before
+        await sql(env, "UPDATE runner.remote_child SET state = 'failed' WHERE session_id = %s", child)
+        failed = await view()
+        assert (failed["state"], "final_text" in failed) == ("failed", False)
+        assert await counted() == before
         assert remote.MAX_ENDED_AGE.total_seconds() == 86400
 
     run(rig, body)
