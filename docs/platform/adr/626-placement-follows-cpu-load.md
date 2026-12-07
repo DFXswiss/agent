@@ -48,9 +48,12 @@ the level (a running VM of the workgroup first), slots, VM memory, device ID. Th
 | A longer smoothing (e.g. 5 minutes) | - | **Not used.** The 1-minute load is already an exponential average over about a minute; a longer one reacts later and lets more placements land on a device that is already full - the lag of fault 2 grows. A smoothing at the hub needs a history across heartbeats, which a restart of the hub loses and two hubs would hold differently: the order would no longer follow from the current inputs alone. |
 
 What jitters is held off by steps, not by a time average: the headroom counts in steps of 20 points measured from the
-best device. One session moves a device of 36 cores by about 2 points, so ten sessions are needed before two such
-devices change order; two devices within one step rank alike and there the RAM and the level decide (a running VM of
-the workgroup, no new VM elsewhere), as with the RAM step of ADR-471.
+best device (the device with the most headroom among all usable candidates). A device within 20 points of the best one
+ranks alike with it, and there the RAM and the level decide (a running VM of the workgroup, no new VM elsewhere), as
+with the RAM step of ADR-471. One session moves a device of 36 cores by about 2 points, so a device in the best step
+leaves it only after about ten sessions more than the best device. Two devices further down can still sit a few points
+apart on either side of a step boundary and rank one step apart; that only orders devices that already lost to the best
+step.
 
 **Where.** In the hub's order only. The hub knows every candidate; the runner knows only itself. The runner keeps its
 refusal path unchanged: its admission starts no VM over the CPU bound (05-runner.md §3.8) and a full VM refuses a new
@@ -81,16 +84,19 @@ are unchanged, and the result still follows from the inputs alone (no clock, no 
 
 So among the devices that are not the last resort and not catching up, level 1 never wins on a device over its CPU
 bound while another such device is under its own, and when every such device is over its bound the least loaded one
-takes the session. Keys 1 and 2 stay first on purpose: a device that is catching up gets no session before its inbox
-has caught up, also when its CPU has room (the catch-up rule is kept unchanged); that window ends with the device's
-next pull after it connects.
+takes the session. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged): a device that is catching
+up goes after every device with room that is not, also one over its CPU bound, and is still chosen when no other device
+has room; that window ends with the device's next pull after it connects.
 
 ### 2. The placement log
 
 Every placement writes `scheduler.placed session=<id> device=<id> level=<n> new_vm=yes|no
 cpu=<reported>+<starts>/<bound> starting=<n> memory_free_mib=<n> passed_over=<device>:<key>,...` (`Placement.detail`,
 `agent_hub.sessions.lifecycle.place`): for every other usable device the first key of section 1 it lost on
-(`cpu_over`, `memory_short`, `cpu_step`, `ram_step`, `level`, ...). The text is not part of the decision.
+(`cpu_over`, `memory_short`, `cpu_step`, `ram_step`, `level`, ...). The text is not part of the decision. The line
+is written at INFO on the logger `agent_hub.scheduler`; uvicorn's logging configuration sets up only its own loggers,
+so the hub adds that logger at INFO on uvicorn's `default` handler (stderr) to the configuration it passes to uvicorn
+(`agent_hub.cli.log_config`). Every other logger of the hub keeps Python's default (warnings and errors only).
 
 ### 3. No stored figure changes
 
@@ -145,6 +151,13 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - A workgroup may get a VM on a second device when the first device is a step of CPU headroom behind: one VM of 8 GiB
   for at least 20 points of CPU, the same trade as the RAM step of ADR-471.
 - The hub reads one more count per candidate (sessions of the device in a starting state) in the same query.
+- A lag remains after the start: a session counts as starting only until it reaches `working`; the 1-minute load
+  average shows it about one to three minutes later, and its work VMs start later still. In that window the session is
+  counted nowhere. It is bounded: 0.75 cores is about 2 points on 36 cores, so it takes about ten sessions in that
+  window to move a device by one step, and the runner's admission still starts no VM over the CPU bound (05-runner.md
+  §3.8). The simulation makes the load appear when a session starts working, so it does not model this window. Counting
+  a session for a fixed time after `working` would close it with the hub's `now` as an input; it is left out until
+  the placement log shows such a burst.
 
 ## Not chosen
 
