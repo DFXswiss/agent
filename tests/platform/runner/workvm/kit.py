@@ -334,7 +334,8 @@ class FakeHelper:
         assert out is not None
         if command == "packfile":
             self.world.packed.append(args[0])
-            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}))
+            answer = self.world.packfile
+            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
         else:
             out.write_bytes(self.pack)
         return ShellResult(0, b"", False)
@@ -530,6 +531,8 @@ class World:
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
+    packfile: bytes | None = None
+    """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     helper: FakeHelper = field(init=False)
 
     @property
