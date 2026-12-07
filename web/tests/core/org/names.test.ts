@@ -333,40 +333,31 @@ describe('settled invitations', () => {
           events: [],
         });
         revoked.push(id);
-        w.hub.invites.get(id)!.state = 'revoked';
+        Object.assign(w.hub.invites.get(id)!, { state: 'revoked', status: 'revoked', accepted_by: null });
         return { seq: result.head.seq };
       });
-    const registeredBy = (id: string, user: string | null, registered = true) =>
-      w.hub.invites.set(id, { ...w.hub.invites.get(id)!, registered, registered_user: user } as never);
+    // what the hub lists for an invitation an account registered with: `settled` by that account once it is a member,
+    // else `registered` (the hub's `status_of`; the browser computes neither)
+    const registeredBy = (id: string, user: string, member = true) =>
+      w.hub.invites.set(id, {
+        ...w.hub.invites.get(id)!,
+        registered: true,
+        status: member ? 'settled' : 'registered',
+        accepted_by: member ? user : null,
+      });
     return { ...made, ids, revoked, registeredBy };
   }
 
-  it('is the status of an open invitation whose registered account is a member now', async () => {
+  it('is the hub’s status of an invitation whose registered account is a member now', async () => {
     const { w, a, ids, registeredBy } = await invitations();
-    const [forBob, forCy, forStranger, forDevice, plain] = ids as [string, string, string, string, string];
+    const [forBob, forStranger, plain] = ids as [string, string, string];
     registeredBy(forBob, a.bob.id);
-    registeredBy(forCy, a.cy.id, false);
-    registeredBy(forStranger, 'not-a-member');
-    registeredBy(forDevice, a.dev1.id);
-    registeredBy(plain, null, false);
-    const accepted = userInvites(w)[0]!.inviteId;
-    w.hub.invites.set(accepted, {
-      ...w.hub.invites.get(plain)!,
-      invite_id: accepted,
-      state: 'used',
-      registered_user: a.cy.id,
-    } as never);
+    registeredBy(forStranger, 'not-a-member', false);
     const state = w.context.store.getState().orgs.byId[w.org]!.log!.state;
-    const hints = await inviteHints(w.context, w.org);
-    const statuses = inviteStatuses(state, hints.rows, true, w.context.now());
-    const rows = new Map(statuses.map((row) => [row.inviteId, row]));
+    const rows = new Map(inviteStatuses(state, (await inviteHints(w.context, w.org)).rows).map((r) => [r.inviteId, r]));
     expect(rows.get(forBob)).toMatchObject({ status: 'settled', acceptedBy: a.bob.id });
-    expect(rows.get(forCy)).toMatchObject({ status: 'settled', acceptedBy: a.cy.id });
     expect(rows.get(forStranger)).toMatchObject({ status: 'registered', acceptedBy: undefined });
-    expect(rows.get(forDevice)).toMatchObject({ status: 'registered', acceptedBy: undefined });
     expect(rows.get(plain)).toMatchObject({ status: 'open', acceptedBy: undefined });
-    // the verified accept decides an accepted invitation, whatever the hub says
-    expect(rows.get(accepted)).toMatchObject({ status: 'accepted', acceptedBy: a.bob.id });
   });
 
   it('closes only the invitations the hub names for exactly that member', async () => {
@@ -375,7 +366,7 @@ describe('settled invitations', () => {
     registeredBy(forBob, a.bob.id);
     registeredBy(againBob, a.bob.id);
     registeredBy(forCy, a.cy.id);
-    registeredBy(forStranger, 'not-a-member');
+    registeredBy(forStranger, 'not-a-member', false);
     expect((await closeSettledInvites(w.context, w.org, a.bob.id)).sort()).toEqual([forBob, againBob].sort());
     expect(revoked.sort()).toEqual([forBob, againBob].sort());
     expect(w.world.state.invites.get(forCy)!.revokedSeq).toBeNull();

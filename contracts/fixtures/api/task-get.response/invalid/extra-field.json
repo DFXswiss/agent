@@ -71,5 +71,14 @@
       "at": "2026-11-21T12:00:00.000Z"
     }
   ],
-  "unexpected_field": 1
+  "unexpected_field": 1,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "context_share": null,
+    "updated_at": null
+  }
 }
