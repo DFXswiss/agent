@@ -17,6 +17,7 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.registry import TaskSpec
+from agent_runner.spawner import SpawnRefused
 from agent_runner.store.cluster import start_store
 
 WATCH_S = 5.0
@@ -28,13 +29,17 @@ def _probe(tools: Any) -> Any:
 
 
 async def check_once(context: Any) -> str:
-    """One round of the watch: `running`, `restarted`, `restart_failed` or `unwatched`."""
+    """One round of the watch: `running`, `restarted`, `restart_failed`, `unknown` (the probe's start was refused,
+    `spawner.SpawnRefused`: logged, the cluster is left as it is) or `unwatched`."""
     tools = context.host.cluster
     probe = _probe(tools)
     if probe is None:
         return "unwatched"
     try:
         alive = await asyncio.to_thread(probe, context.config.pg_dir)
+    except SpawnRefused as refused:  # `pg_ctl status` never ran: no answer, so nothing is restarted this round
+        context.log.write(f"runner.store probe_refused reason={refused.name}\n")
+        return "unknown"
     except Exception:  # a probe that fails counts as a cluster that does not run
         alive = False
     if alive:

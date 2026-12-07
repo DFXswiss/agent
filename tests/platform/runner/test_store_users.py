@@ -19,6 +19,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.errors import RunnerError
+from agent_runner.spawner import SpawnRefused
 from agent_runner.store import tasks
 from agent_runner.store.cluster import (
     ClusterTools,
@@ -186,6 +187,24 @@ def test_a_failed_restart_is_tried_again_and_a_probe_error_counts_as_down(
     context = Context(tmp_path, _tools([], running=broken))
     assert asyncio.run(tasks.check_once(context)) == "restart_failed"
     assert "runner.store restart_failed code=store_unavailable" in context.log.getvalue()
+
+
+def test_a_refused_probe_restarts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A probe whose `pg_ctl status` the starter refused gave no answer: the round restarts nothing and says so."""
+    started: list[Path] = []
+
+    def start(pg_dir: Path, _tools: Any) -> str:
+        started.append(pg_dir)
+        return "dsn"
+
+    def refused(_path: Path) -> bool:
+        raise SpawnRefused("stdio_closed")
+
+    monkeypatch.setattr(tasks, "start_store", start)
+    context = Context(tmp_path, _tools([], running=refused))
+    assert asyncio.run(tasks.check_once(context)) == "unknown"
+    assert (started, context.checked) == ([], 0)
+    assert context.log.getvalue() == "runner.store probe_refused reason=stdio_closed\n"
 
 
 def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_nothing(
