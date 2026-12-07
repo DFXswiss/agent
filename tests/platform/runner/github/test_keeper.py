@@ -539,7 +539,7 @@ def test_a_conflicting_path_with_a_line_break_stays_on_the_line_of_the_notice(
 
 def test_every_paragraph_of_a_notice_is_one_line() -> None:
     """The conflicting paths and a note read back from a merge commit (which holds the file names as they are) are
-    each one paragraph of one line, control characters and backslashes escaped once."""
+    each one paragraph of one line, escaped once as `speaker.inline` says."""
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     merged = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
