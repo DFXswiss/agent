@@ -719,10 +719,12 @@ def signed_in_stub() -> Any:
 CHILD = "0193a000-0000-7000-8000-0000000000e9"
 
 
-def child_rows(monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, str | None]) -> list[str]:
+def child_rows(
+    monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, str | None], facts: bool = True
+) -> list[str]:
     """`GET /v1/sessions/CHILD` (`sessions.session_row`) answers the subagent session `CHILD` of `task` in these
-    `(state, device)` one after the other, each with the hub's own facts of that state (`running`); the sessions asked
-    for are recorded."""
+    `(state, device)` one after the other, each with the hub's own facts of that state (`running`; none with `facts`
+    false: an older hub); the sessions asked for are recorded."""
     rows = iter(states)
     asked: list[str] = []
 
@@ -730,7 +732,7 @@ def child_rows(monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, s
         asked.append(session)
         state, device = next(rows)
         found = {"session_id": CHILD, "task_id": task, "state": state, "device_id": device, "vm_id": None, "depth": 1}
-        return {"session": {**found, **hub_rows.session_facts(state)}}
+        return {"session": {**found, **(hub_rows.session_facts(state) if facts else {})}}
 
     monkeypatch.setattr(sessions, "session_row", row)
     return asked
@@ -770,6 +772,33 @@ def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
     assert window.STARTING in text  # it was starting again in between
     assert window.GONE not in text  # no next main session is waited for
     assert window.ENDED_SESSION.format(task=task) in text
+
+
+def test_open_with_a_session_of_an_older_hub_waits_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An older hub serves the session row without `running`: the window cannot tell an ended session (`stopped`) from
+    one that starts (`requested`), so it neither closes nor repeats the task's situation, says once that the hub does
+    not tell and waits, and attaches when the session's pane runs."""
+    task = uuid7()
+    person = Person([answer_of(task, "working")] * 4, [0])
+    person.install(monkeypatch)
+    rows = (("requested", None), ("requested", None), ("stopped", None), ("working", DEVICE))
+    asked = child_rows(monkeypatch, task, *rows, facts=False)  # the first row is the check of `window_open`
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task, CHILD) == {
+        "task_id": task,
+        "opened": "attached",
+        "connections": 1,
+    }
+    assert asked == [CHILD] * 4
+    text = mac.text()
+    assert text.count(window.UNKNOWN_SESSION.format(task=task)) == 1  # said once, not at every look
+    assert window.ENDED_SESSION.format(task=task) not in text  # an unknown state never closes the window
+    assert window.STARTING not in text  # no client state rule
+    assert window.AGAIN not in text
+    assert mac.slept == [window.RETRY_S, window.RETRY_S]
+    assert [session for session, _slot, _target, _ssh in person.attached] == [CHILD]
 
 
 def test_open_with_a_session_that_is_not_the_tasks_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

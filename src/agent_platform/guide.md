@@ -514,7 +514,8 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
 elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
-(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+(E-56, change of 2026-12-04), and closes once that session ended (an older hub that does not say so leaves it
+waiting, and the window says that). `window install` also registers the handler of the
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
