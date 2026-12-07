@@ -130,6 +130,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
   of another writer's turn (`tests/platform/runner/dfxdebug/test_limits.py`).
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
+- **Decision records** HOT-14, KOR-45 (decisions 3-6), KOR-46 (decisions 9 and 10), KOR-47 (decision 11), KOR-53
+  (decisions 6 and 9), FIX-02 (sections 4, 5 and 7) and FIX-03 (the next step of a refusal) carry a later-change note:
+  reads, identities and the signing key follow the task; the person of the turn is kept for the audit only.
+- **ADR-110 section 2**: `credentials release-dfx-debug` and `credentials release-github` are one implementation
+  (`agent_platform.creds.release_record`), so the debug sign-in's release is pinned to the version read as well.
 
 ## Overlapping pull requests
 - #628 ("GitHub identity of a session follows its task owner", its own E-57 entry) makes the task owner the human of
