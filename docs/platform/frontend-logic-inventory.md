@@ -129,7 +129,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/pulls/status.ts:156,163` | asks a device even for merged/closed links | `hub.pr_link.outcome` stored, not served | `cli/pulls.py:289,313` | `outcome`, `outcome_at` on link rows |
+| `core/pulls/status.ts:156,163` | asks a device even for merged/closed links | `hub.pr_link.outcome` stored; since ADR-608 the hub serves it and the stored state of the conflict watch as `watch` on the link rows (state, `current`), once a link has a report | `cli/pulls.py` follows `watch` while `current` is true and asks a device otherwise; the web still asks a device | `outcome`, `outcome_at` on link rows |
 | `core/pulls/links.ts:189,219` | links per task by reading all workgroup links | `/v1/workgroups/{wg}/pr-links` | no | `pr_links`, `pr_open` on the task row |
 
 ### M11 Audit filters
@@ -184,7 +184,7 @@ after M1.
 | M8 GitHub accounts and device choice per purpose | #656 | open |
 | M9 Notifications | #658 | open |
 | M9 Community | #664 | open |
-| M10 Pull-request links | - | planned; #650 (links of a pull request) is merged |
+| M10 Pull-request links | - | planned; #650 (links of a pull request) is merged; #608 (ADR-608) serves the stored state as `watch` on the link rows, which the CLI follows - the web's move is open |
 | M11 Audit filters | #653 | open |
 | M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |
