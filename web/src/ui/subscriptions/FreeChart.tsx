@@ -16,7 +16,7 @@ import {
   lineParts,
   loadHistory,
 } from '../../core/subscriptions/history';
-import { preview, withPreview } from '../../core/subscriptions/preview';
+import { leadRange, preview, PREVIEW_MS, withoutLead, withPreview } from '../../core/subscriptions/preview';
 import { forFable, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { useAppEnv } from '../shell/context';
@@ -40,7 +40,8 @@ function useHistory(rangeId: string) {
     let live = true;
     const read = () => {
       const at = app.tasks.now();
-      return loadHistory(app.tasks, historyRange(rangeId), at).then(
+      // one step more at the start (`leadRange`): the step that holds the left end of the centred axis
+      return loadHistory(app.tasks, leadRange(historyRange(rangeId)), at).then(
         (history) => {
           if (!live) return;
           setFound({ range: rangeId, history, at });
@@ -63,11 +64,12 @@ function useHistory(rangeId: string) {
   return { read: found !== null && found.range === rangeId ? found : null, error, reload };
 }
 
-/** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
- *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
- *  explanation above it and the milestones below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
- *  is the course alone. `now` is the page's clock: the preview starts at it, as the list counts, and the milestones
- *  count the time to a mark from it, as the page writes a release. */
+/** The chart with, next to the range switch, the switch "Preview as long as the range" (on by default, ADR-091 section
+ *  3d): on, the chart continues the course by how every line recovers if nothing more is used from now on, as far
+ *  after now as the range reaches before it ("now" in the middle of the axis), with one sentence of explanation above
+ *  it and the milestones of the next 7 days below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
+ *  is the course alone, "now" at its right end. `now` is the page's clock: the preview starts at it, as the list
+ *  counts, and the milestones count the time to a mark from it, as the page writes a release. */
 export function FreeChart({
   rows,
   fable,
@@ -81,7 +83,7 @@ export function FreeChart({
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const range = historyRange(rangeId);
   const { read, error, reload } = useHistory(range.id);
-  // the preview of the next 7 days (ADR-091 section 3d): on by default, off the chart is the course alone
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
   const [foresee, setForesee] = useState(true);
   // the course: computed again with a new read, a new list of the page or the switch "Fable"
   const chart = useMemo(
@@ -89,16 +91,28 @@ export function FreeChart({
     [read, rows, fable],
   );
   // its preview from the page's clock, over the rows as the page shows them (`forFable`): its value at now is the
-  // figure the list shows at the same time, also when a window reset or a release lies between the read and now
+  // figure the list shows at the same time, also when a window reset or a release lies between the read and now. The
+  // chart's preview is as long as the range, so "now" is the middle of the axis; the milestones keep the 7 days.
   const found = useMemo(() => {
     if (chart === null) return null;
     const lines = chart.series.map((series) => series.metric);
-    return { chart, ahead: preview(forFable(rows, fable), lines, now) };
-  }, [chart, rows, fable, now]);
+    const shown = forFable(rows, fable);
+    return {
+      chart,
+      ahead: preview(shown, lines, now, range.seconds * 1000),
+      marks: preview(shown, lines, now, PREVIEW_MS),
+    };
+  }, [chart, rows, fable, now, range.seconds]);
+  // the course alone without its lead step (exactly the steps of the range, "now" at the right end): computed with the
+  // course only, so a tick of the page's clock gives the chart no new data while the preview is off, as before
+  const alone = useMemo(() => (chart === null ? null : withoutLead(chart)), [chart]);
   // the data the chart draws: the course continued by the preview, or the course alone
   const shown = useMemo(
-    () => (found === null ? null : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : found.chart }),
-    [found, foresee],
+    () =>
+      found === null || alone === null
+        ? null
+        : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : alone },
+    [found, alone, foresee],
   );
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (
@@ -146,6 +160,7 @@ export function FreeChart({
           title={title}
           data={shown.data}
           ahead={foresee ? shown.ahead : null}
+          marks={foresee ? shown.marks : null}
           now={now}
           labels={shown.chart.series.map((series) => {
             // the category's name as its section shows it, then the provider

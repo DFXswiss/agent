@@ -27,7 +27,7 @@ import psycopg
 
 from agent_hub.attention.derive import BLOCKED, NEEDS_DECISION, WORKING
 from agent_hub.attention.read import readable_workgroups
-from agent_hub.attention.store import ROW_COLUMNS, ROW_FIELDS, attention_json
+from agent_hub.attention.store import ROW_COLUMNS, ROW_WIDTH, attention_json
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.sessions import rows
 
@@ -35,7 +35,7 @@ Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 100
 PERSON_FIELDS = ("owner_id", "agents", "needs_decision", "blocked", "working", "subagents_active")
-_ROW_WIDTH = len(ROW_FIELDS)
+_ROW_WIDTH = ROW_WIDTH
 _ACTIVITY_INDEX = 8
 """The index of `last_activity_at` in `rows.TASK_COLUMNS` (the cursor's time)."""
 OWN = "t.owner_id = %(user)s"

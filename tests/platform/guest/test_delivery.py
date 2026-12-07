@@ -1388,14 +1388,19 @@ def test_tmux_pane_types_captures_and_pastes_through_the_root_socket() -> None:
     pane.paste(NAME, "multi\nline")
     argvs = [argv for argv, _ in recorder.calls]
     socket = ["tmux", "-S", "/run/agent-guest/tmux.sock"]
+    # before every key and every paste a mode a person's terminal left behind is ended (KONZEPT E-56)
+    leave = [*socket, "if-shell", "-F", "-t", f"={NAME}:", "#{pane_in_mode}", f"send-keys -X -t ={NAME}: cancel"]
     assert argvs == [
+        leave,
         [*socket, "send-keys", "-t", f"={NAME}:", "-l", "--", "abc;"],
+        leave,
         [*socket, "send-keys", "-t", f"={NAME}:", "--", "Enter"],
         [*socket, "capture-pane", "-p", "-t", f"={NAME}:"],
+        leave,
         [*socket, "load-buffer", "-b", f"p-{SESSION_ID}", "-"],
         [*socket, "paste-buffer", "-p", "-d", "-b", f"p-{SESSION_ID}", "-t", f"={NAME}:"],
     ]
-    load, paste = recorder.calls[3][1], recorder.calls[4][1]
+    load, paste = recorder.calls[6][1], recorder.calls[7][1]
     assert load["input"] == "multi\nline"
     assert load["env"] == paste["env"] == tmux.CLIENT_ENV
     assert paste["stdin"] == subprocess.DEVNULL
@@ -1409,7 +1414,8 @@ def test_tmux_pane_paste_failures_raise(failing: str) -> None:
         pane.paste(NAME, "text")
     subcommands = [argv[3] for argv, _ in recorder.calls]
     # A loaded buffer is deleted when the paste fails: the text does not stay in the server's memory.
-    expected = ["load-buffer"] if failing == "load-buffer" else ["load-buffer", "paste-buffer", "delete-buffer"]
+    loaded = ["load-buffer"] if failing == "load-buffer" else ["load-buffer", "paste-buffer", "delete-buffer"]
+    expected = ["if-shell", *loaded]
     assert subcommands == expected
 
 

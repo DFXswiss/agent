@@ -166,13 +166,20 @@ class TmuxPane:
         self.server = server
         self._run = run
 
+    def leave_mode(self, name: str) -> None:
+        """End a mode a person's terminal left the pane in (copy mode after scrolling, KONZEPT E-56): in a mode the
+        platform's keys would go to the mode's key table, not to Claude Code (``Escape`` would only end the mode)."""
+        self.server.command("if-shell", "-F", "-t", f"={name}:", "#{pane_in_mode}", f"send-keys -X -t ={name}: cancel")
+
     def send_keys(self, name: str, *keys: str, literal: bool = False) -> None:
+        self.leave_mode(name)
         self.server.send_keys(name, *keys, literal=literal)
 
     def capture(self, name: str) -> str:
         return self.server.capture(name)
 
     def paste(self, name: str, text: str) -> None:
+        self.leave_mode(name)
         buffer = f"p-{name[2:]}"
         loaded = self._run(
             self.server.argv("load-buffer", "-b", buffer, "-"),

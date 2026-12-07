@@ -101,7 +101,7 @@ _FORMAL_OBSERVED_REJECTION_ERRORS = frozenset(
 # Fixed JSON contract for configured readiness_argv (trusted operator script).
 # Tied to exact HEAD and base. Not model/repo input and not a policy DSL.
 READINESS_CONTRACT = (
-    '{"head":"<40-hex>","base":"<40-hex-pinned-base>",'
+    '{"head":"<40-or-64-hex>","base":"<40-or-64-hex-pinned-base>",'
     '"contributing_ok":true,'
     '"deviation":{"declared":false}'
     "|{\"declared\":true,\"granted\":true,\"granted_by\":\"<reply_login>\","

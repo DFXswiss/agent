@@ -235,3 +235,14 @@ describe('mac.restore (ADR-325)', () => {
     expect(checkResponseBody('mac.restore', { step: 'failed', code: 'forbidden' })).not.toBeNull();
   });
 });
+
+describe('process.profile and terminal.attach (ADR-544)', () => {
+  it('are never sent by the browser, which reads only their failure', () => {
+    for (const kind of ['process.profile', 'terminal.attach'] as const) {
+      expect(isRequestKind(kind)).toBe(true);
+      expect(validRequestBody(kind, { session: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(false);
+      expect(checkResponseBody(kind, { step: 'terminal', key: 'x', host_key: 'y' })).toBeNull();
+    }
+    expect(checkResponseBody('terminal.attach', { step: 'failed', code: 'no_terminal' })).not.toBeNull();
+  });
+});

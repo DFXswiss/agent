@@ -3,8 +3,10 @@
 
 `parse_fetch(body)` reads the request: ``command=fetch``, capabilities, a delimiter, then arguments; it returns the
 ``want`` SHAs and refuses a request without ``done`` (the double does not negotiate) or with another command.
-`pack(objects, wants)` is a pack (version 2) of every object reachable from the wanted commits - commits, trees and
-blobs, each stored whole (zlib, no deltas) - with its SHA-1 trailer. `answer(pack_bytes)` frames it as GitHub does:
+`requested_format(body)` is the ``object-format`` capability the request names (``sha1`` when it names none, as git
+assumes). `pack(objects, wants)` is a pack (version 2) of every object reachable from the wanted commits - commits,
+trees and blobs, each stored whole (zlib, no deltas) - with the trailer of the store's object format (the SHA-1 or
+SHA-256 of everything before it). `answer(pack_bytes)` frames it as GitHub does:
 ``packfile``, side band 1 in pieces of at most `BAND_MAX` bytes, a flush packet. `error(text)` is an ``ERR`` line,
 GitHub's answer to a ``want`` it does not serve (``not our ref``).
 """
@@ -14,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import zlib
 
-from agent_doubles.github.objects import ObjectStore, tree_payload
+from agent_doubles.github.objects import SHA1, SHA256, ObjectStore, tree_payload
 
 TYPE_CODES = {"commit": 1, "tree": 2, "blob": 3}
 BAND_MAX = 65515
@@ -58,6 +60,14 @@ def parse_fetch(body: bytes) -> list[str]:
     if b"done" not in found or not wants:
         raise FetchError("a fetch needs want and done")
     return wants
+
+
+def requested_format(body: bytes) -> str:
+    """The object format a fetch request names (module docstring)."""
+    for line in lines(body):
+        if line is not None and line.startswith(b"object-format="):
+            return line.removeprefix(b"object-format=").decode("ascii", "replace")
+    return SHA1
 
 
 def _payload(objects: ObjectStore, sha: str, kind: str) -> bytes:
@@ -104,6 +114,8 @@ def pack(objects: ObjectStore, wants: list[str]) -> bytes:
     for sha, kind in found:
         data = _payload(objects, sha, kind)
         body += _header(kind, len(data)) + zlib.compress(data)
+    if objects.object_format == SHA256:
+        return bytes(body) + hashlib.sha256(body).digest()
     return bytes(body) + hashlib.sha1(body, usedforsecurity=False).digest()
 
 
