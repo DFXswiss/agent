@@ -1,0 +1,142 @@
+"""U-HUB-telegram: the paths of the hub's Telegram code the other files of the suite leave out, on real PostgreSQL.
+
+- A stored `telegram_bot` record without its mirror row (a record of the new kind may exist before the mirror, see
+  `0085_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
+  version writes the mirror row again.
+- Acceptance 6 for exception texts: every refusal the Telegram code raises on the real path - `bot_in_use` with the
+  database's unique violation as its context, a repeat under another bot, a missing `bot_id`, a device write naming
+  another bot, the other unique violation of the mirror - holds none of the canaries (the fake token, its secret part,
+  the bot's name, the link code) in its message, its detail, its traceback or the captured log.
+"""
+
+from __future__ import annotations
+
+import logging
+import traceback
+import uuid
+from collections.abc import Callable
+from typing import Any, cast
+
+import psycopg
+import psycopg.errors
+import pytest
+
+from agent_hub.credentials import records
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.telegram import store
+from tests.platform.hub.agents.test_orchestrator import execute
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.telegram.support import BOT_ID, BOT_NAME, CODE, FAKE_TOKEN, KIND, NO_CONTRACT, Bot, Json
+
+CANARIES = (FAKE_TOKEN, FAKE_TOKEN.split(":", 1)[1], BOT_NAME, CODE)
+POINTER = {"pointers": ["/bot_id"]}
+Connection = psycopg.Connection[Any]
+
+
+def test_a_repeat_of_a_record_without_its_mirror_row_is_refused(bot: Bot) -> None:
+    record = bot.created()
+    record_id = record["header"]["id"]
+    execute(bot.hub, "DELETE FROM hub.telegram_bot_use WHERE owner_id = %s", bot.user.id)
+    response = bot.put(record, 0)
+    assert response.status_code == 400, response.text
+    assert (response.json()["error"], response.json()["detail"]) == ("request_invalid", POINTER)
+    assert bot.stored() == []
+    assert bot.rows("SELECT version FROM hub.credential WHERE id = %s", record_id) == [(1,)]
+    # the next version mirrors the bot again
+    assert bot.put(bot.record(version=2, record_id=record_id), 1).json() == {"version": 2}
+    assert bot.stored() == [(record_id, BOT_ID, "unchecked", 0, 0, None, None)]
+
+
+def _author(connection: Connection, owner: Bot) -> records.Author:
+    key = records.identity_key(connection, uuid.UUID(owner.user.id))
+    assert key is not None
+    return records.Author(id=uuid.UUID(owner.user.id), kind="user", sig_public=key)
+
+
+def _put(connection: Connection, owner: Bot, record: Json, expected: int, bot_id: int | None) -> None:
+    records.put_record(
+        connection,
+        owner=uuid.UUID(owner.user.id),
+        kind=KIND,
+        record=record,
+        expected_version=expected,
+        author=_author(connection, owner),
+        now=owner.hub.clock(),
+        root_key=owner.hub.config.platform_root_key,
+        bot_id=bot_id,
+    )
+
+
+def _raised(bot: Bot, work: Callable[[Connection], None], expected: type[BaseException]) -> BaseException:
+    """What `work` raises on a real connection (of the type `expected`); its transaction is rolled back."""
+    with bot.hub.pool.connection() as connection:
+        with pytest.raises(expected) as raised, connection.transaction(force_rollback=True):
+            work(connection)
+        return raised.value
+
+
+def _texts(error: BaseException) -> str:
+    """Message, representation, detail and the whole traceback with its chained causes and contexts."""
+    parts = [str(error), repr(error), "".join(traceback.format_exception(error))]
+    if isinstance(error, HubError):
+        parts.append(repr(error.detail))
+    return "\n".join(parts)
+
+
+def test_no_exception_of_the_telegram_code_holds_a_canary(
+    world: World, fleet: Fleet, bot: Bot, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    record = bot.created()
+    record_id = record["header"]["id"]
+    other = Bot.build(world, fleet)
+    taken = other.record()
+    owner_id = uuid.UUID(bot.user.id)
+
+    def stray_row(connection: Connection) -> None:
+        # a further record of the owner whose mirror row would break `owner_id UNIQUE`, not the bot's constraint
+        stray = uuid7()
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
+            (stray, bot.user.id, bot.hub.clock(), bot.hub.clock()),
+        )
+        store.mirror(connection, uuid.UUID(stray), owner_id, BOT_ID + 7)
+
+    cases: dict[str, tuple[Callable[[Connection], None], type[BaseException], str | None, object]] = {
+        "bot_in_use": (lambda c: _put(c, other, taken, 0, BOT_ID), HubError, "id_conflict", {"reason": "bot_in_use"}),
+        "repeat_other_bot": (lambda c: _put(c, bot, record, 0, BOT_ID + 1), HubError, "request_invalid", POINTER),
+        "missing_bot_id": (lambda c: _put(c, bot, record, 0, None), HubError, "request_invalid", POINTER),
+        "device_other_bot": (
+            lambda c: store.require_stored(c, owner_id, BOT_ID + 1),
+            HubError,
+            "request_invalid",
+            POINTER,
+        ),
+        "other_unique": (stray_row, psycopg.errors.UniqueViolation, None, None),
+    }
+    found: list[str] = []
+    for name, (work, kind, code, detail) in cases.items():
+        error = _raised(bot, work, kind)
+        if isinstance(error, HubError):
+            assert (error.code, error.detail) == (code, detail), name
+        found.append(_texts(error))
+    # the refusal of a bot in use keeps the database's violation only as its context, never as a message of its own
+    conflict = _raised(bot, cases["bot_in_use"][0], HubError)
+    assert str(conflict) == "id_conflict"
+    assert isinstance(conflict.__context__, psycopg.errors.UniqueViolation)
+    assert cast(Any, conflict.__context__).diag.constraint_name == store.BOT_CONSTRAINT
+    # nothing of those attempts stayed
+    assert bot.stored()[0][:2] == (record_id, BOT_ID)
+    assert other.stored() == []
+    # the same refusals through the routes
+    refused_put = other.put(other.record(), 0)
+    assert refused_put.status_code == 409, refused_put.text
+    wrong = bot.put(record, 0, bot_id=BOT_ID + 1, extensions=NO_CONTRACT)
+    assert wrong.status_code == 400, wrong.text
+    found.extend((refused_put.text, wrong.text, caplog.text))
+    text = "\n".join(found)
+    for canary in CANARIES:
+        assert canary not in text, canary
