@@ -20,7 +20,7 @@ import { isUuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, requestErrorCode } from '../requests/client';
-import { ACCOUNT_KIND, type NotificationRow } from '../store/slices/notifications';
+import { ACCOUNT_KIND, detailText, type NotificationRow } from '../store/slices/notifications';
 import {
   type AgentEntry,
   AGENT_STATES,
@@ -39,7 +39,7 @@ export const LIST_CHANGES: readonly string[] = ['agent_paired_remote', 'agent_re
 /** The number of notification rows that report a change of the user's agents (module comment). */
 export function agentChanges(rows: Readonly<Record<string, NotificationRow>>): number {
   return Object.values(rows).filter(
-    (row) => row.kind === ACCOUNT_KIND && LIST_CHANGES.includes(String(row.ref).split(':')[0]!),
+    (row) => row.kind === ACCOUNT_KIND && LIST_CHANGES.includes(detailText(row, 'action')),
   ).length;
 }
 

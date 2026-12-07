@@ -1297,19 +1297,24 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 ### 6.2 Notifications
 
-- Bell with unread badge (from `GET /v1/me.unread_notifications`, updated by SSE `notification`).
-- Center (`/notifications`): newest first, content-free texts built client-side from kind + decrypted target names
+- Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
+  each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
+  counts nothing itself.
+- Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
+  hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
   and, for rows of the retired kind `rotation.required` that the hub no longer creates (ADR-058 §3), the neutral
   "Access in X is being updated"; `task.attention`: "Task Y needs your decision" / "Task Y is stuck" with the reason
-  from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
+  from the detail, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
-  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
-  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
-  marks read and navigates
-  (`task.attention`: to the situation view entry); "Mark all read".
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from the
+  detail `{from,to,until}` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; without a detail: "Task Y: model
+  switched"), to the task, ADR-081 §5); click marks read and navigates to the route of the hub's `target`
+  (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
+  (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
+  in the client; "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) only through "Load more", offered when the window reaches the
   loaded end. The names of all rows come from one selector of the list.

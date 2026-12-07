@@ -807,8 +807,8 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Account**
 
 ```sh
-agent-platform notifications list [--unread]
-agent-platform notifications read --all                          # or --id <id> (repeatable)
+agent-platform notifications list [--unread]                     # each row with the hub's detail and target
+agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them

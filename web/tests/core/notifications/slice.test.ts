@@ -38,6 +38,40 @@ describe('rows', () => {
     expect(isNotificationRow('n1')).toBe(false);
   });
 
+  it('checks the hub detail and target (rule E-58), and refuses the old row without them', () => {
+    const { detail: _detail, target: _target, ...old } = notification('n1');
+    expect(isNotificationRow(old)).toBe(false);
+    expect(isNotificationRow(notification('n1', { detail: null }))).toBe(true);
+    expect(isNotificationRow({ ...notification('n1'), detail: 'entry' })).toBe(false);
+    const target = (value: unknown) => isNotificationRow({ ...notification('n1'), target: value });
+    const ORG = '0190f000-0000-7000-8000-00000000000a';
+    const WG = '0190f000-0000-7000-8000-00000000000b';
+    const TASK = '0190f000-0000-7000-8000-00000000000c';
+    expect(target({ kind: 'settings' })).toBe(true);
+    expect(target({ kind: 'subscriptions', subscription: TASK })).toBe(true);
+    expect(target({ kind: 'task', org: ORG, task: TASK })).toBe(true);
+    expect(target({ kind: 'workgroup_settings', org: ORG, wg: WG })).toBe(true);
+    expect(target({ kind: 'board', level: 'workgroup', org: ORG, wg: WG })).toBe(true);
+    expect(target({ kind: 'board', level: 'task', org: ORG, wg: WG, task: TASK })).toBe(true);
+    for (const wrong of [
+      null,
+      'settings',
+      { kind: 3 },
+      { kind: 'route', org: ORG },
+      { kind: 'toString' },
+      { kind: 'task', org: ORG },
+      { kind: 'org' },
+      { kind: 'org', org: ORG, wg: 3 },
+      { kind: 'subscriptions', subscription: '' },
+      { kind: 'board', org: ORG },
+      { kind: 'board', level: 'room', org: ORG },
+      { kind: 'board', level: 'workgroup', org: ORG },
+      { kind: 'board', level: 'task', org: ORG, wg: WG },
+    ]) {
+      expect(target(wrong)).toBe(false);
+    }
+  });
+
   it('sorts newest first with the ID as tie-breaker', () => {
     const rows = {
       a: notification('a1'),
@@ -49,43 +83,57 @@ describe('rows', () => {
 });
 
 describe('unread count', () => {
-  it('starts from the profile and counts new unread live rows once', () => {
+  // a live frame: the row and the hub's unread count of its recipient
+  const frame = (id: string, unread: unknown, overrides = {}) => ({ ...notification(id, overrides), unread });
+
+  it('starts from the profile and shows the count of the newest frame, never counting itself', () => {
     const store = createStore();
     expect(selectUnread(store.getState())).toBe(0);
     setProfile(store, { unread_notifications: 2 });
     expect(profileUnread(store.getState())).toBe(2);
-    receive(store, notification('n1'));
-    receive(store, notification('n1'));
-    receive(store, notification('n2', { read_at: '2026-11-21T12:00:00.000Z' }));
-    receive(store, { nonsense: true });
+    receive(store, frame('n1', 3));
+    receive(store, frame('n1', 3));
     expect(selectUnread(store.getState())).toBe(3);
-    expect(store.getState().notifications.toasts).toEqual(['n1']);
-    // a profile copy with the same count keeps the adjusted count, a new count from the hub replaces it
+    // the frame's count is the hub's, also for a read row; a frame without a count keeps the shown one
+    receive(store, frame('n2', 7, { read_at: '2026-11-21T12:00:00.000Z' }));
+    expect(selectUnread(store.getState())).toBe(7);
+    receive(store, frame('n3', -1));
+    receive(store, frame('n4', 'many'));
+    receive(store, notification('n5'));
+    receive(store, { nonsense: true, unread: 1 });
+    expect(selectUnread(store.getState())).toBe(7);
+    expect(store.getState().notifications.toasts).toEqual(['n3', 'n4', 'n5']);
+    // the row is kept without the count
+    expect(store.getState().notifications.rows.n1).toEqual(notification('n1'));
+    // a profile copy with the same count keeps the newer count, a new count from the hub replaces it
     setProfile(store, { unread_notifications: 2, settings: {} });
-    expect(selectUnread(store.getState())).toBe(3);
+    expect(selectUnread(store.getState())).toBe(7);
     setProfile(store, { unread_notifications: 5 });
     expect(selectUnread(store.getState())).toBe(5);
     setProfile(store, { unread_notifications: -1 });
     expect(selectUnread(store.getState())).toBe(0);
   });
 
-  it('drops by the rows marked read and to zero with mark all', () => {
+  it('takes the count of the read answer when rows are marked read, one by one or all', () => {
     const store = createStore();
     setProfile(store, { unread_notifications: 1 });
     putPage(store, [notification('n1'), notification('n2'), notification('n3', { read_at: 'x' })], null);
-    markRead(store, ['n1', 'n3', 'unknown'], '2026-11-21T13:00:00.000Z');
+    markRead(store, ['n1', 'n3', 'unknown'], '2026-11-21T13:00:00.000Z', 4);
     expect(store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T13:00:00.000Z');
     expect(store.getState().notifications.rows.n3!.read_at).toBe('x');
-    expect(selectUnread(store.getState())).toBe(0);
-    const state = store.getState().notifications;
-    markRead(store, ['n1'], 'later');
-    expect(store.getState().notifications).toBe(state);
-    receive(store, notification('n4'));
-    expect(selectUnread(store.getState())).toBe(1);
-    markAllRead(store, 'end');
+    expect(selectUnread(store.getState())).toBe(4);
+    // an answer without a count keeps the shown one
+    markRead(store, ['n2'], 'later', null);
+    expect(store.getState().notifications.rows.n2!.read_at).toBe('later');
+    expect(selectUnread(store.getState())).toBe(4);
+    receive(store, frame('n4', 5));
+    expect(selectUnread(store.getState())).toBe(5);
+    markAllRead(store, 'end', 0);
     expect(selectUnread(store.getState())).toBe(0);
     expect(Object.values(store.getState().notifications.rows).every((row) => row.read_at !== null)).toBe(true);
     expect(store.getState().notifications.rows.n3!.read_at).toBe('x');
+    markAllRead(store, 'again', null);
+    expect(selectUnread(store.getState())).toBe(0);
   });
 });
 

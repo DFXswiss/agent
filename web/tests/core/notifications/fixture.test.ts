@@ -1,0 +1,67 @@
+// The shared fixture of the notification rows (rule E-58): the hub test produces `every-kind.json` (each kind with the
+// hub's `detail` and `target`), the agent tool prints it (`tests/platform/tool/test_inbox.py`) and this client renders
+// it – the sentence from the detail and the route from the target, without reading `ref`.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
+import { isNotificationRow, type NotificationRow } from '../../../src/core/store/slices/notifications';
+
+const FIXTURE = join(
+  import.meta.dirname,
+  '../../../../contracts/fixtures/api/notifications-list.response/valid/every-kind.json',
+);
+const rows = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { notifications: NotificationRow[] }).notifications;
+
+const O = '01930001-0000-7000-8000-000000000001';
+const W = '01930002-0000-7000-8000-000000000002';
+const T = '01930003-0000-7000-8000-000000000003';
+const S = '01930040-0000-7000-8000-000000000040';
+const NAMES = { org: 'Acme', wg: 'Research', task: 'Fix', subject: 'Bob', agent: 'Claude' };
+
+// [kind, message key, route] of every row, newest first, as the client showed them before the hub served them
+const EXPECTED: readonly (readonly [string, string, string])[] = [
+  ['whiteboard.entry', 'notifications.text.whiteboard.task', `/o/${O}/t/${T}?tab=whiteboard`],
+  ['whiteboard.entry', 'notifications.text.whiteboard.workgroup', `/o/${O}/w/${W}/whiteboard`],
+  ['whiteboard.entry', 'notifications.text.whiteboard.org', `/o/${O}/whiteboard`],
+  ['task.idle', 'notifications.text.task.idle', `/o/${O}/t/${T}`],
+  ['task.failed', 'notifications.text.task.failed', `/o/${O}/t/${T}`],
+  ['task.attention', 'notifications.text.task.attention.needs_decision', `/o/${O}`],
+  ['task.attention', 'notifications.text.task.assigned', `/o/${O}/t/${T}`],
+  ['task.attention', 'notifications.text.task.attention.blocked', `/o/${O}`],
+  ['task.reply', 'notifications.text.task.reply', `/o/${O}/t/${T}?tab=whiteboard`],
+  ['task.reply', 'notifications.text.task.reply.completed', `/o/${O}/t/${T}`],
+  ['prompt.waiting_for_device', 'notifications.text.prompt.waiting_for_device', `/o/${O}/t/${T}`],
+  ['invite.accepted', 'notifications.text.invite.accepted', `/o/${O}/members`],
+  ['org.admitted', 'notifications.text.org.admitted', `/o/${O}`],
+  ['device.needed', 'notifications.text.device.needed', `/o/${O}/devices`],
+  ['model.switched', 'notifications.text.model.switched.until', `/o/${O}/t/${T}`],
+  ['model.switched', 'notifications.text.model.switched.to', `/o/${O}/t/${T}`],
+  ['model.switched', 'notifications.text.model.switched', `/o/${O}/t/${T}`],
+  ['agent.account_change', 'notifications.text.agent.passkey_removed', '/settings'],
+  ['agent.account_change', 'notifications.text.agent.agent_paired_remote', '/settings'],
+  ['operator.request', 'notifications.text.operator.credit_exhausted', '/settings'],
+  ['support.release', 'notifications.text.support.release.read', `/o/${O}/w/${W}/settings`],
+  ['support.release', 'notifications.text.support.release.revoke', `/o/${O}/w/${W}/settings`],
+  ['support.access', 'notifications.text.support.access', `/o/${O}/w/${W}/settings`],
+  ['support.people', 'notifications.text.support.people.joined', `/o/${O}/workgroups`],
+  ['subscription.attention', 'notifications.text.subscription.check', `/subscriptions?login=${S}`],
+  ['rotation.required', 'notifications.text.rotation.required', `/o/${O}/members`],
+];
+
+describe('the shared fixture of every kind', () => {
+  it('is a list of valid rows of every kind', () => {
+    expect(rows.every(isNotificationRow)).toBe(true);
+    expect(rows.map((row) => row.kind)).toEqual(EXPECTED.map(([kind]) => kind));
+  });
+
+  it('renders the sentence from the detail and the route from the target, without the reference', () => {
+    for (const [index, row] of rows.entries()) {
+      const [, key, route] = EXPECTED[index]!;
+      // neither the reference nor the row's workgroup and task decide the sentence or the route (the whiteboard
+      // level is the hub's target)
+      const blind = { ...row, ref: null, wg_id: null, task_id: null };
+      expect([notificationMessage(blind, NAMES, NAMES).key, notificationTarget(blind)]).toEqual([key, route]);
+    }
+  });
+});
