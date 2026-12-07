@@ -48,7 +48,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": 1000.0,
-        "net_tx_rate": 2000.0
+        "net_tx_rate": 2000.0,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     },
@@ -99,7 +103,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     }
@@ -136,7 +144,11 @@
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": 0.125,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     },
@@ -157,7 +169,21 @@
       "state": "working",
       "vm_id": "vm-0a000071",
       "latest": null,
-      "usage": null,
+      "usage": {
+        "requests": 3,
+        "input_tokens": 1200,
+        "output_tokens": 300,
+        "cache_read_tokens": 50,
+        "cache_write_tokens": 20,
+        "thinking_tokens": 10,
+        "cost_micro_usd": 4500,
+        "cost_basis": "provider",
+        "context_used_tokens": 9000,
+        "context_window_tokens": 128000,
+        "last_provider": "test-provider",
+        "updated_at": "2026-12-04T12:00:00.000Z"
+      },
+      "context_share": 0.0703125,
       "stale": true
     },
     {
@@ -168,6 +194,7 @@
       "vm_id": null,
       "latest": null,
       "usage": null,
+      "context_share": null,
       "stale": true
     }
   ],
@@ -205,7 +232,11 @@
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": 0.125,
+        "stale_at": "2026-12-04T11:59:00.000Z"
       },
       "stale": true
     }

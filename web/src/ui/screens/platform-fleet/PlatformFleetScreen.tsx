@@ -13,13 +13,13 @@
 // org is ever read.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// the page is visible; values older than 60 s are greyed with their age, counted every second in their own cells. The
-// groups and their counts, the CPU share, the network rates and the summary are the hub's (`core/platform/fleet.ts`).
+// the page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
+// own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
+// hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/vm-memory';
 import { useEffect, useMemo, useState } from 'react';
 import { meOrgs } from '../../../core/account/session';
 import { netRates } from '../../../core/monitoring/overview';
-import { share } from '../../../core/monitoring/units';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE } from '../../../core/org/devices';
 import {
@@ -126,10 +126,15 @@ function OrgLabel(props: { readonly fleet: Fleet; readonly names: KnownNames; re
   );
 }
 
-/** `used of total (share)`; the share only between values that fit together (`share`). */
-function usedOf(units: Units, t: ReturnType<typeof useI18n>['t'], used: number | null, total: number | null): string {
+/** `used of total (share)` with the hub's share (null when the values do not fit together: none shown). */
+function usedOf(
+  units: Units,
+  t: ReturnType<typeof useI18n>['t'],
+  used: number | null,
+  total: number | null,
+  part: number | null,
+): string {
   const text = t('platform-fleet.memory.value', { used: orNone(used, units.bytes), total: orNone(total, units.bytes) });
-  const part = share(used, total);
   return part === null ? text : t('platform-fleet.share', { value: text, percent: units.percent(part) });
 }
 
@@ -194,7 +199,7 @@ function VmView(props: { readonly vm: FleetVm; readonly fleet: Fleet; readonly n
         </Metric>
         <MemoryInside sample={latest} prefix="platform-fleet.vm.memory" />
         <Metric label={t('vm-memory.host')} testId="platform-fleet.vm.memory">
-          {usedOf(units, t, latest?.mem_used_bytes ?? null, memory)}
+          {usedOf(units, t, latest?.mem_used_bytes ?? null, memory, vm.memory_share)}
         </Metric>
         <Metric label={t('platform-fleet.vm.uptime')} testId="platform-fleet.vm.uptime">
           {orNone(latest?.uptime_seconds ?? null, units.duration)}
@@ -316,10 +321,16 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
         </Metric>
         <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-          {usedOf(units, t, latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null)}
+          {usedOf(units, t, latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null, latest?.mem_share ?? null)}
         </Metric>
         <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-          {usedOf(units, t, latest?.disk_used_bytes ?? null, latest?.disk_limit_bytes ?? null)}
+          {usedOf(
+            units,
+            t,
+            latest?.disk_used_bytes ?? null,
+            latest?.disk_limit_bytes ?? null,
+            latest?.disk_share ?? null,
+          )}
         </Metric>
         <Network item={device} testId="platform-fleet.device.network" />
         <Metric

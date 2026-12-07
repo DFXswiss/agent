@@ -12,7 +12,6 @@ import {
   type MonitoredVm,
   type MonitoredWorkvm,
   type Sampled,
-  STALE_MS,
   type Tree,
   type VmNode,
 } from '../../../core/monitoring/overview';
@@ -186,12 +185,13 @@ export function sameRow(a: TreeRow, b: TreeRow): boolean {
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }
 
-/** When the next fresh entity turns stale (unix ms), null if none will: the tree is rebuilt then, not every second. */
+/** When the next fresh entity turns stale (unix ms, just past the hub's `stale_at`), null if none will: the tree is
+ *  rebuilt then, not every second. */
 export function nextStaleAt(items: Iterable<Sampled>, now: number): number | null {
   let next: number | null = null;
   for (const item of items) {
     if (item.latest === null || item.stale) continue;
-    const at = Date.parse(item.latest.ts) + STALE_MS + 1;
+    const at = Date.parse(item.latest.stale_at) + 1;
     if (at > now && (next === null || at < next)) next = at;
   }
   return next;

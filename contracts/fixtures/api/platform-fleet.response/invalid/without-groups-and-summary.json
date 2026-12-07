@@ -54,7 +54,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": 1000.0,
-        "net_tx_rate": 2000.0
+        "net_tx_rate": 2000.0,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     }
@@ -101,7 +105,11 @@
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": 0.125,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     },

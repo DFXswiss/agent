@@ -91,12 +91,33 @@ function overview(w: OrgWorld, now: number) {
         wg_id: wg,
         state: 'working',
         vm_id: 'vm-00000001',
-        latest: sample(now, { disk_used_bytes: 3 * GIB }),
+        // the hub's share of 3 of 100 GiB; no context share without a window
+        latest: sample(now, { disk_used_bytes: 3 * GIB, disk_share: 0.03 }),
         usage: usage({ context_window_tokens: 0 }),
+        context_share: null,
         stale: false,
       },
-      { session_id: S2, task_id: TASK, wg_id: wg, state: 'idle', vm_id: null, latest: null, usage: null, stale: true },
-      { session_id: S3, task_id: TASK, wg_id: 'other', state: 'idle', vm_id: null, latest: null, usage: usage() },
+      {
+        session_id: S2,
+        task_id: TASK,
+        wg_id: wg,
+        state: 'idle',
+        vm_id: null,
+        latest: null,
+        usage: null,
+        context_share: null,
+        stale: true,
+      },
+      {
+        session_id: S3,
+        task_id: TASK,
+        wg_id: 'other',
+        state: 'idle',
+        vm_id: null,
+        latest: null,
+        usage: usage(),
+        context_share: 0.25,
+      },
     ],
     // the hub's counts: one device with low capacity; the VM of an unlisted device, S2 and S3 without a listed VM
     summary: { capacity_low: 1, memory_alarms: 0, unassigned: 3 },
@@ -614,6 +635,7 @@ describe('work VMs (KOR-29)', () => {
       oom_kills: null,
       mem_state: 'ok',
       mem_alarms: [],
+      guest_mem_available_share: 0.5, // the hub's share of 4 of 8 GiB
       ...extra,
     });
     await setup({
@@ -621,6 +643,7 @@ describe('work VMs (KOR-29)', () => {
         const body = overview(w, Date.now());
         const full = inside({
           guest_mem_available_bytes: 512 * 2 ** 20,
+          guest_mem_available_share: 0.0625,
           swap_total_bytes: 2 * GIB,
           mem_psi_some_avg10: 3.5,
           mem_psi_some_avg60: 1.25,
@@ -703,6 +726,7 @@ describe('monitoring tree volume', () => {
       vm_id: null,
       latest: null,
       usage: null,
+      context_share: null,
     })),
     summary: { capacity_low: 0, memory_alarms: 0, unassigned },
   });
@@ -871,8 +895,18 @@ describe('monitoring tree rows', () => {
           vm_id: 'vm-0000000a',
           latest: sample(now),
           usage: null,
+          context_share: null,
         },
-        { session_id: S2, task_id: TASK, wg_id: wg, state: 'paused', vm_id: null, latest: null, usage: null },
+        {
+          session_id: S2,
+          task_id: TASK,
+          wg_id: wg,
+          state: 'paused',
+          vm_id: null,
+          latest: null,
+          usage: null,
+          context_share: null,
+        },
         {
           session_id: S3,
           task_id: TASK,
@@ -881,6 +915,7 @@ describe('monitoring tree rows', () => {
           vm_id: 'vm-0000000b',
           latest: null,
           usage: null,
+          context_share: null,
         },
       ],
       summary: { capacity_low: 0, memory_alarms: 0, unassigned: 2 },

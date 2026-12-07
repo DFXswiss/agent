@@ -1,7 +1,7 @@
 // U-WEB-core-monitoring-memory: the memory inside a VM of a sample (08-monitoring.md section 1.1) - the shape check, the
-// available share and the PSI text (the hub counts the entities whose memory raised an alarm, `summary`).
+// hub's available share and the PSI text (the hub counts the entities whose memory raised an alarm, `summary`).
 import { describe, expect, it } from 'vitest';
-import { availableShare, formatPsi, vmMemory } from '../../../src/core/monitoring/memory';
+import { formatPsi, vmMemory } from '../../../src/core/monitoring/memory';
 import type { MetricSample } from '../../../src/core/monitoring/overview';
 import { sample } from '../platform/fleet-fixtures';
 
@@ -21,6 +21,7 @@ function inside(extra: Record<string, unknown> = {}): MetricSample {
     oom_kills: 0,
     mem_state: 'tight',
     mem_alarms: ['pressure'],
+    guest_mem_available_share: 0.125,
     ...extra,
   } as MetricSample;
 }
@@ -30,6 +31,7 @@ describe('memory inside a VM', () => {
     expect(vmMemory(inside())).toEqual({
       totalBytes: 8 * GIB,
       availableBytes: GIB,
+      availableShare: 0.125,
       reserveBytes: 820 * 2 ** 20,
       swapTotalBytes: 0,
       someAvg10: 0.42,
@@ -71,12 +73,12 @@ describe('memory inside a VM', () => {
     }
   });
 
-  it('gives the available share and the PSI text', () => {
-    expect(availableShare(vmMemory(inside())!)).toBe(0.125);
-    // values that do not fit together get no percentage
-    expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 9 * GIB }))!)).toBeNull();
-    expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 8 * GIB }))!)).toBe(1);
-    expect(availableShare(vmMemory(inside({ guest_mem_total_bytes: 0 }))!)).toBeNull();
+  it("shows the hub's available share and the PSI text", () => {
+    // the share is the hub's (`guest_mem_available_share`), taken as it came: none where the hub gives none
+    expect(vmMemory(inside({ guest_mem_available_bytes: 9 * GIB, guest_mem_available_share: null }))).toMatchObject({
+      availableBytes: 9 * GIB,
+      availableShare: null,
+    });
     expect(formatPsi(0.13, 'en')).toBe('0.13 %');
     expect(formatPsi(0.125, 'de')).toBe('0,13 %');
   });

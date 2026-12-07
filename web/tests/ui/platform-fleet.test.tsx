@@ -91,10 +91,13 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         org_id: w.org,
         wg_id: w.org,
         // the case of 2026-12-01: the host shows the VM full, inside 1.0 of 7.7 GiB are available, some pressure
+        // the hub gives no share of values that do not fit together (the footprint above the RAM)
+        memory_share: null,
         latest: {
-          ...sample(new Date().toISOString(), { mem_used_bytes: 8.2 * GIB, mem_limit_bytes: 8 * GIB }),
+          ...sample(new Date().toISOString(), { mem_used_bytes: 8.2 * GIB, mem_limit_bytes: 8 * GIB, mem_share: null }),
           guest_mem_total_bytes: 8 * GIB,
           guest_mem_available_bytes: GIB,
+          guest_mem_available_share: 0.125,
           mem_reserve_bytes: 820 * 2 ** 20,
           swap_total_bytes: 0,
           mem_psi_some_avg10: 0.42,
@@ -126,6 +129,7 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
       vmJson('vm-00000005', { state: 'stopped', broken: true, org_id: TEAM, wg_id: TEAM, group: 'broken' }),
       vmJson('vm-00000006', {
         size: { cpus: null, memory_bytes: 4 * GIB, disk_bytes: null },
+        memory_share: 0.25, // the hub's share of 1 of 4 GiB
         latest: sample(new Date().toISOString(), { mem_used_bytes: GIB }),
       }),
     ],

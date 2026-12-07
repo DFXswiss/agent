@@ -4,10 +4,13 @@
 // (a shared platform device shows only its device sample) and computes every figure – the network rates of a sample
 // (`net_rx_rate`/`net_tx_rate`), the VM of a session (`vm_id`), the counts of the summary; the client only checks
 // shapes, keeps the newest sample per entity from the live `metrics` frames (at-least-once, possibly repeated) and
-// arranges what the screen shows:
+// arranges what the screen shows. The shares of a sample (`mem_share`, `disk_share`, `guest_mem_available_share`) and
+// of a session's context window (`context_share`) are the hub's as well; the cost in USD is the hub's
+// `cost_micro_usd` in another unit (presentation only):
 //
-// - **freshness**: a value older than `STALE_MS` (60 s) is stale and shown greyed with its age; the hub's `stale` flag
-//   of the load holds until a newer sample arrives, the age is counted on the client clock while the screen is open;
+// - **freshness**: a value is stale once the client clock is past the hub's `stale_at` of its sample (60 s after it,
+//   `agent_hub.monitoring.read.stale_at`) and shown greyed with its age; the hub's `stale` flag of the load holds until
+//   a newer sample arrives, the age is counted on the client clock while the screen is open;
 // - **the tree** device → VM → session: a session belongs to the listed VM its row names (`vm_id`); anything else is
 //   listed separately. Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they
 //   belong to (device → VM → session → work VM); an older hub sends no `workvms` list (none).
@@ -15,8 +18,6 @@ import { HubError } from '../net/signedFetch';
 import { type Capacity, type CapacityFigures, capacityFigures, isCapacity } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
-
-export const STALE_MS = 60_000;
 
 export interface MetricSample {
   readonly ts: string;
@@ -35,7 +36,17 @@ export interface MetricSample {
   /** Bytes per second since the entity's sample before (the hub's; null without one or after a counter reset). */
   readonly net_rx_rate: number | null;
   readonly net_tx_rate: number | null;
+  /** The hub's shares (0…1) of memory and disk in use and of the memory available inside a VM; null when the values
+   *  do not fit together (or, for the last, without the memory inside). */
+  readonly mem_share: number | null;
+  readonly disk_share: number | null;
+  readonly guest_mem_available_share: number | null;
+  /** When the sample turns stale (the hub's, 60 s after `ts`). */
+  readonly stale_at: string;
 }
+
+/** The hub's shares of a sample. */
+export const SHARE_FIELDS = ['mem_share', 'disk_share', 'guest_mem_available_share'] as const;
 
 export const NUMERIC_FIELDS = [
   'cpu_ratio',
@@ -109,6 +120,8 @@ export interface MonitoredSession extends Sampled {
   /** The VM the session row names (the hub's `vm_id`), null without one. */
   readonly vm_id: string | null;
   readonly usage: Usage | null;
+  /** The hub's share of the context window the newest request used; null without usage or a window. */
+  readonly context_share: number | null;
 }
 
 export interface MonitoredWorkvm extends Sampled {
@@ -150,15 +163,18 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isNumberOrNull = (value: unknown): boolean =>
   value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+const isShareOrNull = (value: unknown): boolean => isNumberOrNull(value) && (value === null || (value as number) <= 1);
+const isTime = (value: unknown): value is string => isText(value) && !Number.isNaN(Date.parse(value));
 
 export function isSample(value: unknown): value is MetricSample {
   return (
     isRecord(value) &&
-    isText(value.ts) &&
-    !Number.isNaN(Date.parse(value.ts)) &&
+    isTime(value.ts) &&
+    isTime(value.stale_at) &&
     typeof value.reachable === 'boolean' &&
     isText(value.state) &&
-    NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field]))
+    NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field])) &&
+    SHARE_FIELDS.every((field) => isShareOrNull(value[field]))
   );
 }
 
@@ -211,10 +227,11 @@ function session(item: unknown): MonitoredSession | null {
   if (!isRecord(item) || !isText(item.session_id) || !isText(item.task_id) || !isText(item.wg_id)) return null;
   if (!isText(item.state) || (item.usage !== null && !isUsage(item.usage))) return null;
   if (item.vm_id !== null && !isText(item.vm_id)) return null;
+  if (!isNumberOrNull(item.context_share)) return null;
   const part = sampled(item);
   if (part === null) return null;
-  const { session_id, task_id, wg_id, state, vm_id, usage } = item;
-  return { session_id, task_id, wg_id, state, vm_id, usage, ...part };
+  const { session_id, task_id, wg_id, state, vm_id, usage, context_share } = item;
+  return { session_id, task_id, wg_id, state, vm_id, usage, context_share: context_share as number | null, ...part };
 }
 
 function workvm(item: unknown): MonitoredWorkvm | null {
@@ -393,11 +410,11 @@ export interface Freshness {
   readonly ageMs: number | null;
 }
 
-/** Stale: no sample, the hub's flag of the load, or older than `STALE_MS` at `now`. */
+/** Stale: no sample, the hub's flag of the load, or `now` past the hub's `stale_at` of the sample. */
 export function freshness(item: Sampled, now: number): Freshness {
   if (item.latest === null) return { stale: true, ageMs: null };
   const ageMs = Math.max(0, now - Date.parse(item.latest.ts));
-  return { stale: item.stale || ageMs > STALE_MS, ageMs };
+  return { stale: item.stale || now > Date.parse(item.latest.stale_at), ageMs };
 }
 
 export interface Rates {
@@ -412,12 +429,7 @@ export function netRates(item: Sampled): Rates | null {
   return rx === null || tx === null ? null : { rx, tx };
 }
 
-/** The share of the context window in use, null without a window. */
-export function contextShare(usage: Usage): number | null {
-  return usage.context_window_tokens > 0 ? usage.context_used_tokens / usage.context_window_tokens : null;
-}
-
-/** The cost in USD. */
+/** The hub's cost in USD (`cost_micro_usd` in another unit: presentation only). */
 export const costUsd = (usage: Usage): number => usage.cost_micro_usd / 1_000_000;
 
 // --- tree ---

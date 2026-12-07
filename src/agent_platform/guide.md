@@ -860,10 +860,12 @@ agent-platform security                                          # checks the we
 ```
 
 Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
-second since the sample before, null without one or after a restart), each session its `vm_id`, the overview a
-`summary` (devices with low capacity, VMs with a fresh memory alarm, entries assigned to no device or VM), and a
-series of `--range` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`,
-`rollup`). `platform fleet` gives each VM its `group`, each device `group_counts` and `cpu_share`, and a `summary` of
+second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
+`guest_mem_available_share` (used over present, null when the values do not fit together) and `stale_at` (60 s after
+the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
+with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
+`7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts` and `cpu_share`, and a `summary` of
 the whole platform counted before the lists are cut.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed

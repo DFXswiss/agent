@@ -1598,6 +1598,22 @@
         },
         "net_tx_rate": {
           "$ref": "#/$defs/byte_rate"
+        },
+        "mem_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "mem_used_bytes over mem_limit_bytes"
+        },
+        "disk_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "disk_used_bytes over disk_limit_bytes"
+        },
+        "guest_mem_available_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "guest_mem_available_bytes over guest_mem_total_bytes; null on a sample without the memory fields"
+        },
+        "stale_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the moment the sample turns stale: ts plus 60 s (agent_hub.monitoring.read.stale_at); a reader that counts the age on its own clock greys the sample once its clock is past it"
         }
       },
       "required": [
@@ -1615,9 +1631,26 @@
         "free_vm_slots",
         "free_mem_bytes",
         "net_rx_rate",
-        "net_tx_rate"
+        "net_tx_rate",
+        "mem_share",
+        "disk_share",
+        "guest_mem_available_share",
+        "stale_at"
       ],
       "additionalProperties": false
+    },
+    "fit_share": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a used value as a share of what is present (0 to 1), computed by the hub when it reads the sample (agent_hub.monitoring.read.share); null without both values, without a positive present value or when the used value exceeds it (values that do not fit together, 08-monitoring.md section 1)"
     },
     "byte_rate": {
       "anyOf": [

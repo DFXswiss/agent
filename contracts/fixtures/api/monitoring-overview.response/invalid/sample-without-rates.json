@@ -46,7 +46,11 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     },
@@ -97,7 +101,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     }
@@ -134,7 +142,11 @@
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": 0.125,
+        "stale_at": "2026-12-04T12:01:00.000Z"
       },
       "stale": false
     },
@@ -156,6 +168,7 @@
       "vm_id": "vm-0a000071",
       "latest": null,
       "usage": null,
+      "context_share": null,
       "stale": true
     },
     {
@@ -166,6 +179,7 @@
       "vm_id": null,
       "latest": null,
       "usage": null,
+      "context_share": null,
       "stale": true
     }
   ],
@@ -203,7 +217,11 @@
         "mem_state": "full",
         "mem_alarms": ["reserve", "pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.25,
+        "disk_share": 0.25,
+        "guest_mem_available_share": 0.125,
+        "stale_at": "2026-12-04T11:59:00.000Z"
       },
       "stale": true
     }

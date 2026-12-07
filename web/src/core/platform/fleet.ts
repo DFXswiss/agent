@@ -12,7 +12,8 @@
 // The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, the pool (reserve), work VMs, CI
 // VMs (reserved for 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed
 // restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
-// (`cpu_share`) and sums up the whole platform before any cap (`summary`); the client computes none of them.
+// (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its shares of memory
+// and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { type Capacity, type CapacityFigures, capacityFigures, count, isCapacity } from '../org/capacity';
@@ -71,6 +72,8 @@ export interface FleetVm {
   readonly session_id: string | null;
   readonly latest: MetricSample | null;
   readonly stale: boolean;
+  /** The VM's host footprint as a share of its configured RAM (the hub's), null without both or above 100 %. */
+  readonly memory_share: number | null;
   /** The group the hub gives the VM: `broken`, `stopped` for a stopping or stopped one, else its kind. */
   readonly group: VmGroup;
 }
@@ -159,7 +162,7 @@ function vm(item: unknown): FleetVm | null {
   }
   if (!isText(item.state) || typeof item.broken !== 'boolean' || !isTextOrNull(item.org_id)) return null;
   if (!isTextOrNull(item.wg_id) || !isCountOrNull(item.sessions) || !isTextOrNull(item.session_id)) return null;
-  if (!GROUPS.includes(item.group as VmGroup)) return null;
+  if (!GROUPS.includes(item.group as VmGroup) || !isShareOrNull(item.memory_share)) return null;
   const found = size(item.size);
   const latest = latestOf(item.latest);
   if (found === null || latest === undefined) return null;
@@ -176,6 +179,7 @@ function vm(item: unknown): FleetVm | null {
     session_id: item.session_id,
     latest,
     stale: item.stale === true || latest === null,
+    memory_share: item.memory_share,
     group: item.group as VmGroup,
   };
 }

@@ -1,5 +1,6 @@
-// U-WEB-monitoring-overview: shapes, live samples, freshness (stale > 60 s), the hub's network rates, the VM of each
-// session and the summary, and the tree device → VM → session (06-web.md section 9.1, 08-monitoring.md section 6).
+// U-WEB-monitoring-overview: shapes, live samples, freshness (stale past the hub's `stale_at`), the hub's network
+// rates, shares, the VM of each session and the summary, and the tree device → VM → session (06-web.md section 9.1,
+// 08-monitoring.md section 6).
 import { describe, expect, it } from 'vitest';
 import figures from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
 import {
@@ -8,7 +9,6 @@ import {
   carryOver,
   entityKey,
   lists,
-  contextShare,
   costUsd,
   frameSamples,
   freshness,
@@ -16,7 +16,6 @@ import {
   isUsage,
   netRates,
   parseOverview,
-  STALE_MS,
   withSessionVm,
 } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -83,6 +82,9 @@ describe('overview shapes', () => {
         { ...good.sessions[0], latest: 'x' },
         { ...good.sessions[0], vm_id: 7 },
         { ...good.sessions[0], vm_id: null },
+        // the hub's context share is part of every session (the old form without it is refused)
+        { ...good.sessions[0], context_share: undefined },
+        { ...good.sessions[0], context_share: '0.5' },
       ],
       summary: SUMMARY,
     });
@@ -115,6 +117,13 @@ describe('overview shapes', () => {
     expect(isSample({ ...sample(T0), cpu_ratio: Number.NaN })).toBe(false);
     expect(isSample({ ...sample(T0), cpu_ratio: '1' })).toBe(false);
     expect(isSample([])).toBe(false);
+    // the hub's shares (0…1 or null) and its moment of staleness are part of every sample: the old form is refused
+    expect(isSample(sample(T0, { mem_share: null, disk_share: 1, guest_mem_available_share: 0 }))).toBe(true);
+    expect(isSample({ ...sample(T0), mem_share: 1.5 })).toBe(false);
+    expect(isSample({ ...sample(T0), disk_share: -0.1 })).toBe(false);
+    expect(isSample({ ...sample(T0), guest_mem_available_share: undefined })).toBe(false);
+    expect(isSample({ ...sample(T0), stale_at: undefined })).toBe(false);
+    expect(isSample({ ...sample(T0), stale_at: 'soon' })).toBe(false);
     expect(isUsage(usage())).toBe(true);
     expect(isUsage(usage({ last_provider: null }))).toBe(true);
     expect(isUsage({ ...usage(), last_provider: 3 })).toBe(false);
@@ -234,10 +243,15 @@ describe('carry over', () => {
 });
 
 describe('derived values', () => {
-  it('counts the age on the client clock and greys values older than 60 s', () => {
-    const item = { latest: sample(T0), stale: false };
-    expect(freshness(item, T0 + STALE_MS)).toEqual({ stale: false, ageMs: STALE_MS });
-    expect(freshness(item, T0 + STALE_MS + 1)).toEqual({ stale: true, ageMs: STALE_MS + 1 });
+  it("counts the age on the client clock and greys values once it is past the hub's stale_at", () => {
+    const item = { latest: sample(T0), stale: false }; // the hub's stale_at: T0 + 60 s
+    expect(freshness(item, T0 + 60_000)).toEqual({ stale: false, ageMs: 60_000 });
+    expect(freshness(item, T0 + 60_001)).toEqual({ stale: true, ageMs: 60_001 });
+    // the moment is the hub's: a sample it marks stale earlier is greyed earlier
+    expect(freshness({ latest: sample(T0, { stale_at: iso(T0 + 1000) }), stale: false }, T0 + 1001)).toEqual({
+      stale: true,
+      ageMs: 1001,
+    });
     expect(freshness(item, T0 - 5000)).toEqual({ stale: false, ageMs: 0 });
     expect(freshness({ ...item, stale: true }, T0)).toEqual({ stale: true, ageMs: 0 });
     expect(freshness({ latest: null, stale: false }, T0)).toEqual({ stale: true, ageMs: null });
@@ -253,9 +267,7 @@ describe('derived values', () => {
     expect(isSample({ ...latest, net_tx_rate: undefined })).toBe(false);
   });
 
-  it('derives context share and cost', () => {
-    expect(contextShare(usage())).toBe(0.25);
-    expect(contextShare(usage({ context_window_tokens: 0 }))).toBeNull();
+  it("shows the hub's cost in USD (a unit, presentation only)", () => {
     expect(costUsd(usage())).toBeCloseTo(0.012345);
   });
 });
@@ -276,6 +288,14 @@ describe('the hub figures of the overview (shared fixture)', () => {
     expect([ok!.capacity_low, ok!.capacity_low_reasons]).toEqual([false, []]);
     expect(netRates(low!)).toEqual({ rx: 1000, tx: 2000 });
     expect(netRates(ok!)).toBeNull();
+    // the shares and the moment of staleness are the hub's, as is the share of the context window
+    expect([low!.latest!.mem_share, low!.latest!.disk_share, low!.latest!.stale_at]).toEqual([
+      0.25,
+      0.25,
+      '2026-12-04T12:01:00.000Z',
+    ]);
+    expect(overview.vms[0]!.latest!.guest_mem_available_share).toBe(0.125);
+    expect(overview.sessions.map((item) => item.context_share)).toEqual([0.0703125, null]);
     const tree = buildTree(overview);
     expect(tree.devices.map((node) => [node.device.device_id, node.vms.map((item) => item.vm.vm_id)])).toEqual([
       ['01930014-0000-7000-8000-000000000071', ['vm-0a000071']],
@@ -325,6 +345,7 @@ describe('tree', () => {
           vm_id: null,
           latest: null,
           usage: null,
+          context_share: null,
         },
       ],
     });

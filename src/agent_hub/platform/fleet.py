@@ -26,8 +26,10 @@ decrypts it itself); `name_hint` is the hardware name the runner proposed. No ta
     the state of the newest sample; the size of that sample (`cpus`, the memory and disk limits); the session it
     belongs to (`session_id`) with its org and workgroup; `sessions` null.
   The kind `ci` is reserved for the CI VMs of 16-ci-runners.md, which no runner reports yet.
-  Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime), `stale` and its
-  `group` (`GROUPS`): `broken`, `stopped` for a stopping or stopped VM, else its kind.
+  Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime, with the figures of
+  `agent_hub.monitoring.read.sample_json`), `stale`, `memory_share` (the footprint of that sample over the VM's
+  `size.memory_bytes`, null without both or above 100 %) and its `group` (`GROUPS`): `broken`, `stopped` for a
+  stopping or stopped VM, else its kind.
 - `orgs`: every org a listed device or VM names, with `private` and, for a private org, its founder (`owner_id`): the
   web names it "Private - <name>" when the admin knows that user from an org they share; at most `ORGS_MAX`
   (`orgs_truncated: true` when cut).
@@ -52,7 +54,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples
+from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, share
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import OCCUPYING, online_after
 
@@ -132,12 +134,14 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
 
 def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None:
     """The CPU in use as a share of the device's CPUs (`cpu_ratio` 1.0 = one core); None without both or above
-    100 %."""
-    ratio = None if sample is None else sample["cpu_ratio"]
-    cpus = capacity.optional.get("cpus", 0)
-    if ratio is None or cpus <= 0 or ratio > cpus:
-        return None
-    return float(ratio) / cpus
+    100 % (`agent_hub.monitoring.read.share`)."""
+    return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
+
+
+def memory_share(vm: dict[str, Any], sample: dict[str, Any] | None) -> float | None:
+    """The host memory footprint of a VM as a share of its configured RAM (`size.memory_bytes`); None without both or
+    when the footprint lies above the RAM (`agent_hub.monitoring.read.share`)."""
+    return share(None if sample is None else sample["mem_used_bytes"], vm["size"]["memory_bytes"])
 
 
 def group_of(vm: dict[str, Any]) -> str:
@@ -243,7 +247,15 @@ def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: dateti
     for vm in vms:
         sample = latest.get(vm["vm_id"])
         broken = vm["kind"] != "work" and sample is not None and sample["state"] == BROKEN
-        out.append({**vm, "broken": broken, "latest": sample, "stale": is_stale(sample, now)})
+        out.append(
+            {
+                **vm,
+                "broken": broken,
+                "latest": sample,
+                "stale": is_stale(sample, now),
+                "memory_share": memory_share(vm, sample),
+            }
+        )
     return out
 
 

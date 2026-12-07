@@ -22,6 +22,11 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
     free_mem_bytes: null,
     net_rx_rate: null,
     net_tx_rate: null,
+    // the hub's figures of these values: 6 of 8 GiB, 10 of 100 GiB, stale 60 s after `ts`
+    mem_share: 0.75,
+    disk_share: 0.1,
+    guest_mem_available_share: null,
+    stale_at: new Date(Date.parse(ts) + 60_000).toISOString(),
     ...extra,
   };
 }
@@ -73,6 +78,7 @@ export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<
     session_id: null,
     latest: sample('2026-12-01T10:00:00.000Z', { state: 'running' }),
     stale: false,
+    memory_share: 0.75,
     group: 'agent',
     ...extra,
   };

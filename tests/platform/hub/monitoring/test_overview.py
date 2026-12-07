@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.monitoring import read
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
@@ -179,6 +180,7 @@ def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> 
     )
     _, placed = watch.session(watch.own, wg)
     watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, placed)
+    add_usage(watch, placed)
     _, loose = watch.session(watch.own, wg, state="suspended")
     watch.sample("workvm", "wvm-0a000071", watch.own, age=120, session=placed, memory=MEMORY)
 
@@ -191,9 +193,23 @@ def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> 
         assert device[key] == expected[key], key
     rates = ("net_rx_rate", "net_tx_rate")
     assert [device["latest"][key] for key in rates] == [expected["latest"][key] for key in rates] == [1000.0, 2000.0]
+    # the shares of memory and disk in use (1000 of 4000, 2000 of 8000); the available memory inside a VM (1 of 8 GiB)
+    shares = ("mem_share", "disk_share", "guest_mem_available_share")
+    served = [device["latest"][key] for key in shares]
+    assert served == [expected["latest"][key] for key in shares] == [0.25, 0.25, None]
+    placed_vm = by(body["vms"], "vm_id")[vm]
+    assert placed_vm["latest"]["guest_mem_available_share"] == fixture["vms"][0]["latest"]["guest_mem_available_share"]
+    assert placed_vm["latest"]["guest_mem_available_share"] == 0.125
+    # the moment the device's sample (5 s old) turns stale: 60 s after it was taken
+    stale_at = parse_time(device["latest"]["ts"]) + timedelta(seconds=read.STALE_SECONDS)
+    assert parse_time(device["latest"]["stale_at"]) == stale_at
     assert {item["vm_id"] for item in body["vms"]} == {vm, unlisted}
     assert {item["session_id"]: item["vm_id"] for item in body["sessions"]} == {placed: vm, loose: None}
     assert [item["vm_id"] for item in fixture["sessions"]] == [fixture["vms"][0]["vm_id"], None]
+    # the share of the context window in use (9 000 of 128 000 tokens); none without usage
+    contexts = {item["session_id"]: item["context_share"] for item in body["sessions"]}
+    assert contexts == {placed: fixture["sessions"][0]["context_share"], loose: None}
+    assert fixture["sessions"][0]["context_share"] == 9000 / 128000
     [workvm] = body["workvms"]
     assert (workvm["stale"], workvm["latest"]["mem_alarms"]) == (True, ["reserve", "pressure"])
 
@@ -251,6 +267,26 @@ def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch
     watch.sample("vm", vm, watch.own, age=20, net_rx_bytes=10, net_tx_bytes=None)
     assert rates() == [None, None]
     assert read.net_rates(watch.now(), 1, 1, (None, None, None)) == {"net_rx_rate": None, "net_tx_rate": None}
+
+
+def test_a_share_is_given_only_between_values_that_fit_together() -> None:
+    """E-58 (the hub computes every figure once): `read.share` is the one rule of the CPU, memory, disk and available
+    shares - used over present, none without both values, without a positive present value or when the used value
+    exceeds it (a VM's host footprint may lie a little above its RAM)."""
+    assert read.share(1, 4) == 0.25
+    assert read.share(4, 4) == 1.0
+    assert read.share(0, 4) == 0.0
+    assert read.share(None, 4) is None
+    assert read.share(1, None) is None
+    assert read.share(1, 0) is None
+    assert read.share(16 * 2**30, 8 * 2**30) is None
+
+
+def test_the_context_share_of_a_usage_row() -> None:
+    """E-58: the share of the context window the newest request used, none without a usage row or a window."""
+    assert read.context_share({"context_used_tokens": 32000, "context_window_tokens": 128000}) == 0.25
+    assert read.context_share({"context_used_tokens": 5, "context_window_tokens": 0}) is None
+    assert read.context_share(None) is None
 
 
 def test_devices_beyond_the_cap_are_reported(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

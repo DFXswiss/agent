@@ -13,7 +13,8 @@
   the subscription refuses the read (a long-lived token of `claude setup-token` may not read quotas; sessions still
   run), else null. With `--org` the model access of an org (`agent_platform.modelaccess`, ADR-081).
 - `monitoring --org`: `GET /v1/monitoring/overview?org=` (devices with the hub's capacity figures, VMs, sessions with
-  their VM, their work VMs, every sample with its network rates, and the hub's `summary`); with
+  their VM and `context_share`, their work VMs, every sample with its network rates, its shares of memory and disk and
+  `stale_at`, and the hub's `summary`); with
   `--entity-kind/--entity-id/--metric` one series of a range (`GET /v1/monitoring/series?range=`: the hub answers the
   window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters

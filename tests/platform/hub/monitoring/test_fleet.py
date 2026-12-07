@@ -150,9 +150,12 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         "session_id": None,
         "latest": None,
         "stale": False,
+        # the footprint as a share of the VM's configured RAM (8 GiB)
+        "memory_share": 8_200_000_000 / (8 * 2**30),
         "group": "agent",
     }
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
+    assert vms[pool]["memory_share"] is None  # no sample: no share
     assert (vms[pool]["kind"], vms[pool]["org_id"], vms[pool]["wg_id"], vms[pool]["sessions"]) == (
         "pool",
         None,
@@ -203,6 +206,7 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
         "session_id",
         "latest",
         "stale",
+        "memory_share",
         "group",
     }
 
@@ -210,16 +214,25 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
 def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the web client renders and the
     agent tool prints as well): the group of every VM (broken, stopped, else its kind), the VMs of a device per group,
-    its CPU in use as a share of its CPUs (9 of 36), and the summary counted over the whole platform before any cap."""
+    its CPU in use as a share of its CPUs (9 of 36), a VM's footprint as a share of its RAM and the shares of its sample
+    (4 of 8 GiB), and the summary counted over the whole platform before any cap."""
     fixture = json.loads(FIGURES.read_text())
     reader = admin(watch)
     ids = scene(watch)
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
     watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
+    shown = fixture["vms"][0]
+    values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
+    calm = {**MEMORY, "mem_state": "ok", "mem_alarms": []}  # no alarm yet: the summary below counts none
+    watch.sample("vm", ids["agent"], watch.own, age=2, **values, disk_limit_bytes=8000, memory=calm)
     found = read(reader)
     devices = {item["device_id"]: item for item in found["devices"]}
     own = devices[watch.own.id]
     assert own["cpu_share"] == fixture["devices"][0]["cpu_share"] == 0.25
+    agent = next(item for item in found["vms"] if item["vm_id"] == ids["agent"])
+    assert agent["memory_share"] == shown["memory_share"] == 0.5
+    figures = ("mem_share", "disk_share", "guest_mem_available_share")
+    assert [agent["latest"][key] for key in figures] == [shown["latest"][key] for key in figures] == [0.5, 0.25, 0.125]
     for key in ("capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none

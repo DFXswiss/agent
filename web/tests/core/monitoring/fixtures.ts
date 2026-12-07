@@ -29,6 +29,11 @@ export function sample(ts: number, extra: Partial<MetricSample> = {}): MetricSam
     free_mem_bytes: 48 * 1024 ** 3,
     net_rx_rate: null,
     net_tx_rate: null,
+    // the hub's figures of these values (`agent_hub.monitoring.read.sample_json`): 2 of 8 GiB, 10 of 100 GiB, 60 s on
+    mem_share: 0.25,
+    disk_share: 0.1,
+    guest_mem_available_share: null,
+    stale_at: iso(ts + 60_000),
     ...extra,
   };
 }
@@ -98,9 +103,19 @@ export function overviewBody(extra: Record<string, unknown> = {}) {
         vm_id: 'vm-00000001',
         latest: sample(T0),
         usage: usage(),
+        context_share: 0.25,
         stale: false,
       },
-      { session_id: S2, task_id: TASK, wg_id: WG2, state: 'idle', vm_id: 'vm-00000002', latest: null, usage: null },
+      {
+        session_id: S2,
+        task_id: TASK,
+        wg_id: WG2,
+        state: 'idle',
+        vm_id: 'vm-00000002',
+        latest: null,
+        usage: null,
+        context_share: null,
+      },
     ],
     summary: SUMMARY,
     ...extra,

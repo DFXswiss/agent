@@ -7,13 +7,18 @@
       "kind": "mac",
       "state": "running",
       "broken": false,
-      "size": { "cpus": 4, "memory_bytes": 8589934592, "disk_bytes": 53687091200 },
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
       "org_id": null,
       "wg_id": null,
       "sessions": 0,
       "session_id": null,
       "latest": null,
       "stale": true,
+      "memory_share": null,
       "group": "agent"
     }
   ],

@@ -211,6 +211,11 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
     assert shown["devices"][0]["capacity_low_reasons"] == ["cpu"]
     assert (shown["devices"][0]["latest"]["net_rx_rate"], shown["devices"][0]["latest"]["net_tx_rate"]) == (1000, 2000)
     assert [item["vm_id"] for item in shown["sessions"]] == ["vm-0a000071", None]
+    # the hub's shares, its moment of staleness and the share of the context window, printed as they came
+    latest = shown["devices"][0]["latest"]
+    assert (latest["mem_share"], latest["disk_share"], latest["stale_at"]) == (0.25, 0.25, "2026-12-04T12:01:00.000Z")
+    assert shown["vms"][0]["latest"]["guest_mem_available_share"] == 0.125
+    assert [item["context_share"] for item in shown["sessions"]] == [0.0703125, None]
     answer = json.loads(RANGE.read_text())
     hub.hooks[("GET", "/v1/monitoring/series")] = lambda body, request: (200, answer)
     argv = ("--entity-kind", "device", "--entity-id", uuid7(), "--metric", "net_rx_rate")

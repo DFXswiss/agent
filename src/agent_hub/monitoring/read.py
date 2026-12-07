@@ -20,8 +20,13 @@ their sizes, for the platform overview `agent_hub.platform.fleet`), which would 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
 (06-web.md greys such values with their age). Every sample carries the network rates `net_rx_rate`/`net_tx_rate`
-(`net_rates`: bytes per second since the entity's sample before it, null without one or after a counter reset); they
-are computed when a sample is read, never stored, so a sample stored before them gets them as well. Devices carry
+(`net_rates`: bytes per second since the entity's sample before it, null without one or after a counter reset), the
+shares of memory and disk in use (`mem_share`, `disk_share`; `share`: null without both values, without a positive
+limit or when the used value exceeds it), the available share of the memory inside a VM (`guest_mem_available_share`,
+null without it), and `stale_at` (the moment it turns stale, `ts` plus `STALE_SECONDS`, so a reader that
+counts the age on its own clock greys it without a rule of its own); they are computed when a sample is read, never
+stored, so a sample stored before them gets them as well. Sessions carry the share of the context window their newest
+request used (`context_share`, null without a usage row or a window). Devices carry
 presence and the capacity fields of the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the
 host is really short, ADR-364 - with its reasons, `memory_use`, `cpu_use`, `session_limit`) and, once their runner
 proposed one, `name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one)
@@ -169,15 +174,33 @@ def net_rates(ts: datetime, rx: int | None, tx: int | None, previous: Sequence[A
     return {"net_rx_rate": rate(rx, previous[1], seconds), "net_tx_rate": rate(tx, previous[2], seconds)}
 
 
+def share(used: float | None, present: float | None) -> float | None:
+    """`used` as a share of `present` (0…1): None without both, without a positive `present` and when `used` exceeds
+    it - a share is given only between values that fit together (08-monitoring.md section 1: a VM's memory is its host
+    footprint, which may lie a little above its configured RAM; a share above 100 % of such a pair would compare
+    different things)."""
+    if used is None or present is None or present <= 0 or used > present:
+        return None
+    return float(used) / float(present)
+
+
+def stale_at(ts: datetime) -> str:
+    """The moment a sample taken at `ts` turns stale (`is_stale`: more than `STALE_SECONDS` old), for a reader that
+    counts the age on its own clock while it shows the sample."""
+    return format_time(ts + timedelta(seconds=STALE_SECONDS))
+
+
 def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None) -> dict[str, Any]:
     """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`, with the
-    network rates since `previous` (`net_rates`); `cpus` only when set, the memory columns only when the sample has them
-    (`mem_state` set)."""
+    network rates since `previous` (`net_rates`), the shares of memory and disk in use (`share`: `mem_share`,
+    `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
+    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set)."""
     found: dict[str, Any] = {"ts": format_time(ts)}
     named = dict(zip(LATEST_COLUMNS, values, strict=True))
     if named["cpus"] is not None:
         found["cpus"] = named["cpus"]
-    for name in SAMPLE_COLUMNS if named["mem_state"] is None else (*SAMPLE_COLUMNS, *MEMORY_COLUMNS):
+    inside = named["mem_state"] is not None
+    for name in (*SAMPLE_COLUMNS, *MEMORY_COLUMNS) if inside else SAMPLE_COLUMNS:
         value = named[name]
         if name in _FLOATS and value is not None:
             value = float(value)
@@ -185,6 +208,11 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
             value = list(value or ())
         found[name] = value
     found.update(net_rates(ts, named["net_rx_bytes"], named["net_tx_bytes"], previous))
+    found["mem_share"] = share(named["mem_used_bytes"], named["mem_limit_bytes"])
+    found["disk_share"] = share(named["disk_used_bytes"], named["disk_limit_bytes"])
+    # null without the memory inside the VM (its columns are null then)
+    found["guest_mem_available_share"] = share(named["guest_mem_available_bytes"], named["guest_mem_total_bytes"])
+    found["stale_at"] = stale_at(ts)
     return found
 
 
@@ -328,6 +356,14 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
     return found
 
 
+def context_share(usage: Mapping[str, Any] | None) -> float | None:
+    """The share of the context window the session's newest request used (`context_used_tokens` over
+    `context_window_tokens`); None without a usage row or without a window."""
+    if usage is None or usage["context_window_tokens"] <= 0:
+        return None
+    return float(usage["context_used_tokens"]) / float(usage["context_window_tokens"])
+
+
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
     view = org_view(connection, org, user, now, online_seconds)
@@ -365,6 +401,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     sessions = []
     for session_id, task_id, wg_id, state, session_vm in view.sessions:
         latest = session_latest.get(session_id)
+        counted = usage.get(session_id)
         sessions.append(
             {
                 "session_id": session_id,
@@ -373,7 +410,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": state,
                 "vm_id": session_vm,
                 "latest": latest,
-                "usage": usage.get(session_id),
+                "usage": counted,
+                "context_share": context_share(counted),
                 "stale": is_stale(latest, now),
             }
         )

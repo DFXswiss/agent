@@ -223,6 +223,10 @@ def test_platform_fleet_prints_the_figures_of_the_shared_fixture(tool: Tool, hub
     device = shown["devices"][0]
     assert (device["cpu_share"], device["group_counts"]) == (0.25, answer["devices"][0]["group_counts"])
     assert shown["devices"] == answer["devices"]
+    # a VM's footprint over its RAM and the shares of its sample, the hub's as they came
+    vm = shown["vms"][0]
+    latest = vm["latest"]
+    assert (vm["memory_share"], latest["mem_share"], latest["guest_mem_available_share"]) == (0.5, 0.5, 0.125)
 
 
 def test_security_page(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:

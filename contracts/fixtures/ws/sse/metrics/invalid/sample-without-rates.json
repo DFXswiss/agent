@@ -16,7 +16,11 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       }
     }
   ]

@@ -36,7 +36,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       }
     }
   ],
@@ -61,7 +65,11 @@
         "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       }
     }
   ],
@@ -86,7 +94,8 @@
         "context_window_tokens": 128000,
         "last_provider": "DeepSeek",
         "updated_at": "2026-11-21T12:00:05.250Z"
-      }
+      },
+      "context_share": 0.01171875
     }
   ],
   "sessions_total": 2500,

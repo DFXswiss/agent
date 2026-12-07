@@ -1439,8 +1439,9 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
   measured". Above the list a warning gives the hub's count of the VMs whose sample is not stale and has an alarm
   (below the reserve, memory pressure, a process ended; `summary.memory_alarms`).
-- Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
-  one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
+- Every share is the hub's (`cpu_share`, a VM's `memory_share`, a sample's `mem_share`/`disk_share`/
+  `guest_mem_available_share`), given only between values that fit together (`08-monitoring.md` §1): a VM's footprint
+  a little above its RAM shows both values without a percentage. The client computes none of them.
 - Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
   itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
   `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
@@ -1451,7 +1452,8 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
   `org_ids_truncated`.
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
-  visible); values older than 60 s are greyed with their age, counted every second in their own cells.
+  visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
+  age counted every second in its own cell.
 
 ## 8. Integrations and settings
 
@@ -1663,7 +1665,9 @@ stored credentials (§8.2) shows the record with its length.
   with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
   overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
   (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
-  else the totals.
+  else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
+  `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
+  greyed with its age once the client clock is past the hub's `stale_at` of its sample.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
   shown on the monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or

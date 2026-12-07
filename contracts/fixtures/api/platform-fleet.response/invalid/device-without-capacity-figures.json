@@ -35,7 +35,11 @@
         "free_vm_slots": 6,
         "free_mem_bytes": 51539607552,
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": 0.625,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-01T21:23:00.000Z"
       },
       "stale": false,
       "cpu_share": 0.14583333333333334,
@@ -92,9 +96,14 @@
         "mem_state": "tight",
         "mem_alarms": ["pressure"],
         "net_rx_rate": null,
-        "net_tx_rate": null
+        "net_tx_rate": null,
+        "mem_share": null,
+        "disk_share": 0.3725290298461914,
+        "guest_mem_available_share": 0.12903225806451613,
+        "stale_at": "2026-12-01T21:23:00.000Z"
       },
       "stale": false,
+      "memory_share": null,
       "group": "agent"
     },
     {
@@ -114,6 +123,7 @@
       "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
       "latest": null,
       "stale": true,
+      "memory_share": null,
       "group": "stopped"
     }
   ],

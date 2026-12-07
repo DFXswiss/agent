@@ -175,6 +175,18 @@
               }
             ]
           },
+          "context_share": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the share of the context window the session's newest request used: usage.context_used_tokens over usage.context_window_tokens (agent_hub.monitoring.read.context_share); null without usage or without a window"
+          },
           "stale": {
             "type": "boolean",
             "description": "true when latest is null or more than 60 s older than the hub clock (08-monitoring.md section 6; added by HUB-16)"
@@ -187,7 +199,8 @@
           "state",
           "vm_id",
           "latest",
-          "usage"
+          "usage",
+          "context_share"
         ],
         "additionalProperties": false
       },

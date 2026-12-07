@@ -309,6 +309,10 @@
           "stale": {
             "type": "boolean"
           },
+          "memory_share": {
+            "$ref": "objects.json#/$defs/fit_share",
+            "description": "mem_used_bytes of latest (the VM's host footprint) over size.memory_bytes (agent_hub.platform.fleet.memory_share); null without both or when the footprint lies above the configured RAM"
+          },
           "group": {
             "type": "string",
             "enum": [
@@ -335,6 +339,7 @@
           "session_id",
           "latest",
           "stale",
+          "memory_share",
           "group"
         ],
         "additionalProperties": false

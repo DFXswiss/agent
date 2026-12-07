@@ -34,8 +34,9 @@ VM memory is what the VM really costs the device: the physical footprint of the 
 The resident set size of a VZ process keeps every guest page it touched once, which macOS does not take back; measured
 on one VM of 8 GiB: RSS 15.3 GiB, footprint 8.2 GiB, and the monitoring showed "16 GiB / 8.0 GiB (203.4 %)". Without a
 footprint of the VZ process the value is unknown (null), never the RSS. The footprint includes the VZ process' own
-overhead and may lie a little above the configured RAM: a share is shown only between values that fit together
-(`used ≤ limit`), else the two values without a percentage.
+overhead and may lie a little above the configured RAM: a share is given only between values that fit together
+(`used ≤ limit`), else the two values are shown without a percentage. The hub computes every such share with one rule
+(`agent_hub.monitoring.read.share`, also the CPU share of the platform overview) and serves it with the sample.
 
 ### 1.1 Memory inside a VM and its light
 
@@ -72,8 +73,9 @@ went back is a reboot) - exactly the reasons of `full`. `tight` is no alarm: sma
 reclaim on a busy, healthy VM. Each time the set of alarms of a VM changes to a non-empty one (it enters an alarm or
 gains or loses one of several) the runner logs `runner.alert vm_memory vm_id=… state=… alarms=… available_mib=…
 reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_ok` once (the light may still be `tight`).
-The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
-allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
+The web shows the available memory as number and the hub's share of `MemTotal` (`guest_mem_available_share`; the RAM
+the VM's kernel sees, a little below the allocated RAM) next to it, the light, pressure, OOM kills and swap; the host
+value only as an extra.
 
 Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
 logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
@@ -294,10 +296,15 @@ the further metric of a chart is read with that window, so both metrics have the
 Every figure the screen shows is the hub's: the capacity reasons and use of a device (`03-api.md` §4.6.2), the
 network rates of a sample (`net_rx_rate`/`net_tx_rate`, bytes per second since the entity's sample before, null
 without one or after a counter reset; computed when a sample is read, never stored, so samples stored before them get
-them as well) and of a series (the rate metrics), the VM of each session (`vm_id`) and the counts of the warnings
+them as well) and of a series (the rate metrics), the shares of a sample (`mem_share`, `disk_share`,
+`guest_mem_available_share`: used over present by one rule, `agent_hub.monitoring.read.share`, null when the values do
+not fit together, §1), the moment a sample turns stale (`stale_at`, 60 s after it), the share of the context window a
+session's newest request used (`context_share`), the VM of each session (`vm_id`) and the counts of the warnings
 (`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
-or VM, counted before the session cap). The web client and the agent tool show them; neither computes them. Values
-shown with units; stale data (> 60 s) is greyed with the age. Smartphone: one column, sparklines (`06-web.md`).
+or VM, counted before the session cap). The web client and the agent tool show them; neither computes them. Only
+presentation stays in the client: units and locale (a byte count in GiB, a share in percent, the hub's
+`cost_micro_usd` in USD) and the age of a value on its own clock, greyed once that clock is past the hub's `stale_at`.
+Smartphone: one column, sparklines (`06-web.md`).
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 
@@ -332,16 +339,16 @@ read in the audit, `read.platform.fleet`):
 
 - every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`) with
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
-  memory used / present, disk, network with its rates, uptime), `stale`, and its listed VMs per group
-  (`group_counts`);
+  memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
+  group (`group_counts`);
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
   org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
   failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; `ci` is reserved
   for the CI VMs of `16-ci-runners.md`. Each VM carries its newest sample, its org and workgroup, its occupying
-  sessions or, for a work VM, its session, and its `group` (`broken`, `stopped` for a stopping or stopped VM, else
-  its kind);
+  sessions or, for a work VM, its session, the share of its RAM its host footprint takes (`memory_share`, null above
+  100 %, §1), and its `group` (`broken`, `stopped` for a stopping or stopped VM, else its kind);
 - the orgs these name, with `private` and the founder of a private org;
 - `summary`: the devices, those online, the VMs and the VMs with a fresh memory alarm of the whole platform, counted
   before any cap.
