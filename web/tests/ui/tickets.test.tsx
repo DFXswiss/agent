@@ -5,7 +5,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { openEvent } from '../../src/core/crypto/event';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n } from '../../src/core/i18n';
+import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -322,6 +326,104 @@ describe('the fields panel of the task page', () => {
     fireEvent.click(screen.getByTestId('task.fields.cancel'));
     expect(screen.queryByTestId('task.fields.form')).toBeNull();
     expect(screen.queryByTestId('task.fields.error')).toBeNull();
+  });
+
+  it('checks the unique texts of a task moved into another topic before anything is written', async () => {
+    const { t } = await world();
+    const OTHER = '0190f000-0000-7000-8000-000000000002';
+    const KEY = '0190f000-0000-7000-8000-0000000000f1';
+    const row = taskRow(t, { state: 'idle', main_session_id: null, status: 'todo' }) as TaskRow;
+    const other = taskRow(t, { task_id: OTHER, topic_id: TOPIC }) as TaskRow;
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        5,
+        { kind: 'topic.fields', ref: TOPIC },
+        { fields: [{ id: KEY, name: 'ID', type: 'text', unique: true }] },
+      ),
+    ]);
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 2, { kind: 'task.meta', task: TASK }, { title: 'Alpha' }),
+      event(t, t.wg, 3, { kind: 'task.fields', task: TASK }, { values: { [KEY]: ' k-1' }, labels: [] }),
+      event(t, t.wg, 4, { kind: 'task.fields', task: OTHER }, { values: { [KEY]: 'K-1' }, labels: [] }),
+    ]);
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [other], next_before: null }))
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 9 }] }))
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }))
+      .on(`PUT /v1/tasks/${TASK}/fields`, (body) => ({ task: { ...row, ...(body as object) } }));
+    panel(t, row);
+    const save = () => {
+      fireEvent.change(screen.getByTestId('task.fields.form.topic'), { target: { value: TOPIC } });
+      fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'Beta' } });
+      fireEvent.click(screen.getByTestId('task.fields.save'));
+    };
+    fireEvent.click(screen.getByTestId('task.fields.edit'));
+    save();
+    // another task of the target topic holds the key: refused, neither the title nor the topic written
+    const error = await screen.findByTestId('task.fields.error');
+    expect(error).toHaveAttribute('data-code', 'duplicate');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(0);
+    // the other task's key changed: it moves
+    act(() =>
+      putEvents(t.store, t.wg, [
+        event(t, t.wg, 5, { kind: 'task.fields', task: OTHER }, { values: { [KEY]: 'K-2' }, labels: [] }),
+      ]),
+    );
+    save();
+    await waitFor(() => expect(screen.queryByTestId('task.fields.form')).toBeNull());
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ topic_id: TOPIC });
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('writes a title over the sealed fields read at saving, and nothing while the newest task.meta is locked', async () => {
+    const { t } = await world();
+    const row = taskRow(t, { state: 'idle', main_session_id: null, status: 'todo' }) as TaskRow;
+    t.client
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 9 }] }))
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+    panel(t, row);
+    // the form opens before the task's sealed fields are known: every field empty
+    fireEvent.click(screen.getByTestId('task.fields.edit'));
+    expect(screen.getByTestId('task.fields.form.title')).toHaveValue('');
+    act(() =>
+      putEvents(t.store, t.wg, [
+        event(
+          t,
+          t.wg,
+          2,
+          { kind: 'task.meta', task: TASK },
+          { title: 'Old', description: 'Remote', github_org: 'acme' },
+        ),
+      ]),
+    );
+    fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'New' } });
+    fireEvent.click(screen.getByTestId('task.fields.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.fields.form')).toBeNull());
+    // the description and organisation the form never showed keep their current values
+    const posted = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    expect(JSON.parse(fromUtf8(await openEvent(key, posted, b64uDecode(t.me.identity.public().sig))))).toEqual({
+      title: 'New',
+      description: 'Remote',
+      github_org: 'acme',
+      github_repo: '',
+    });
+    // the newest task.meta is sealed with a key this browser does not hold: nothing is written
+    act(() =>
+      putEvents(t.store, t.wg, [{ ...event(t, t.wg, 3, { kind: 'task.meta', task: TASK }, null), status: 'locked' }]),
+    );
+    fireEvent.click(screen.getByTestId('task.fields.edit'));
+    fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'Newer' } });
+    fireEvent.click(screen.getByTestId('task.fields.save'));
+    const error = await screen.findByTestId('task.fields.error');
+    expect(error).toHaveAttribute('data-code', 'meta_locked');
+    expect(error).toHaveTextContent('sealed with a key this browser does not hold');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    expect(screen.getByTestId('task.fields.form')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.fields.cancel'));
   });
 
   it('changes the status and reports a refused change', async () => {

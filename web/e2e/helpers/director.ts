@@ -17,10 +17,19 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
 }
 
 /** A new certified platform device (online by default; `poolReady` 0 gives an 8 s estimate, more a 3 s one; `free` 0
- *  leaves it without a free slot; `cpuLoadPct`: it reports its CPU load of 8 cores, bound 88 %, and its free memory as
- *  a current runner does, DEVICE-CPU; `cores` false: without its cores). */
+ *  leaves it without a free slot; `cpuLoadPct`: it reports its CPU load of 8 cores, bound 88 %, and its free, measured,
+ *  promised and queued memory as a current runner does, DEVICE-CPU and CAPACITY-STATE; `cores` false: without its
+ *  cores; `queued`: VMs of 8 GiB waiting in its queue; `promisedFull`: every VM place promised while the RAM is free). */
 export async function newDevice(
-  options: { online?: boolean; poolReady?: number; free?: number; cpuLoadPct?: number; cores?: boolean } = {},
+  options: {
+    online?: boolean;
+    poolReady?: number;
+    free?: number;
+    cpuLoadPct?: number;
+    cores?: boolean;
+    queued?: number;
+    promisedFull?: boolean;
+  } = {},
 ): Promise<string> {
   const answer = (await call('POST', '/devices', {
     online: options.online ?? true,
@@ -28,6 +37,8 @@ export async function newDevice(
     free: options.free ?? 8,
     ...(options.cpuLoadPct !== undefined && { cpu_load_pct: options.cpuLoadPct }),
     ...(options.cores !== undefined && { cores: options.cores }),
+    ...(options.queued !== undefined && { queued: options.queued }),
+    ...(options.promisedFull !== undefined && { promised_full: options.promisedFull }),
   })) as { device_id: string };
   return answer.device_id;
 }

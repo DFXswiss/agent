@@ -14,6 +14,7 @@
 // | `subagent.request` | `session` (parent), `prompt` = sha256_hex(UTF-8 purpose || 0x00 || UTF-8 prompt) |
 // | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 // | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
+// | `github.rerun` | `repo`, `run_id`, `run_attempt`, `jobs` = `failed` (`failed_only` true or left out) or `all` (ADR-552) |
 //
 // Repository names and SHAs are lowercased, branch names lose a leading `refs/heads/`; a value that is not printable
 // ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes. With an idempotency key the field set is
@@ -92,7 +93,20 @@ const BUILDERS: Record<string, (p: Params) => Promise<Fields>> = {
     number: F.requireInt(p.number, 1),
     head_sha: await sha(p, 'head_sha'),
   }),
+  'github.rerun': async (p) => ({
+    repo: await repo(p),
+    run_id: F.requireInt(p.run_id, 1),
+    run_attempt: F.requireInt(p.run_attempt, 1),
+    jobs: jobs(p.failed_only),
+  }),
 };
+
+/** `failed` for `failed_only` true or left out, `all` for false (a re-run of the whole run). */
+function jobs(value: unknown): string {
+  if (value === undefined) return 'failed';
+  if (typeof value !== 'boolean') fail('header_invalid');
+  return value ? 'failed' : 'all';
+}
 
 /** A string that may be empty; a missing value is the empty text. */
 function optionalText(value: unknown): string {
