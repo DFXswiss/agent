@@ -879,7 +879,11 @@
   },
   "src/agent_runner/github/push.py": {
    "MAX_BROUGHT": "answer",
+   "MAX_COMPARE_FILES": "external",
    "MAX_PULL_COMMITS": "external"
+  },
+  "src/agent_runner/github/app.py": {
+   "ID_MAX": "integer"
   },
   "src/agent_runner/github/rebase.py": {
    "MAX_BLOB_READS": "answer",
@@ -1358,6 +1362,9 @@
   "src/agent_runner/workvm/public_ci.py": {
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_runner/workvm/full_suite.py": {
+   "MESSAGE_LIMIT": "size"
+  },
   "src/agent_runner/workvm/resources.py": {
    "MAX_CPUS": "integer",
    "MAX_DEPTH": "structure",
@@ -1581,9 +1588,6 @@
   "contracts/api/device-pr-outcomes-post.response.json": {
    "/properties/items/maxItems": "answer"
   },
-  "contracts/api/objects.json": {
-   "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer"
-  },
   "contracts/api/workgroup-pr-involvement.response.json": {
    "/properties/involved/maxItems": "answer",
    "/properties/tasks/maxItems": "answer"
@@ -1747,6 +1751,7 @@
    "/properties/modes/maxItems": "answer"
   },
   "contracts/api/objects.json": {
+   "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
@@ -2057,6 +2062,9 @@
   "contracts/audit/session.pr_linked.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/session.pr_resealed.json": {
+   "/properties/epoch/maximum": "integer"
+  },
   "contracts/common.json": {
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/error/properties/detail/properties/modes/maxItems": "answer",
@@ -2090,7 +2098,9 @@
    "/properties/use/properties/wgs/maxItems": "answer"
   },
   "contracts/credentials/github.json": {
-   "/properties/scopes/maxItems": "answer"
+   "/$defs/app_form/properties/app/properties/installations/maxItems": "answer",
+   "/$defs/app_form/properties/scopes/maxItems": "answer",
+   "/$defs/token_form/properties/scopes/maxItems": "answer"
   },
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",
