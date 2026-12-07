@@ -279,7 +279,11 @@ describe('the terminal view', () => {
     expect(screen.getByTestId('terminal.state')).toHaveTextContent('The hub ended the connection');
     expect(terminal.options.disableStdin).toBe(true);
     const window = JSON.stringify(made.posted[0]!.slot);
-    fireEvent.click(screen.getByTestId('terminal.reconnect'));
+    const again = screen.getByTestId('terminal.reconnect');
+    again.focus();
+    fireEvent.click(again);
+    // the button goes with the new connection; the focus stays in the view, on "Close"
+    expect(document.activeElement).toBe(screen.getByTestId('terminal.close'));
     await waitFor(() => expect(made.posted).toHaveLength(2));
     expect(JSON.stringify(made.posted[1]!.slot)).toBe(window); // the same view: its new connection replaces the old one
     expect([terminal.disposed, xterm.terminals.length]).toEqual([true, 2]);

@@ -80,6 +80,11 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
   }, [app, origin, session, device, view, round]);
 
   const ended = state.step === 'ended';
+  // "Connect again" goes away with the new connection: the focus moves on to "Close" first, so it stays in the view
+  const reconnect = (): void => {
+    closing.current!.focus();
+    setRound(round + 1);
+  };
   // outside the screen the view is a dialog like every other (`a11y/focus.ts`): Tab stays inside, Escape closes;
   // inside the screen every key is the terminal's (Shift+Escape leaves it, `session.ts`)
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
@@ -103,7 +108,7 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
           {stateText(t, reason, state)}
         </p>
         {ended && (
-          <button type="button" className={BUTTON} onClick={() => setRound(round + 1)} data-testid="terminal.reconnect">
+          <button type="button" className={BUTTON} onClick={reconnect} data-testid="terminal.reconnect">
             {t('terminal.reconnect')}
           </button>
         )}
