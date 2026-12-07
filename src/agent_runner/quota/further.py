@@ -37,8 +37,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   measurable, `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
   record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
-  waiting for the next poll. `need.Watch`
-  keeps since when each record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`).
+  waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
+  (`agent_runner.metrics.textfile`).
 """
 
 from __future__ import annotations

@@ -2184,9 +2184,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   above (900 s, `429`, 24 h after `401`/`403` unless a new login; a record whose version changed since its last
   measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
   after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without
-  `limited` (these subscriptions serve no session of the owner). A record under an older `CK` epoch than the newest one the device holds is first re-sealed under it (`PUT
-  /v1/device/subscriptions/{id}` without a request), so a rotation by a client that does not know further
-  subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
+  `limited` (these subscriptions serve no session of the owner). A record under an older `CK` epoch than the newest
+  one the device holds is first re-sealed under it (`PUT /v1/device/subscriptions/{id}` without a request), so a
+  rotation by a client that does not know further subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
 - Renewal of further subscriptions (KOR-71, ADR-092 §2; `quota/renewal.py`): the same polling device renews a full
   login (`kind: "oauth_login"` with `token` and `refresh_token`) `1800 s` before its `expires_at` and at once after a
   `401` of the usage endpoint (then it measures again at the next tick instead of reporting "not readable"): `POST
