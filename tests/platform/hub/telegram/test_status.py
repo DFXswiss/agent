@@ -133,11 +133,9 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
     other = Bot.build(world, fleet)
     assert other.me() == {"telegram": None}
     # a device has no browser route
-    response = bot.client().get("/v1/me/telegram", extensions=NO_CONTRACT)
-    assert response.status_code in (401, 403), response.text
+    refused(bot.client().get("/v1/me/telegram", extensions=NO_CONTRACT), 403, "forbidden")
     # every agent of the owner reads it as the owner does (reads stay open, ADR-320 section 3); none writes the status
     agent = stored_agent(bot.hub, uuid.UUID(bot.user.id)).client(bot.hub)
     assert bot.me(agent) == bot.me()
     sent = {"state": "ok", "refused": 0, "blocked": 0}
-    denied = agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT)
-    assert denied.status_code in (401, 403), denied.text
+    refused(agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT), 403, "forbidden")
