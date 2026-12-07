@@ -27,6 +27,8 @@ export interface DeviceQueue {
   /** The time of the sample that reported the queue. */
   readonly ts: string;
   readonly stale: boolean;
+  /** When the report turns stale (the hub's, 60 s after `ts`). */
+  readonly stale_at: string;
   readonly counts: Readonly<Record<QueueKind, number>>;
   readonly entries: readonly QueueEntry[];
 }
@@ -69,7 +71,7 @@ function parseEntry(value: unknown): QueueEntry | null {
 
 /** The queue of the hub's answer for one device; null when absent or not of the known shape ("not available"). */
 export function parseQueue(value: unknown): DeviceQueue | null {
-  if (!isRecord(value) || !isTime(value.ts) || typeof value.stale !== 'boolean') return null;
+  if (!isRecord(value) || !isTime(value.ts) || typeof value.stale !== 'boolean' || !isTime(value.stale_at)) return null;
   const { counts, entries } = value;
   if (!isRecord(counts) || !Array.isArray(entries)) return null;
   if (!QUEUE_KINDS.every((kind) => isCount(counts[kind]))) return null;
@@ -78,6 +80,7 @@ export function parseQueue(value: unknown): DeviceQueue | null {
   return {
     ts: value.ts,
     stale: value.stale,
+    stale_at: value.stale_at,
     counts: { work: counts.work as number, session: counts.session as number, ci: counts.ci as number },
     entries: parsed as QueueEntry[],
   };

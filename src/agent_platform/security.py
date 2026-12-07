@@ -250,9 +250,15 @@ FLEET_LISTS = ("devices", "vms", "orgs")
 def platform_fleet(account: Account) -> dict[str, Any]:
     """Every device and VM of the platform for a platform admin (`GET /v1/platform/fleet`, 06-web.md section 7.6): the
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
-    IDs and operational values only, no name: the lists as the hub sends them, with its cut flags."""
+    IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
+    `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
+    shares), the hub's `summary` of the whole platform, and its cut flags."""
     answer = account.call("GET", "/v1/platform/fleet")
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
+    summary = answer.get("summary")
+    if not isinstance(summary, dict):
+        raise unverified("response_invalid")
+    found["summary"] = summary
     for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True

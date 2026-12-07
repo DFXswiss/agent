@@ -713,11 +713,18 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 **Devices**
 
 ```sh
-agent-platform device list [--org <org_id>]
+agent-platform device list [--org <org_id>]                      # with the hub's capacity figures (see below)
 agent-platform device invite --org <org_id> --wg <wg_id>         # code and enroll_command for an own computer
 agent-platform device rename --device <device_id> --name "Mac mini"
 agent-platform device unassign --wg <wg_id> --device <device_id> # changes the keys
 ```
+
+Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
+`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
+(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
+`capacity`.
 
 **Credentials and connections**
 
@@ -929,7 +936,8 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
-agent-platform monitoring --org <org_id>
+agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
+agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform passkey list
@@ -945,6 +953,15 @@ agent-platform platform list
 agent-platform platform revoke --id <invite_id>
 agent-platform security                                          # checks the web build against its manifest
 ```
+
+Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
+second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
+`guest_mem_available_share` (used over present, null when the values do not fit together) and `stale_at` (60 s after
+the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
+with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
+`7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts` and `cpu_share`, and a `summary` of
+the whole platform counted before the lists are cut.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your

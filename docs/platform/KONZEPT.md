@@ -1679,34 +1679,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-57"></a>
-
-### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
-
-- **Datum:** 2026-12-04
-- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
-  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
-  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
-  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
-  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
-  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
-  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
-- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
-  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
-  Zwingend.“ (Vorgabe des Auftraggebers)
-- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
-  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
-  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
-- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
-  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
-  Requests dieses Repositories.
-- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
-  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
-  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
-  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
-  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
-
 <a id="e-58"></a>
 
 ### E-58 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
@@ -1733,9 +1705,71 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – Bestandsaufnahme und Plan in
   [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
 
+<a id="e-59"></a>
+
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+
+- **Datum:** 2026-12-04
+- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
+  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
+  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“ (Vorgabe des Auftraggebers)
+- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
+  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
+- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
+- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
+  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
+  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
+  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
+  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
 <a id="e-60"></a>
 
-### E-60 – Beliebig viele Orchestratoren je Person
+### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+
+- **Datum:** 2026-12-05
+- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+  Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  `.agent/ci.json`, den Guard, den Treiber),
+  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+- **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
+  er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
+  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  pro pr einstellbar“.
+- **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
+  Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
+  `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
+  `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
+  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
+  ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
+  Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
+  des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
+  Entscheiden des Owners (§9).
+
+<a id="e-61"></a>
+
+### E-61 – Beliebig viele Orchestratoren je Person
 
 - **Datum:** 2026-12-02
 - **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
@@ -1768,7 +1802,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
-- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-60](#e-60), vorher genau einer nach
+- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-61](#e-61), vorher genau einer nach
   [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
@@ -1922,7 +1956,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50), [E-60](#e-60) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
+| [E-50](#e-50), [E-61](#e-61) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |
