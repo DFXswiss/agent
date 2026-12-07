@@ -175,7 +175,7 @@ jobs:
   docs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
     # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (at most
-    # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 462
+    # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 463
     # Markdown files under docs/platform took this path), without coverage.
     needs: scope
     if: needs.scope.outputs.code == 'false'

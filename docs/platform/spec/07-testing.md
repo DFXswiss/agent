@@ -432,7 +432,7 @@ check of the pull-request lifecycle for that target branch (`.github/pr-guard.js
 without it (the ready event
 the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
 the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
-(on 4 December this held for 388 of the 462 Markdown files under `docs/platform`) instead of the twelve shards
+(on 4 December this held for 388 of the 463 Markdown files under `docs/platform`) instead of the twelve shards
 and the guest tests; when a product module (`src/`, `scripts/`, `deploy/monitoring/`), a test helper or a
 `conftest.py` of `tests/platform` names a changed file (the tests that reach it through them need not name it, for
 example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/textfile-dir.md`,
