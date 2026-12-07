@@ -216,7 +216,9 @@ def test_an_orchestrator_that_does_not_run_gets_no_prompt(
     assert (code, document["error"]) == (1, "not_orchestrator")
     assert writes(hub, since) == []
     assert len(hub.events[placed["wg"]]) == events
-    assert {(r.method, r.path) for r in hub.requests[since:]} <= {("GET", "/v1/me/orchestrator")}
+    # only reads: the check at the hub, never the prompt
+    assert {r.method for r in hub.requests[since:]} == {"GET"}
+    assert ("GET", "/v1/me/orchestrator") in {(r.method, r.path) for r in hub.requests[since:]}
     assert {line["op"] for line in vm_relay.lines} == {"relay"}
     assert SECRET not in json.dumps(document)
 
