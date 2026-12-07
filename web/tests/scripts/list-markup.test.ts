@@ -131,12 +131,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/composer/IdentityChoice.tsx': {
     count: 1,
-    reason: 'native <option>s of the GitHub accounts the user may use (own and company ones, each an explicit sign-in)',
+    reason:
+      'native <option>s of the GitHub accounts the user may use (own ones, each an explicit sign-in at GitHub, and' +
+      " company ones, each connected by an admin: the GitHub App of the org, ADR-681, or the operator's account)",
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
-      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set),' +
+      'company GitHub accounts of one org, each connected by an admin: the GitHub App of the org registered with the' +
+      " agent tool (ADR-681) or the operator's account (administrative set)," +
       ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
