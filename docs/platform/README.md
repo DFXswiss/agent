@@ -31,7 +31,8 @@ must not contradict it, and every new rule of the client is entered there first.
 ## Quick start for developers
 
 See [runbooks/local-development-and-tests.md](runbooks/local-development-and-tests.md): set up a `.venv` with
-`pip install -e ".[platform,hub,platform-test]"`, point `AGENT_HUB_TEST_POSTGRES` (hub tests) and
+`pip install -e ".[platform,hub,platform-test]"`, build and install the OPAQUE binding with `make native-opaque`
+(needs a Rust toolchain 1.83 or later), point `AGENT_HUB_TEST_POSTGRES` (hub tests) and
 `AGENT_RUNNER_TEST_PG` (runner tests) to a disposable PostgreSQL, and run `make platform-ci`. The specification is binding; where code and specification
 differ, the register [spec-deviations.md](spec-deviations.md) says which one holds.
 

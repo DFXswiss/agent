@@ -18,6 +18,8 @@ on:
       - "scripts/**"
       - "deploy/monitoring/**"
       - "tests/platform/**"
+      # mypy reads the binding's type stub native/opaque/agent_opaque.pyi (mypy_path of pyproject.toml)
+      - "native/**"
       - "pyproject.toml"
       - "Makefile"
       - ".github/workflows/platform-static.yml"
