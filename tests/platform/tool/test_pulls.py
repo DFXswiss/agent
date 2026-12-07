@@ -446,7 +446,7 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
     assert [(listed[n]["merge_state"], listed[n]["state_source"]) for n in (6, 7)] == [("conflict", "device")] * 2
     (request,) = requests_of(hub)
     assert body_of(hub, request)["pulls"] == [{"repo": "Octo/New", "number": 7}, {"repo": "Octo/Old", "number": 6}]
-    # --fresh reads every link through a device
+    # --fresh reads every link without an outcome through a device
     script(hub, answers())
     fresh = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
     assert {i["state_source"] for i in fresh} == {"device"}

@@ -179,6 +179,9 @@ rule; the tool compares no time).
 `agent-platform pr list`/`pr show` use a state while `current` is true (`state_source: platform`) and read through a
 device only the other links, or all with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
+Since contracts/changes/PR-LINKS.md (#699) the link row itself carries that outcome (`outcome`, `outcome_at`): the
+tool takes it first (`state_source: platform`) and reads a link with an outcome neither from `watch` nor through a
+device, also with `--fresh`.
 
 ### 6. What stays
 

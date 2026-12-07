@@ -32,11 +32,11 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   epoch (refused while its rotation is owed, `rotation_pending`) with `origin = user:<the user>`.
 - `pr unlink` deletes every link a person made (`DELETE .../{epoch}/{tag}`); a link the device registered is a fact of
   the task and stays (`kept`).
-- The state of a link is first the one the platform keeps (`watch`, ADR-608: what the device of the task's newest
-  main session last read, or the outcome the hub keeps for the link), used while the hub says it is current
-  (`watch.current`, decided by the hub on its own clock, KONZEPT E-58; `state_source: platform`); a state that is
-  not current, a missing one, and every state with `--fresh` are read fresh through a device (`state_source:
-  device`). `pr show` reads the pull request of a kept conflict through a device as well: "Fix conflicts" needs the
+- The state of a link without an outcome is first the one the platform keeps (`watch`, ADR-608: what the device of
+  the task's newest main session last read), used while the hub says it is current (`watch.current`, decided by the
+  hub on its own clock, KONZEPT E-58; `state_source: platform`); a state that is not current, a missing one, and
+  every such state with `--fresh` are read fresh through a device (`state_source: device`).
+  `pr show` reads the pull request of a kept conflict through a device as well: "Fix conflicts" needs the
   pull request itself (a fork's is not fixable), which the hub does not hold.
 - The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
   prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
@@ -610,7 +610,7 @@ def _fix(account: Account, args: argparse.Namespace, context: Context) -> dict[s
 
 PULL_HELP = "the pull request: its address (https://github.com/<owner>/<name>/pull/<n>) or <owner>/<name>#<n>"
 WAIT_HELP = "seconds to wait for the device's answer (0-600, default 30)"
-FRESH_HELP = "read every state through a device instead of the state the platform keeps (watch, ADR-608)"
+FRESH_HELP = "read the state of every link without an outcome through a device, not the kept one (watch, ADR-608)"
 
 
 def register(tree: Tree) -> None:
