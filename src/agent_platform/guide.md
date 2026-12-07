@@ -608,8 +608,9 @@ request is not), `locked` one under a key your user does not hold. `watch` is th
 a link of an open task (ADR-608): the device of the task's session reads it every two minutes and tells that session
 of a new conflict by itself - `checked_at` is the time of the last read, `conflict_since` since when the link has been
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
-pull request with an outcome (merged or closed) shows that outcome. While it is a settled state at most 15 minutes old,
-or `merged` (which never changes), `merge_state` comes from it (`state_source: platform`, no device read); a kept `checking` is always read fresh;
+pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
+the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read);
 otherwise, and always with `--fresh`, the state (`pull`) comes
 fresh from an execution device that reads GitHub with your user's connection - the one the platform prefers: the
 task's device, else one of the workgroup, online first (`state_source: device`). `merge_state` is

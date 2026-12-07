@@ -913,7 +913,11 @@ async def _deliver(
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
         return
-    text, untold = await _notice(env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row)
+    if found.text is None:  # else built above for a relayed notice of this row: the same text, read once
+        found.text, found.untold = await _notice(
+            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
+        )
+    text, untold = found.text, found.untold
     if await _hand(deliverer, session.id, notice, text, acts):
         async with env.transaction() as conn:
             await conn.execute(

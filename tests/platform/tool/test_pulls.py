@@ -412,15 +412,23 @@ def test_paging_and_batches(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-608: `watch` of a link is the state the device of the task's session reported; `pr list` and `pr show`
-    use it while it is recent and read only the other links through a device (on 2026-12-04 `pr list --org` read 500
-    links live and answered `status_error: timeout` for all of them)."""
+    use it while the hub says it is current (`watch.current`, the hub's decision on its own clock - the tool computes
+    no age, KONZEPT E-58) and read only the other links through a device (on 2026-12-04 `pr list --org` read 500 links
+    live and answered `status_error: timeout` for all of them)."""
     _org, wg, _device, task = setup(tool, hub, account)
     recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     kept = device_link(hub, account, task, "Octo/Repo", 5)
     old = device_link(hub, account, task, "Octo/Old", 6)
     device_link(hub, account, task, "Octo/New", 7)
-    kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": recent, "told_at": recent}
-    old["watch"] = {"state": "clean", "checked_at": "2026-01-01T00:00:00.000Z", "conflict_since": None, "told_at": None}
+    long_ago = "2026-01-01T00:00:00.000Z"
+    kept["watch"] = {
+        "state": "conflict",
+        "checked_at": long_ago,  # the tool takes the hub's word, whatever the time says
+        "conflict_since": recent,
+        "told_at": recent,
+        "current": True,
+    }
+    old["watch"] = {"state": "clean", "checked_at": recent, "conflict_since": None, "told_at": None, "current": False}
     script(hub, answers())
     listed = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert (listed[5]["merge_state"], listed[5]["state_source"], listed[5]["pull"]) == ("conflict", "platform", None)
@@ -449,20 +457,21 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
         shown = tool.run("pr", "show", "Octo/Repo#5")[1]
         assert (shown["merge_state"], shown["state_source"], shown["fixable"]) == (value, "platform", False)
         assert len(requests_of(hub)) == before
-    # a kept `checking` is no state yet (GitHub computes it, or the device could not read the link): read fresh
-    kept["watch"] = {**kept["watch"], "state": "checking"}
+    # a state the hub does not call current (a kept `checking`, an old one) is read fresh
+    kept["watch"] = {**kept["watch"], "state": "checking", "current": False}
     script(hub, answers())
     found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert (found[5]["merge_state"], found[5]["state_source"]) == ("conflict", "device")
-    # a kept `merged` never changes again: used whatever its age (review 1 round 19: every ended link was read through a
-    # device on every call once its state was older than `STORED_MAX_S`)
-    old["watch"] = {**old["watch"], "state": "merged"}
+    # a `merged` the hub calls current is used whatever its time (review 1 round 19: every ended link was read through a
+    # device on every call once its state was old)
+    old["watch"] = {**old["watch"], "state": "merged", "checked_at": long_ago, "current": True}
     script(hub, answers())
     found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert (found[6]["merge_state"], found[6]["state_source"]) == ("merged", "platform")
     # a watch that does not have the contract's shape is not used
-    for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"checked_at": "never"}):
-        kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, **wrong}
+    shaped = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, "current": True}
+    for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"current": "yes"}):
+        kept["watch"] = {**shaped, **wrong}
         script(hub, answers())
         found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
         assert found[5]["state_source"] == "device", wrong

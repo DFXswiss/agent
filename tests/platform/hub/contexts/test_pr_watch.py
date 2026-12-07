@@ -12,6 +12,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.sessions import prompts, recovery
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -148,6 +149,7 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})
     first = links(checkpoints)[0]["watch"]
     assert (first["state"], first["conflict_since"], first["told_at"]) == ("checking", None, None)
+    assert first["current"] is False  # `checking` is no state yet: a client reads it fresh
     assert report(checkpoints, item()) == (200, {"items": [answer()]})
     since = links(checkpoints)[0]["watch"]["conflict_since"]
     assert since is not None
@@ -176,11 +178,17 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     # round 19: a merged pull request stayed `clean`), and no conflict of it
     assert report(checkpoints, item(told_session_id=session))[0] == 200
     assert links(checkpoints)[0]["watch"]["state"] == "conflict"
+    # the hub says on its own clock whether a stored state is current (KONZEPT E-58; review 1 round 25: the tool
+    # compared the hub's time with its own clock): a settled one while its report is at most `CURRENT_S` old
+    assert links(checkpoints)[0]["watch"]["current"] is True
+    checkpoints.outbox.hub.clock.advance(hub_watch.CURRENT_S + 1)
+    assert links(checkpoints)[0]["watch"]["current"] is False
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
     [row] = links(checkpoints)
     shown = row["watch"]
     assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("merged", None, None)
+    assert shown["current"] is True  # merged never changes: current at any age
 
 
 def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints: Checkpoints) -> None:

@@ -263,8 +263,9 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
     ], len(rows) > SESSIONS_MAX
 
 
-def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it."""
+def read(connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: datetime) -> dict[str, Any]:
+    """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it. `now` is the
+    hub's time, by which the link's `watch` says whether its state is current (`watch.watches`)."""
     link = connection.execute(
         "SELECT task_id, session_id, linked_by, sealed, created_at FROM hub.pr_link"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s",
@@ -306,7 +307,7 @@ def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str,
             "sealed": link[3],
             "created_at": format_time(link[4]),
             # the merge state the conflict watch keeps for the link (ADR-608), as the link routes answer it
-            "watch": watch.watches(connection, wg_id, [(epoch, tag)]).get((epoch, tag)),
+            "watch": watch.watches(connection, wg_id, [(epoch, tag)], now=now).get((epoch, tag)),
         },
         "involved": [_row(row) for row in rows[:INVOLVED_MAX]],
         "truncated": len(rows) > INVOLVED_MAX,

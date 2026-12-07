@@ -125,7 +125,7 @@ told, if any. The hub keeps two times per link: `checked_at`, the newest report 
 and what `pr list` ages a stored state by), and `polled_at`, the newest report at all (internal, the order of the
 assignment). A link's first report creates its row (a first `checking` with both times of that report, so the link
 enters the order). `checking` changes nothing else at the hub but `polled_at`: a link that cannot be read keeps the time its
-state was read, so `pr list` reads it fresh after 15 minutes, and it goes behind the others, so such links never hold
+state was read, so the hub stops calling it current after 15 minutes and `pr list` reads it fresh, and it goes behind the others, so such links never hold
 the head of every assignment of at most 500.
 
 ### 3. A conflict without a live session (`hub.pr_link_notice`)
@@ -162,19 +162,23 @@ person stopped the session, no device free) waits for the next main session of t
 
 A closed task is never reopened by the watch: its links are not assigned, a report of one is `found: false`. Its
 conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
-older than 15 minutes fresh through a device. A person who writes into the task reopens it as always; its next session
+the hub no longer calls current (older than 15 minutes) fresh through a device. A person who writes into the task reopens it as always; its next session
 is told by the watch.
 
 ### 5. Visibility
 
-`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link, and so do
+`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at, current}` per link, and so do
 the single link read and the `link` of ADR-650's `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, which `pr
 show` reads
 (`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys). A
 link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-outcomes`) is no longer assigned and
 shows that outcome as its state, not its last report.
-`agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
-recent settled state or `merged`, which never changes (a kept `checking` is always read fresh), or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
+`current` is the hub's decision, on its own clock, whether the stored state may be shown as it is: `merged` always (it
+never changes), `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old
+(`watch.CURRENT_S`), `checking` never. The rule lives in the hub alone (KONZEPT E-58: no client computes a state
+rule; the tool compares no time).
+`agent-platform pr list`/`pr show` use a state while `current` is true (`state_source: platform`) and read through a
+device only the other links, or all with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
 
 ### 6. What stays
@@ -204,7 +208,7 @@ This bound holds while the device of the task's newest main session is online. W
 removed, or a session that was never placed), nobody reads the task's pull requests: the delay is unbounded until the
 device returns or the task gets a new main session elsewhere (a person's follow-up, the device failover of ADR-087),
 whose device takes the watch over at its next read. It is visible: the link's `watch.checked_at` stops moving, and
-`pr list`/`pr show` read a state older than 15 minutes fresh through another device.
+`pr list`/`pr show` read a state the hub no longer calls current (older than 15 minutes) fresh through another device.
 
 ## Alternatives
 

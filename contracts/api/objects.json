@@ -4545,13 +4545,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "current": {
+              "type": "boolean",
+              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device"
             }
           },
           "required": [
             "state",
             "checked_at",
             "conflict_since",
-            "told_at"
+            "told_at",
+            "current"
           ],
           "additionalProperties": false
         },

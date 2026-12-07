@@ -53,8 +53,9 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
-  this round) changes nothing but `polled_at` - the stored state keeps the time it was read, so `pr list` reads it
-  fresh once it is older than 15 minutes. A kept notice is handed out only while the link is in a conflict (also a
+  this round) changes nothing but `polled_at` - the stored state keeps the time it was read, so the hub stops calling
+  it current once it is older than `CURRENT_S` (`watches`) and `pr list` reads it fresh. A kept notice is handed out
+  only while the link is in a conflict (also a
   newer one: the device then takes only the person sealed into it), of an open task whose link has no final outcome.
   The device dedupes its own notices the same way (`agent_runner.github.watch`).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
@@ -65,7 +66,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -524,13 +525,23 @@ def report(
     return {"items": answers}
 
 
-def watches(connection: Connection, wg_id: UUID, links: list[tuple[int, str]]) -> dict[tuple[int, str], Any]:
+CURRENT_S = 900
+"""A stored state counts as current while the report that read it is at most this old (the watch reads every two
+minutes); an older one - a closed task's, or one whose device is away - is not, and a client reads it fresh."""
+
+
+def watches(
+    connection: Connection, wg_id: UUID, links: list[tuple[int, str]], *, now: datetime
+) -> dict[tuple[int, str], Any]:
     """The `watch` of each link `(epoch, tag)` of the workgroup that has a report (`GET /v1/workgroups/{wg}/pr-links`,
-    the single link read and the involvement answer's `link`): `{state, checked_at, conflict_since, told_at}`; `told_at`
-    is the time the task's session was told of the current conflict (null when it was not, or when the state is not
-    `conflict`). A link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-outcomes`) shows it
-    as its state: such a link is no longer assigned, so its last report would stay behind (a `clean` of a merged pull
-    request)."""
+    the single link read and the involvement answer's `link`): `{state, checked_at, conflict_since, told_at,
+    current}`; `told_at` is the time the task's session was told of the current conflict (null when it was not, or
+    when the state is not `conflict`). A link whose pull request has an outcome (`pr_link.outcome`, `POST
+    /v1/device/pr-outcomes`) shows it as its state: such a link is no longer assigned, so its last report would stay
+    behind (a `clean` of a merged pull request). `current` is the hub's decision, on its own clock, whether the state
+    may be shown as it is (KONZEPT E-58: a client computes no state rule): `merged` always (it never changes), `clean`,
+    `conflict` and `closed` while the report that read them is at most `CURRENT_S` old, `checking` never (it is no
+    state yet); a client reads a state that is not current fresh through a device."""
     if not links:
         return {}
     rows = connection.execute(
@@ -541,12 +552,14 @@ def watches(connection: Connection, wg_id: UUID, links: list[tuple[int, str]]) -
         " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))",
         (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
     ).fetchall()
+    oldest = now - timedelta(seconds=CURRENT_S)
     return {
         (row[0], row[1]): {
             "state": row[2],
             "checked_at": format_time(row[3]),
             "conflict_since": None if row[4] is None else format_time(row[4]),
             "told_at": None if row[5] is None else format_time(row[5]),
+            "current": row[2] == "merged" or (row[2] != "checking" and row[3] >= oldest),
         }
         for row in rows
     }

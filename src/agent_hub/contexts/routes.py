@@ -401,7 +401,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         found = store.pr_link(connection, wg, epoch, tag)
         # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
-        found["watch"] = watch.watches(connection, wg, [(epoch, tag)]).get((epoch, tag))
+        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
         return found
 
 
@@ -432,7 +432,7 @@ def _pr_links(
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
-        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit)
+        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock())
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -528,7 +528,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return involvement.read(connection, wg, epoch, tag)
+        return involvement.read(connection, wg, epoch, tag, now=context.clock())
 
 
 @router.get(

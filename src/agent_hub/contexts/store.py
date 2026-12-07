@@ -706,9 +706,10 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
 
 
 def list_links(
-    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int
+    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int, now: datetime
 ) -> dict[str, Any]:
-    """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring)."""
+    """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
+    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`)."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
@@ -720,7 +721,7 @@ def list_links(
         f"SELECT {_LINK_COLUMNS} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s", (*params, limit + 1)
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
-    found = watch.watches(connection, wg_id, [(row[0], row[1]) for row in rows[:limit]])
+    found = watch.watches(connection, wg_id, [(row[0], row[1]) for row in rows[:limit]], now=now)
     return {
         "items": [{**_link_row(row), "watch": found.get((row[0], row[1]))} for row in rows[:limit]],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),

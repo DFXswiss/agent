@@ -30,11 +30,11 @@ or unavailable).
 - `pr unlink` deletes every link a person made (`DELETE .../{epoch}/{tag}`); a link the device registered is a fact of
   the task and stays (`kept`).
 - The state of a link is first the one the platform keeps (`watch`, ADR-608: what the device of the task's newest
-  main session last read, or the outcome the hub keeps for the link), used while it is a settled state read at most
-  `STORED_MAX_S` ago or `merged`, which never changes (`state_source: platform`); a kept `checking`, an older or
-  missing state, and every state with `--fresh` are read fresh through a
-  device (`state_source: device`). `pr show` reads a kept conflict fresh, because "Fix conflicts" needs the pull
-  request.
+  main session last read, or the outcome the hub keeps for the link), used while the hub says it is current
+  (`watch.current`, decided by the hub on its own clock, KONZEPT E-58; `state_source: platform`); a state that is
+  not current, a missing one, and every state with `--fresh` are read fresh through a device (`state_source:
+  device`). `pr show` reads the pull request of a kept conflict through a device as well: "Fix conflicts" needs the
+  pull request itself (a fork's is not fixable), which the hub does not hold.
 - The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
   prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
   online first; E-58), at most `PULLS_MAX` pull requests per request.
@@ -54,7 +54,6 @@ import argparse
 import re
 import time
 from collections.abc import Iterator
-from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
@@ -142,18 +141,7 @@ def _origin(row: dict[str, Any]) -> str | None:
     return None
 
 
-WATCH_KEYS = frozenset({"state", "checked_at", "conflict_since", "told_at"})
-STORED_MAX_S = 900
-"""A state the platform keeps is used while it is at most this old (the watch reads every two minutes); an older one
-- a closed task's, or one whose device is away - is read fresh through a device."""
-
-
-def _age(text: str, now: float) -> float:
-    """Seconds since an API time; infinite for one that does not parse."""
-    try:
-        return now - datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return float("inf")
+WATCH_KEYS = frozenset({"state", "checked_at", "conflict_since", "told_at", "current"})
 
 
 def _watch(value: object) -> dict[str, Any] | None:
@@ -162,6 +150,7 @@ def _watch(value: object) -> dict[str, Any] | None:
         not isinstance(value, dict)
         or set(value) != WATCH_KEYS
         or value["state"] not in ("clean", "conflict", "checking", "merged", "closed")
+        or not isinstance(value["current"], bool)
     ):
         return None
     times = (value["checked_at"], value["conflict_since"], value["told_at"])
@@ -358,20 +347,16 @@ def _with_states(
     fresh: bool = False,
 ) -> None:
     """Add `pull`, `merge_state`, `state_source` and `status_error` to the items that name a pull request: the state
-    the platform keeps (`watch`, ADR-608) while it is a settled state read at most `STORED_MAX_S` ago (also the last
-    state of a closed task's link, which then ages out) or `merged` (final), else - and always with `fresh` - the fresh
-    read through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
+    the platform keeps (`watch`, ADR-608) while the hub says it is current (`watch.current`: the hub decides that on
+    its own clock, KONZEPT E-58 - this tool computes no such rule), else - and always with `fresh` - the fresh read
+    through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
     named = [item for item in items if item["repo"] is not None]
     for item in items:
         item.update(pull=None, merge_state=None, state_source=None, status_error=None)
     unread: list[dict[str, Any]] = []
-    now = time.time()
     for item in named:
         kept = item.get("watch")
-        # a kept `checking` is no state yet (GitHub computes it, or the device could not read the link): read fresh; a
-        # kept `merged` never changes again, whatever its age
-        old = kept is not None and kept["state"] != "merged" and _age(kept["checked_at"], now) > STORED_MAX_S
-        if fresh or kept is None or kept["state"] == "checking" or old:
+        if fresh or kept is None or not kept["current"]:
             unread.append(item)
         else:
             item.update(merge_state=kept["state"], state_source="platform")
