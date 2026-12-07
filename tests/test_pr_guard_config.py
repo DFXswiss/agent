@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -44,6 +45,36 @@ def test_company_accounts_are_normalized_and_read_from_the_trusted_config() -> N
     for broken in (["acme-bot", "ACME-BOT"], ["-bad"], "acme-bot"):
         with pytest.raises(PrGuardConfigError):
             load_pr_guard_config(json.dumps({**BASE, "company_accounts": broken}))
+
+
+def test_company_accounts_accept_the_bot_login_of_a_github_app() -> None:
+    """ADR-681: the company account of a team organization is a GitHub App, ``<slug>[bot]``."""
+    config = load_pr_guard_config(
+        json.dumps({**BASE, "company_accounts": ["Acme-Agent[bot]", "acme-bot"]})
+    )
+    assert config["company_accounts"] == ["acme-agent[bot]", "acme-bot"]
+    assert company_accounts(config) == frozenset({"acme-agent[bot]", "acme-bot"})
+    with pytest.raises(PrGuardConfigError, match=r"duplicate login 'ACME-AGENT\[bot\]'"):
+        load_pr_guard_config(json.dumps({**BASE, "company_accounts": ["acme-agent[bot]", "ACME-AGENT[bot]"]}))
+    for broken in (
+        ["[bot]"],
+        ["-acme[bot]"],
+        ["acme--agent[bot]"],
+        ["acme[bot][bot]"],
+        ["acme[BOT]"],
+        ["acme [bot]"],
+        [7],
+    ):
+        with pytest.raises(PrGuardConfigError, match=r"optionally followed by \[bot\]"):
+            load_pr_guard_config(json.dumps({**BASE, "company_accounts": broken}))
+
+
+def test_one_review_authors_never_list_a_bot() -> None:
+    """A bot opens pull requests for every person of its organization, so it never earns one review."""
+    with pytest.raises(PrGuardConfigError) as caught:
+        load_pr_guard_config(json.dumps({**BASE, "one_review_authors": ["acme-agent[bot]"]}))
+    assert "[bot]" not in str(caught.value)
+    assert one_review_for({"one_review_authors": ["dfx"]}, "acme-agent[bot]") is False
 
 
 def test_valid_held_run_drain_is_normalized() -> None:
@@ -397,3 +428,53 @@ def test_fetch_trusted_pr_guard_transport_error_is_not_a_missing_file() -> None:
 
     with pytest.raises(PrGuardLookupError):
         fetch_trusted_pr_guard(runner, "acme/widget")
+
+
+# --- every refusal of load_pr_guard_config ---------------------------------------------------------------
+
+CONDITIONAL = ".github/workflows/conditional.yml"
+LIFECYCLE = {"enabled": True, "auto_ready": False, "required_workflows": [PATH], "ignored_workflows": []}
+DUPLICATED = "conditional workflow path invalid or duplicated"
+UNBOUND = "conditional workflow needs exact branches or labels"
+
+
+def _lifecycle(**changes: object) -> str:
+    return json.dumps({**BASE, "lifecycle": {**LIFECYCLE, **changes}})
+
+
+def _condition(**changes: object) -> dict:
+    return {"workflow": CONDITIONAL, "base_branches": ["main"], "labels_any": [], **changes}
+
+
+def test_a_lifecycle_with_conditional_workflows_and_their_checks_is_kept() -> None:
+    labelled = _condition(workflow=".github/workflows/labelled.yml", base_branches=[], labels_any=["x"])
+    conditions = [_condition(), labelled]
+    checks = {PATH: ["ci"], CONDITIONAL: ["conditional"]}
+    config = load_pr_guard_config(_lifecycle(conditional_workflows=conditions, required_checks=checks))
+    assert config["lifecycle"] == {**LIFECYCLE, "conditional_workflows": conditions, "required_checks": checks}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("[]", "pr-guard config must be a JSON object"),
+        (json.dumps({**BASE, "schema": "pr-guard/v2"}), "schema must be pr-guard/v1"),
+        (json.dumps({**BASE, "a38": []}), "a38 must be an object"),
+        (json.dumps({**BASE, "a38": {**BASE["a38"], "default": "maybe"}}), "a38.default must be enforce|exclude"),
+        (json.dumps({**BASE, "held_run_drain": []}), "held_run_drain must be an object"),
+        (json.dumps({**BASE, "lifecycle": []}), "lifecycle must be an object"),
+        (_lifecycle(conditional_workflows="all"), "conditional_workflows must be a bounded list"),
+        (_lifecycle(conditional_workflows=["x"]), "conditional workflow must be an object"),
+        (_lifecycle(conditional_workflows=[_condition(workflow=PATH)]), DUPLICATED),
+        (_lifecycle(conditional_workflows=[_condition(workflow="ci.yml")]), DUPLICATED),
+        (_lifecycle(conditional_workflows=[_condition(base_branches=[])]), UNBOUND),
+        (_lifecycle(conditional_workflows=[_condition(labels_any=["x", "x"])]), UNBOUND),
+        (_lifecycle(required_checks=[]), "required_checks must map required workflow paths to check names"),
+        (_lifecycle(required_checks={CONDITIONAL: ["c"]}), "required_checks must map required workflow paths"),
+        (_lifecycle(required_checks={PATH: []}), "required_checks needs bounded unique exact check names"),
+        (_lifecycle(required_checks={PATH: ["ci", "ci"]}), "required_checks needs bounded unique exact check names"),
+    ],
+)
+def test_each_refusal_of_the_config_names_its_reason(text: str, message: str) -> None:
+    with pytest.raises(PrGuardConfigError, match=re.escape(message)):
+        load_pr_guard_config(text)

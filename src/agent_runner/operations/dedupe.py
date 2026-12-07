@@ -7,7 +7,7 @@ ADR-012).
   without `refs/heads/`, SHAs lower case, texts as `sha256_hex`) built from the effective parameters plus the
   requesting session (`github.checkout` `session`, `subagent.request` parent `session`, `review.verdict` `session`)
   and the pre-check's dedupe fields (`github.checkout` `ref` = resolved commit SHA, `github.commit` `parent_sha` and
-  `tree_sha`);
+  `tree_sha`, `github.rerun` `run_attempt` = the attempt of the run it re-runs, ADR-552);
 - `github.create_issue` (KOR-25): `repo`, `title` and `body` as `sha256_hex` (an issue left without body counts as
   the empty text), so the same issue is not opened twice within the window of `contracts/ops/dedupe-fields.json`;
 - types without dedupe fields (`github.list_repositories`, `github.get_pull_request`, the reading and connection types
@@ -46,6 +46,7 @@ WINDOWS: Mapping[str, int] = MappingProxyType(
         "subagent.request": 600,
         "review.verdict": 2592000,
         "github.merge": 86400,
+        "github.rerun": 86400,
     }
 )
 """Seconds a type's dedupe slot is held (`contracts/ops/dedupe-fields.json` `window_seconds`)."""

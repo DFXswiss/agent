@@ -129,6 +129,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
+    # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
+    TableRule("task_link", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
@@ -144,6 +146,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
+    # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
+    TableRule("github_app", "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -152,6 +156,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
+    TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
@@ -214,6 +220,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # who took part in a pull request (ADR-650): rows of a workgroup, by their task
+    TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
     TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),

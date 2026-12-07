@@ -262,6 +262,8 @@ da ist Post id <activity-uuid>
 
 The agent then `SELECT`s that id from local Postgres. The script never puts the body on the TUI.
 
+The hub accepts session mail only under a lowercase UUID `row_id` (400 otherwise). The knock types only a lowercase UUID; a wake under any other id is marked delivered without typing anything.
+
 Knock state machine (observable states only):
 
 | State | Action |
@@ -815,7 +817,9 @@ the workflow is enabled on a deployment:
   boundary with a different readiness owner. With the external second review,
   `a38_second_review: "external"`, which is the default, its tasks are pinned
   with `models.second: null`: the script runs and verifies the repository A38 suite,
-  publishes the author report and two validated author review comments, and
+  publishes the author report and two validated author review comments (still
+  suite first, before ADR-655; see
+  [issue-coordinator.md](docs/issue-coordinator.md#workflow-script-owned)), and
   relays an allowlisted external team-member second-review result from session
   mail. That result is bound to the approved `review-1` head and recorded as
   `review_2_*` checklist evidence; no second-slot model is launched. For that

@@ -9,10 +9,13 @@
 // while it is open, receives live: it shows the task (`core/store/focus.ts`), so the live channel also stores the
 // task's test runs and jobs, and a resync or "Reload" pulls them anew. From the
 // same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
-// their number by result, the waiting and the run time, and the capacity their VMs reserved - beside the measured use,
-// never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
-// reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
-// never measured says "not measured", never 0.
+// their number by result, the waiting and the run time, and a note on the capacity the task's VMs reserved - its
+// vCPU-hours and GiB-hours stand once, in the USD equivalent: a reservation, not use, and where the use was not
+// measured -, in the breakdown one row per test run
+// and per job (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
+// remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0. Every
+// session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
+// `ui/subscriptions/served.ts`).
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -21,9 +24,11 @@ import {
   loadTaskConsumption,
   type Memory,
   type SessionRow,
+  type Sizes,
   type TaskConsumption,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
+import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
 import {
   type JobRow,
   type Machines,
@@ -62,7 +67,7 @@ import { useAppEnv } from '../../shell/context';
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
 export type Item =
-  | { readonly kind: 'session'; readonly row: SessionRow }
+  | { readonly kind: 'session'; readonly row: SessionRow; readonly name: ServedName; readonly now: number }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
   | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number }
   | { readonly kind: 'job'; readonly row: JobRow; readonly now: number };
@@ -107,9 +112,11 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
     .join(', ');
 }
 
-/** The size a VM reserved: "standard (4 cores, 8.0 GiB)"; a job of a dedicated Mac has none. */
+/** The size a VM reserved: "standard (4 cores, 8.0 GiB)"; the size alone when the hub's `sizes` do not name it; a job
+ * of a dedicated Mac has none. */
 function sizeText(t: Translate, locale: Locale, row: TestRunRow | JobRow): string {
-  if (row.size === null || row.cpus === null || row.memoryMib === null) return t('consumption.size.mac');
+  if (row.size === null) return t('consumption.size.mac');
+  if (row.cpus === null || row.memoryMib === null) return row.size;
   return t('consumption.size.value', {
     size: row.size,
     cpus: formatNumber(row.cpus, locale),
@@ -218,7 +225,10 @@ function BreakdownRow({ item }: RowProps<Item>) {
         charged: formatUsd(row.chargedMicroUsd, locale),
         cpu: cpuText(t, locale, row.cpu),
         memory: memoryText(t, locale, row.memory),
-      })}
+      })}{' '}
+      <span data-testid="consumption.session.subscriptions" data-current={row.subscriptions?.current ?? ''}>
+        {servedText(t, locale, row.subscriptions, item.name, item.now)}
+      </span>
     </span>
   );
 }
@@ -257,7 +267,9 @@ interface MachineView {
   readonly unmeasured: number;
 }
 
+const NO_SESSIONS: readonly SessionRow[] = [];
 const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
+const NO_SIZES: Sizes = {};
 
 function useMachines(
   org: string,
@@ -323,7 +335,11 @@ function useMachines(
   // depend on the time)
   const running = stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running;
   const now = useNow(running, 1000);
-  const figures = useMemo(() => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now), [states, now]);
+  const sizes = found?.sizes ?? NO_SIZES;
+  const figures = useMemo(
+    () => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now, sizes),
+    [states, now, sizes],
+  );
   const unmeasured = useMemo(() => {
     const measured = new Set(found?.workvms.map((vm) => vm.workvmId) ?? []);
     return [...vmTimes(states.timedWorkvms, now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length;
@@ -446,8 +462,6 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
           {machinesKnown !== true
             ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
             : t('consumption.reserved.value', {
-                core: formatCores(summary.reservedCoreHours, locale),
-                gib: formatCores(summary.reservedGibHours, locale),
                 unmeasured:
                   summary.testRuns === 0 && machines.unmeasured === 0
                     ? t('consumption.reserved.measured')
@@ -507,8 +521,8 @@ type Read =
 export const REFRESH_MS = 60_000;
 
 /**
- * The consumption of the task, read again when its state changes, every `REFRESH_MS` while it works (`working`),
- * after a reconnect and on request (module comment).
+ * The consumption of the task, read again when its state changes, every `REFRESH_MS` while it works (`working`), after
+ * a reconnect and on request (module comment).
  */
 export function useConsumption(
   taskId: string,
@@ -553,6 +567,9 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const [retry, setRetry] = useState(0);
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
+  const sessions = read.status === 'ready' ? read.found.sessions : NO_SESSIONS;
+  const blocks = useMemo(() => sessions.map((row) => row.subscriptions), [sessions]);
+  const name = useServedName(orgId, blocks);
   const reload = () => {
     again();
     setRetry((n) => n + 1);
@@ -561,13 +578,13 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     () =>
       read.status === 'ready'
         ? [
-            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session })),
+            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session, name, now: machines.now })),
             ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
             ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
             ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),
           ].sort(newestFirst)
         : [],
-    [read, machines],
+    [read, machines, name],
   );
   return (
     <div className="flex min-w-0 flex-col gap-3 p-2" data-testid="consumption.tab" data-state={read.status}>

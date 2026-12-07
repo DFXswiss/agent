@@ -10,6 +10,8 @@ A price list is configuration (a JSON document the operator adds as a new versio
 - `token_charge` and `runtime_charge` price one booking in micro-USD, rounded once, half-even, with exact decimals:
   token prices are USD per million tokens (= micro-USD per token) times the factor of the DFX access kind; runtime
   prices are USD per VM hour (micro-USD = runtime_ms x per_hour / 3.6).
+- `customer_prices` is what an organization pays under the list, as the billing read serves it: the token prices
+  times the factor of the platform access and the hourly prices without `default`.
 """
 
 from __future__ import annotations
@@ -196,6 +198,25 @@ def token_charge(prices: PriceList, access: str, model: str | None, counts: Mapp
 def runtime_charge(prices: PriceList, size: str, runtime_ms: int) -> int:
     """micro-USD of `runtime_ms` of a VM of the size."""
     return _micro(Decimal(runtime_ms) * prices.hourly(size) / _HOUR_MS)
+
+
+def customer_prices(prices: PriceList) -> dict[str, list[dict[str, Any]]]:
+    """The prices an organization pays under the list (`price_list.customer` of `GET /v1/orgs/{org}/billing`): per
+    model of the list, in the order of its document, USD per million input and output tokens times the factor of the
+    platform access; per VM size except `default`, USD per hour."""
+    factor = prices.factors["platform"]
+    tokens = [
+        {
+            "model": model,
+            "input_usd_per_million": float(prices.models[model].input * factor),
+            "output_usd_per_million": float(prices.models[model].output * factor),
+        }
+        for model in prices.document["tokens"].get("models", {})
+    ]
+    hourly = [
+        {"size": size, "usd_per_hour": float(price)} for size, price in prices.per_hour.items() if size != DEFAULT
+    ]
+    return {"tokens": tokens, "hourly": hourly}
 
 
 def in_force(connection: Connection, at: datetime) -> Version | None:

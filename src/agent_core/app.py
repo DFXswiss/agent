@@ -2845,6 +2845,9 @@ def _accept_event(
     if table == "activity" and payload.get("type") in HUB_AUTHORED_ACTIVITY_TYPES:
         raise HTTPException(status_code=400, detail="assignment activity is hub-authored only")
     notify = _session_mail_notify(hub, device, table, op, payload)
+    # A session-mail id reaches the recipient's knock, which types only a lowercase UUID.
+    if notify and REQUEST_ID_RE.fullmatch(row_id) is None:
+        raise HTTPException(status_code=400, detail="session mail row_id must be a UUID")
     _reject_open_session_collision(hub, origin, table, op, row_id)
     last = hub.store.query_one(
         "SELECT COALESCE(MAX(origin_seq), 0) AS m FROM ledger_event WHERE origin_device_id = ?",

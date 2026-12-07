@@ -28,7 +28,9 @@ sections 1.3, 2.2, ADR-007, ADR-024 and ADR-026 were silent or ambiguous.
    (if any) is marked used and its package deleted in the same transaction. A device `accept` (HUB-08) gets no
    identity check here: the enrollment endpoint compares `pub` with the enrolled keys.
 6. **`invite`/`invite_revoke` and device `accept` are refused on `POST /v1/orgs/{org}/log`** (`400 request_invalid`,
-   pointer to the entry). A device `accept` exists only through the enrollment of the device (HUB-08), otherwise a
+   pointer to the entry), and in the batches of an agent confirmation (`POST /v1/me/agents`) or conversion
+   (`POST /v1/agent/identity`) with the same rule (`orgs.append.browser_refuses`, pointer
+   `/batches/{i}/entries/{j}`, ADR-082 §2). A device `accept` exists only through the enrollment of the device (HUB-08), otherwise a
    browser user holding a device code would become a device principal and receive workgroup keys by catch-up.
    They exist only together with their invitation row and package (`POST /v1/orgs/{org}/invites`, HUB-11), which
    calls `orgs.append.append_batch` with an `extra` step that runs in the same transaction. The service itself accepts

@@ -5,7 +5,11 @@ the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")
 for the agent, and closes the "later hardening" of interpretation A3. Respects E-03, E-04, E-11, E-19, E-25, E-27.
-Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
+Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37). §7 and §9.10 superseded by ADR-563
+§10.2 and §15.3 (rule E-55, 2026-12-04; built by AUTH-07): the registering agent of an account alone becomes the holder
+of an access key, a sign-in method of the account, not an agent; the old confirmation form is refused for every
+account, whatever its methods. §9.14 (company GitHub accounts) amended by
+[ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App record is reconnected with its App ID and key.
 
 - [KONZEPT](../KONZEPT.md): [Idee 30](../KONZEPT.md#k-idee-30), [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -80,8 +84,9 @@ Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
   orchestrator is in that log: `remove{subject: previous}` + one `rotate` per element of R + the wraps of the new
   epochs for every remaining reader, then (b) `agent_add{by: user}` + wraps of every epoch the browser holds of every
   scope the user reads, to the new agent – and `cred_wraps`: every epoch of the user's `CK` the browser holds, wrapped
-  to the agent. The hub checks every batch with the ordinary batch rules (`check_batch`, W3 with `wrapped_by` = the
-  user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
+  to the agent. The hub refuses an entry that `POST /v1/orgs/{org}/log` refuses (`invite`, `invite_revoke`, a device
+  `accept`; `400 request_invalid` at `/batches/{i}/entries/{j}`, HUB-05), checks every batch with the ordinary batch
+  rules (`check_batch`, W3 with `wrapped_by` = the user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
   in every log with its keys and the previous one is out of every log with its scopes rotated, or nothing changed.
 - **The agent's anchor: its user's public keys, bound to `r`.** Instead of the identity the browser seals the user's
   **public** identity keys and the certificate the same way the identity was sealed (`k` from `r`, HPKE to the
@@ -380,6 +385,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
       web never offers it in a choice (a task's account, a workgroup's or the organization's default), and where it
       still acts (a default, or chosen before) the company screen, the workgroup's default and the task's GitHub
       account say "Not verifiable (author_not_writer)" with the admin's reconnect; a default can still be cleared.
+
+      > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the `next` of a GitHub App record
+      > a revoked agent wrote is `github connect --org <org> --app-id <app_id> --private-key <file> --identity
+      > <record>` (`agent_platform/identities._company_author`); `github connect --org <org> --identity <record>`
+      > applies only to the operator's account (ADR-078 section 7), because without `--app-id` the command stores
+      > nothing but that account (`github_app_refused`, reason `token_company`). The web reconnects no company account
+      > (06-web.md section 8.1): for an App record the company screen shows that agent-tool command instead of a
+      > reconnect.
     - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
       (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - is no verdict: it keeps its reading
       and the hub's need, but what the hub says about its use counts nowhere until it opens): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
