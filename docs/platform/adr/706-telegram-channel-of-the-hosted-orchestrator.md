@@ -58,7 +58,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
   the end-to-end notice (§5). One record per user (not a kind with several records).
 - `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
-  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0084_telegram_bot`):
+  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0085_telegram_bot`):
   a bot can serve one user only – the same `bot_id` of another user is `409 id_conflict` with `detail.reason`
   `bot_in_use` (a reason of that error code, not an error code of its own; the agent tool names it `bot_in_use`), so
   two users' data never meet in one bot. A device's write of the record (the link, §3) keeps the stored `bot_id`;
@@ -198,7 +198,7 @@ here.
 ## Consequences
 
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
-  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0084_telegram_bot`.
+  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0085_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0072_telegram`).
