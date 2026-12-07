@@ -4,7 +4,8 @@
 A signed-in user adds a passkey (ceremony of kind `add_passkey`, opened only after a fresh assertion of an active
 passkey of the user, finished by HUB-03's `register/finish`), logs in with it and uploads its slot; the user is
 notified of the added passkey (`passkey_added`); a passkey is removed with its slot, its sessions and their open
-streams; the last one is refused (`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit `auth.passkey_add|remove`.
+streams; the last one is refused (`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit
+`auth.passkey_add|remove`.
 """
 
 from __future__ import annotations
