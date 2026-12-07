@@ -317,8 +317,8 @@ Choose one only when your user asks for a model; the platform's list is the only
 ```sh
 agent-platform models [--org <org_id>]          # every model you can choose: label, model_id, retires, per access
 # (subscription, operator, api_key, platform) whether it offers the model now and why not (not_offered, no_access,
-# quota_used_up with until); withheld: models the provider does not offer at all (verified_organizations_only,
-# retired); default: the model of the settings
+# quota_used_up with until, not_preferred, dfx_setting), per model state/until/selectable; withheld: models the
+# provider does not offer at all (verified_organizations_only, retired); default: the model of the settings
 agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.txt   # also task start, window new
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```

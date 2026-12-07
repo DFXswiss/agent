@@ -7,13 +7,14 @@
 //   as text: the setting may also be `auto`), the models in the order of the catalog with their label, retirement day
 //   and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not
 //   (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred`: the person's access setting does not
-//   use that access), the hub's result for a picker (`state`, `until`,
+//   use that access, `dfx_setting`: the person's settings for DFX access bar it), the hub's result for a picker (`state`, `until`,
 //   `selectable`), and the models the provider withholds with their reason (`verified_organizations_only`,
 //   `retired`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
 //   hub of an older release has no such route and answers `not_found`).
 // - `modelState` and `selectable`: what the pickers say of a model and whether it may be chosen, as the hub names them
 //   (KONZEPT E-58: the client computes none of it) - `available`; `quota_used_up` with the earliest release, which may
-//   be chosen because the task waits for the release (ADR-641 section 2, ADR-081 section 3); `not_preferred`,
+//   be chosen because the task waits for the release (ADR-641 section 2, ADR-081 section 3); `dfx_setting`,
+//   `not_preferred`,
 //   `no_access` and `not_offered`, which may not be chosen because the start would fail `model_access_unavailable`.
 // - `setTaskModel`: the change; the task row in the store follows (as `setTaskIdentity`).
 import { HubError } from '../net/signedFetch';
@@ -25,10 +26,17 @@ import { putTasks } from '../store/slices/tasks';
 export const MODEL_ACCESSES = ['subscription', 'operator', 'api_key', 'platform'] as const;
 export type ModelAccessKind = (typeof MODEL_ACCESSES)[number];
 
-export const ACCESS_REASONS = ['not_offered', 'no_access', 'quota_used_up', 'not_preferred'] as const;
+export const ACCESS_REASONS = ['not_offered', 'no_access', 'quota_used_up', 'not_preferred', 'dfx_setting'] as const;
 export type AccessReason = (typeof ACCESS_REASONS)[number];
 
-export const MODEL_STATES = ['available', 'quota_used_up', 'not_preferred', 'no_access', 'not_offered'] as const;
+export const MODEL_STATES = [
+  'available',
+  'quota_used_up',
+  'dfx_setting',
+  'not_preferred',
+  'no_access',
+  'not_offered',
+] as const;
 export type ModelStateKind = (typeof MODEL_STATES)[number];
 
 export const WITHHELD_REASONS = ['verified_organizations_only', 'retired'] as const;
@@ -135,7 +143,7 @@ export async function loadOrgModels(context: RequestsContext, org: string): Prom
 export type ModelState =
   | { readonly kind: 'available' }
   | { readonly kind: 'quota_used_up'; readonly until: number | null }
-  | { readonly kind: 'not_preferred' | 'no_access' | 'not_offered' };
+  | { readonly kind: 'dfx_setting' | 'not_preferred' | 'no_access' | 'not_offered' };
 
 /** The hub's `state` of the model with its `until` (module comment). */
 export function modelState(model: OfferedModel): ModelState {

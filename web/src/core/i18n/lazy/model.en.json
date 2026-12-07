@@ -82,6 +82,7 @@
   "task.reason.quota_used_up.open": "quota used up",
   "task.reason.no_access": "no access",
   "task.reason.not_preferred": "not with your setting “Model access”",
+  "task.reason.dfx_setting": "not with your settings for DFX access",
   "task.reason.not_offered": "not offered",
   "task.withheld": "Not offered by the provider",
   "task.withheld.verified_organizations_only": "only for organizations the provider verified",

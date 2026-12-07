@@ -136,6 +136,21 @@ describe('the field "Model" of a new task', () => {
       true,
       'not_preferred',
     ]);
+    cleanup();
+    // only a DFX access the person's fallback settings bar would offer it (the hub's state)
+    const dfx = model(
+      'deepseek/deepseek-v4-pro',
+      'DeepSeek V4 Pro',
+      [access('api_key', 'not_offered'), access('platform', 'dfx_setting')],
+      summary('dfx_setting'),
+    );
+    await composer(() => ({ ...MODELS, models: [dfx] }));
+    const deepseek = options(await screen.findByTestId('composer.model'))[1]!;
+    expect([deepseek.textContent, deepseek.disabled, deepseek.dataset.state]).toEqual([
+      'DeepSeek V4 Pro – not with your settings for DFX access',
+      true,
+      'dfx_setting',
+    ]);
   });
 
   it('repeats the same request after a failed send and prepares it anew when the model changed', async () => {

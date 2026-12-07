@@ -348,3 +348,66 @@ def test_the_access_preference_decides_which_accesses_offer_a_model(keys: Keys) 
     assert _access(found, "claude-opus-4-8")["subscription"] == (False, "not_preferred", None)
     assert _summary(found, "claude-opus-4-8") == ("not_preferred", None, False)
     assert _summary(found, PLATFORM[0]) == ("no_access", None, False)
+
+
+def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: Keys) -> None:
+    """The runner's crossing rules (ADR-081 section 1): while the caller has an own access the preference walks, the
+    pool and DFX access serve only with `fallback_own_to_dfx`; a model only they offer is `dfx_setting`, not
+    selectable."""
+    writer = keys.bill.scene.writer
+    keys.bill.platform(keys.issuer)
+    snapshot = [_subscription("max-01", "usable")]
+    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
+    _grant_operator_subscriptions(keys)
+    keys.online(keys.issuer)
+    found = _models(keys)
+    # no own access: the pool and DFX access serve
+    assert _summary(found, PLATFORM[0]) == ("available", None, True)
+    assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+    _record(keys, writer.id, "anthropic_api_key")
+    found = _models(keys)
+    assert _access(found, PLATFORM[0])["platform"] == (False, "dfx_setting", None)
+    assert _summary(found, PLATFORM[0]) == ("dfx_setting", None, False)
+    assert _access(found, "claude-opus-4-8")["operator"] == (False, "dfx_setting", None)
+    assert _summary(found, "claude-opus-4-8") == ("available", None, True)  # the own API key serves it
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
+        " VALUES (%s, 'auto', NULL, 'en', now(), true)",
+        writer.id,
+    )
+    found = _models(keys)
+    assert _summary(found, PLATFORM[0]) == ("available", None, True)
+    assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+
+
+def test_the_crossing_rules_of_the_list() -> None:
+    """`_crossing`: an own access the preference walks bars the DFX accesses without `own_to_dfx`; a used-up pool bars
+    `platform` without `operator_to_platform`; an access that offers nothing keeps its reason."""
+    late = "2026-12-08T10:00:00.000Z"
+
+    def entry(kind: str, available: bool, reason: str | None = None, until: str | None = None) -> Json:
+        return {"kind": kind, "available": available, "reason": reason, "until": until}
+
+    found = [
+        entry("subscription", False, "quota_used_up", late),
+        entry("operator", True),
+        entry("api_key", False, "no_access"),
+        entry("platform", False, "not_offered"),
+    ]
+    walked = choice.PREFERRED["auto"]
+    own = {"subscription": True, "api_key": False, "own_to_dfx": False, "operator_to_platform": True}
+    reasons = [item["reason"] for item in choice._crossing(found, walked, own)]
+    assert reasons == ["quota_used_up", "dfx_setting", "no_access", "not_offered"]
+    assert choice._crossing(found, walked, {**own, "own_to_dfx": True}) == found
+    # the own subscription outside the preference does not count
+    assert choice._crossing(found, choice.PREFERRED["platform"], own) == found
+    pool = [
+        entry("subscription", False, "no_access"),
+        entry("operator", False, "quota_used_up", late),
+        entry("api_key", False, "no_access"),
+        entry("platform", True),
+    ]
+    none = {"subscription": False, "api_key": False, "own_to_dfx": False, "operator_to_platform": False}
+    assert [item["reason"] for item in choice._crossing(pool, walked, none)][3] == "dfx_setting"
+    assert choice._crossing(pool, walked, {**none, "operator_to_platform": True}) == pool
+    assert choice._summary(choice._crossing(pool, walked, none)) == ("quota_used_up", late)

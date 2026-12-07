@@ -34,6 +34,8 @@ ACCESS: list[Any] = [
     {"kind": "platform", "available": False, "reason": None, "until": None},
     # an access the person's access preference does not use
     {"kind": "api_key", "available": False, "reason": "not_preferred", "until": None},
+    # a DFX access the person's fallback settings bar
+    {"kind": "platform", "available": False, "reason": "dfx_setting", "until": None},
     # left out: not an object, an unknown kind, no flag, an unknown reason, a malformed end
     "x",
     {"kind": "other", "available": True, "reason": None, "until": None},
@@ -324,6 +326,13 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
             "not_preferred",
             None,
             "your own Anthropic API key: your model access setting does not use it for your tasks",
+        ),
+        (
+            "platform",
+            False,
+            "dfx_setting",
+            None,
+            "DFX access over OpenRouter: your settings for DFX access do not use it for your tasks now",
         ),
     ]
     assert (fable["retires"], fable["available"], fable["access"]) == ("2027-06-01", False, [])

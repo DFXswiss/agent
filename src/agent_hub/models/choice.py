@@ -27,9 +27,16 @@
   `auto` all four, `subscription` the own subscription and the organization's pool, `api_key` and `platform` only
   themselves. An access outside the preference that would offer the model now or once its quota is free is
   `not_preferred` instead: the setting bars it, and a task on the model would fail `model_access_unavailable`.
+  The crossing rules of the runner (`agent_runner.model.access._steps`, ADR-081 section 1) apply as well (`_crossing`):
+  while the caller has an own access the preference walks (the own subscription record that is no duplicate, or the
+  own API key), the DFX accesses (`operator`, `platform`) serve only with the setting `fallback_own_to_dfx`; after a
+  pool whose quota for the model is used up, `platform` serves only with `fallback_operator_to_platform`. Such an
+  access that would offer the model is `dfx_setting`. A task's own consent (`task.model_consent`) lifts the first rule
+  for that task; the list of the organization cannot see it.
   Per model the hub also names the result for a picker (`_summary`, KONZEPT E-58: the clients compute none of it):
   `state` - `available` when an access offers it now, else `quota_used_up` when an access has used up its quota for
-  it, else `not_preferred` when only an access outside the preference would offer it, else `no_access` when an access
+  it, else `dfx_setting` when only a DFX access the caller's fallback settings bar would offer it, else
+  `not_preferred` when only an access outside the preference would offer it, else `no_access` when an access
   the catalog allows for it is missing, else `not_offered` -, `until` (for `quota_used_up` the earliest known release
   among those accesses, else null) and `selectable` (`available` or `quota_used_up`: a person may choose the model, a
   used-up one runs once its quota is free again).
@@ -74,6 +81,7 @@ CATALOG_KIND = {
 AVAILABLE = "available"
 NOT_OFFERED = "not_offered"
 NOT_PREFERRED = "not_preferred"
+DFX_SETTING = "dfx_setting"
 NO_ACCESS = "no_access"
 QUOTA = "quota_used_up"
 USABLE = "usable"
@@ -215,6 +223,24 @@ def _preferred(entry: dict[str, Any], walked: frozenset[str]) -> dict[str, Any]:
     return _entry(entry["kind"], available=False, reason=NOT_PREFERRED)
 
 
+def _crossing(found: list[dict[str, Any]], walked: frozenset[str], accesses: dict[str, Any]) -> list[dict[str, Any]]:
+    """The runner's crossing rules (module docstring): a DFX access the fallback settings bar is `dfx_setting`."""
+    own = any(kind in walked and accesses[kind] for kind in ("subscription", "api_key"))
+    pool = next(entry for entry in found if entry["kind"] == "operator")
+    pool_used_up = "operator" in walked and pool["reason"] == QUOTA
+    barred = set()
+    if own and not accesses["own_to_dfx"]:
+        barred = {"operator", "platform"}
+    elif pool_used_up and not accesses["operator_to_platform"]:
+        barred = {"platform"}
+    return [
+        _entry(entry["kind"], available=False, reason=DFX_SETTING)
+        if entry["kind"] in barred and (entry["available"] or entry["reason"] == QUOTA)
+        else entry
+        for entry in found
+    ]
+
+
 def _summary(found: list[dict[str, Any]]) -> tuple[str, str | None]:
     """The model's `state` and `until` for a picker (module docstring) from its accesses."""
     if any(entry["available"] for entry in found):
@@ -223,7 +249,7 @@ def _summary(found: list[dict[str, Any]]) -> tuple[str, str | None]:
     if used:
         known = [parse_time(entry["until"]) for entry in used if entry["until"] is not None]
         return QUOTA, format_time(min(known)) if known else None
-    for reason in (NOT_PREFERRED, NO_ACCESS):
+    for reason in (DFX_SETTING, NOT_PREFERRED, NO_ACCESS):
         if any(entry["reason"] == reason for entry in found):
             return reason, None
     return NOT_OFFERED, None
@@ -243,7 +269,7 @@ def _model(
         else:
             found.append(_entry(kind, available=accesses[kind], reason=NO_ACCESS))
     walked = PREFERRED.get(accesses["preference"], PREFERRED["auto"])
-    found = [_preferred(entry, walked) for entry in found]
+    found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
     state, until = _summary(found)
     return {
         "model_id": model,
@@ -272,13 +298,17 @@ def org_models(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`."""
     settings = connection.execute(
-        "SELECT COALESCE(model_access, 'auto'), model_id FROM hub.user_settings WHERE user_id = %s", (user,)
+        "SELECT COALESCE(model_access, 'auto'), model_id, COALESCE(fallback_own_to_dfx, false),"
+        " COALESCE(fallback_operator_to_platform, true) FROM hub.user_settings WHERE user_id = %s",
+        (user,),
     ).fetchone()
     granted = platform is not None and platform.operator_subscribed(str(org))
     shared = shared_with(connection, org, granted)
     pool = (quotas.operator_files(connection, org) if granted else []) + shared
     accesses = {
         "preference": "auto" if settings is None else settings[0],
+        "own_to_dfx": False if settings is None else settings[2],
+        "operator_to_platform": True if settings is None else settings[3],
         "user": user,
         "subscription": _record(connection, user, "claude_subscription")
         and user not in duplicate_owners(connection, [user]),
