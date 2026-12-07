@@ -358,10 +358,9 @@ def test_a_message_without_secrets(logs: Logs) -> None:
     login = logs.ops.hub.app.state.hub.config.loki
     assert routes.plain(None, login) == ""
     assert routes.plain(f"{USER}:{PASSWORD}\n" + "x" * 700, login) == "[hidden]:[hidden] " + "x" * 582
-    # the bound of the message may cut a secret in two: its start is dropped as well
-    assert routes.plain("refused " + PASSWORD[:7], login) == "refused"
-    assert routes.plain("refused " + USER[:-1], login) == "refused"
     assert routes.plain("refused " + PASSWORD, login) == "refused [hidden]"
+    # a short message ending in the first letter of the user stays as the store sent it
+    assert routes.plain("syntax error near a", login) == "syntax error near a"
 
 
 def test_a_message_is_bounded_before_it_is_scrubbed() -> None:
@@ -378,7 +377,8 @@ def test_a_cut_secret_does_not_reach_the_session(logs: Logs, store: LogStore) ->
     _task, session, operation = ready(logs)
     store.status, store.body = 400, b"x" * (client.MAX_MESSAGE_BYTES - 5) + PASSWORD.encode()
     message = logs.answer(operation, session)["message"]
-    assert PASSWORD[:5] not in message and message.endswith("x.")
+    assert PASSWORD[:5] not in message
+    assert message == "The log store refused the query: " + "x" * routes.MAX_MESSAGE + "."
 
 
 def test_a_store_that_takes_too_long_ends_at_the_deadline(

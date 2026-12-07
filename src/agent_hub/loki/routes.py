@@ -69,18 +69,12 @@ class ReleaseRequest(BaseModel):
     enabled: bool
 
 
-def _without_start(text: str, secret: str) -> str:
-    """`text` without a trailing start of `secret`: the bound of `client._message` may have cut the secret in two."""
-    size = next((size for size in range(len(secret) - 1, 0, -1) if text.endswith(secret[:size])), 0)
-    return text[: len(text) - size]
-
-
 def plain(text: str | None, login: LokiLogin) -> str:
-    """A message of the store for the session: no secret of the login (nor the start of one at its cut end),
-    printable ASCII, bounded."""
+    """A message of the store for the session: no secret of the login, printable ASCII, bounded. A secret the
+    4096-byte bound of `client._message` cut in two lies far beyond the `MAX_MESSAGE` characters kept here."""
     found = text or ""
     for secret in (login.password, login.user):
-        found = _without_start(found.replace(secret, HIDDEN), secret)
+        found = found.replace(secret, HIDDEN)
     found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
     return found[:MAX_MESSAGE]
 

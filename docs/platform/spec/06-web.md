@@ -2440,6 +2440,8 @@ of them (`14-community.md` §4.2).
   and, with a write release, the composer of an existing task. The view refreshes by polling (no org live channel).
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.
+- **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform
+  log); the owed-rotation job rotates released workgroups the hub lists in `rotation_pending` after a person left.
 
 ### 12.8b Production logs (ADR-734, LOKI-01)
 
@@ -2450,8 +2452,6 @@ of them (`14-community.md` §4.2).
   (`GET /v1/workgroups/{wg}/logs`, paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`;
   `web/src/core/wg-settings/productionLogs.ts`). The agent tool does the same with
   `agent-platform wg logs --wg <id> [--on|--off]`.
-- **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform
-  log); the owed-rotation job rotates released workgroups the hub lists in `rotation_pending` after a person left.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 
