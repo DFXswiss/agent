@@ -15,7 +15,7 @@ that matches a line decides its window):
   Python exception (`ValueError: ...`, `AssertionError`).
 
 Each line loses the time prefix, ANSI colours and control characters; a line longer than `LINE_CHARS` is cut. Windows
-that touch are joined. A log without any marker yields its last `TAIL_LINES` lines.
+that overlap are joined, adjacent ones stay apart. A log without any marker yields its last `TAIL_LINES` lines.
 
 **Bounds**: one job's excerpts hold at most `lines` lines and `size` bytes (`JOB_LINES`, `JOB_BYTES` by default). The
 first half of the budget keeps the first windows (the first failure is usually the cause), the second half the last

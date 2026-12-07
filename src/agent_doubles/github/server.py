@@ -234,7 +234,7 @@ _PARAM_PATTERNS = {
 
 @dataclass(frozen=True)
 class Route:
-    """One route: method, path template, area (``login``, ``api``, ``codeload``) and handler name."""
+    """One route: method, path template, area (``login``, ``api``, ``codeload``, ``logs``) and handler name."""
 
     method: str
     template: str
