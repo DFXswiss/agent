@@ -2499,7 +2499,9 @@ Pipeline for every `request_operation`:
    writes); `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
    `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
-   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
+   `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
+   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
    upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
