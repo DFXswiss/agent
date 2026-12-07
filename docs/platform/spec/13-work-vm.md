@@ -884,6 +884,11 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   ended run_id= state= exit_code= output_bytes= logged=`.
 
 ### 12.2a A test run on a device with room (ADR-631 §8)
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the session's guest reads the size declaration and seals the workspace copy with the run's parameters to the
+> guest of the run's VM on the target device; neither runner seals or opens it with the workgroup key, and the
+> result takes the path of the other results of `test.run`. Until then this section describes today's state.
+
 Until ADR-631 a run always started on the device of its session and waited in that device's queue. Now, while the hub
 sends `capacity_move` (behind `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged), a run
 whose device would not start its VM now may run on another device:

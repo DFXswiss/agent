@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-012 (the runner's formal checks), ADR-059, ADR-076 §3, ADR-080 §1 and §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-012 (the runner's formal checks), ADR-059, ADR-076 §3, ADR-080 §1 and §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-631 (§7 with addendum item 5, §8), ADR-640 §4.1, ADR-101, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -793,6 +793,10 @@ path is removed only after every running session moved over by itself.
   [ADR-655](655-full-suite-after-review-1.md) §3 and §4: with the last steps of P7 the session's guest reads the size
   declaration and makes the refusals and the hold, and hands the runner the outcome; the runner no longer reads the
   script or the command, and the central executor answers `review` for the CI controller's hold (section 4a).
+- [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (§7 with addendum item 5, §8): the prompt, the
+  instructions and the answer of a remote child are sealed between the two guests, and the workspace copy of a
+  handed-over test run and the head archive of a handed-over CI check are not sealed or opened by a runner with the
+  workgroup key, with the last steps of P7; which device runs them stays as decided there (section 4a).
 - [ADR-640](640-business-agent.md) §4.1 and [ADR-101](101-agent-vault.md) (both Proposed): an operation that uses a
   credential - `report.mail` with the mailbox record, every tool that uses a vault item - is executed by the central
   executor for sessions on platform devices, never by the runner (section 4).
