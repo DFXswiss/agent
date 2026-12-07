@@ -172,6 +172,18 @@ also opens that page of the chosen one.
 - "Connect GitHub" (`GithubConnect`) stands where a step needs the connection – the composer, a pull request's row,
   the waiting card of the conversation in both looks – and on the page "Connections" (KOR-25, ADR-066): an action at
   the place of need; the state of the connection is shown on "Connections" only.
+- The line of an entry's pull requests on Home (`PullLine`) and the tab "Pull requests" of the task: the situation
+  view (HOT-53) names per entry the state of its linked pull requests and offers "Fix conflicts" where the next step
+  is decided, each line linking to the tab; the tab is the task's list of its pull requests with "Paste a
+  pull-request address". Removing the line would take the action from the place of need.
+- The session tree of an opened entry on Home and of an agent on "People" (`SessionTree`) and the tab "Sessions": the
+  situation view shows who works on the entry now (handle, state, who triggered it, purpose) for the decision at
+  hand; the tab "Sessions" is the task's list where a session is chosen and opened, with its tokens and cost.
+- An operation in the conversation and on the tab "Operations" (`CardBody`), and the summary of a test run in its
+  operation card (`TestRunLine`, in both looks of the conversation): the conversation shows each operation at its
+  time as an event of the session, the tab is the task's register of operations with its filters and drawer; the
+  operation card of a `test.run` names the outcome of the request with "Open log", the run's own card shows the run
+  while it runs. Removing either would take a function from the conversation or the register.
 - The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section
   shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
   limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
