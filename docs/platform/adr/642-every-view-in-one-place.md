@@ -178,12 +178,14 @@ also opens that page of the chosen one.
   on the page "Model access", and the sections where a record is used (GitHub and "Mailboxes" on "Connections", the
   personal rules on "Preferences", the own subscription on the overview): the register lists the account's credential
   records one per kind – kind, version, change time, "not verifiable", delete – beside the credentials of model access
-  it was built for (06-web.md §8.2); the further mailboxes and the several Claude subscriptions are listed only on
-  "Mailboxes" and "Manage subscriptions". The form `Mailbox` and the section "Mailboxes" (the mailboxes the platform
+  it was built for (06-web.md §8.2); the further mailboxes and the several Claude subscriptions are not in this
+  register: their records are on "Mailboxes" and "Manage subscriptions" (the overview shows the subscriptions'
+  readings). The form `Mailbox` and the section "Mailboxes" (the mailboxes the platform
   reads for sessions, KOR-74) both set, change and check the same record, the mailbox of the automatic login (ADR-099
   §2): the form is the action at the place of need – where the automatic login of the Claude subscription
   (`LoginFlow`) is set up, which reads that record – like "Connect GitHub" above; "Mailboxes" is the place of every
-  mailbox of the account, with the login's mailbox marked. Removing either would take the register or that step of the login's setup away.
+  mailbox of the account, with the login's mailbox marked. Removing either would take the register or that step of
+  the login's setup away.
 - The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions. The same facts at
@@ -214,8 +216,9 @@ also opens that page of the chosen one.
 `web/tests/ui/one-place.test.tsx` checks that every route has exactly one place in the tree (a navigation entry, or one
 of the named pages outside the main navigation), that every category has pages and every settings section a page with
 its route, that every listed view is rendered by its one module, that every view component rendered by several modules
-is named with its reason, and that a link to the one place of a view comes only from the listed places. A new view or
-link is added to the check in the same change.
+is named with its reason, and that a link to the one place of a view comes only from the listed places. A link counts
+also when a module takes it from a helper that returns the path (`LINK_HELPERS`, for example `loginPath`): the check
+reads the paths the helper's body names. A new view, link or link helper is added to the check in the same change.
 
 ## Consequences
 

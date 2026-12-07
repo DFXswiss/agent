@@ -189,13 +189,21 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/usage': ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
-  '/subscriptions/access': ['src/ui/screens/home/Actions.tsx', 'src/ui/task-tabs/chat/ModelAccessCard.tsx'],
+  '/subscriptions/access': [
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/task-tabs/chat/ModelAccessCard.tsx',
+    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
+  ],
+  '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
@@ -217,10 +225,22 @@ const code = (text: string): string =>
     .filter((line) => !/^\s*\/\//.test(line))
     .join('\n');
 
-const FILES = sources(join(WEB_DIR, 'src/ui')).map((full) => ({
-  path: relative(WEB_DIR, full).split('\\').join('/'),
-  text: code(readFileSync(full, 'utf8')),
-}));
+/** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names. */
+const LINK_HELPERS: Readonly<Record<string, string>> = {
+  loginPath: 'src/core/subscriptions/subscriptions.ts',
+};
+
+/** The body of the exported function `name` in the module at `path` (to the first line that closes it). */
+const helperBody = (name: string, path: string): string =>
+  new RegExp(`export function ${name}\\([\\s\\S]*?\\n\\}`).exec(code(readFileSync(join(WEB_DIR, path), 'utf8')))![0];
+
+const FILES = sources(join(WEB_DIR, 'src/ui')).map((full) => {
+  const text = code(readFileSync(full, 'utf8'));
+  const helpers = Object.entries(LINK_HELPERS)
+    .filter(([name]) => new RegExp(`\\b${name}\\(`).test(text))
+    .map(([name, path]) => helperBody(name, path));
+  return { path: relative(WEB_DIR, full).split('\\').join('/'), text, links: [text, ...helpers].join('\n') };
+});
 
 /** The modules that render `<name`. */
 const renderers = (name: string): string[] =>
@@ -302,7 +322,7 @@ describe('every view in one place', () => {
     const found: Record<string, string[]> = {};
     for (const file of FILES) {
       if (/\/screens\/[^/]+\/routes\.tsx$/.test(file.path)) continue;
-      for (const match of file.text.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
+      for (const match of file.links.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
         const literal = match[2]!.replace(/\$\{[^}]*\}/g, ':p');
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
         const path = literal.split(/[?#]/)[0]!;
