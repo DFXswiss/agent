@@ -22,6 +22,8 @@ UPGRADE = {
     "state": "waiting",
     "holds": [{"reason": "session_active", "session_id": uuid7(), "since": SINCE}],
     "sessions": [],
+    "status": "held",
+    "without_state": [],
 }
 
 

@@ -467,10 +467,10 @@ None beyond ADR-001.
 
 ## Addendum E-58 (2026-12-04): the hub serves the effective default and takes "automatic"
 
-Owner's rule E-58 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
-gehört." The web client checked a stored default against the devices and VMs it had loaded (the rule of section 6),
-and "Automatic" over a workgroup default needed a second request (`PUT /v1/tasks/{task}/placement` after
-`POST /v1/tasks`).
+Owner's rule E-58 ([KONZEPT](../KONZEPT.md), 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet
+wird, was ins Backend gehört." The web client checked a stored default against the devices and VMs it had loaded (the
+rule of section 6), and "Automatic" over a workgroup default needed a second request
+(`PUT /v1/tasks/{task}/placement` after `POST /v1/tasks`).
 
 - `GET /v1/workgroups/{wg}` and `GET`/`PUT /v1/workgroups/{wg}/placement` serve, next to the stored `placement`,
   `effective_placement` (the default as new tasks get it, the same function the scheduler uses for a new task,

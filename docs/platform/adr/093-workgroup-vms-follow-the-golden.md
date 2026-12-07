@@ -482,9 +482,9 @@ its session paused would be ended by `limactl stop`.
 
 ## Addendum E-58 (2026-12-04): the hub serves the switch status and the sessions without state
 
-Owner's rule E-58 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
-gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at the next pass or is
-held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
+Owner's rule E-58 ([KONZEPT](../KONZEPT.md), 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet
+wird, was ins Backend gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at
+the next pass or is held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
 
 - `GET /v1/workgroups/{wg}` (`devices[].vms[].upgrade`) and `POST /v1/workgroups/{wg}/vms/{vm}/switch` (`upgrade`)
   serve the reported status with `status` (`switching`; `moves`: waiting without holds; `held`) and
