@@ -6,6 +6,7 @@ import {
   EMPTY_SET,
   type FieldDef,
   type FieldValue,
+  LABELS_PER_TASK,
   loadFieldDefs,
   readTaskFields,
   scanScopes,
@@ -18,7 +19,9 @@ import {
   selectFieldsLocked,
   selectTaskFields,
   type TaskFieldSet,
+  TEXT_MAX,
   TOPIC_OPTIONS_MAX,
+  VALUES_MAX,
   valueFits,
 } from '../../../core/tasks/fields';
 import { type Label, loadLabels, selectLabels } from '../../../core/tasks/labels';
@@ -288,7 +291,7 @@ export function valueError(
     invalid: 'ticketing.value.invalid',
     failed: 'tickets.panel.failed',
   },
-  /** The locale of the numbers a limit text names (`options_too_many`). */
+  /** The locale of the numbers a limit text names (`options_too_many`, `labels_too_many`, `values_too_many`, …). */
   locale: Locale = DEFAULT_LOCALE,
 ): string {
   switch (code) {
@@ -307,13 +310,13 @@ export function valueError(
     case 'ticketing_unsupported':
       return t('ticketing.unsupported');
     case 'labels_too_many':
-      return t('ticketing.labels.too-many');
+      return t('ticketing.labels.too-many', { max: formatNumber(LABELS_PER_TASK, locale) });
     case 'values_too_many':
-      return t('ticketing.value.too-many');
+      return t('ticketing.value.too-many', { max: formatNumber(VALUES_MAX, locale) });
     case 'options_too_many':
       return t('ticketing.fields.options-too-many', { max: formatNumber(TOPIC_OPTIONS_MAX, locale) });
     case 'text_invalid':
-      return t('ticketing.value.text-invalid');
+      return t('ticketing.value.text-invalid', { max: formatNumber(TEXT_MAX, locale) });
     case 'request_invalid':
       return t(keys.invalid);
     case 'range_invalid':

@@ -15,8 +15,11 @@ import {
   FIELD_NAME_MAX,
   type FieldDef,
   type FieldValue,
+  LABELS_PER_TASK,
   OPTIONS_MAX,
+  TEXT_MAX,
   TOPIC_OPTIONS_MAX,
+  VALUES_MAX,
 } from '../../src/core/tasks/fields';
 import { filterKey } from '../../src/core/tasks/filters';
 import { loadTasks } from '../../src/core/tasks/list';
@@ -130,7 +133,9 @@ describe('the field kit', () => {
       expect(valueError(tt, title, code)).toBe('ticketing.ref.locked');
     }
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
-    expect(valueError(tt, title, 'values_too_many')).toBe('ticketing.value.too-many');
+    expect(valueError(tt, title, 'values_too_many', undefined, 'de')).toBe(
+      `ticketing.value.too-many {"max":"${formatNumber(VALUES_MAX, 'de')}"}`,
+    );
     // the options of all fields of a topic together, the number in the locale's form
     expect(valueError(tt, title, 'options_too_many')).toBe(
       `ticketing.fields.options-too-many {"max":"${formatNumber(TOPIC_OPTIONS_MAX, 'en')}"}`,
@@ -140,8 +145,12 @@ describe('the field kit', () => {
     );
     // the refusals of `writeTaskFields` before anything is sent (a set the panel reads never holds them: such a newest
     // set is locked), named by their cause
-    expect(valueError(tt, title, 'labels_too_many')).toBe('ticketing.labels.too-many');
-    expect(valueError(tt, title, 'text_invalid')).toBe('ticketing.value.text-invalid');
+    expect(valueError(tt, title, 'labels_too_many')).toBe(
+      `ticketing.labels.too-many {"max":"${formatNumber(LABELS_PER_TASK, 'en')}"}`,
+    );
+    expect(valueError(tt, title, 'text_invalid')).toBe(
+      `ticketing.value.text-invalid {"max":"${formatNumber(TEXT_MAX, 'en')}"}`,
+    );
     expect(valueError(tt, title, 'forbidden')).toBe('tickets.panel.failed {"reason":"title of forbidden"}');
   });
 
