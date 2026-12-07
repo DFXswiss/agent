@@ -567,6 +567,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -2351,6 +2352,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],

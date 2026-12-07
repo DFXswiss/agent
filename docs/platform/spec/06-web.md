@@ -125,7 +125,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5) | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -1215,6 +1215,33 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`.
+
+### 5.6a CI (`/o/:org/t/:task?tab=ci`, one head: `?tab=ci&run=<run>`, [ADR-691](../adr/691-ci-check-page.md))
+
+- **What.** The checks of `.agent/ci.json` that the platform's own CI ran for the task's pull request heads
+  (spec 16 §18.1): one block per head (run), newest first, with repository, number and the first 12 characters of the
+  commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
+  when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
+  cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
+  ended (the log viewer of §5.2, text only, one page at a time). There is no live log: a running check shows "After
+  the end".
+- **Source.** The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
+  kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
+  body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+- **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
+  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so. A restarted
+  controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
+  run of another device never replaces one), and an older run reached by its address - its pages are read together
+  with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
+- **Untrusted content.** Repository, check name, commit and codes are checked against the contract's patterns and
+  closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
+- **Volume** (ADR-086): the runs are a windowed list (`task.ci`, 20 rows per move, at most 100 rendered); the checks
+  of one run are at most 20. The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
+  volume gate measures the tab and the list (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
+- Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
+  `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
+  `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
+  `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
 
 ## 6. Whiteboards and notifications
 
