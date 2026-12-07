@@ -212,7 +212,22 @@ describe('filters', () => {
     expect(matchesFilter(range('2026-01-01', ''), 20260301)).toBe(false);
     expect(matchesFilter(range('2026-01-01', ''), 'soon')).toBe(false);
     expect(matchesFilter(range('1', '2026-12-31'), 3)).toBe(false);
-    expect(matchesFilter(range('1.5', ''), 3)).toBe(false);
+    // the table applies exactly the bounds a saved view keeps (`filtersBody`): a bound of no form counts as empty
+    expect(matchesFilter(range('1.5', ''), 3)).toBe(true);
+    expect(matchesFilter(range('1.5', '5'), 3)).toBe(true);
+    expect(matchesFilter(range('1.5', '5'), 6)).toBe(true);
+    expect(matchesFilter(range('2026-1', '2026-01-31'), '2026-03-01')).toBe(false);
+    expect(matchesFilter(range('2026-1', '2026-01-31'), '2026-01-02')).toBe(true);
+    // the task number by task numbers (1 or more), creation and last activity by days only
+    const number = (min: string, max: string): ColumnFilter => ({ column: 'number', kind: 'range', min, max });
+    expect(matchesFilter(number('0', '2'), 1)).toBe(true);
+    expect(matchesFilter(number('0', '2'), 3)).toBe(false);
+    expect(matchesFilter(number('1.5', ''), 7)).toBe(true);
+    expect(matchesFilter(number('2026-01-01', ''), 7)).toBe(true);
+    const activity = (min: string, max: string): ColumnFilter => ({ column: 'activity', kind: 'range', min, max });
+    expect(matchesFilter(activity('5', ''), '2026-11-21T10:00:00.000Z')).toBe(true);
+    expect(filterSet(activity('5', ''))).toBe(false);
+    expect(filterSet(number('0', ''))).toBe(false);
     // a time (created, last activity) by its calendar day in the reader's own time zone (`view_date_range`): the whole
     // local day of each bound counts, on either side of local midnight
     const day = (min: string, max: string): ColumnFilter => ({ column: 'created', kind: 'range', min, max });
@@ -226,6 +241,10 @@ describe('filters', () => {
     expect(matchesFilter(day('2026-11-22', ''), local(0, 1, 22))).toBe(true);
     expect(localDay(local(0, 1, 22))).toBe('2026-11-22');
     expect(localDay(local(23, 59))).toBe('2026-11-21');
+    // the year in four digits, as a bound is written (`YYYY-MM-DD`)
+    const early = new Date(2000, 0, 5, 12, 0);
+    early.setFullYear(999);
+    expect(localDay(early.toISOString())).toBe('0999-01-05');
     expect(matchesFilter(bool('yes'), true)).toBe(true);
     expect(matchesFilter(bool('yes'), false)).toBe(false);
     expect(matchesFilter(bool('no'), false)).toBe(true);

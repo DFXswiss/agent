@@ -122,10 +122,10 @@ export const searchText = (text: string): string => folded(text.normalize('NFKC'
 
 const two = (value: number) => String(value).padStart(2, '0');
 
-/** The calendar day `YYYY-MM-DD` of an ISO time in the reader's local time zone. */
+/** The calendar day `YYYY-MM-DD` of an ISO time in the reader's local time zone (the year in four digits). */
 export function localDay(iso: string): string {
   const date = new Date(iso);
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  return `${String(date.getFullYear()).padStart(4, '0')}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
 const INTEGER_RE = /^[+-]?[0-9]+$/;
@@ -144,6 +144,26 @@ function ranged(value: CellValue, numbers: boolean): number | string | null {
   return isDate(value) ? value : isTime(value) ? localDay(value) : null;
 }
 
+/**
+ * The bounds a range filter applies, exactly those a saved view keeps of it (`views.ts`, `rangeBody` and
+ * `fieldBody`), so the table shows what the view will show: the number by task numbers (1 or more), creation and last
+ * activity by days, a custom field by integers when every bound is empty or an integer, else by its days. A bound that
+ * is not of that form (`1.5` of a number input, a partly typed day) counts as empty; null when no bound is left.
+ */
+function rangeBounds(filter: Extract<ColumnFilter, { kind: 'range' }>): [string, string, boolean] | null {
+  const sides = [stripped(filter.min), stripped(filter.max)];
+  const integer = (side: string) => INTEGER_RE.test(side);
+  const numbers =
+    filter.column === 'number' ||
+    (filter.column !== 'created' &&
+      filter.column !== 'activity' &&
+      sides.every((side) => side === '' || integer(side)));
+  const kept = (side: string) =>
+    numbers ? integer(side) && (filter.column !== 'number' || Number(side) >= 1) : isDate(side);
+  const [low, high] = sides.map((side) => (kept(side) ? side : ''));
+  return low === '' && high === '' ? null : [low!, high!, numbers];
+}
+
 /** Whether `value` passes `filter` (an empty filter passes everything). */
 export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
   switch (filter.kind) {
@@ -159,11 +179,9 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
       return filter.column === 'labels' ? filter.values.every(wanted) : filter.values.some(wanted);
     }
     case 'range': {
-      const [low, high] = [stripped(filter.min), stripped(filter.max)];
-      if (low === '' && high === '') return true;
-      // bounds of one type: integers (a number range) or days (a day range); a bound of neither lies nothing in range
-      const numbers = [low, high].every((side) => side === '' || INTEGER_RE.test(side));
-      if (!numbers && ![low, high].every((side) => side === '' || isDate(side))) return false;
+      const bounds = rangeBounds(filter);
+      if (bounds === null) return true;
+      const [low, high, numbers] = bounds;
       const held = ranged(value, numbers);
       if (held === null) return false;
       const bound = (side: string) => (side === '' ? null : numbers ? Number(side) : side);
@@ -183,7 +201,7 @@ export function filterSet(filter: ColumnFilter): boolean {
     case 'options':
       return filter.values.length > 0;
     case 'range':
-      return stripped(filter.min) !== '' || stripped(filter.max) !== '';
+      return rangeBounds(filter) !== null;
     default:
       return true;
   }
