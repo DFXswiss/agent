@@ -6,7 +6,7 @@ import { bodyJson } from '../../src/core/encoding/json';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { formatTime } from '../../src/core/encoding/time';
 import { b64uDecode } from '../../src/core/encoding/b64u';
-import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/invite';
+import { inviteSecrets, openPackage, parseCode, signLookup } from '../../src/core/crypto/invite';
 import { newHeader, sealEvent } from '../../src/core/crypto/event';
 import { Secret } from '../../src/core/crypto/secret';
 import { buildBatch } from '../../src/core/log/rotation';
@@ -26,7 +26,7 @@ export async function joinWithCode(user: PageUser, origin: string, code: string,
   const response = await fetch(new URL('/v1/invites/lookup', origin), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ invite_id: secrets.inviteId }),
+    body: JSON.stringify({ invite_id: secrets.inviteId, lookup_sig: await signLookup(secrets) }),
   });
   if (response.status !== 200) throw new Error(`lookup: ${response.status} ${await response.text()}`);
   const lookup = (await response.json()) as Lookup;
