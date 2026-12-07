@@ -400,7 +400,7 @@ def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(
     # a new head supersedes the old one and is served by the rule again
     github.open = [Pull(9, NEW, "main", head_ref="develop", same_repository=True)]
     _tick(control)
-    assert (SHA, "agent/unit", "error", f"[{VERSION}] {aggregate.SUPERSEDED}", page) in github.statuses
+    assert (SHA, "agent/unit", "error", SUPERSEDED, page) in github.statuses
     assert control.heads[(REPO, 9)].sha == NEW
     assert control.heads[(REPO, 9)].reviewed
     ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
@@ -519,7 +519,7 @@ def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
 
 def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    bad =b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    bad = b'{"checks": [{"name": "Bad", "command": "x"}]}'
     github.files["develop"] = bad
     github.fail["status"] = ["server_error"]
     _tick(control)
@@ -554,7 +554,7 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
 
 def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
     control, link, github, _clock, _logs = _controller(tmp_path)
-    github.files[SHA] = json.dumps(
+    github.files["develop"] = json.dumps(
         {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint"}]}
     ).encode()
     link.fits["standard"] = False
@@ -655,7 +655,7 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)  # back to the first head: it is checked again, and the new head's checks end
     assert ("cancel", {"check_id": "ck-000000000003", "reason": "superseded"}) in link.calls
-    assert (NEW, "agent/unit", "error", f"{STAMP}{aggregate.SUPERSEDED}", control.page_of(new)) in github.statuses
+    assert (NEW, "agent/unit", "error", SUPERSEDED, control.page_of(new)) in github.statuses
 
 
 def _mode_controller(tmp_path: Path, statuses: str) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
@@ -1216,7 +1216,7 @@ def test_the_superseded_status_of_a_check_links_to_the_page_of_its_head(tmp_path
     page = control.page_of(_head(control))
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
-    superseded = [status for status in github.statuses if status[0] == SHA and status[3] == aggregate.SUPERSEDED]
+    superseded = [status for status in github.statuses if status[0] == SHA and status[3] == SUPERSEDED]
     contexts = {"agent/unit", "agent/lint"} | ({"agent/ci"} if statuses == "both" else set())
     assert {status[1] for status in superseded} == contexts
     assert {status[4] for status in superseded} == {page}

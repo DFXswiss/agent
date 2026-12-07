@@ -401,7 +401,7 @@ async def guarded_push(request: PrecheckRequest) -> PrecheckResult:
     return found
 
 
-def gate_reads(settings: WorkgroupSettings, gate: bool) -> frozenset[str]:
+def gate_reads(settings: WorkgroupSettings, gate: Gate | None) -> frozenset[str]:
     """What `_decide` reads beyond the pull request for a company account's App (ADR-681 section 2): the commits and
     reviews of the pull request (`pull_requests`) for separate duties, verdicts and GitHub approvals; the check runs
     and the status (`checks`, `statuses`) for green checks and agent CI's gate."""
@@ -409,7 +409,7 @@ def gate_reads(settings: WorkgroupSettings, gate: bool) -> frozenset[str]:
     found: set[str] = set()
     if settings.separate_duties or wanted.passed_verdicts > 0 or wanted.github_approvals > 0:
         found.add("pull_requests")
-    if wanted.checks_green or gate:
+    if wanted.checks_green or gate is not None:
         found.update(("checks", "statuses"))
     return frozenset(found)
 

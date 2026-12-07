@@ -152,7 +152,7 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
     value that is not a slug is refused and changes nothing."""
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        assert area.app_login is None
+        assert (area.app_login,) == (None,)  # no narrowing: the call below changes it
         assert await area.handle("app", {"slug": "example-agent-ci"}) == {}
         assert area.app_login == "example-agent-ci[bot]"
         for bad in ({}, {"slug": 5}, {"slug": "Agent CI"}, {"slug": "example-agent-ci[bot]"}):
