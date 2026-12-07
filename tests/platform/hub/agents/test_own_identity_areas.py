@@ -7,8 +7,10 @@ binds its user."""
 
 from __future__ import annotations
 
+import threading
 import uuid
 
+import httpx
 import pytest
 
 from agent_hub.agents import store
@@ -209,8 +211,11 @@ def test_the_agent_is_a_community_author_of_its_own(community: Community, publis
     }
     audit = rows(hub, "SELECT actor_id, agent_id FROM hub.audit WHERE action = 'community.post'")
     assert audit == [(uuid.UUID(person.id), own.agent.agent_id)]
+    assert described["moderator"] is False
     # the agent of a moderator moderates with its user's right; its own messages it deletes as their author
     community.moderator(person)
+    # and it is described with its user's role, so no client offers to mute it (the hub refuses that)
+    assert founder.get("/v1/community/messages").json()["authors"][own.actor.id]["moderator"] is True
     founder_post = founder.post()
     assert founder_post.status_code == 200
     message_id = founder.sent[-1]["header"]["id"]
@@ -309,6 +314,39 @@ def test_a_mute_named_through_an_agent_binds_its_user(community: Community, publ
     _mine, deputy = community_agent(community, founder)
     deputy.join()
     assert founder.client.put(f"/v1/community/mutes/{deputy.id}", json={}).json() == {"error": "forbidden"}
+
+
+def test_concurrent_mutes_of_one_person_through_different_ids_change_it_once(
+    community: Community, published: MemoryPublisher
+) -> None:
+    """Two moderators who mute the user and its agent at the same moment change the person once: one audit row and
+    one frame (KOR-26 decision 13: an idempotent repeat is not audited)."""
+    founder = community.founder()
+    community.moderator(founder)
+    second = community.member()
+    community.moderator(second)
+    person = community.holder(founder)
+    _own, agent = community_agent(community, person)
+    agent.join()
+    published.clear()
+    start = threading.Barrier(2)
+    answers: list[httpx.Response] = []
+
+    def attempt(moderator: Member, target: str) -> None:
+        start.wait()
+        answers.append(moderator.client.put(f"/v1/community/mutes/{target}", json={}))
+
+    threads = [
+        threading.Thread(target=attempt, args=(founder, person.id)),
+        threading.Thread(target=attempt, args=(second, agent.id)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [answer.json() for answer in answers] == [{"muted": True}, {"muted": True}]
+    assert community.world.rows("SELECT count(*) FROM hub.audit WHERE action = 'community.mute'") == [(1,)]
+    assert [item.audience for item in published.items()] == [Audience("user", uuid.UUID(person.id))]
 
 
 def test_an_agent_shares_its_users_community_limits(community: Community) -> None:

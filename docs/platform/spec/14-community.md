@@ -89,7 +89,7 @@ that fails any check shows "Message could not be verified", never its content. V
 | `POST /v1/community/requests/wraps` | holder | `{wraps:[{request, epoch, wrap, sig}]}` (≤ 100) → `{stored, skipped}`; a request that is gone, already wrapped or rejected the caller is skipped; publishes `community {change:"key"}` to each requester |
 | `POST /v1/community/request/reject` | `user` with a wrapped request | `{}` → `{rejected:true}`; clears the wrap, records the wrapper |
 | `POST /v1/community/wraps` | member | `{epoch, wrap, sig}` (self-wrap of the current epoch, `recipient` = caller) → `{epoch}`; only after a holder wrapped the epoch for the caller's request (rule C1, else `403 forbidden`); removes the caller's request; idempotent once stored |
-| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before}`; `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null}` |
+| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before}` (for an own-identity agent `moderator` is its user's role); `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null}` |
 | `POST /v1/community/messages` | holder, member, not muted | `{message}` → `{seq, replayed?}`; idempotent by `header.id` (same bytes → `replayed:true`; other bytes or a deleted ID → `409 id_conflict`) |
 | `DELETE /v1/community/messages/{id}` | author, or `community:moderator` | → `{deleted:"author"\|"moderator"}`; an already deleted message answers the same (idempotent) |
 | `PUT /v1/community/read` | member | `{seq}` → `{last_read_seq}`; the position never moves back nor beyond the newest message |
@@ -140,7 +140,7 @@ New audience `all`: every open `GET /v1/stream` of every user, whichever `org` i
 
 | Frame | Data |
 |---|---|
-| `community` | `{change, seq}`: `message` (`seq` of the new message, to all), `delete` (`seq` of the removed message, to all), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the muted or unmuted user) |
+| `community` | `{change, seq}`: `message` (`seq` of the new message, to all), `delete` (`seq` of the removed message, to all), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the user the muted or unmuted principal acts for; its agents receive on that channel, ADR-082) |
 
 ## 6. Web (`06-web.md` additions)
 
@@ -176,7 +176,8 @@ like `agent-hub platform` (root-signed requests, pinned hub key). Output: one li
 Hub: every endpoint, check and error of §4 with real PostgreSQL, including a wrong-key rejection, a wrap of a
 non-holder, a wrap for a rejecting user, a request that names another user, `author` ≠ caller, re-posting a deleted
 ID, a muted user repeating an earlier post, two concurrent epoch creations, the lease and the frame coalescing, `key`
-and `mute` frames reaching only the affected user, the audit rows (no names), the backup tables, the column map
+and `mute` frames reaching only the affected user (for an agent: its user's channel), two concurrent mutes of one
+person through different IDs changing it once, the audit rows (no names), the backup tables, the column map
 (ADR-046), the org wrap endpoint refusing the `community` scope, and a zero-knowledge test that writes messages with
 canary text and names and scans every table of the hub database and the published frames for them. Contracts:
 schemas, fixtures, vectors in Python and TypeScript. Web: Vitest for the core (formats, store, job) at 100 %;

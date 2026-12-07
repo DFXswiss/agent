@@ -553,16 +553,19 @@ def agent_keys(connection: Connection, agent_id: UUID) -> tuple[bytes, bytes] | 
 def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, dict[str, Any]]:
     """The public description of own-identity agents (also revoked ones, whose messages stay readable): the agent's
     keys, generation and certificate and its user with the user's signing key (readers check the certificate and
-    show "Agent of <user>", ADR-082 section 1)."""
+    show "Agent of <user>", ADR-082 section 1); `moderator` is its user's role, as moderation is its user's and a
+    moderator's agent cannot be muted."""
     rows = connection.execute(
-        "SELECT a.id, a.user_id, a.kem_pub, a.sig_pub, a.gen, a.cert, i.sig_pub FROM hub.agent a"
-        " JOIN hub.user_identity i ON i.user_id = a.user_id WHERE a.id = ANY(%s::uuid[]) AND a.own_identity",
+        "SELECT a.id, a.user_id, a.kem_pub, a.sig_pub, a.gen, a.cert, i.sig_pub, m.user_id IS NOT NULL FROM hub.agent a"
+        " JOIN hub.user_identity i ON i.user_id = a.user_id"
+        " LEFT JOIN hub.community_moderator m ON m.user_id = a.user_id"
+        " WHERE a.id = ANY(%s::uuid[]) AND a.own_identity",
         (agent_ids,),
     ).fetchall()
     return {
         str(agent_id): {
             "sig_pub": b64u_encode(bytes(sig_pub)),
-            "moderator": False,
+            "moderator": bool(moderator),
             "agent": {
                 "user": str(user),
                 "user_sig_pub": b64u_encode(bytes(user_sig)),
@@ -571,7 +574,7 @@ def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, di
                 "cert": b64u_encode(bytes(cert)),
             },
         }
-        for agent_id, user, kem_pub, sig_pub, gen, cert, user_sig in rows
+        for agent_id, user, kem_pub, sig_pub, gen, cert, user_sig, moderator in rows
     }
 
 

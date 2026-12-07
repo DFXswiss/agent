@@ -90,17 +90,16 @@ def identity(connection: Connection, user: UUID) -> tuple[bytes, bytes] | None:
     return agent_keys(connection, user) if row is None else (bytes(row[0]), bytes(row[1]))
 
 
-def _member(connection: Connection, user: UUID, *, lock: bool = False) -> tuple[int, datetime | None] | None:
-    suffix = " FOR UPDATE" if lock else ""
+def _member(connection: Connection, user: UUID) -> tuple[int, datetime | None] | None:
     row = connection.execute(
-        f"SELECT last_read_seq, muted_at FROM hub.community_member WHERE user_id = %s{suffix}", (user,)
+        "SELECT last_read_seq, muted_at FROM hub.community_member WHERE user_id = %s", (user,)
     ).fetchone()
     return None if row is None else (int(row[0]), row[1])
 
 
-def require_member(connection: Connection, user: UUID, *, lock: bool = False) -> tuple[int, datetime | None]:
+def require_member(connection: Connection, user: UUID) -> tuple[int, datetime | None]:
     """`409 community_not_member` unless the user joined."""
-    found = _member(connection, user, lock=lock)
+    found = _member(connection, user)
     if found is None:
         raise HubError("community_not_member")
     return found
@@ -371,11 +370,16 @@ def mutes(connection: Connection) -> list[dict[str, str]]:
 def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> UUID | None:
     """Mute or unmute a member and with it the person it acts for: a mute named through an agent binds its user and
     every agent of the user, a moderator's agent is not muted, and an unmute through any of them frees them all
-    (ADR-082). Returns the user to tell when the state changed (audited), else None."""
+    (ADR-082). The member rows of the person are locked first, in a fixed order: two moderators who name the person
+    through different IDs at once change it once. Returns the user to tell when the state changed (audited), else
+    None."""
     user = acting_user(connection, target)
     if muted and is_moderator(connection, user):
         raise HubError("forbidden")
-    if _member(connection, target, lock=True) is None:
+    locked = connection.execute(
+        f"SELECT user_id FROM hub.community_member WHERE {PERSON_ROWS} ORDER BY user_id FOR UPDATE", {"user": user}
+    ).fetchall()
+    if target not in {row[0] for row in locked}:
         raise HubError("not_found")
     if muted:
         changed = not is_muted(connection, target)
