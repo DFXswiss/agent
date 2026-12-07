@@ -155,7 +155,8 @@ of `github.merge`, deterministically and formally (§10 point 7), never on conte
   to the device count: a task's sessions run on one device and children on their parent's; combining verdicts of
   other devices is a v1 scope choice not built (the refusal says that only this device's verdicts were counted).
 - `checks_green`: `github.get_checks` of the head is `success` (a repository without any check is `none` and blocks;
-  the sentence says so).
+  the sentence says so). In a repository under the merge gate of agent CI the criterion reads the gate's state, which
+  leaves out what an earlier definition of the base left on the head (spec 16 section 18.1 step 7).
 - `github_approvals` n > 0: at least n GitHub reviews `APPROVED` on this head by distinct accounts (people's
   independent approval, review finding 7).
 - A criterion not met refuses `rights_denied` with a sentence that names the criterion, what is there and what is
