@@ -2754,10 +2754,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the generated one), then the deployment every 2 s until its stage `deploy` succeeded or failed (at most 60 reads); rollback
   `POST …/deployments/{id}/rollback`.
 - **Smoke test**: production at the first custom domain (else `<subdomain>`), a preview at its branch alias (else the
-  deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB Cloudflare did not
-  hold before) with the deployed SHA-256, up to 12 tries 5 s apart, no credential. The site is the session's: a
-  redirect is followed only to `https` on the same host and at most 3 times (else its status is the answer), a body is
-  read up to 5 MiB (none of `/`), each try ends after 30 s. A failed smoke test is reported, not an error.
+  deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB and with a path of
+  at most 1024 characters, the `maxLength` of `smoke.probe`, Cloudflare did not hold before) with the deployed SHA-256,
+  up to 12 tries 5 s apart, no credential. The site is the session's: a redirect is followed only to `https` on the
+  same host and at most 3 times (else its status is the answer), a body is read up to 5 MiB (none of `/`), each try
+  ends after 30 s. A failed smoke test is reported, not an error.
 - **Failures**: `400` → `params_invalid` with Cloudflare's message; `404` of the project or upload token / of the
   rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission, but at `check-missing`,
   `upload` and `upsert-hashes` (the upload JWT, renewed 30 s before its `exp` and once after a `401`/`403`) a second

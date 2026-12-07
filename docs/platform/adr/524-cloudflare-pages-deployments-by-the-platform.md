@@ -79,9 +79,10 @@ Nothing is released or listed by default.
 - Smoke test against the real address: production at the project's first custom domain (else its `pages.dev`
   subdomain), a preview at its branch alias. `/` must answer 2xx, and a probe file must have the deployed content: the
   session's `smoke_path`, else the first non-HTML file Cloudflare did not hold before (a file only this deployment
-  serves), with a query that bypasses caches; 12 tries 5 s apart. The site is the session's, so the device follows a
-  redirect only to `https` on the same host (at most 3), reads at most 5 MiB of a body and ends each try after 30 s:
-  a deployed site cannot make the device reach its own network or hang it. A failed smoke test does not fail the operation - the
+  serves) whose path the answer can name (at most 1024 characters, the `maxLength` of `smoke.probe`), with a query
+  that bypasses caches; 12 tries 5 s apart. The site is the session's, so the device follows a redirect only to
+  `https` on the same host (at most 3), reads at most 5 MiB of a body and ends each try after 30 s: a deployed site
+  cannot make the device reach its own network or hang it. A failed smoke test does not fail the operation - the
   deployment exists - the answer says so and the session rolls back.
 - Result: `{project, branch, environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes,
   digest, functions, smoke}`.
