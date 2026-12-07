@@ -9,8 +9,10 @@
 > seal - the parameters and results of `workvm.*`, `test.run` and `browser.*` (commands, output, typed text, files,
 > downloads, screenshots), the workspace mirror of `workvm_sync` with its manifest, and the logs of jobs and test
 > runs sealed under `k_log` with their signed manifest (§12.3) - is sealed between the session's guest and the
-> executing VM's guest, the logs by the central executor; the runner carries ciphertext and keeps the metadata it
-> needs to act on the VM. Until then this chapter describes today's state. The content of `mac.*` on a dedicated Mac
+> executing VM's guest, the logs by the central executor; the `browser.state` event and the frames of the live
+> picture under `k_frame` (§13.5, §13.6) are handed sealed by the browser VM's guest and sealed for the viewers by
+> the party open decision D-538-3 names for the session's events; the runner carries ciphertext and keeps the
+> metadata it needs to act on the VM. Until then this chapter describes today's state. The content of `mac.*` on a dedicated Mac
 > is not part of P7 (ADR-538 §4a).
 
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
