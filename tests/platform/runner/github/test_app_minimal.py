@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review
-from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, rebase
+from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
 
 from ..credentials.identity_kit import ORG_A, choose, operation_of
@@ -415,8 +415,8 @@ async def fork_watch(client: GitHubClient) -> None:  # `keeper.watch` (and `merg
     await merge_base._tip(client, REPO, "main")
 
 
-async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip`
-    await rebase._tip(client, REPO, "main")
+async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip` (its read with the upstream's client)
+    await push.head(client, REPO, "main")
 
 
 READERS: list[tuple[str, str, Reader]] = [

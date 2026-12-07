@@ -135,13 +135,6 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     )
 
 
-async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
-    found = await push.head(github, upstream, onto)
-    if found is None:
-        raise OperationFailed("not_found", message=NO_ONTO)
-    return found
-
-
 async def _upstream_tip(request: PrecheckRequest, github: GitHubClient, upstream: str, onto: str) -> str | None:
     """The tip of `onto` in the upstream (pre-check step 4; None when missing). A company account's App reads it with
     a token of its own for the upstream (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is
