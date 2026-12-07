@@ -1,0 +1,6 @@
+{
+  "summary": "The guest reports the swap in use of its VM in GET /v1/metrics (swap_used_bytes, optional), the swap limit of the placement.",
+  "parts": [
+    "contracts/guest/objects.json"
+  ]
+}

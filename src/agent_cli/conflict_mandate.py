@@ -1404,6 +1404,7 @@ def _run_checks(
             cwd=str(ctx.worktree),
             env=env,
             clear_ambient_github=True,
+            inherit_environment=False,
         )
     except BaseException as exc:
         if isinstance(exc, KeyboardInterrupt):

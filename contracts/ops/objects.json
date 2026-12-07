@@ -1344,6 +1344,9 @@
         },
         "workvm_id": {
           "$ref": "#/$defs/workvm_id"
+        },
+        "in_use": {
+          "type": "boolean"
         }
       },
       "required": [

@@ -726,7 +726,7 @@
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
-          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), rounded to the side of the admission's verdict"
+          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), on the side of the admission's verdict: at most cpu_load_max_pct while the admission still finds an idle core for a session (a higher load is reported at the bound), at least one percent over it when it refuses a session for the CPU"
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",

@@ -170,6 +170,7 @@ SPEC_RULES = {
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
     "agent-runner-self-check-failed": "0m",  # the runner restarts itself after one minute of refused probes
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
+    "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -178,6 +179,7 @@ SPEC_RULES = {
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
+    "agent-runner-workvm-volume": "2m",  # HOT-25: the runner tries to mount it back every 10 s first
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
@@ -346,6 +348,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"
+    assert evaluator("agent-runner-workvm-volume") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-guest-memory-high") == "sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)"
     assert evaluator("agent-runner-guest-memory-high") == {"type": "gt", "params": [300000000]}
     assert "[1h:1m] offset 2h" in expr("agent-runner-guest-memory-growing")
@@ -356,6 +360,9 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    # Release 44: requests waiting for the device's admission
+    assert expr("agent-runner-admission-wait") == "max by (server, kind) (agent_runner_admission_wait_seconds)"
+    assert evaluator("agent-runner-admission-wait") == {"type": "gt", "params": [120]}
     assert expr("agent-runner-vm-memory") == "max by (server, vm, kind) (agent_runner_vm_memory_alarm)"
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-disk-low") == "max by (server, vm, wg) (agent_runner_vm_disk_low)"

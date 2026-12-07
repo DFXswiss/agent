@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner.admission import Admission
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -178,7 +179,8 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
 
 def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
     """HOT-57 point 3: without the boundary the sentence names it, says that an update brings it back within minutes
-    and that the operator is alerted otherwise; a missing image or volume keeps the general sentence."""
+    and that the operator is alerted otherwise; a missing image keeps the general sentence (the volume has its own,
+    `test_task_vm_release`)."""
     world.image = None
     with pytest.raises(OperationFailed) as caught:
         world.run(request)
@@ -292,6 +294,28 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_beyond_the_count_whose_step_fails_stays_left_over(world: World) -> None:
+    """HOT-59: the leftover of a slot beyond the daemon's count whose step fails (here its deletion) stays in `left`,
+    the step is logged as failed, and the reconciliation is not done; the VM of the slot it has is taken up."""
+
+    async def body(vms: WorkVms) -> tuple[list[int], bool]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(vm: Any, **kwargs: Any) -> bool:
+            raise RuntimeError("down")
+
+        fewer.delete = broken  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return [vm.slot for vm in fewer.left or ()], fewer.reconciled
+
+    left, reconciled = world.run(body)
+    assert (left, reconciled) == ([1], False)
+    assert any(line.startswith("runner.workvm step_failed step=reconcile workvm_id=") for line in world.logs)
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world: World) -> None:
     """HOT-59/HOT-60 review: the take-up of a VM beyond the daemon's slot count fails - it stays the leftover and the
     reconciliation is not done, so the next round tries it again."""
@@ -301,7 +325,7 @@ def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
         fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fewer._take_up = broken  # type: ignore[method-assign,assignment]
@@ -402,6 +426,24 @@ def test_a_request_waits_in_the_queue_until_capacity_is_free(world: World) -> No
     assert result["created"] is True
     assert world.sleeps == [2.0, 2.0]
     assert result["ready_ms"] == 4000
+    # Release 44: the request says once why it waits, with the numbers of the admission's refusal (then every 30 s)
+    waits = [line for line in world.logs if "admission_wait" in line]
+    assert len(waits) == 1
+    assert " kind=work waited_s=0 reason=memory free_mib=0 need_mib=" in waits[0]
+
+
+def test_a_waiting_request_names_its_turn_or_the_missing_slot() -> None:
+    """The reason of a wait: its turn in the queue, or no slot, disk or RAM after the idle VMs gave way (no refusal of
+    the admission)."""
+    lines: list[str] = []
+    vms: Any = SimpleNamespace(deps=SimpleNamespace(admission=Admission(), log=lines.append))
+    waiter = Waiter("00000000000000ab")
+    manager_module.WorkVms._log_wait(vms, waiter, False, 3.0)
+    manager_module.WorkVms._log_wait(vms, waiter, True, 31.0)
+    assert lines == [
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=3 reason=queue",
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=31 reason=slot",
+    ]
 
 
 def test_a_request_gives_up_after_the_queue_time(world: World) -> None:
@@ -2323,7 +2365,7 @@ def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> Non
     """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
     became `restart`."""
 
-    async def cut_off(_vm: Any, *, reason: str) -> bool:
+    async def cut_off(_vm: Any, *, reason: str, by: str | None = None) -> bool:
         raise RuntimeError("the stop cancelled it")
 
     async def body(vms: WorkVms) -> None:
@@ -2497,7 +2539,7 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
         fresh = WorkVms(vms.deps)
         plain = fresh._take_up
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fresh._take_up = broken  # type: ignore[method-assign,assignment]

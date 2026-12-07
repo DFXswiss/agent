@@ -5,7 +5,9 @@ ADR-027 section 3 (additive). Decision: ADR-524 (deployments to Cloudflare Pages
 ## Credential body (`credentials/cloudflare_pages.json`)
 New kind `cloudflare_pages` (`common.json` `credential_kind`), one record per user: `api_token`, `account_id` (32 hex
 digits), `projects` (1-50 Pages project names) and the optional release `use {wgs}`.
-`api/me-credentials-rotate.request.json`: `records` holds up to 8 records.
+`api/me-credentials-rotate.request.json` `records` and `api/me-credentials-list.response.json` `credentials`:
+`maxItems` 7 -> 8, one primary record of every credential kind (ROTATE-KINDS). Fixtures
+`api/me-credentials-rotate.request/valid/every-kind.json` (eight records) and `invalid/too-many-records.json` (nine).
 
 ## Operations `cloudflare.pages_deploy` and `cloudflare.pages_rollback` (`ops/`)
 New types, class `merge` (`ops/classes.json`), no dedupe: parameters `{project, branch, commit_hash, commit_message,

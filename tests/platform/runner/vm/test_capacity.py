@@ -307,6 +307,10 @@ def test_the_cpu_load_and_its_bound_in_whole_percent_keep_the_admissions_verdict
     assert capacity.cpu_percents(bound, bound) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
     assert capacity.cpu_percents(0.703, 0.704) == {"cpu_load_pct": 70, "cpu_load_max_pct": 70}
     assert capacity.cpu_percents(0.0, 1.0) == {"cpu_load_pct": 0, "cpu_load_max_pct": 100}
+    # the verdict of the idle cores (Release 44) decides the side, whatever the load
+    assert capacity.cpu_percents(60 / 36, bound, short=False) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=True) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=False) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
 
 
 def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:
