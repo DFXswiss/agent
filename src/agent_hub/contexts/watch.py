@@ -530,7 +530,7 @@ def report(
 
 CURRENT_S = 900
 """A stored state counts as current while the report that read it is at most this old (the watch reads every two
-minutes); an older one - a closed task's, or one whose device is away - is not, and a client reads it fresh."""
+minutes); an older one of a link without an outcome is not, and a client reads it fresh (the exception: `watches`)."""
 
 
 def watches(

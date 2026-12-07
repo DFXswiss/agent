@@ -33,8 +33,9 @@ task's newest main session last read for each link (`hub.pr_link_watch`: `clean`
 `closed`, when it was read, an opaque conflict key and when a session was told) and at most one sealed conflict notice
 per link (`hub.pr_link_notice`), so every session on a conflicting pull request is told and `pr list`/`pr show` need no
 device read for a recent settled state. Both tables name a link only by its opaque tag and epoch; the hub still holds
-no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state is
-still read fresh through a device. The detailed model of §11 Punkt 7 stays deferred.
+no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state of a
+link without an outcome is still read fresh through a device (a link with an outcome shows it and is not read;
+contracts/changes/PR-LINKS.md). The detailed model of §11 Punkt 7 stays deferred.
 ## Addendum (ADR-650, 2026-12-04)
 [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) adds `hub.pr_involvement`: per operation that
 touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and
