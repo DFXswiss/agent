@@ -144,14 +144,19 @@ def create(
         if _pair_taken(connection, source.id, target.id, kind):
             raise HubError("conflict")
         _check_room(connection, (task_id, to_task_id))
-        # `task_link_pair` decides a link that exists under another ID, either way round (a concurrent create of this
-        # ID ends here as well; its repetition then answers the stored link)
+        # nothing inserted: either `task_link_pair` (the pair and kind exist under another ID, either way round) or the
+        # primary key - a concurrent create of this ID for another pair, whose tasks hold other locks, committed after
+        # the read above. A stored row of the ID with other fields is `id_conflict`; otherwise the pair's `conflict`
+        # (a create of this ID for the same pair holds the same locks, so it was answered above)
         inserted = connection.execute(
             f"INSERT INTO hub.task_link ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)"
             f" ON CONFLICT DO NOTHING RETURNING {_COLUMNS}",
             (link_id, task.org_id, source.id, target.id, kind, user, now),
         ).fetchone()
         if inserted is None:
+            concurrent = _stored(connection, link_id)
+            if concurrent is not None and (concurrent[2], concurrent[3], concurrent[4]) != (source.id, target.id, kind):
+                raise HubError("id_conflict")
             raise HubError("conflict")
         _audit_both(connection, "task.link", inserted, (source, target), user=user, now=now)
         return {"link": link_json(inserted, task_id)}

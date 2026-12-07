@@ -315,6 +315,36 @@ def test_a_task_deleted_before_the_lock_is_unknown(desk: Desk, monkeypatch: pyte
     assert desk.rows("SELECT count(*) FROM hub.task_link WHERE from_task_id = %s", first) == [(0,)]
 
 
+def test_a_concurrent_create_of_the_same_id_for_another_pair(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two creates of one link ID for two different pairs lock different task rows: the loser's insert meets the
+    primary key after its read found no row. It answers `id_conflict` (other fields), never the pair's `conflict`.
+    Simulated with a row stored after the read."""
+    context: HubContext = desk.hub.app.state.hub
+    writer = UUID(desk.scene.writer.id)
+    first, second, third, fourth = (_capture(desk) for _ in range(4))
+    stored = links._stored
+    calls: list[UUID] = []
+
+    def after_the_read(connection: psycopg.Connection, link_id: UUID, lock: str = "") -> tuple[Any, ...] | None:
+        # the first read (before the insert) sees nothing yet: the other create commits only afterwards
+        calls.append(link_id)
+        return None if len(calls) == 1 else stored(connection, link_id, lock)
+
+    link = UUID(new_id())
+    assert _link(desk.scene.writer, first, second, "relates", link=str(link)).status_code == 200
+    monkeypatch.setattr(links, "_stored", after_the_read)
+    with pytest.raises(HubError) as error:
+        links.create(context, writer, UUID(third), link_id=link, to_task_id=UUID(fourth), kind="relates")
+    assert error.value.code == "id_conflict"
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE from_task_id = %s", third) == [(0,)]
+    # no row of the ID after the insert met the pair index (the pair check passed by a race): `conflict`
+    monkeypatch.setattr(links, "_stored", stored)
+    monkeypatch.setattr(links, "_pair_taken", lambda *_args: False)
+    with pytest.raises(HubError) as error:
+        links.create(context, writer, UUID(second), link_id=UUID(new_id()), to_task_id=UUID(first), kind="relates")
+    assert error.value.code == "conflict"
+
+
 def test_the_checks_and_the_cascade_of_the_link_table(desk: Desk) -> None:
     """Migration `0080_task_links`: a kind of the closed list, never a task to itself, and a link goes with either of
     its tasks."""
