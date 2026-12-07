@@ -23,7 +23,10 @@
   hub routes it once more. `via_agent` keeps the hub's report that the prompt came through its author's agent (the
   qualifier of the sender line, `speaker.py`); once set it stays. A row of an open state whose session ended
   (`stopped`, `failed`, or unknown locally) is moved to the session the hub routes it to next (a new main session of
-  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it.
+  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it. Every write of
+  the delivery to a row names the session it acts for (`set_state(..., session_id=...)`): a row the hub routed to
+  another session meanwhile - its session ended during a guest call or a long resume - is that session's from then
+  on, and the old one's late answer neither hands it over, sets it back nor ends it (2026-12-04).
   One exception to finality (ADR-087 sections 3.4 and 3.7): the interrupted instruction of a session lost with a
   failed device (or with this device's restart) is repeated to its successor. When the hub routes a prompt whose row
   is `accepted` for session L to a session S that the device state lists in `failovers` with `from_session` = L, the
@@ -242,7 +245,8 @@ async def route(
 ) -> str:
     """Record that the hub routes `prompt` to `session_id`: the row's state afterwards (`pending` for a new row, one
     moved from an ended session, or an `accepted` row of `failover_from` - the lost session `session_id` continues,
-    module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else the existing state)."""
+    module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else the existing state), or
+    `elsewhere` when the row stays with another session."""
     await conn.execute(
         "INSERT INTO runner.prompt_delivery (event_id, session_id, task_id, scope_seq, state)"
         " VALUES (%s, %s, %s, %s, CASE WHEN EXISTS (SELECT 1 FROM runner.prompt_withdrawal w WHERE w.event_id = %s)"
@@ -288,8 +292,11 @@ async def set_state(
     expected: Iterable[str] | None = None,
     channel: str | None = None,
     attempt: bool = False,
+    session_id: str | None = None,
 ) -> bool:
-    """Move a row to `state` (only from `expected` when given); True when a row changed."""
+    """Move a row to `state` (only from `expected` when given, only while it belongs to `session_id` when given: a row
+    the hub routed to another session meanwhile, `route`, is not that session's to hand over); True when a row
+    changed."""
     if state not in STATES:
         raise ValueError(f"unknown prompt delivery state: {state!r}")
     sql = "UPDATE runner.prompt_delivery SET state = %s, updated_at = now()"
@@ -304,6 +311,9 @@ async def set_state(
     if expected is not None:
         sql += " AND state = ANY(%s)"
         params.append(list(expected))
+    if session_id is not None:
+        sql += " AND session_id = %s"
+        params.append(session_id)
     cur = await conn.execute(sql, params)
     return cur.rowcount == 1
 

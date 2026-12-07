@@ -17,7 +17,8 @@ A ceremony of kind `add_passkey` or `recovery` (created by HUB-11) is finished b
 identity, recovery and wrap: the passkey is added to the ceremony's existing user (`auth.passkey_add`, or
 `auth.recovery {step: finish}`); the proof ceremony of `recovery/begin` (a `recovery` ceremony with `hub_value`) is
 `400 ceremony_invalid` here and stays open (KOR-01). The used recovery ceremony is what allows the one replacement of
-the recovery slot afterwards (`me/routes.py`, 04-crypto.md section 5.5). The begin of
+the recovery slot afterwards, by the session signed in with the passkey it added (`me/routes.py`, 04-crypto.md
+section 5.5). The begin of
 those ceremonies (`register/begin {add:true}`, `recovery/finish`) belongs to HUB-11 (`auth/passkeys_manage.py`,
 `auth/recovery.py`); `{add:true}` is handed to `passkeys_manage.begin_add` when that module exists.
 """
@@ -388,4 +389,4 @@ def _store_further(
             ),
         )
         notices = recovery_notice(connection, user_id, now, reference) if recovery else []
-    publish_rows(notices)
+    publish_rows(notices, context.pool)

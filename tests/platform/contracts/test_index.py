@@ -90,8 +90,9 @@ def test_entries_are_well_formed(index: dict[str, Any]) -> None:
         assert e["name"].startswith("device-") == e["path"].startswith("/v1/device/"), e
         if e["auth"] == "anon":
             assert e["rights"] == ["anon"], e
-    # ADR-106: the two ends of a VNC tunnel are WebSockets as well
+    # ADR-106 and ADR-544: the two ends of a VNC tunnel and of a terminal tunnel are WebSockets as well
     tunnels = {"/v1/vnc/{request}", "/v1/device/vnc/{request}"}
+    tunnels |= {"/v1/sessions/{session}/terminal/{request}", "/v1/device/terminal/{request}"}
     assert {e["path"] for e in endpoints(index) if e["streaming"]} == {"/v1/stream", "/v1/device/ws"} | tunnels
 
 

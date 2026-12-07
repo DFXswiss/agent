@@ -742,6 +742,15 @@ def test_dedupe_fields_normalisation() -> None:
         "number": 4,
         "head_sha": "abc",
     }
+    rerun = {"repo": "A/B", "run_id": 9001, "run_attempt": 2}
+    assert dedupe.dedupe_fields("github.rerun", rerun) == {
+        "repo": "a/b",
+        "run_id": 9001,
+        "run_attempt": 2,
+        "jobs": "failed",
+    }
+    assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": True})["jobs"] == "failed"
+    assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": False})["jobs"] == "all"
     assert {
         "github.checkout",
         "github.create_branch",
@@ -753,6 +762,7 @@ def test_dedupe_fields_normalisation() -> None:
         "subagent.request",
         "review.verdict",
         "github.merge",
+        "github.rerun",
     } == dedupe.DEDUPE_TYPES
 
 
@@ -768,6 +778,8 @@ def test_dedupe_refusals() -> None:
         ("github.comment", {"repo": "a/b", "number": 1, "body": "\ud800"}),
         ("github.push", None),
         ("github.push", ["repo"]),
+        ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 1, "failed_only": "no"}),
+        ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 0}),
     ]
     for op_type, params in refusals:
         with refused("header_invalid"):

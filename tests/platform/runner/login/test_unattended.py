@@ -8,20 +8,22 @@ does not start (`mailbox_missing`). The sandbox and the temporary directory go o
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.credentials.subscriptions import Subscription
-from agent_runner.login import automation, unattended
+from agent_runner.login import automation, full_login, unattended
 from agent_runner.login.automation import AutomationFailed, Plan
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import parse
-from agent_runner.login.relay import LoginFailed, LoginOptions
+from agent_runner.login.pty import PtyProcess
+from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
-from agent_runner.sessions.records import time_text
 
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
@@ -51,6 +53,24 @@ class Sandbox:
             raise self.close_error
 
 
+ENDED = cast(PtyProcess, SimpleNamespace(screen=SimpleNamespace(lines=list)))
+"""The program after the code: ended, with an empty screen (what `LoginSession` reads of it on a refusal)."""
+
+
+def program_store(config: Path, email: str) -> None:
+    """What the program stores after the code: the login and the address of its account (`full_login.read_login`)."""
+    config.mkdir(parents=True, exist_ok=True)
+    oauth = {
+        "accessToken": NEW_TOKEN,
+        "refreshToken": "renewed-refresh-token-0123456789",
+        "expiresAt": int((NOW + 28_800) * 1000),
+        "scopes": ["user:inference", "user:profile"],
+        "subscriptionType": "max",
+    }
+    (config / full_login.STORE).write_text(json.dumps({full_login.STORE_KEY: oauth}))
+    (config / full_login.ACCOUNT_FILE).write_text(json.dumps({"oauthAccount": {"emailAddress": email}}))
+
+
 class World:
     """The seams of the login: the program, the sandbox and the page automation."""
 
@@ -63,38 +83,40 @@ class World:
         self.sandbox = Sandbox()
         self.pages: Callable[[Any], Awaitable[str]] | None = None
         self.plan: Plan | None = None
+        self.signed_in: str | None = None
+        """The address the login hands to `finish_full`: the one it signed in with."""
+        self.reported: str | None = None
+        """The address the program reports for its login; None: the one the automation signed in with."""
         self.job: Any = None
 
     def session(self, tmp_dir: Path, job_id: str, argv: tuple[str, ...], path: str, *, full: bool) -> Any:
+        """A `LoginSession` whose program is replaced; it reads the login with its own `finish_full`."""
         world = self
         world.argv = argv
         assert full
 
-        class Session:
-            workdir = tmp_dir / f"login-{job_id}"
-
+        class Session(LoginSession):
             async def start(self, opts: LoginOptions) -> str:
                 world.started.append(job_id)
                 if world.start_error is not None:
                     raise world.start_error
                 return "https://auth.example.test/authorize?x=1"
 
-            async def finish_full(self, code: str, opts: LoginOptions) -> FullLogin:
+            async def _complete(self, code: str, opts: LoginOptions) -> tuple[PtyProcess, list[str]]:
                 assert code == CODE
-                return FullLogin(
-                    token=NEW_TOKEN,
-                    refresh_token="renewed-refresh-token-0123456789",
-                    expires_at=time_text(NOW + 28_800),
-                    scopes=("user:inference", "user:profile"),
-                    subscription_type="max",
-                    rate_limit_tier=None,
-                    email="team@example.test",
-                )
+                assert world.plan is not None
+                program_store(self.workdir / "config", world.reported or world.plan.email)
+                return ENDED, []
+
+            async def finish_full(self, code: str, opts: LoginOptions, email: str | None = None) -> FullLogin:
+                world.signed_in = email
+                return await super().finish_full(code, opts, email)
 
             def close(self) -> None:
+                super().close()
                 world.closed += 1
 
-        return Session()
+        return Session(tmp_dir, job_id, argv, path, full=full)
 
     async def make_sandbox(self, job: Any, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
         self.job = job
@@ -154,6 +176,7 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
         assert world.argv[-2:] == ("--email", "team@example.test")
         assert world.plan is not None
         assert world.plan.email == "team@example.test"
+        assert world.signed_in == "team@example.test"  # the login is read only for the address it signed in with
         assert world.plan.mailbox.user == MAILBOX["imap_user"]
         assert world.sandbox.closed
         assert world.closed == 1
@@ -163,6 +186,21 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
         assert f"runner.unattended renewed id={item.id}" in log
         for secret in (NEW_TOKEN, PASSWORD, CODE):
             assert secret not in log
+
+    run(store_dsn, body, monkeypatch, tmp_path)
+
+
+def test_a_login_the_program_reports_for_another_account_is_not_stored(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, mailbox=MAILBOX)
+        world.reported = "other@example.test"
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert world.signed_in == "team@example.test"
+        assert hub.puts == []  # the record stays as it was
+        assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
+        assert world.closed == 1
 
     run(store_dsn, body, monkeypatch, tmp_path)
 

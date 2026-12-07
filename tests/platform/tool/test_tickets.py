@@ -185,6 +185,11 @@ def test_filters() -> None:
         "topic": "none",
     }
     assert tickets.list_query(None, "org", given) == "&status=todo&urgency=high&assignee=none&topic=none"  # type: ignore[arg-type]
+    # the three overviews are the hub's `overview`, a finer situation (HOT-53, as the web's tiles) its `situation`
+    assert tickets.list_query(None, "org", tickets.Filters(overview="no-agent")) == "&overview=no_agent"  # type: ignore[arg-type]
+    assert tickets.list_query(None, "org", tickets.Filters(overview="answer")) == "&situation=answer"  # type: ignore[arg-type]
+    with pytest.raises(PlatformError):
+        tickets.Filters(overview="nothing").query(None, "org")  # type: ignore[arg-type]
     for wrong in (tickets.Filters(status="done"), tickets.Filters(urgency="x"), tickets.Filters(topic="x")):
         with pytest.raises(PlatformError):
             wrong.query(None, "org")  # type: ignore[arg-type]

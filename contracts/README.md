@@ -82,6 +82,12 @@ read, is repaired by a new one that names the commit (`--record <NAME> --summary
 - Every message schema has fixtures: at least one valid and one invalid example (missing required field, extra field,
   wrong type, plus targeted cases). Definition libraries (`common.json`, `api/objects.json`) are covered through the
   schemas that use them and the format table of `tests/platform/contracts/test_common.py`.
+- Built cases instead of fixture files: the App form of `credentials/github.json` (`$defs/app_form`, ADR-681) holds a
+  private key in PEM, which the secret scan refuses in a committed file. Its cases are built at test time in
+  `tests/platform/contracts/app_form.py`: `VALID` (`basic`, `full`), `INVALID` (a missing required field, an extra
+  field, a wrong type and targeted cases, each one change from `basic`) and `mutations` (per valid case: each required
+  field left out, an unknown field and each field `null`, at the top level and in `app`). `test_github_app_form.py`
+  checks them with the Python harness, the Ajv harness and the runner's `app.app_of`, which must agree.
 
 ## Allowed schema keywords
 

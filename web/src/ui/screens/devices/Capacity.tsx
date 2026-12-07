@@ -1,11 +1,14 @@
-// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md): two bars of one style, one
-// under the other – the memory the host really uses of the RAM above its reserve, and the CPU load of its cores with the
-// bound up to which the device starts new VMs – each red while that input is short by the runner's rule (`lowReasons`),
-// and the capacity-low badge with its reason and its (i): the rule, with the device's numbers. The texts of the CPU,
-// the reasons and the (i) are the lazily added area `capacity`.
+// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md): two bars
+// of one style, one under the other – the memory the host really uses of the RAM above its reserve, with the memory
+// promised to the VMs and the VMs waiting in the device's queue beside it, and the CPU load of its cores with the bound
+// up to which the device starts new VMs – each red while the hub names that input short (`capacity_reasons`), and the
+// capacity-low badge with what is short and its (i): the rule, with the device's numbers. The client decides nothing
+// itself: the hub computes the reasons. The texts of the CPU, the reasons and the (i) are the lazily added area
+// `capacity`.
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
+import { capacityReasons } from '../../../core/org/capacity';
 import {
   capacityUse,
   cpuLoad,
@@ -13,11 +16,10 @@ import {
   type CpuUse,
   type HubDevice,
   LOW_DIVISOR,
-  type LowReason,
-  lowReasons,
-  memoryShort,
+  memoryFigures,
 } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
+import { CapacityBadge, useCapacityText } from './CapacityBadge';
 
 /** One bar of the card: the busy share of a resource, red while it is short, and its text below it. */
 function Bar(props: {
@@ -58,29 +60,61 @@ function useCores() {
   };
 }
 
-/** The memory bar and, when the runner reports its load and cores, the CPU bar. A runner that does not report its free
- *  memory colours the memory bar by the hub's warning, as before. */
+/** MiB as GiB with at most one decimal. */
+function useGib() {
+  const { locale } = useI18n();
+  return (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
+}
+
+/** The memory bar with the promised and the queued memory beside it and, when the runner reports its load and cores,
+ *  the CPU bar. The memory bar is red while the hub names the really free memory (or an older runner's slots) short; a
+ *  hub that names no reasons colours it by its warning, as before. */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const { t } = useI18n();
   const cores = useCores();
+  const gib = useGib();
   const use = capacityUse(hub.capacity);
   const cpu = cpuUse(hub.capacity);
+  const reasons = capacityReasons(hub.capacity_reasons);
+  const figures = memoryFigures(hub.capacity);
+  // an empty queue says nothing: the line names it only while VMs wait
+  const queued = figures.queued !== null && figures.queued.vms > 0 ? figures.queued : null;
+  const memoryShort = reasons === null ? hub.capacity_low : reasons.includes('memory') || reasons.includes('slots');
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
-      <Bar
-        testId="devices.item.memory"
-        text={t('devices.capacity', { used: use.used, total: use.total })}
-        share={use.share}
-        short={memoryShort(hub.capacity) ?? hub.capacity_low}
-        now={use.used}
-        max={use.total}
-      />
+      <div className="flex flex-col gap-1" data-testid="devices.item.memory.block">
+        <Bar
+          testId="devices.item.memory"
+          text={t('devices.capacity', { used: use.used, total: use.total })}
+          share={use.share}
+          short={memoryShort}
+          now={use.used}
+          max={use.total}
+        />
+        {(figures.promised !== null || queued !== null) && (
+          // the promise and the queue beside the measured use: RAM promised or waited for is not RAM in use
+          <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.promise">
+            {figures.promised !== null && (
+              <span data-testid="devices.item.memory.promised">
+                {t('capacity.promised', { promised: gib(figures.promised.used), max: gib(figures.promised.max) })}
+              </span>
+            )}
+            {figures.promised !== null && queued !== null && ' · '}
+            {queued !== null && (
+              <span data-testid="devices.item.memory.queued">
+                {t('capacity.queued', { count: queued.vms, memory: gib(queued.memory) })}
+              </span>
+            )}
+          </span>
+        )}
+      </div>
       {cpu !== null && (
         <Bar
           testId="devices.item.cpu"
           text={t('capacity.cpu', cores(cpu))}
           share={cpu.share}
-          short={cpu.short}
+          // the hub's verdict; a hub that names no reasons applied the same rule as `cpu.short` (DEVICE-CPU)
+          short={reasons === null ? cpu.short : reasons.includes('cpu')}
           now={Math.min(cpu.load, cpu.cores)}
           max={cpu.cores}
         />
@@ -100,18 +134,12 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   );
 }
 
-/** The badge's text per reason (`lowReasons` joined); without a reason the plain "Capacity low". */
-const BADGE: Readonly<Record<string, string>> = {
-  cpu: 'capacity.low.cpu',
-  memory: 'capacity.low.memory',
-  'cpu memory': 'capacity.low.both',
-};
-
 /**
- * The capacity-low badge (`capacity_low`) with its reason and its (i). The (i) stays while its sheet is open, also when
- * a poll ends the warning meanwhile: the badge is gone and the sheet says that the warning has ended (with the current
- * figures of a runner that reports them; the sentence on an older runner's slots only while the warning lasts); closed,
- * it goes with the badge. Without the cores the (i) gives the CPU load per core in percent, as the runner reports it.
+ * The capacity-low badge (`capacity_low`) with what the hub found short and its (i). The (i) stays while its sheet is
+ * open, also when a poll ends the warning meanwhile: the badge is gone and the sheet says that the warning has ended
+ * (with the current figures of a runner that reports them; the sentence on an older runner's slots only while the
+ * warning lasts); closed, it goes with the badge. Without the cores the (i) gives the CPU load per core in percent, as
+ * the runner reports it.
  */
 export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const [open, setOpen] = useState(false);
@@ -119,15 +147,22 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
 }
 
 function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onOpenChange: (open: boolean) => void }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const cores = useCores();
-  const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
-  const reasons: readonly LowReason[] = lowReasons(hub.capacity);
-  const badge = t(BADGE[reasons.join(' ')] ?? 'devices.capacity-low');
+  const gib = useGib();
+  const text = useCapacityText();
+  const reasons = capacityReasons(hub.capacity_reasons);
+  const named = reasons ?? [];
+  // the number of waiting VMs stands beside the memory bar of the card, not a second time in its badge (12.3b)
+  const badge = text(hub.capacity, reasons, 'devices.capacity-low', false);
   const load = cpuLoad(hub.capacity);
   const cpu = cpuUse(hub.capacity);
-  const short = memoryShort(hub.capacity);
+  const figures = memoryFigures(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
+  const threshold = gib(budget / LOW_DIVISOR);
+  // the figures of a runner that reports them, with the hub's verdict; an older runner (`slots`) and an older hub (no
+  // reasons, so no verdict) each say so instead
+  const unknown = reasons === null || named.includes('slots');
   const box = useRef<HTMLSpanElement>(null);
   // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
   const focused = useRef(false);
@@ -147,13 +182,13 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
       onBlur={() => (focused.current = false)}
     >
       {hub.capacity_low && (
-        <span
-          className="rounded bg-red-100 px-2 text-sm text-red-900"
-          data-testid="devices.item.capacity-low"
-          data-reasons={reasons.join(' ')}
-        >
-          {badge}
-        </span>
+        <CapacityBadge
+          capacity={hub.capacity}
+          reasons={reasons}
+          plain="devices.capacity-low"
+          testId="devices.item.capacity-low"
+          counted={false}
+        />
       )}
       <Explain
         label={t('capacity.why.open', { badge })}
@@ -164,31 +199,62 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
       >
         <p>{t('capacity.why.rule')}</p>
         {!hub.capacity_low && <p data-testid="devices.capacity-low.why.ended">{t('capacity.why.ended')}</p>}
-        {cpu !== null && (
+        {!unknown && cpu !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
-            {t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))}
+            {t(named.includes('cpu') ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))}
           </p>
         )}
-        {cpu === null && load !== null && (
+        {!unknown && cpu === null && load !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
-            {t(load.short ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
+            {t(named.includes('cpu') ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
               load: load.loadPct,
               bound: load.boundPct,
             })}
           </p>
         )}
-        {short !== null && (
+        {!unknown && figures.measuredFree !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.memory">
-            {t(short ? 'capacity.why.memory.short' : 'capacity.why.memory.ok', {
-              // `memoryShort` is not null only for a reported `memory_free_mib`
-              free: gib(hub.capacity.memory_free_mib!),
+            {t(named.includes('memory') ? 'capacity.why.memory.short' : 'capacity.why.memory.ok', {
+              free: gib(figures.measuredFree),
               total: gib(budget),
-              threshold: gib(budget / LOW_DIVISOR),
+              threshold,
             })}
           </p>
         )}
-        {hub.capacity_low && load === null && short === null && (
+        {!unknown && figures.roomFree !== null && (
+          // a runner before CAPACITY-STATE: its one figure, the room for new VMs less its queue
+          <p className="tabular-nums" data-testid="devices.capacity-low.why.memory">
+            {t(named.includes('memory') ? 'capacity.why.room.short' : 'capacity.why.room.ok', {
+              free: gib(figures.roomFree),
+              total: gib(budget),
+              threshold,
+            })}
+          </p>
+        )}
+        {!unknown && figures.promised !== null && (
+          <p className="tabular-nums" data-testid="devices.capacity-low.why.promised">
+            {t(named.includes('promised') ? 'capacity.why.promised.short' : 'capacity.why.promised.ok', {
+              promised: gib(figures.promised.used),
+              max: gib(figures.promised.max),
+              free: gib(figures.promised.free),
+              threshold,
+            })}
+          </p>
+        )}
+        {!unknown && figures.queued !== null && figures.queued.vms > 0 && (
+          <p className="tabular-nums" data-testid="devices.capacity-low.why.queued">
+            {t(named.includes('queued') ? 'capacity.why.queued.short' : 'capacity.why.queued.ok', {
+              count: figures.queued.vms,
+              memory: gib(figures.queued.memory),
+              threshold,
+            })}
+          </p>
+        )}
+        {hub.capacity_low && named.includes('slots') && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
+        )}
+        {hub.capacity_low && reasons === null && (
+          <p data-testid="devices.capacity-low.why.hub">{t('capacity.why.hub')}</p>
         )}
       </Explain>
     </span>

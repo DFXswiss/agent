@@ -47,11 +47,18 @@ def test_the_positive_vector_is_reproduced() -> None:
     for body in v["pr_link_bodies"]["bodies"]:
         binding = {key: body[key] for key in ("wg_id", "epoch", "tag", "task_id", "origin")}
         assert c.pr_link_body_aad(**binding).decode() == body["aad"]
+        adopted = body.get("adopted", False)
         body_sealed = c.seal_pr_link(
-            body_key, **binding, repo=body["repo"], number=body["number"], nonce=b64u_decode(body["nonce"])
+            body_key,
+            **binding,
+            repo=body["repo"],
+            number=body["number"],
+            adopted=adopted,
+            nonce=b64u_decode(body["nonce"]),
         )
         assert body_sealed == body["sealed"]
         assert c.open_pr_link(body_key, link_key, **binding, sealed=body_sealed) == (body["repo"], body["number"])
+        assert c.open_pr_link_body(body_key, link_key, **binding, sealed=body_sealed)[2] is adopted
 
 
 def _run(case: dict[str, Any]) -> None:

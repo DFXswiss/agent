@@ -54,17 +54,25 @@ export const hubKey = (state: string | null, values: TicketFilterValues, order: 
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 
+/** The ticket filters another control of the screen shows already (the header of a shown table column). */
+export type HiddenFilter = 'status' | 'urgency' | 'assignee' | 'topic' | 'githubOrg' | 'githubRepo';
+
+const NOTHING_HIDDEN: ReadonlySet<HiddenFilter> = new Set();
+
 export function TicketFilters({
   org,
   orgs,
   values,
   onChange,
+  hidden = NOTHING_HIDDEN,
 }: {
   readonly org: string;
   /** The organizations whose people and topics are offered (the task dashboard, ADR-108; default `org` alone). */
   readonly orgs?: readonly string[];
   readonly values: TicketFilterValues;
   readonly onChange: (values: TicketFilterValues) => void;
+  /** Filters left out here: the table shows them in the header of their column (never the same filter twice). */
+  readonly hidden?: ReadonlySet<HiddenFilter>;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -77,46 +85,48 @@ export function TicketFilters({
     name: 'overview' | 'status' | 'urgency' | 'assignee' | 'topic',
     label: string,
     options: readonly { readonly value: string; readonly label: string }[],
-  ) => (
-    <div className={FIELD}>
-      <label htmlFor={`${id}-${name}`} className="text-sm">
-        {label}
-      </label>
-      <select
-        id={`${id}-${name}`}
-        className={SELECT}
-        value={values[name]}
-        onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
-        data-testid={`tickets.filter.${name}`}
-      >
-        <option value="">{t('tickets.filter.any')}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-  const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) => (
-    <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
-      <label htmlFor={`${id}-${name}`} className="text-sm">
-        {label}
-      </label>
-      <input
-        id={`${id}-${name}`}
-        type="search"
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={values[name]}
-        placeholder={placeholder}
-        autoCapitalize="off"
-        autoCorrect="off"
-        spellCheck={false}
-        onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
-        data-testid={testId}
-      />
-    </div>
-  );
+  ) =>
+    name !== 'overview' && hidden.has(name) ? null : (
+      <div className={FIELD}>
+        <label htmlFor={`${id}-${name}`} className="text-sm">
+          {label}
+        </label>
+        <select
+          id={`${id}-${name}`}
+          className={SELECT}
+          value={values[name]}
+          onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
+          data-testid={`tickets.filter.${name}`}
+        >
+          <option value="">{t('tickets.filter.any')}</option>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) =>
+    hidden.has(name) ? null : (
+      <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
+        <label htmlFor={`${id}-${name}`} className="text-sm">
+          {label}
+        </label>
+        <input
+          id={`${id}-${name}`}
+          type="search"
+          className="min-h-11 rounded border border-gray-300 px-2"
+          value={values[name]}
+          placeholder={placeholder}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
+          data-testid={testId}
+        />
+      </div>
+    );
   return (
     <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tickets.filters">
       {select(
