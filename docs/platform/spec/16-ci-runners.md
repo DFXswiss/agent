@@ -329,7 +329,7 @@ es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
 ([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup. Job audit
 ([§6 Punkt 4](../KONZEPT.md#k-6-b4), [§11](../KONZEPT.md#k-11)): every taken, refused and ended job leaves an audit
-row `ci.job` with time, device, task, workgroup, target (run and request ID) and result; a job that is not taken is a
+row `ci.job` with time, device, task, workgroup, target (an opaque ID, §18.1) and result; a job that is not taken is a
 blocked attempt ([§10 Punkt 8](../KONZEPT.md#k-10-b8)) and is written under the repository's fixed task (§17.6). It has
 no session of its own; the session that bears its runtime is the one that created the pull request.
 [E-09](../KONZEPT.md#e-09) (no monitoring inside the work VM) holds for CI VMs too: nothing is measured inside them.
@@ -1289,10 +1289,11 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
   and workgroup by the price of the size (`agent_hub.billing.outbox.book_runtime`). Pull request job → the session that
   created the pull request → its task → its workgroup; scheduled runs and deploys → the fixed task's main session.
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
-  workgroup and organization from the task and requires that the device serves it), target `ci_job`
-  `run:<run id>:<request id>`, and the detail `stage` (`accepted`, `refused` with result `denied`, `ended`), event,
-  basis, reason, GitHub's result, size, duration and work VM. Refused jobs are written under the repository's fixed
-  task. No repository, branch, workflow or person names reach the hub.
+  workgroup and organization from the task and requires that the device serves it), target `ci_job` with an opaque
+  keyed ID (`ci:<24 hex>`, §18.1; the former form `run:<run id>:<request id>` is refused), and the detail `stage`
+  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration and
+  work VM. Refused jobs are written under the repository's fixed task. No repository, branch, workflow or person
+  names reach the hub.
 - **Monitoring:** `agent_ci.prom` in the textfile directory (offered, accepted by basis, refused by reason,
   deferred, ended by reason, start failures by stage, running, waiting, oldest waiting age, listeners up, pickup, VM
   ready and job duration sums) and the admission's `agent_runner_admission_active{kind="ci"}` /
@@ -1390,7 +1391,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
    key, §18.6). Every other
-   pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
+   pull request is not checked, gets no status and is audited when it is refused (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
@@ -1520,13 +1521,33 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    file lists no release above its seed, `changed` with "the review decides which files are unreleased"; then a rename
    passes when its bytes stay (an ID file may change only its `-- requires:` lines), an edited one stays `changed`.
 
-Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
-`:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
-the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
-`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
-`agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`,
-`agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`, `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
-pickup and check duration sums. Labels are closed codes only.
+Billing, audit and monitoring as in §17.6 with these changes: the audit target is an opaque keyed ID, `ci:<24 hex>`
+for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repository, pull request number, head SHA
+and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
+The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
+the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log lines
+`ci.audit` and `ci.audit_failed` (a call that failed; the runner may still have taken its row when the connection
+broke after it) tie a target to its pull request number on the device (the lines name no repository, as every log
+line of the controller: where one controller serves several repositories, the number alone does not name the pull
+request).
+Within one start of the controller a head and each of its checks keep their targets, so every row the controller
+writes for them carries the same target, however often it is written. A restart of the controller draws a new key:
+the rows it writes for a head after the restart carry other targets than its rows before it, and nothing at the hub
+ties the two (the rows share the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both
+targets to the pull request number). Rows the hub stored before this form keep their former targets: the audit chain
+is append-only and nothing rewrites them. Roll-out of this form: first `agent-ci` on every device that runs it,
+updated with `install --source <release commit> --start` (a restart keeps its program environment and with it the old
+controller), before the hub and at the latest together with that device's runner; then the hub; then the runners (the
+hub before
+the runners, as for every contract change, §18.6). An older runner and an older hub take the opaque form (their
+former pattern covers it); a newer runner and a newer hub refuse the rows of an older controller, which are then lost
+(`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
+`refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`,
+`agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
+`agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
+`agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`, pickup and check duration
+sums. Labels are closed codes only.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
