@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from agent_doubles.github.repos import CommitStatus
 from tests.platform.doubles.github.test_mergeable import REPO, advance, head, seed
 
 
@@ -52,6 +53,31 @@ def test_check_runs_and_statuses(start_github: Callable[..., Any]) -> None:
     assert (combined["state"], combined["total_count"], combined["sha"]) == ("failure", 2, feature)
     assert gh.api("POST", f"{REPO}/statuses/{feature}", {"state": "green"}).status == 422
     assert gh.api("GET", f"{REPO}/commits/nothing/status").status == 404
+    assert "creator" not in combined["statuses"][0]  # the combined status names no creator, as GitHub's
+
+
+def test_the_statuses_of_a_commit_name_their_creator_newest_first(start_github: Callable[..., Any]) -> None:
+    gh = start_github(seed())
+    feature = head(gh, "feature")
+    created = gh.api("POST", f"{REPO}/statuses/{feature}", {"state": "pending", "context": "build"})
+    assert created.json()["creator"] == {"login": "octo-user", "type": "User"}
+    assert created.json()["description"] is None
+    done = {"state": "success", "context": "build", "description": "built"}
+    assert gh.api("POST", f"{REPO}/statuses/{feature}", done).status == 201
+    assert gh.api("POST", f"{REPO}/statuses/{feature}", {**done, "description": 5}).status == 422
+    gh.api("POST", f"{REPO}/statuses/{head(gh, 'main')}", {"state": "failure", "context": "build"})
+    gh.double.world.repo("octo-org", "hello").statuses.extend(
+        [CommitStatus(990, feature, "app", "success", "agent-ci[bot]"), CommitStatus(991, feature, "gone", "error")]
+    )
+    found = gh.get(f"{REPO}/commits/feature/statuses")
+    assert [(item["context"], item["state"], item["creator"], item["description"]) for item in found] == [
+        ("gone", "error", None, None),
+        ("app", "success", {"login": "agent-ci[bot]", "type": "Bot"}, None),
+        ("build", "success", {"login": "octo-user", "type": "User"}, "built"),
+        ("build", "pending", {"login": "octo-user", "type": "User"}, None),
+    ]
+    assert gh.get(f"{REPO}/commits/feature/status")["statuses"][0]["description"] == "built"
+    assert gh.api("GET", f"{REPO}/commits/nothing/statuses").status == 404
 
 
 def test_the_merge_of_a_pull_request(start_github: Callable[..., Any]) -> None:

@@ -161,6 +161,22 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
     _run(world, body)
 
 
+def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None:
+    """Op `app`: the slug the controller read at GitHub becomes `<slug>[bot]`, the account the merge gate counts; a
+    value that is not a slug is refused and changes nothing."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        assert (area.app_login,) == (None,)  # no narrowing: the call below changes it
+        assert await area.handle("app", {"slug": "example-agent-ci"}) == {}
+        assert area.app_login == "example-agent-ci[bot]"
+        for bad in ({}, {"slug": 5}, {"slug": "Agent CI"}, {"slug": "example-agent-ci[bot]"}):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("app", bad)
+        assert area.app_login == "example-agent-ci[bot]"
+
+    _run(world, body)
+
+
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         # pull request 7 was opened on GitHub; a session's request only found it open
@@ -332,6 +348,26 @@ def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool
         await _ended(area, first)
         await _ended(area, other)
         assert (await area.handle("check", request()))["check_id"] == first  # ended, still kept
+
+    _run(world, body, spool=spool)
+
+
+def test_a_check_the_controller_superseded_runs_anew_when_it_is_asked_for_again(world: World, spool: Path) -> None:
+    """A head or a definition of the base that comes back asks again for a check the controller cancelled as
+    `superseded`: it runs anew instead of answering `cancelled`. A check cancelled for another reason is joined."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        first = (await area.handle("check", request()))["check_id"]
+        assert await area.handle("cancel", {"check_id": first, "reason": "superseded"}) == {}
+        assert (await _ended(area, first))["state"] == "cancelled"
+        again = (await area.handle("check", request()))["check_id"]
+        assert again != first
+        assert (await _ended(area, again))["state"] == "passed"
+        closed = (await area.handle("check", request("lint")))["check_id"]
+        assert await area.handle("cancel", {"check_id": closed, "reason": "closed"}) == {}
+        assert (await _ended(area, closed))["state"] == "cancelled"
+        assert (await area.handle("check", request("lint")))["check_id"] == closed
 
     _run(world, body, spool=spool)
 
