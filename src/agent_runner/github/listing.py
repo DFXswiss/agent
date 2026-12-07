@@ -19,10 +19,12 @@ version, FIX-03):
   record. The records of the task owner, the task organization and the operator organization (`identity.signer_owners`)
   are listed at the hub on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only
   while nothing of it was cached, so a record added later (a company account connected with a signing key) stayed
-  missing until the owner's `credentials` hint reached the device. `source` says why it is usable (`own`, `task_org`,
-  `operator`), `signing` whether its commits are signed: the body holds a signing key, or a record of the same GitHub
-  account that the user may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a private
-  organization this is the user's own records only (`identity.usable`, ADR-113);
+  missing until the owner's `credentials` hint reached the device. A company record in the App form (ADR-681) is
+  listed with its bot login `<slug>[bot]`. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
+  whether its commits are signed: the body holds a signing key, it is a company record's App (GitHub signs), or a
+  record of the same GitHub account that the user may use holds one whose token is that account's (FIX-02,
+  `commit.account_signer`). In a private organization this is the user's own records only (`identity.usable`,
+  ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.
@@ -64,16 +66,18 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
 
 def _entry(found: Identity, source: str, body: dict[str, Any], accounts: set[int]) -> dict[str, Any] | None:
     named = people.login_of(body)
-    if named is None or not identity.valid_token(body):
+    if named is None or not identity.valid_body(body, found.owner_kind):
         return None
+    signs = isinstance(body.get("signing_key"), dict) or identity.company_app(body, found.owner_kind)
     return {
         "id": found.id,
         "login": named[1],
         "owner_kind": found.owner_kind,
         "owner_id": found.owner,
         "primary": found.primary,
-        # FIX-03: commits of the identity are signed - its own key, or a key of its GitHub account (FIX-02)
-        "signing": isinstance(body.get("signing_key"), dict) or named[0] in accounts,
+        # FIX-03: commits of the identity are signed - its own key, GitHub for an App (ADR-681), or a key of its
+        # GitHub account (FIX-02)
+        "signing": signs or named[0] in accounts,
         "source": source,
     }
 

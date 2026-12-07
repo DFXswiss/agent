@@ -26,9 +26,9 @@
 //   else in the browser. `connectProgress` reads the flow's state from the opened responses: waiting → device code
 //   (user code, verification link, expiry from the response's time and `expires_in`) → done (login, scopes, source)
 //   or failed (code), or expired when the hub ended the request without an answer. With `ConnectOptions` (KOR-47,
-//   ADR-078) the request names the record to reconnect, the organization of a company account (`org_id`, also in the
-//   plaintext of `POST /v1/device-requests` for the hub's admin check) and asks for a signing key; `done` then names
-//   the identity and the signing outcome (the body of a company account is handled by `github/identities.ts`).
+//   ADR-078) the request names the own record to reconnect and asks for a signing key; `done` then names the identity
+//   and the signing outcome. The browser connects no company account: that is a GitHub App the agent tool stores
+//   (ADR-681).
 // - `tokenInput`: the pasted token trimmed (a copied line ends in a newline), or null when its form cannot be one.
 import { b64uDecode } from '../encoding/b64u';
 import { parseJson } from '../encoding/json';
@@ -38,8 +38,7 @@ import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { unwrapKey, verifyWrap } from '../crypto/wrap';
-import { AGENT, type OrgState } from '../log/state';
-import { CRED, revokedAgents } from '../log/wraps';
+import { CRED } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { setGithub } from '../store/slices/github';
@@ -66,6 +65,7 @@ import {
   type RequestView,
   submitRequest,
 } from '../requests/client';
+import { activeAgentKey, formerAgentKey, selfWrapperKey, verifiedStates } from './wrapper-keys';
 
 export const KIND = 'github';
 /** Tokens the platform mints through a device flow (GitHub App user tokens, OAuth App tokens; KOR-65): the devices
@@ -137,44 +137,8 @@ export async function credentialKey(
   return null;
 }
 
-/** The states of the verified, unblocked logs of the user's organizations. */
-export function verifiedStates(store: Store): OrgState[] {
-  return Object.values(store.getState().orgs.byId).flatMap((entry) =>
-    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
-  );
-}
-
-/**
- * The signing key of the user's active agent `author` that no verified log revokes (ADR-082 section 9.5: superseded
- * or removed other than with its user in any verified, unblocked log), else null.
- */
-export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
-  const states = verifiedStates(store);
-  const revoked = revokedAgents(states);
-  const agent = states.map((state) => state.activeAgent(userId)).find((found) => found?.id === author);
-  return agent === undefined || revoked.has(agent!.id) ? null : b64uDecode(agent!.sig);
-}
-
-/**
- * The signing key of a former agent `author` of the user: an agent principal of the user in a verified, unblocked log
- * (its certificate verified there under the user's key), whether active, removed or superseded; else null. Only for
- * opening what it wrapped or wrote before (ADR-082 section 9.5), never to take its epoch as the current one.
- */
-export function formerAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
-  for (const entry of Object.values(store.getState().orgs.byId)) {
-    const found = entry.blocked === null ? entry.log?.state.principals.get(author as string) : undefined;
-    if (found?.kind === AGENT && found.parent === userId) return b64uDecode(found.sig);
-  }
-  return null;
-}
-
-/**
- * The signing key of the creator of a self-wrap of the user's `CK` (`wrapped_by`): the user, or the user's active, not
- * revoked agent (it rotates `CK` as the user's client, ADR-082 section 9.5); null for anyone else.
- */
-export function selfWrapperKey(store: Store, userId: string, identity: Identity, wrapper: unknown): Uint8Array | null {
-  return wrapper === userId ? identity.sigPublic() : activeAgentKey(store, userId, wrapper);
-}
+/** The keys of a self-wrap's creator (`wrapper-keys.ts`, kept apart from this module for the first load). */
+export { activeAgentKey, formerAgentKey, selfWrapperKey, verifiedStates };
 
 /**
  * The signing key of a record's author: the user, a device the verified logs entitle to the user's `CK`, or the
@@ -304,17 +268,13 @@ export function defaultWorkgroup(store: Store): { readonly org: string; readonly
     : null;
 }
 
-/**
- * The devices for a request and the preselected one (module comment); with `org` (a company account, KOR-47) only the
- * devices of that organization, without the automatic assignment.
- */
+/** The devices for a request and the preselected one (module comment). */
 export async function connectDevices(
   context: TasksContext,
-  org?: string,
 ): Promise<{ readonly devices: readonly DeviceChoice[]; readonly preselected: string | null }> {
-  let listedDevices = (await eligibleDevices(context)).filter((item) => org === undefined || item.org_id === org);
+  let listedDevices = await eligibleDevices(context);
   const home = defaultWorkgroup(context.store);
-  if (listedDevices.length === 0 && home !== null && org === undefined) {
+  if (listedDevices.length === 0 && home !== null) {
     await ensureDevice(context, home.org, home.wg);
     listedDevices = await eligibleDevices(context);
   }
@@ -353,19 +313,17 @@ export interface ConnectOptions {
   readonly app?: App | undefined;
   /** Reconnect into this own identity record (same ID, version + 1). */
   readonly identityId?: string;
-  /** A company account of this organization (admins; the answer carries the body, `github/identities.ts`). */
-  readonly orgId?: string;
   /** Also create and register an own signing key. */
   readonly signingKey?: boolean;
-  /** Store the connection released to this workgroup as well: the workgroup of the task whose operation waits for it
-   *  (`release_wg`, KONZEPT E-58 point 1B, ADR-636); not for a company account. */
+  /** Store the own connection released to this workgroup as well: the workgroup of the task whose operation waits for
+   *  it (`release_wg`, KONZEPT E-58 point 1B, ADR-636). */
   readonly releaseWg?: string | undefined;
 }
 
 /**
  * Seals and posts the `github.connect` request to `device` (with `token`: store that token, module comment); `options`
- * add the device flow's app (KOR-65), the identity to reconnect, the organization of a company account (also in
- * plaintext for the hub), the signing key and the workgroup to release the connection to (ADR-636).
+ * add the device flow's app (KOR-65), the own identity to reconnect, the signing key and the workgroup to release the
+ * connection to (ADR-636).
  */
 export async function startConnect(
   context: RequestsContext,
@@ -376,17 +334,11 @@ export async function startConnect(
   const body = {
     ...(token !== undefined && { token }),
     ...(token === undefined && options.app !== undefined && { app: options.app }),
-    ...(options.orgId !== undefined && { org_id: options.orgId }),
     ...(options.identityId !== undefined && { identity_id: options.identityId }),
     ...(options.signingKey === true && { signing_key: true }),
-    ...(options.orgId === undefined && options.releaseWg !== undefined && { release_wg: options.releaseWg }),
+    ...(options.releaseWg !== undefined && { release_wg: options.releaseWg }),
   };
-  const prepared = await prepareRequest(context, {
-    device,
-    kind: 'github.connect',
-    body,
-    ...(options.orgId !== undefined && { orgId: options.orgId }),
-  });
+  const prepared = await prepareRequest(context, { device, kind: 'github.connect', body });
   await submitRequest(context, prepared);
   return prepared;
 }

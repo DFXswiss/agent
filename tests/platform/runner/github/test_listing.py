@@ -84,7 +84,9 @@ def test_the_list_names_usable_identities_the_current_one_and_the_co_authors(sto
         await env.add_ck(owner=ORG_A)
         await env.add_ck(owner=ORG_B)
         second = hub.add(identity_body(login="alice-two", user_id=201, signing_key=SIGNING), owner=ALICE)
-        company = hub.add(identity_body(login="octo-org", user_id=401), owner=ORG_A, kind="org")
+        # a token of an organization is listed only as the operator's account (ADR-681 section 7)
+        company = hub.add(identity_body(login="octo-org", user_id=401, source="operator"), owner=ORG_A, kind="org")
+        hub.add(identity_body(login="person-org", user_id=402), owner=ORG_A, kind="org")  # a person's token: never
         foreign = hub.add(identity_body(login="b-org"), owner=ORG_B, kind="org")
         bobs = hub.add(identity_body(login="bob-two", user_id=302), owner=BOB, author="bob")
         no_login = hub.add({"token": "double-user-token"}, owner=ORG_A, kind="org")
@@ -248,7 +250,7 @@ def test_own_and_company_records_never_cached_are_listed_at_the_hub(store_dsn: s
         await env.add_ck()
         await env.add_ck(owner=ORG_A)
         own = hub.add(identity_body(login="alice-two", user_id=201), owner=ALICE)
-        company = hub.add(identity_body(login="octo-org", user_id=401), owner=ORG_A, kind="org")
+        company = hub.add(identity_body(login="octo-org", user_id=401, source="operator"), owner=ORG_A, kind="org")
         result = await listed(env, {"acting_user": ALICE})
         # a further own record is usable only through the owner's released primary record (ADR-636): none yet
         assert [item["id"] for item in result["identities"]] == [company]

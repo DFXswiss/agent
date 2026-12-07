@@ -107,7 +107,7 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
-        # 0070_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0071_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -165,7 +165,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0071_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0072_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],

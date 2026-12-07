@@ -35,6 +35,10 @@
         "wraps"
       ],
       "additionalProperties": false
+    },
+    "app": {
+      "$ref": "objects.json#/$defs/github_app",
+      "description": "company records of an organization that is not private only (403 identity_forbidden otherwise; 409 peer_outdated while an active device of the organization has not announced github.app): the App ID and slug of the GitHub App the sealed record holds (ADR-681); a version without it removes it"
     }
   },
   "required": [

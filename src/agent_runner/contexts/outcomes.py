@@ -40,7 +40,7 @@ from psycopg.rows import dict_row
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import identity, ops
+from agent_runner.github import app, identity, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -147,13 +147,17 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     operation = cast(Any, Reader(owner, session.wg_id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
-        async with ops.identity_client(sessions.context, operation, found.data()) as client:
+        # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
+        scoped = ops.on_repo(operation, pull.repo, ops.READ_PULLS)  # `GET /pulls/{n}` alone: pull requests read
+        async with ops.identity_client(sessions.context, scoped, found.data()) as client:
             answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
             return state_of(ops.obj(answer.data))
     except CheckFailed as failed:
         raise Unread(f"identity_{failed.code}") from None
     except (HubTransportError, ops.NotConnected):
         raise Unread("identity") from None
+    except app.NotInstalled:  # a company account's App not installed on the repository: as GitHub's 404 (ADR-681)
+        raise Unread("github_not_found") from None
     except GitHubError as error:
         raise Unread(f"github_{error.kind}") from None
 

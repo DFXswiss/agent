@@ -76,6 +76,16 @@ operator's account used as the E-06 fallback (usable only as `identity.OPERATOR`
 `source:"operator"`; only for a person without an own account, never in a private organization) is no company account
 here: its commit follows the rules above (signed, FIX-03). Any other record of the operator's organization is one.
 
+**Commit of a company account's GitHub App** (ADR-681 section 4): a committer in the App form (`identity.company_app`)
+is a company account as above - the author is the same record (`identity_forbidden` otherwise), `signing:"none"` is
+`identity_forbidden`, the person of the turn is the first co-author when that person has an own primary identity (none:
+left out, never a refusal), further co-authors as above. The App counts as a signer (FIX-03): the data's `signing` is
+`"github"` and no key is looked for. The executor posts `POST /repos/{r}/git/commits` with the installation token and
+only `message` (with the trailers), `tree` and `parents` - **no** `author`, `committer` or `signature` - so GitHub
+makes `<slug>[bot]` author and committer and signs the commit; `github.push` passes GitHub's `verification` on. A
+commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is
+asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
+
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
 the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree SHA must equal the local one
@@ -138,6 +148,8 @@ from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal
 
+GITHUB_SIGNS = "github"
+"""The signing choice of a commit of a company account's GitHub App: GitHub signs it (ADR-681 section 4)."""
 MAX_CHANGES = COMMIT_LIMITS["files"]
 MAX_FILE = COMMIT_LIMITS["file_bytes"]
 MAX_TOTAL = COMMIT_LIMITS["total_bytes"]
@@ -394,19 +406,22 @@ async def _person(
         async with ops.identity_body(request.context, request.operation, data) as body:
             named, key = people.login_of(body), isinstance(body.get("signing_key"), dict)
             operator_token = body.get("source") == "operator"
+            company_app = identity.company_app(body, str(data["identity_kind"]))
+            acts = identity.valid_body(body, str(data["identity_kind"]))  # a person's token as company account: no
     except ops.NotConnected:
         raise _unavailable() from None
-    if named is None:
+    if named is None or not acts:
         raise _unavailable()
     # the account behind the token (the acting identity was checked by the resolution, remembered per version)
     await identity.check_account(request.context, request.operation, data, version)
     return {
         "name": named[1],
         "email": signing.noreply(*named),
-        "signing": key,
+        "signing": key or company_app,  # GitHub signs the commits of an App (ADR-681 section 4)
         "data": data,
         "account": named[0],
         "operator": source == identity.OPERATOR and operator_token,
+        "app": company_app,
     }
 
 
@@ -439,6 +454,8 @@ async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int
             named = people.login_of(body)
             if named is None or named[0] != account or not isinstance(body.get("signing_key"), dict):
                 return False
+            if not identity.valid_body(body, str(data["identity_kind"])):  # a person's token as company account
+                return False  # (ADR-681 section 7) lends no key: only the operator's account of an organization does
         await identity.check_account(request.context, request.operation, data, version)
     except (ops.NotConnected, CheckFailed):
         return False
@@ -504,17 +521,14 @@ def _turn_person(request: PrecheckRequest) -> str | None:
     return str(person)
 
 
-async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
-    """Author, committer, co-authors and signing of the commit (module docstring); `CheckFailed` otherwise."""
-    params, resolved = request.params, identity.current()
-    book = await identity.loaded(request.context)
-    committer = await _person(request, book, params.get("committer"), resolved)
-    author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
-    company = _company(author, committer, params.get("signing"))
+async def _co_authors(request: PrecheckRequest, committer: Mapping[str, Any], *, company: bool) -> list[dict[str, str]]:
+    """The co-author trailers of the commit (module docstring): each named human must have instructed the task and
+    have an own primary identity; a company commit names the person of the turn first, once, when that person has one
+    and the turn was not typed (`_turn_person`)."""
     person = _turn_person(request)
     async with store_session(request.context.pool) as conn:
         humans = [*await acting.instructors(conn, request.session.task_id), *([person] if person else [])]
-    named = list(params.get("co_authors", []))
+    named = list(request.params.get("co_authors", []))
     if company and person:  # the person of the turn first, once (ADR-113 section 3)
         named = [person, *(human for human in named if human != person)]
     co_authors = []
@@ -530,6 +544,26 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         elif found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
+    return co_authors
+
+
+async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
+    """Author, committer, co-authors and signing of the commit (module docstring); `CheckFailed` otherwise."""
+    params, resolved = request.params, identity.current()
+    book = await identity.loaded(request.context)
+    committer = await _person(request, book, params.get("committer"), resolved)
+    author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
+    company = _company(author, committer, params.get("signing"))
+    co_authors = await _co_authors(request, committer, company=company)
+    if committer["app"]:  # ADR-681 section 4: `_company` refused another author and `none`; GitHub signs the commit
+        return {
+            "author": {"name": committer["name"], "email": committer["email"]},
+            "committer": {"name": committer["name"], "email": committer["email"]},
+            "co_authors": co_authors,
+            "signing": GITHUB_SIGNS,
+            "signer": committer["data"],
+            "account": committer["account"],
+        }
     unsigned = params.get("signing") == "none"
     allowed = unsigned and request.settings.unsigned_commits
     signer: dict[str, Any] | None = committer["data"] if committer["signing"] else None
@@ -784,11 +818,15 @@ async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account
 async def _attributed(
     ctx: OperationContext, github: GitHubClient, body: dict[str, Any], found: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature."""
+    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature; with
+    `signing:"github"` (a company account's App, ADR-681 section 4) only the trailers: no author, committer or
+    signature, so GitHub makes the bot both and signs the commit."""
+    message = full_message(body["message"], found["co_authors"])
+    if found["signing"] == GITHUB_SIGNS:
+        return {**body, "message": message}
     when = int(github.wall())
     author = signing.Person(found["author"]["name"], found["author"]["email"], when)
     committer = signing.Person(found["committer"]["name"], found["committer"]["email"], when)
-    message = full_message(body["message"], found["co_authors"])
     out = {**body, "message": message, "author": author.api(), "committer": committer.api()}
     if found["signing"] == "key":
         seed = await signing_seed(ctx, found["signer"], found.get("account"))
@@ -812,3 +850,5 @@ async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
 
 
 execute = ops.executor(commit)
+"""The executor. It writes git objects only (`contents: write`); GitHub asks `workflows: write` for the move of a ref
+that brings a workflow change, which is `github.push`'s (ADR-681 section 2), never for a commit."""

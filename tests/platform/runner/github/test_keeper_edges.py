@@ -276,7 +276,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
         return "actor"
 
     async def client_data(*_args: Any) -> Any:
-        return None, {}, await load()
+        return keeper.Stand("actor", "wg"), {}, await load()  # the stand-in the round opens its client for (`Stand.on`)
 
     class Refused:
         async def __aenter__(self) -> Any:

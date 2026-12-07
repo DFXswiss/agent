@@ -80,8 +80,10 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   acting user of the `subagent.request` that started it. The stamp is stored with the operation and never changes.
 - `cached_version(conn, operation, kind)`: the version of the task owner's cached credential (None without an owner
   or record); `opened(context, operation, kind)`: its decrypted body for one use - `CredentialUnavailable` with
-  `no_owner` while the session's owner is unknown, `not_released` without the release, and `shared` for a copy of the
-  operator's GitHub token held by anybody but the operator's user (`github.operator.foreign_copy`).
+  `no_owner` while the session's owner is unknown, `not_released` without the release, `shared` for a copy of the
+  operator's GitHub token held by anybody but the operator's user (`github.operator.foreign_copy`), and `app_form` for
+  a `github` body in the App form (ADR-681 section 1: a person's own record never holds a GitHub App, such a record
+  does not open for an operation). A body without `token` (the App form of a company record) is never a foreign copy.
 
 GitHub identities (KOR-47, ADR-078): the task owner may hold several own `github` records beside the primary one,
 and a task may act with a company record of its organization (`github.identity` decides which one, with the task
@@ -92,7 +94,8 @@ as well:
   use. A personal record (`owner_kind` `user`) opens only when its owner is the task owner, it is released to the
   operation's workgroup and it is no foreign copy of the operator's token; a company record (`org`) is no personal
   connection - whether the task may use it is decided by `github.identity.usable` from the verified membership log.
-  `CredentialUnavailable` (`no_owner`, `not_owner`, `not_released`, `shared` or the opening's own reason) otherwise.
+  `CredentialUnavailable` (`no_owner`, `not_owner`, `not_released`, `shared`, `app_form` for a personal record in the
+  App form, or the opening's own reason) otherwise.
 - `primary_record_id(conn, operation)`: the record ID of the task owner's cached primary record (None without one).
 - `attribution(context, user)`: `(GitHub account ID, login)` of a person's own primary `github` record, for naming
   that person as a co-author of a commit (`Co-authored-by`). This is **attribution, not use of the connection**: only
@@ -117,7 +120,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
-from agent_runner.github import operator
+from agent_runner.github import app, operator
 from agent_runner.orgs.book import book_for
 from agent_runner.sync.http import HubRefusal
 
@@ -192,7 +195,7 @@ async def prompt_accepted(
     turn of text typed into the pane - a prompt ID that names neither a delivery nor a continuation of this session,
     the `typed_prompt` of `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
-    `0070_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
+    `0071_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
@@ -391,6 +394,8 @@ async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[di
     if user is None:
         raise cache.CredentialUnavailable("no_owner")
     async with cache.opened(context, user, kind) as body:
+        if kind == "github" and app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if operator.foreign_copy(context, user, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         _check_release(operation, body)
@@ -409,6 +414,8 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         raise cache.CredentialUnavailable("not_owner")
     async with identities.opened(context, record) as body:
         if record.owner_kind == identities.USER:
+            if app.is_app(body):  # a person's own record never holds the App form (ADR-681)
+                raise cache.CredentialUnavailable("app_form")
             if operator.foreign_copy(context, record.owner, body.get("token")):
                 raise cache.CredentialUnavailable("shared")
             exempt = _own_read(operation) or body.get("source") == "operator"
