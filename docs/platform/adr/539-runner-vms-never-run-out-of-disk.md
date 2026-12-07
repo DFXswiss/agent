@@ -98,7 +98,7 @@ the full disk refuses to record (`_mark_stopped`) is kept in memory, and an ende
 as ended when the cleanup first sees it (written to its meta file once the disk takes it), so no ended session stays
 forever. A disk that stays short is logged (`disk short after cleanup: removed= not_saved=`).
 
-*Added by [ADR-724](724-a-closed-task-leaves-nothing-on-the-runner.md): the ended sessions of a closed task go at once
+*Added by [ADR-735](735-a-closed-task-leaves-nothing-on-the-runner.md): the ended sessions of a closed task go at once
 when the runner wipes the task (control action `purge`); the rules above remain for every other ended session and for
 the guests the runner cannot ask.*
 

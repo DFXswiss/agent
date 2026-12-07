@@ -229,7 +229,7 @@
 #
 # agent-runner-task-wipe-failed (critical, 0m). A runner failed to remove what
 # a closed task left on it within the last two hours (increase of
-# agent_runner_device_task_wipe_failures_total over 2h, ADR-724). The runner
+# agent_runner_device_task_wipe_failures_total over 2h, ADR-735). The runner
 # retries at least hourly until it succeeds; the log line runner.alert
 # task_wipe_failed and the audit runner.task_wiped (result failed) name the task
 # and the closed reason.
@@ -1853,7 +1853,7 @@ groups:
           description: >-
             increase(agent_runner_device_task_wipe_failures_total[2h]) is above 0:
             an attempt to wipe a closed task from the device failed within the
-            last two hours (ADR-724). The runner retries at least every hour, so
+            last two hours (ADR-735). The runner retries at least every hour, so
             the alert stays while the wipe keeps failing and ends two hours after
             the last failure. The runner log line runner.alert task_wipe_failed
             and the audit runner.task_wiped (result failed) name the task and

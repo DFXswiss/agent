@@ -747,7 +747,7 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
-  # Wipes of closed tasks (ADR-724): test-device fails an attempt at minute 31 and its retry at minute 62, then the
+  # Wipes of closed tasks (ADR-735): test-device fails an attempt at minute 31 and its retry at minute 62, then the
   # wipe succeeds (no more failures); ok-device never fails. The alert fires from the first failure and ends two hours
   # after the last one.
   - interval: 15s

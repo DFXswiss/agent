@@ -186,7 +186,7 @@ SPEC_RULES = {
     "agent-runner-memory-high": "15m",  # 2026-12-04: a runner of 5.8 GiB stalled its event loop
     "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
-    "agent-runner-task-wipe-failed": "0m",  # ADR-724: the runner retries at least hourly; the window is two hours
+    "agent-runner-task-wipe-failed": "0m",  # ADR-735: the runner retries at least hourly; the window is two hours
 }
 
 

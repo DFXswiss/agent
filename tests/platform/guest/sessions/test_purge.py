@@ -1,4 +1,4 @@
-"""U-GST-purge (ADR-724): the control action ``purge`` removes what is left of an ended session at once - directories,
+"""U-GST-purge (ADR-735): the control action ``purge`` removes what is left of an ended session at once - directories,
 harness file, meta file, user - whether or not the host holds its final state, and only of an ended session
 (``sessions.SessionManager.purge``, ``control_routes/purge.py``)."""
 

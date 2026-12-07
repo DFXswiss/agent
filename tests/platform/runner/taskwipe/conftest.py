@@ -1,4 +1,4 @@
-"""Fixtures of the task wipe suites (ADR-724): a migrated store."""
+"""Fixtures of the task wipe suites (ADR-735): a migrated store."""
 
 from __future__ import annotations
 

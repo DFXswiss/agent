@@ -624,7 +624,7 @@ def test_device_counters_read_their_sources() -> None:
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
     vars(context)[SYNC_RUNTIME] = SimpleNamespace(pusher=SimpleNamespace(rejected=17))
     vars(context)[loopwatch.ATTRIBUTE] = 6  # the `loop_stalled` alerts of `loop-watch` (2026-12-04)
-    taskwipe_stats(context).failures += 2  # ADR-724: failed wipes of closed tasks
+    taskwipe_stats(context).failures += 2  # ADR-735: failed wipes of closed tasks
     assert counters.device_values(context, 0) == {
         "agent_runner_device_verify_failures_total": 3,
         "agent_runner_device_metrics_dropped_total": 0,

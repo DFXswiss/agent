@@ -1659,7 +1659,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
   after the VM reconciliation at the start and in every reconcile. The next prompt of a suspended one, or one that
   already waits, resumes it like any suspended session (its VM is started again, `--resume`).
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
-  ADR-724).
+  ADR-735).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
   file and user of a `stopped` or `failed` session are removed by control (`agent_guest.sessions.cleanup`, every
   minute) once the host holds its final state - for a main session a context export that began after its end and was
@@ -1933,7 +1933,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
 
-### 6.8 Wipe of a closed task (ADR-724)
+### 6.8 Wipe of a closed task (ADR-735)
 
 - The reconcile step `task_wipe` (order 90, `agent_runner.taskwipe`) records every task the desired state names closed
   (`task_closed: true`) in `runner.task_wipe` and drops the record of a task listed open again. As the desired state
@@ -1965,7 +1965,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
   pushed, the shared blob store and git trees (keyed by content), the GitHub archives (one per token, repository and
   commit, shared and trimmed least recently used), the daemon log (IDs and codes) and the sessions of `guest_left` until
-  their guest's cleanup (ADR-724 §4).
+  their guest's cleanup (ADR-735 §4).
 
 ## 7. Terminal recording (ADR-016)
 

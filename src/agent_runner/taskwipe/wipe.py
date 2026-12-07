@@ -1,10 +1,10 @@
-"""The wipe of a closed task from this device (ADR-724, 05-runner.md section 6.8).
+"""The wipe of a closed task from this device (ADR-735, 05-runner.md section 6.8).
 
 When the hub's desired state names a task closed (`task_closed: true`, the flag ADR-080 section 5 already uses to
 delete the task's work VMs), the device removes everything the task left here, once nothing of it still runs and
 nothing of it is still owed to the hub. The encrypted history on the hub (events, checkpoints, logs) is not touched.
 
-**Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0074_task_wipe`) and drops the
+**Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0075_task_wipe`) and drops the
 row of a task the desired state lists again as open (reopened: its next session runs as usual). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
@@ -12,7 +12,9 @@ for the state of up to `SWEEP_BATCH` tasks the device still holds sessions or ch
 none recorded, in turn by task ID. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
 longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
-ended before the close, a device unassigned from the workgroup, and the tasks closed before this change.
+ended before the close, a device unassigned from the workgroup, and the tasks closed before this change. The row keeps
+how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
+audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device.
 
 **Preconditions** (`GATES`, checked before every attempt and again inside the deleting transaction). The wipe waits
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
@@ -47,7 +49,7 @@ task_wipe_failed task_id=… attempts=… reason=…`, the device counter `agent
 (`stats`, alert rule `agent-runner-task-wipe-failed`) and, for the first failure and for each new reason, the audit
 `runner.task_wiped` with result `failed`. It is retried until it succeeds.
 
-**What stays** (ADR-724 section 4): the outbox items already written (sealed; the retention task deletes each an hour
+**What stays** (ADR-735 section 4): the outbox items already written (sealed; the retention task deletes each an hour
 after the hub acknowledged it), events held for a newer key epoch (`outbox_held`: never touched, they still have to
 reach the hub; the same retention once pushed), the content-addressed blob store and git trees shared by every task of
 a repository (`contexts.gitpart`, `contexts.gittree`, bounded by their own retention), the GitHub archives
@@ -182,6 +184,8 @@ class Row:
     reason: str | None
     attempts: int
     next_at: datetime
+    learned: str = "closed"
+    """`closed` (the hub named the task closed) or `gone` (the hub no longer lets the device read the task)."""
 
 
 @dataclass
@@ -419,16 +423,20 @@ Ask = Callable[[str], Awaitable[str | None]]
 """The state of a task at the hub: one of `STATES`, None while it cannot be told (`taskwipe.hubstate.task_state`)."""
 
 
-def audit_body(task_id: str, result: str, detail: Mapping[str, object]) -> dict[str, object]:
-    """The outbox item `audit` `runner.task_wiped` (counts and a closed code only)."""
-    return {
+def audit_body(task_id: str, result: str, detail: Mapping[str, object], *, learned: str) -> dict[str, object]:
+    """The outbox item `audit` `runner.task_wiped` (counts and a closed code only). A task the device learned `gone`
+    is one the hub no longer lets it read: it would refuse the item with the task's ID (`not_found`, `forbidden`), so
+    the item names the task only as its target and the hub stores it as a row of the device."""
+    body: dict[str, object] = {
         "action": ACTION,
         "result": result,
-        "task_id": task_id,
         "target_kind": "task",
         "target_id": task_id,
         "detail": dict(detail),
     }
+    if learned != "gone":
+        body["task_id"] = task_id
+    return body
 
 
 def retry_delay(attempts: int) -> float:
@@ -468,15 +476,16 @@ class Wiper:
         self.log.write(f"{text}\n")
         self.log.flush()
 
-    async def note(self, closed: Sequence[str], reopened: Iterable[str]) -> None:
-        """Record the closed tasks; forget the wipe of a task listed open again."""
+    async def note(self, closed: Sequence[str], reopened: Iterable[str], *, learned: str = "closed") -> None:
+        """Record the closed (or, with `learned="gone"`, unreadable) tasks; forget the wipe of a task listed open
+        again."""
         now = self.now()
         async with self.pool.connection() as conn, conn.transaction():
             for task_id in closed:
                 cursor = await conn.execute(
-                    "INSERT INTO runner.task_wipe (task_id, closed_at, next_at) VALUES (%s, %s, %s)"
+                    "INSERT INTO runner.task_wipe (task_id, closed_at, next_at, learned) VALUES (%s, %s, %s, %s)"
                     " ON CONFLICT (task_id) DO NOTHING",
-                    (task_id, now, now),
+                    (task_id, now, now, learned),
                 )
                 if cursor.rowcount:
                     self.line(f"runner.task_wipe noted task_id={task_id}")
@@ -491,7 +500,7 @@ class Wiper:
         async with self.pool.connection() as conn:
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
-                "SELECT task_id::text, closed_at, state, reason, attempts, next_at FROM runner.task_wipe"
+                "SELECT task_id::text, closed_at, state, reason, attempts, next_at, learned FROM runner.task_wipe"
                 " WHERE next_at <= %s ORDER BY next_at, task_id LIMIT %s",
                 (self.now(), limit),
             )
@@ -515,14 +524,15 @@ class Wiper:
             )
             found = [str(row[0]) for row in await cursor.fetchall()]
         self.cursor = found[-1] if len(found) == SWEEP_BATCH else ""
-        recorded: list[str] = []
+        learned: dict[str, list[str]] = {"closed": [], "gone": []}
         for task_id in found:
             state = await ask(task_id)
-            if state in ("closed", "gone"):
+            if state in learned:
                 self.line(f"runner.task_wipe learned task_id={task_id} state={state}")
-                recorded.append(task_id)
-        await self.note(recorded, [])
-        return recorded
+                learned[state].append(task_id)
+        for state, tasks in learned.items():
+            await self.note(tasks, [], learned=state)
+        return [*learned["closed"], *learned["gone"]]
 
     async def gate(self, conn: AsyncConnection[Any], task_id: str) -> str | None:
         """The first precondition that holds for the task, None when none does."""
@@ -582,7 +592,7 @@ class Wiper:
                 "attempts": row.attempts + 1,
                 "reason": None,
             }
-            await self.enqueue(conn, "audit", audit_body(task_id, "ok", detail))
+            await self.enqueue(conn, "audit", audit_body(task_id, "ok", detail, learned=row.learned))
         self.stats.wiped += 1
         self.line(
             f"runner.task_wipe done task_id={task_id} rows={rows} entries={paths} bytes={size} guest={guest}"
@@ -616,6 +626,6 @@ class Wiper:
                     "attempts": attempts,
                     "reason": reason,
                 }
-                await self.enqueue(conn, "audit", audit_body(row.task_id, "failed", detail))
+                await self.enqueue(conn, "audit", audit_body(row.task_id, "failed", detail, learned=row.learned))
         self.stats.failures += 1
         self.line(f"runner.alert task_wipe_failed task_id={row.task_id} attempts={attempts} reason={reason}")

@@ -37,7 +37,7 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # start threads or open files + the admission's longest wait and idle cores (Release 44) + the free disk inside a
     # VM, its minimum and its alarm (ADR-539) + the memory of the runner daemon, the stalls of its event loop and the
     # store connections retired after a large message (2026-12-04) + the outdated work image (HOT-60) + whether the
-    # volume of the work VM slot homes is mounted (HOT-25) + the failed wipes of closed tasks (ADR-724)
+    # volume of the work VM slot homes is mounted (HOT-25) + the failed wipes of closed tasks (ADR-735)
     assert len(names) == 105
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert values(text, "agent_runner_process_threads") == [180]

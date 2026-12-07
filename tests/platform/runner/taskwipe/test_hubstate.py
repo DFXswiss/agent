@@ -1,4 +1,4 @@
-"""U-RUN-taskwipe-hubstate (ADR-724): the state of a task the device holds rows of, from
+"""U-RUN-taskwipe-hubstate (ADR-735): the state of a task the device holds rows of, from
 `GET /v1/device/tasks/{task}` - `closed`, `open`, `gone` for `404` (the device no longer reads the task's workgroup),
 None when nothing can be told."""
 

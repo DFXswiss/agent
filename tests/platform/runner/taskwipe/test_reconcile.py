@@ -1,4 +1,4 @@
-"""U-RUN-taskwipe-step (ADR-724): the reconcile step `task_wipe` records the tasks the desired state names closed,
+"""U-RUN-taskwipe-step (ADR-735): the reconcile step `task_wipe` records the tasks the desired state names closed,
 drops the wipe of a task listed open again, lets a task whose sessions are still listed wait, and wipes it once the
 desired state no longer lists it (`taskwipe.reconcile`)."""
 
@@ -104,7 +104,11 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
                 assert await cursor.fetchone() == (0,)
                 cursor = await conn.execute("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY 1")
                 items = [outbox.open_item(KEY, seq, kind, bytes(blob)) for seq, kind, blob in await cursor.fetchall()]
-            assert [(item["action"], item["task_id"]) for item in items] == [(ACTION, held), (ACTION, closed)]
+            # the task learned `gone` is named only as the target: the hub no longer lets the device name it as its task
+            assert [(item["action"], item.get("task_id"), item["target_id"]) for item in items] == [
+                (ACTION, None, held),
+                (ACTION, closed, closed),
+            ]
             assert items[1]["detail"]["guest_left"] == 1
             assert untouched not in context.log.getvalue()
         finally:
