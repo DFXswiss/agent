@@ -99,6 +99,50 @@ def test_the_system_books_a_task_whose_pulls_ended(checkpoints: Checkpoints) -> 
     assert len(audit_rows(desk, "task.close")) == 1
 
 
+def test_the_outcomes_take_the_audit_lock_before_the_task_row(checkpoints: Checkpoints) -> None:
+    """ADR-608 (defect 1 of review 1 round 11): while another writer holds the audit lock, a report of outcomes holds
+    no task row yet - the order of `tasks.service.add_prompt` and of the conflict watch's report (audit lock, then the
+    task row), so neither waits for the other's lock while it holds its own (no deadlock)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        found["answer"] = report(checkpoints, item(session))
+
+    pool = checkpoints.outbox.desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(
+                tuple[int],
+                probe.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+                    (AUDIT_LOCK,),
+                ).fetchone(),
+            )[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting == 1  # the report waits for the audit lock ...
+        with probe.transaction():
+            probe.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE NOWAIT", (task,))  # ... holding no task row
+        probe.autocommit = kept
+    worker.join(10)
+    assert found["answer"] == (200, {"items": [answer(TAG, task, "open", "agent")]})
+
+
 def test_written_to_again_it_stays_open_until_a_pull_request_ends_again(checkpoints: Checkpoints) -> None:
     task, session = checkpoints.outbox.session()
     assert link(checkpoints, session)[0] == 200

@@ -443,8 +443,13 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     - the prompt lock of every task the report may start a main session for (an item with a notice of a task whose
       newest main session ended), in the order of the task IDs, so a person's follow-up of that task waits for the start
       and is received after the new session (never before it); these tasks are returned - no other task gets a start;
-    - the audit lock when an item is a conflict (only a conflict audits, `pr.conflict`), so the report never holds a
-      link's watch row or a task row while it waits for the audit lock (no deadlock with a writer that audits first)."""
+    - when an item is a conflict (only a conflict audits, `pr.conflict`): a key share of every reported link's row
+      (`hub.pr_link`, in the order of the links) and then the audit lock - the order of `contexts.store.link_pr` and
+      `pr unlink`, which lock the link's row and then audit; the key share is what the report's inserts would take for
+      their foreign key after the audit lock otherwise. So the report never holds a link's watch row or a task row while
+      it waits for the audit lock, and never waits for a link's row while it holds the audit lock (no deadlock with a
+      writer that audits first or locks the link first); the task rows come after the audit lock, as in
+      `tasks.service.add_prompt` and `tasks.completion.report`."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
     tasks = frozenset(
@@ -457,6 +462,11 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     if any(item.state == "conflict" for item in items):
+        for wg_id, epoch, tag in sorted({(item.wg_id, item.epoch, item.tag) for item in items}):
+            connection.execute(
+                "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
+                (wg_id, epoch, tag),
+            )
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
 

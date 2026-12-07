@@ -488,6 +488,64 @@ def test_the_report_takes_the_prompt_and_audit_locks_before_any_row(checkpoints:
     assert found["answer"]["items"][0]["wake"] == "started"
 
 
+def test_a_writer_that_locks_the_link_first_never_deadlocks_with_the_report(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 11: `link_pr` and `pr unlink` lock the link's row and then take the audit lock. The
+    report takes its key share of the link's row before the audit lock, so it waits for such a writer instead of
+    holding the audit lock that writer needs while it waits for the row (the foreign key of its insert)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    _task, _session = scene(checkpoints)  # a link without a watch row: the report inserts one
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            with desk.hub.pool.connection() as connection, connection.transaction():
+                found["answer"] = watch.report(
+                    connection,
+                    cast(Any, view),
+                    UUID(str(checkpoints.outbox.device.id)),
+                    [entry],
+                    now=desk.hub.clock(),
+                    online_seconds=60,
+                    effects=Effects(),
+                )
+        except Exception as error:  # reported by the assertion below
+            found["error"] = error
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute(
+            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE", (checkpoints_wg[0], TAG)
+        )
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(tuple[int], probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone())[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting  # the report waits for the link's row ...
+        probe.autocommit = kept
+        blocker.execute("SET LOCAL lock_timeout = '5s'")
+        blocker.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # ... and does not hold the audit lock
+    worker.join(10)
+    assert "error" not in found, found
+    assert found["answer"]["items"][0]["wake"] == "live"
+
+
 def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

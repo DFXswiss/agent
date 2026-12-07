@@ -37,12 +37,13 @@ differently on the same tip was never told.
    base tip) with the conflicting files the keeper's merge computes (none for a pull request from a fork): a base tip
    without a row, or a row of this tip whose head moved and whose conflicting files changed - then the row is renewed
    (new head, files and time, so a new notice ID; `findings` stays) and the keeper's memory of the candidate is
-   dropped. The same files on a new head are the same conflict: only the row's head moves and it is not told again. A
-   row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose notice the keeper
-   has not handed over yet while the keeper's round will hand it (it goes first; the round reports `checking`); for a
-   session the keeper does not tell, the conflict replaces such a row. A merge that needs more file contents than the
-   keeper reads (`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is told without its file
-   list (`UNNAMED`).
+   dropped. The same files on a new head are the same conflict: only the row's head moves and it is not told again -
+   only for files the merge named (`_named`; a fork's empty list and `UNNAMED` prove nothing: a new head is a new
+   conflict). A row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose
+   notice the keeper has not handed over yet while the keeper's round will hand it (it goes first; the round reports
+   `checking`); for a session the keeper does not tell, the conflict replaces such a row. A merge that needs more
+   file contents than the keeper reads (`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is
+   told without its file list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -445,6 +446,12 @@ UNNAMED = "(too many to compute here; github.merge_base names them)"
 """The file list of a conflict whose merge needs more contents than the keeper reads (`_paths`)."""
 
 
+def _named(paths: list[str]) -> bool:
+    """The merge named the conflicting files: neither a fork's empty list nor `UNNAMED`. Only named files make two
+    conflicts the same (step 3, `_knows`)."""
+    return bool(paths) and paths != [UNNAMED]
+
+
 ROW = (
     "SELECT outcome, head_sha, conflicts, created_at, notified_at FROM runner.branch_keeper"
     " WHERE session_id = %s AND repo = %s AND number = %s AND base_sha = %s"
@@ -493,8 +500,9 @@ async def _conflict_row(
                 " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 (*item.key(), base_sha, head_sha, keeper.CONFLICT, json.dumps(paths)),
             )
-        elif row[0] == keeper.CONFLICT and sorted(row[2]) == paths:
-            # the same conflict on a new head: the session knows it, only the head moves
+        elif row[0] == keeper.CONFLICT and _named(paths) and sorted(row[2]) == paths:
+            # the same conflict on a new head: the session knows it, only the head moves (only for files the merge
+            # named - two unknown lists, a fork's or `UNNAMED`, are no proof of the same conflict)
             await conn.execute(
                 f"UPDATE runner.branch_keeper SET head_sha = %s WHERE {keeper.ROW_WHERE}",
                 (head_sha, *item.key(), base_sha),
@@ -590,7 +598,9 @@ async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, head_sh
     conflict that comes back in the same files is a new one, told at once). Handed means its notice reached the
     session (`acting.continuation` stored its platform prompt under the row's `keeper.prompt_id`); a row the keeper
     only marked done without a notice (an untold conflict of an older tip it dropped, `keeper._settled`) is not
-    known."""
+    known. Files the merge did not name (`_named`) are never known."""
+    if not _named(paths):
+        return False
     async with env.transaction() as conn:
         cur = await conn.execute(KNOWS, (*item.key(), base_sha, head_sha, json.dumps(paths)))
         rows = await cur.fetchall()

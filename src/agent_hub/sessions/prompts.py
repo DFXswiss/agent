@@ -86,7 +86,9 @@ person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queu
 UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
 BRANCH_REASON = "platform_branch"
 """The reason of the first transition of the session the conflict watch starts for a failed or stopped main session
-(`agent_hub.contexts.watch`, ADR-608): it starts only where HOT-51 would, so it takes over like HOT-51's attempt."""
+(`agent_hub.contexts.watch`, ADR-608): after a failure it starts only where HOT-51 would start an attempt, after a stop
+only when no person stopped the session and the closing of the task did not end it; it takes over like HOT-51's
+attempt."""
 RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON, BRANCH_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the conflict

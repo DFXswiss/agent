@@ -215,5 +215,6 @@ session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-le
 
 §3, bullet "Every base tip is one action and one notice per session and pull request": a conflict is told once per
 conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
-that tip (new head, files and time, so a new notice ID) and is told again; the same files on a new head are the same
-conflict and are not told again (ADR-608 section 2).
+that tip (new head, files and time, so a new notice ID) and is told again; the same named files on a new head are the
+same conflict and are not told again; a conflict without a file list (a fork's, or one too large to compute) is new on
+every new head (ADR-608 section 2).

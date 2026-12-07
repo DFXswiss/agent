@@ -1,6 +1,7 @@
 # ADR-608: Every session working on a pull request learns of its merge conflict
 
-Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
+Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) (the hub keeps the merge state of
+each link, addendum KOR-48), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
@@ -65,7 +66,7 @@ until it takes a prompt) - never the task's owner as such, because a personal co
 for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. A company App
 identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
-nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ - gets a
+nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or too many to compute) - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
 head are the same conflict and are not told again). It is told:
 
@@ -123,7 +124,10 @@ starts a new main session like a follow-up, first transition `requested` with th
 (`prompts.RETRY_REASONS`): like HOT-51's attempt it takes over the prompts its predecessor did not deliver, and
 HOT-51's count of attempts goes on across it, so the watch and HOT-51 never restart a task in turn without end - in the
 lock order of a follow-up (the task's prompt lock first, then the audit lock, then the task row and the link's rows;
-the report takes both locks before any row and starts sessions only for the tasks whose prompt lock it took first)
+the report takes both locks before any row - after a key share of the reported links' rows, which `link_pr` and
+`pr unlink` lock before they audit - and starts sessions only for the tasks whose prompt lock it took first;
+`POST /v1/device/pr-outcomes` now also takes the audit lock before its task rows, so no writer of these rows waits for
+the report's lock while it holds one the report needs)
 and at least one tick after the task's newest main session, so a person who writes into the task at that moment has
 the prompt received by the new session. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
