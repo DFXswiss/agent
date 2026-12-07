@@ -126,8 +126,9 @@ export const withoutLead = (chart: ChartData): ChartData => ({
 export function withPreview(chart: ChartData, found: Preview): ChartData {
   const from = found.from / 1000;
   const [start] = centred(found);
-  const inside = chart.x.flatMap((x, index) => (x >= start && x < from ? [index] : []));
-  const edge = chart.x.findLastIndex((x) => x < start);
+  // the step that holds the left end starts at or before it; the steps after it start inside the left half
+  const edge = chart.x.findLastIndex((x) => x <= start);
+  const inside = chart.x.flatMap((x, index) => (x > start && x < from ? [index] : []));
   const past = edge < 0 ? inside : [edge, ...inside];
   return {
     x: [...past.map((index) => chart.x[index]!), ...found.x.map((at) => at / 1000)],

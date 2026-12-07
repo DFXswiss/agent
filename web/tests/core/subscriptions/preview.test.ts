@@ -275,6 +275,16 @@ describe('the preview as long as the range of the chart', () => {
     // a course that starts inside the left half has no such step
     const late = { x: chart.x.slice(20), series: [{ metric: WORK, values: chart.series[0]!.values.slice(20) }] };
     expect(withPreview(late, found).x[0]).toBe(late.x[0]);
+    // a step that starts exactly at the left end holds it: it comes first, once, and the step before it is left out
+    const exact = {
+      x: Array.from({ length: 72 }, (_, index) => (T - 6 * H) / 1000 + index * step),
+      series: [{ metric: WORK, values: Array.from({ length: 72 }, (_, index) => index) }],
+    };
+    const aligned = withPreview(exact, found);
+    expect(aligned.x[0]).toBe(start);
+    expect(aligned.series[0]!.values[0]).toBe(12);
+    expect(aligned.x.filter((x) => x === start)).toHaveLength(1);
+    expect(aligned.x.filter((x) => x < T / 1000)).toHaveLength(60);
   });
 
   it('reads one step more than the range and drops it again without a preview', () => {

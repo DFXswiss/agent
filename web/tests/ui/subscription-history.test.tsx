@@ -191,13 +191,13 @@ describe('the course of "net free"', () => {
     // the steps of the last 24 hours before now, then now, the resets of the windows (all three in 3 h) and the end of
     // the preview 24 hours after now: "now" in the middle of the axis
     const steps = Array.from({ length: 289 }, (_, index) => READ.from + index * READ.step * 1000);
-    const kept = steps.filter((at) => at >= NOW - DAY_MS && at < NOW);
+    const kept = steps.filter((at) => at > NOW - DAY_MS && at < NOW);
     expect(kept.length).toBeLessThan(288);
-    // and the step before them that holds the left end of the axis
+    // and before them the one step that holds the left end of the axis (here it starts exactly there)
     expect(chart).toHaveAttribute('data-points', String(1 + kept.length + 3));
     const first = Number(chart.getAttribute('data-first')) * 1000;
-    expect(first).toBeLessThan(NOW - DAY_MS);
-    expect(first + READ.step * 1000).toBeGreaterThanOrEqual(NOW - DAY_MS);
+    expect(first).toBeLessThanOrEqual(NOW - DAY_MS);
+    expect(first + READ.step * 1000).toBeGreaterThan(NOW - DAY_MS);
     expect(chart).toHaveAttribute('data-span', `${(NOW - DAY_MS) / 1000} ${(NOW + DAY_MS) / 1000}`);
     expect(chart).toHaveAttribute('data-last', String((NOW + DAY_MS) / 1000));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
@@ -270,8 +270,8 @@ describe('the course of "net free"', () => {
     expect(chart).toHaveAttribute('data-from', String(now));
     expect(chart).toHaveAttribute('data-last', String(now + seconds));
     const first = Number(chart.getAttribute('data-first'));
-    expect(first).toBeLessThan(now - seconds);
-    expect(first + step).toBeGreaterThanOrEqual(now - seconds);
+    expect(first).toBeLessThanOrEqual(now - seconds);
+    expect(first + step).toBeGreaterThan(now - seconds);
     // the read asks for the range and the step that holds the left end
     const target = new URL(t.client.of(HISTORY).at(-1)!.target, 'https://hub.invalid');
     const since = Date.parse(target.searchParams.get('since')!) / 1000;
