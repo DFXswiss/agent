@@ -13,13 +13,15 @@ differently on the same tip was never told.
    with that session and its state. Each link is opened with the workgroup key of its epoch (`crypto.context.
    open_pr_link`); a link this device cannot open (no key, a body that does not open) or whose session it does not
    hold is left out. The links become the keeper's candidates too (`extra`), so an idle or suspended session gets its
-   notice from the keeper with the conflicting files, as before.
+   notice from the keeper with the conflicting files, as before - and the keeper merges a clean base into such a
+   branch as into its own (also into a pull request a person linked to the task: the link says the task works on it).
 1a. **Pull requests a task continues** without a link of its own (the link belongs to the task that opened it, or
    there is none): every pull request the live newest main session of a task on this device brought its base into
    with `github.merge_base` (`local_links`, at most `LOCAL_MAX`) is watched the same way, with a tag under the
-   workgroup's newest epoch - told to that live session only. It is never reported to the hub and never sealed for it
-   (the hub keeps state and notices per link of a task, and this task has none); a failed session of such a task is
-   not started again for it.
+   workgroup's newest epoch - told to that live session only, by the watch itself in every live state (it is never
+   the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
+   is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
+   task has none); a failed session of such a task is not started again for it.
 2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`) for the
    person of the session's last turn while that person still writes in the workgroup (`acting.still_acting`), else for
    the task's owner while the owner does (`_reader`; neither: `actor_gone`, no connection is used), scoped to the
@@ -34,9 +36,12 @@ differently on the same tip was never told.
    (new head, files and time, so a new notice ID; `findings` stays) and the keeper's memory of the candidate is
    dropped. The same files on a new head are the same conflict: only the row's head moves and it is not told again. A
    row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose notice the keeper
-   has not handed over yet (it goes first; the round reports `checking`).
+   has not handed over yet while the keeper's round will hand it (it goes first; the round reports `checking`); for a
+   session the keeper does not tell, the conflict replaces such a row. A merge that needs more file contents than the
+   keeper reads (`too_many_blobs`) is told without its file list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
+     a pull request the task only continues (step 1a) is handed over by the watch (`_hand`, resumed when suspended);
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
@@ -57,12 +62,14 @@ differently on the same tip was never told.
    hub drops it on the round's report). It is opened with the workgroup key, acts for the person sealed into it
    (re-checked) and is reported as told in the link's own item.
 
-Every failure is logged per link and ends only that link's round; a hub that cannot be reached ends the round (the
+The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
+only that link's round; a hub that cannot be reached ends the round (the
 next tick tries again). Nothing is logged with a repository, branch or path.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
@@ -93,6 +100,9 @@ from agent_runner.sync.runtime import runtime
 TARGET = "/v1/device/pr-watch"
 ATTRIBUTE = "github_pr_watch"
 PAGE = 100
+PARALLEL = 8
+"""Links whose round runs at the same time (`run_once`): a round of many links waits for GitHub only `PARALLEL` at a
+time, so the worst case of one tick is `ceil(links / PARALLEL)` link rounds, not the sum of all."""
 HELD = frozenset({"working", "agent_starting", "prompt_delivering"})
 """States in which the guest holds a notice until the agent can take it (step 4)."""
 ENDED = records.FINAL
@@ -159,12 +169,13 @@ def _line(env: Any, text: str) -> None:
 
 
 def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]:
-    """The assigned links the keeper's own query does not name, as its candidates (step 1)."""
+    """The assigned links the keeper's own query does not name, as its candidates (step 1); never a pull request a task
+    only continues (step 1a), whose branch the keeper must not merge into."""
     known = {item.key() for item in local}
     kept = memory(context)
     found: list[keeper.Candidate] = []
     for link in kept.links:
-        if link.candidate_key in known:
+        if link.local or link.candidate_key in known:
             continue
         known.add(link.candidate_key)
         found.append(keeper.Candidate(link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, "")))
@@ -353,7 +364,9 @@ def _mergeable(found: dict[str, Any]) -> str:
 
 async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) -> list[str] | None:
     """The conflicting files of the keeper's merge of a pull request of the repository itself, None when the merge
-    finds none (GitHub's state and the merge disagree for now: nothing is told)."""
+    finds none (GitHub's state and the merge disagree for now: nothing is told); `[UNNAMED]` when the merge needs more
+    file contents than the keeper reads (`too_many_blobs`): the conflict is told, `github.merge_base` names the
+    files."""
     pull = await keeper.read(client, item.repo, item.number)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
@@ -362,9 +375,17 @@ async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) 
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
         found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    except keeper.Skip as skip:
+        if str(skip) != "too_many_blobs":
+            raise
+        return [UNNAMED]
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
     return sorted(found.conflicts) or None
+
+
+UNNAMED = "(too many to compute here; github.merge_base names them)"
+"""The file list of a conflict whose merge needs more contents than the keeper reads (`_paths`)."""
 
 
 ROW = (
@@ -385,10 +406,11 @@ async def _row(
 
 
 async def _conflict_row(
-    env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str
+    env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str, *, keeper_tells: bool
 ) -> tuple[str, str, list[str], datetime, bool] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
-    there is nothing to tell (a merge of the keeper in progress, or the merge finds no conflict yet)."""
+    there is nothing to tell (a merge of the keeper in progress, or the merge finds no conflict yet). `keeper_tells`:
+    the keeper's round hands this session its notices (an idle or suspended session of an assigned link)."""
     row = await _row(env, item, base_sha)
     if row is not None and row[0] == keeper.MERGING:
         return None
@@ -396,9 +418,11 @@ async def _conflict_row(
         # this tip and head were acted on: a conflict row is the current one; any other outcome is the keeper's merge
         # finding no conflict, which GitHub has not caught up with yet
         return row if row[0] == keeper.CONFLICT else None
-    if row is not None and row[0] != keeper.CONFLICT and not row[4]:
-        # a notice of the keeper on this tip (a merge note, findings, behind) was not handed over yet: it goes first,
-        # the watch renews the row only once it was told (never erasing what the keeper still has to tell)
+    if keeper_tells and row is not None and row[0] != keeper.CONFLICT and not row[4]:
+        # a notice of the keeper on this tip (a merge note, findings, behind) was not handed over yet and the keeper's
+        # round will hand it: it goes first, the watch renews the row only once it was told. A session the keeper does
+        # not tell (working, ended, or a pull request it only continues) would never get it: the conflict replaces it,
+        # and `github.merge_base` then rebuilds what that notice was about.
         return None
     paths: list[str] | None = [] if item.fork else await _paths(env, client, item)
     if paths is None:
@@ -448,7 +472,14 @@ async def _reader(env: SessionEnv, session: LocalSession) -> str | None:
 
 def _text(item: keeper.Candidate, base_ref: str, branch: str, paths: list[str]) -> str:
     pull = keeper.Pull(branch, "", base_ref, "", "")
-    return keeper.notice_text(keeper.Row(keeper.CONFLICT, None, paths, datetime.now(UTC), False), item, pull)
+    text = keeper.notice_text(keeper.Row(keeper.CONFLICT, None, paths, datetime.now(UTC), False), item, pull)
+    return text.replace("Conflicting files (1): ", "Conflicting files: ") if paths == [UNNAMED] else text
+
+
+def _watch_tells(link: Link, session: LocalSession) -> bool:
+    """The watch tells the session itself (step 4): in `HELD` or ended, and an idle or suspended one of a pull request
+    the task only continues (the keeper does not watch it, step 1a); the keeper tells every other session."""
+    return session.state in HELD | ENDED or (link.local and session.state in keeper.ACTIVE)
 
 
 async def _deliver(
@@ -469,7 +500,7 @@ async def _deliver(
     base_sha = await merge_base._tip(client, item.repo, base_ref)
     found.base_sha = base_sha
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
-    row = await _conflict_row(env, client, item, base_sha, head["sha"])
+    row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not _watch_tells(link, session))
     if row is None:
         found.state = CHECKING  # the merge finds no conflict yet: GitHub's state is told once both agree
         found.conflict_key = None
@@ -487,9 +518,9 @@ async def _deliver(
     if notified:
         found.told = row_head == head["sha"]
         return
-    if relay == found.conflict_key or session.state not in HELD | ENDED:
+    if relay == found.conflict_key or not _watch_tells(link, session):
         # the notice the hub relays for this conflict is handed over (step 6), never a second one; an idle or suspended
-        # session is told by the keeper's round that follows (step 4)
+        # session of an assigned link is told by the keeper's round that follows (step 4)
         return
     if session.state in ENDED:
         if not link.local:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
@@ -693,12 +724,15 @@ async def run_once(deliverer: Any) -> int:
     links += await local_links(env, links)
     kept.links = links
     relayable = {key: notice for notice in notices if (key := _notice_key(notice)) is not None}
-    items = []
-    for link in links:
-        notice = None if link.local else relayable.get((link.wg_id, link.epoch, link.tag))
-        item = await _one(deliverer, link, notice)
-        if item is not None:
-            items.append(item)
+    gate = asyncio.Semaphore(PARALLEL)
+
+    async def bounded(link: Link) -> dict[str, Any] | None:
+        async with gate:
+            return await _one(
+                deliverer, link, None if link.local else relayable.get((link.wg_id, link.epoch, link.tag))
+            )
+
+    items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     if items:
         await report(deliverer, items)
     return len(items)

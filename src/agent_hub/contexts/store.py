@@ -637,6 +637,8 @@ def link_pr(
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
+        if str(found[3]) != str(session.task_id):
+            watch.forget_task(connection, session.wg_id, epoch, tag)  # what the other task was told is not this task's
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
         from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
 

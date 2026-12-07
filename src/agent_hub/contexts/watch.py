@@ -25,10 +25,11 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
-  `stop`), and never a closed task. The session's first transition `requested` carries the reason `WAKE_REASON` and
-  acts for nobody (`triggered_by` NULL); the device it is placed on delivers the notice as a prompt of the platform
-  (`notices`), which
-  names the person the turn acts for inside its sealed body. A notice that cannot be delivered now - a person stopped
+  `stop`), not a failure a person must change (only a reason of HOT-51's `recovery.CAUSES`), not a session this watch
+  started itself (at most one start in a row, no loop), and never a closed task. The session's first transition
+  `requested` carries the reason `WAKE_REASON` and acts for nobody (`triggered_by` NULL); the device it is placed on
+  delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
+  sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
   happened (`wake`): `started` (a session was started for it), `live` (the newest main session lives and takes it),
   `waits` (it waits for the next session) or `told` (this conflict was told already, nothing kept).
@@ -213,12 +214,27 @@ def _told(connection: Connection, item: Item, session: str, now: datetime) -> No
     _drop_notice(connection, item)
 
 
+def forget_task(connection: Connection, wg_id: UUID | str, epoch: int, tag: str) -> None:
+    """A link moved to another task (a device's link replaced a person's, `store.link_pr`): the conflict a session of
+    the old task was told of and the notice kept for it do not belong to the new task; the stored merge state stays."""
+    connection.execute(
+        "UPDATE hub.pr_link_watch SET told_key = NULL, told_at = NULL, told_session_id = NULL"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (wg_id, epoch, tag),
+    )
+    connection.execute(
+        "DELETE FROM hub.pr_link_notice WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag)
+    )
+
+
 def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetime) -> None:
     connection.execute(
         "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
-        " conflict_key = EXCLUDED.conflict_key, sealed = EXCLUDED.sealed, created_at = EXCLUDED.created_at"
-        " WHERE hub.pr_link_notice.conflict_key <> EXCLUDED.conflict_key",
+        " task_id = EXCLUDED.task_id, conflict_key = EXCLUDED.conflict_key, sealed = EXCLUDED.sealed,"
+        " created_at = EXCLUDED.created_at"
+        " WHERE hub.pr_link_notice.conflict_key <> EXCLUDED.conflict_key"
+        " OR hub.pr_link_notice.task_id <> EXCLUDED.task_id",
         (item.wg_id, item.epoch, item.tag, task_id, item.conflict_key, item.notice, now),
     )
 
@@ -233,8 +249,32 @@ def _wake(
     if task.state == "closed" or newest is None or newest[0] != session or newest[1] not in ENDING:
         return "waits"
     stopped, _interrupted = failover.held(connection, session)
-    if stopped or newest[1] == STOPPING:
-        return "waits"
+    return (
+        "waits"
+        if stopped or newest[1] == STOPPING or not _may_restart(connection, session)
+        else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects)
+    )
+
+
+def _may_restart(connection: Connection, session: UUID) -> bool:
+    """The limits against loops of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`): a session that
+    failed is started again only for a failure the platform is responsible for (`recovery.CAUSES`) - never for a
+    credit, budget, runtime, quota or refusal stop a person must change - and a session this watch started itself is
+    never followed by another start (at most one start per stop of a person-caused session; the notice then waits for
+    the next session a person or HOT-51 starts)."""
+    from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+
+    row = connection.execute(
+        "SELECT s.state, s.state_reason, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
+        " AND t.seq = 1) FROM hub.session s WHERE s.id = %s",
+        (session,),
+    ).fetchone()
+    if row is None or row[2] == WAKE_REASON:
+        return False
+    return row[0] != "failed" or row[1] in recovery.CAUSES
+
+
+def _start(connection: Connection, task: TaskRow, *, now: datetime, online_seconds: int, effects: Effects) -> str:
     decision = load.decide(
         connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
     )

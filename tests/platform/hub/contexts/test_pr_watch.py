@@ -62,6 +62,12 @@ def state(checkpoints: Checkpoints, session: str, value: str) -> None:
     checkpoints.outbox.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", value, session)
 
 
+def failed(checkpoints: Checkpoints, session: str, reason: str) -> None:
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = %s", reason, session
+    )
+
+
 def links(checkpoints: Checkpoints) -> list[dict[str, Any]]:
     path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
     status, body = error(checkpoints.scene.reader.browser.get(path))
@@ -185,7 +191,7 @@ def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints:
 def test_a_failed_task_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
-    state(checkpoints, session, "failed")
+    failed(checkpoints, session, "guest_unreachable")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     rows = desk.rows(
         "SELECT s.id::text, s.triggered_by, t.reason FROM hub.session s JOIN hub.session_transition t"
@@ -208,6 +214,47 @@ def test_a_failed_task_gets_a_new_session_for_its_conflict(checkpoints: Checkpoi
     assert watched(checkpoints)["notices"] == []
     # one start per conflict: the same report again starts nothing more
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("told")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+    # no loop: the session the watch started fails as well - a newer conflict waits for a person or HOT-51
+    failed(checkpoints, started, "guest_unreachable")
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(NEWER,)]
+
+
+def test_a_link_that_moves_to_another_task_forgets_what_the_old_task_was_told(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 2: a device's link replaces a person's link of another task; the conflict a session
+    of the old task was told and the notice kept for it go, the stored merge state stays - the new task's session is
+    told. A device link of the same task keeps both."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    old_task, old_session = checkpoints.outbox.session()
+    assert person_link(checkpoints, old_task)[0] == 201
+    assert report(checkpoints, item(told_session_id=old_session)) == (200, {"items": [answer("told")]})
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("live")]})
+    assert device_link(checkpoints, old_session, sealed=sealed(old_task, f"device:{old_session}"))[0] == 200
+    assert desk.rows("SELECT told_key FROM hub.pr_link_watch") == [(KEY,)]  # the same task: nothing to forget
+    desk.execute("UPDATE hub.pr_link SET session_id = NULL, linked_by = %s", checkpoints.scene.writer.id)
+    new_task, new_session = checkpoints.outbox.session()
+    assert device_link(checkpoints, new_session, sealed=sealed(new_task, f"device:{new_session}"))[0] == 200
+    assert desk.rows("SELECT state, told_key, told_session_id FROM hub.pr_link_watch") == [("conflict", None, None)]
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+
+
+def test_a_failure_a_person_must_change_starts_nothing(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 2: a session that failed for a reason a person or the organization must change
+    (credit, budget, runtime, a refused prompt) or without a reason is not started again for a notice - only a reason
+    of HOT-51's `recovery.CAUSES` is; a session that stopped without a person's stop is."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    for reason in ("credit_exhausted", "budget_exceeded", "prompt_refused"):
+        failed(checkpoints, session, reason)
+        assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]}), reason
+    desk.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    state(checkpoints, session, "stopped")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 

@@ -201,7 +201,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
-| pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state the platform keeps (`watch`, ADR-608) or read fresh by a device) | `pr list --wg\|--task\|--org --no-status --fresh --wait`, `pr show --wg --no-status --fresh --wait` | done |
+| pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state read fresh by a device) | `pr list --wg\|--task\|--org --no-status --fresh --wait`, `pr show --wg --no-status --fresh --wait` (the CLI also shows the state the platform keeps, `watch`, ADR-608; the web reads it fresh) | done |
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |

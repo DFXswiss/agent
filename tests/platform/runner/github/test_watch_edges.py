@@ -199,11 +199,12 @@ def test_the_watch_reads_with_a_token_for_the_repository_only(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_an_untold_keeper_notice_is_never_overwritten(
+def test_an_untold_keeper_notice_waits_only_for_the_keeper(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 6 of review 1: a keeper row of this tip with another outcome and an untold notice (a merge note,
-    findings) stays as it is - it goes first; once told, a new conflicting head renews it and keeps `findings`."""
+    """Defect 6 of review 1 and defect 4 of round 2: a keeper row of this tip with another outcome and an untold notice
+    (a merge note, findings) stays as it is while the keeper's round will hand it (an idle session) - it goes first; a
+    session the keeper does not tell (working) gets the conflict instead, which renews the row and keeps `findings`."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -212,8 +213,8 @@ def test_an_untold_keeper_notice_is_never_overwritten(
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
-        await state(r, sid, "working")
-        await assign(r, hub, sid, state_name="working")
+        await state(r, sid, "idle")
+        await assign(r, hub, sid, state_name="idle")
         base = github_ref(github, "main")
         async with r.ok.env.pool.connection() as conn:
             await conn.execute(
@@ -225,8 +226,7 @@ def test_an_untold_keeper_notice_is_never_overwritten(
         assert hub.reports[-1]["state"] == "checking"
         assert [row[0] for row in await rows(r)] == ["merged"]
         assert files.prompts == []
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.branch_keeper SET notified_at = now()")
+        await state(r, sid, "working")  # the keeper never tells a working session: the conflict replaces the note
         await watch.run_once(deliverer)
         assert [row[:2] for row in await rows(r)] == [("conflict", ["src/app.py"])]
         async with r.ok.env.pool.connection() as conn:
@@ -269,6 +269,100 @@ def test_a_pull_request_the_task_only_continues_is_told_to_its_live_session(
         assert watch.memory(r.ok.kit.session_env.context).links == []  # an ended session is no longer watched
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_continued_pull_request_is_never_the_keepers_and_reaches_an_idle_session(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 3 of review 1 round 2: a pull request the task only continues is never a candidate of the keeper (which
+    would merge into a branch of another task's pull request), so the watch hands its conflict to an idle session
+    itself."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        merged = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert merged.state == "succeeded", merged.answer
+        advance(github, "main", {APP: "x = 3\n"})
+        await state(r, sid, "idle")
+        assert await watch.run_once(deliverer) == 0
+        context = r.ok.kit.session_env.context
+        assert [link.local for link in watch.memory(context).links] == [True]
+        assert watch.extra(context, []) == []
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "Conflicting files (1): src/app.py" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_merge_too_large_to_compute_is_told_without_its_files(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 6 of review 1 round 2: when the keeper's merge needs more file contents than it reads
+    (`too_many_blobs`), the conflict is still told, without its file list; any other refusal of the merge ends the
+    link's round."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    compute = keeper.compute
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        monkeypatch.setattr(keeper, "compute", _raises(keeper.Skip("identity")))
+        await watch.run_once(deliverer)
+        assert hub.reports == []
+        assert any("reason=identity" in line for line in r.ok.lines)
+        monkeypatch.setattr(keeper, "compute", _raises(keeper.Skip("too_many_blobs")))
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "conflict"
+        [(_to, _id, text, _line)] = files.prompts
+        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
+        monkeypatch.setattr(keeper, "compute", compute)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 5 of review 1 round 2: the links' rounds run at the same time, at most `PARALLEL` at once, and the report
+    keeps their order."""
+    count = watch.PARALLEL * 2 + 3
+    links = [
+        watch.Link(WG, 1, f"{i:042d}Q", TASK, TASK, REPO, i, None, b"k" * 32, b"m" * 32) for i in range(1, count + 1)
+    ]
+    running, peak, reported = [0], [0], []
+
+    async def assignment(_deliverer: Any) -> tuple[list[watch.Link], list[dict[str, Any]]]:
+        return list(links), []
+
+    async def local_links(_env: Any, _assigned: list[watch.Link]) -> list[watch.Link]:
+        return []
+
+    async def one(_deliverer: Any, link: watch.Link, _notice: Any = None) -> dict[str, Any] | None:
+        running[0] += 1
+        peak[0] = max(peak[0], running[0])
+        await asyncio.sleep(0.01 * (count - link.number))  # later links end first
+        running[0] -= 1
+        return None if link.number == 1 else {"number": link.number}
+
+    async def report(_deliverer: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        reported.extend(items)
+        return []
+
+    for name, value in (("assignment", assignment), ("local_links", local_links), ("_one", one), ("report", report)):
+        monkeypatch.setattr(watch, name, value)
+    deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(), log=lambda _l: None))
+    assert asyncio.run(watch.run_once(deliverer)) == count - 1
+    assert peak[0] == watch.PARALLEL
+    assert [item["number"] for item in reported] == list(range(2, count + 1))
 
 
 def test_a_round_reads_nothing_it_may_not_or_cannot_read(

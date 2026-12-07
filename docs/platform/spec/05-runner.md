@@ -2351,8 +2351,13 @@ or suspended session is told by the keeper in the same tick (the assigned links 
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
 until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
 is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
-the open task. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
-device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again.
+the open task where ADR-608 §3 allows it. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
+device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again. A pull request
+a live main session ran `github.merge_base` on without a link of its own is watched for that session only and told by
+the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
+notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
+merge too large for the keeper (`too_many_blobs`) is told without its file list. The links' rounds run at most eight at
+a time (`watch.PARALLEL`).
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

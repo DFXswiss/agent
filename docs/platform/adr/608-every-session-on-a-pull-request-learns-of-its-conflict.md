@@ -76,7 +76,13 @@ head are the same conflict and are not told again). It is told:
 
 Every hand-over re-checks the person it acts for (`acting.still_acting`, as the keeper's notice); a person who no
 longer writes in the workgroup is acted for by nobody, and the notice still arrives. A row of another outcome whose
-keeper notice was not handed over yet (a merge note, findings) is never overwritten: it goes first. Every state goes
+keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
+(an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
+`github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
+(`too_many_blobs`) is told without its file list. A pull request a task only continues without a link of its own (it
+ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
+never by the keeper, which must not merge into a branch of another task's pull request. The links' rounds run at the
+same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. Every state goes
 to the hub (`POST /v1/device/pr-watch`) with the session told, if any; `checking` changes nothing at the hub but the
 time of the check.
 
@@ -84,7 +90,9 @@ time of the check.
 
 The hub keeps the sealed notice for the task (one per link; a newer conflict replaces it; it goes when told or when the
 conflict ends) and, when the task is open and its newest main session ended `failed` or `stopped` without a person's
-stop, starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
+stop, for a failure only with a reason HOT-51 recovers by itself (`recovery.CAUSES`; credit, a refused model or a
+failure a person must fix waits for that person), and not when that session was itself started for a notice (no restart
+loop), starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it (re-checked) - the hub never chooses who a session
 acts for. The device hands it over in the round of its link and only while that round reads the same conflict, instead
@@ -109,7 +117,9 @@ kept conflict fresh, because whether "Fix conflicts" applies needs the pull requ
 ### 6. What stays
 
 The keeper keeps everything ADR-352 and ADR-497 gave it: its own merges for migration renumbering, `findings` and
-`behind` notices, the fork watch and its `runner.branch_keeper` rows. The watch writes its conflicts into the same rows,
+`behind` notices, the fork watch and its `runner.branch_keeper` rows. Its candidates now include every assigned link,
+so it also merges a clean base into a pull request linked to the task that the task did not open (a person's `pr link`
+says the task works on it). The watch writes its conflicts into the same rows,
 so a conflict is told once - by whichever of the two reaches the session first - and the hub's `told_key` keeps a
 session started later from being told again a conflict its predecessor took.
 
