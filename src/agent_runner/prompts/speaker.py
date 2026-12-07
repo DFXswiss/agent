@@ -39,7 +39,9 @@ produce it.
   control character, format character (zero width, a change of the writing direction), lone surrogate, line or
   paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no
   such value starts a line of its own, none of these characters hides in a value and two different values never give
-  the same text (other characters stay as they are, also one that looks like another or shows nothing).
+  the same text (other characters stay as they are, also one that looks like another or shows nothing). `register`
+  checks the escaped text: a sender-line sequence that such a character breaks up stands there with the visible
+  escape and is no look-alike any more, unlike the same sequence in a person's text.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
