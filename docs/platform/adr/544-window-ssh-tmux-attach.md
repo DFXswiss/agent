@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
 (2026-12-05): a typed turn acts as the agent of its task, its writer is named in the audit
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): "Files into the window" - with P7 the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, and the runner device carries ciphertext (§4a). The SSH stream of the window stays end to end between the person and the VM. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -138,7 +139,7 @@ said "ja". Now:
   rights (03-api.md section 3); a hub that lied could only grant what a prompt of that person could do as well.
 - **What a connection can do:** type into one pane of Claude Code, which runs inside the session's sandbox under the
   platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts as the agent of its task like
-  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-63](../KONZEPT.md#e-63)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
+  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-65](../KONZEPT.md#e-65)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
   option `command=` fix the program, `restrict` removes every forwarding, the reduced key tables remove tmux's command
   prompt, menus and windows. A reader's client is read-only in tmux itself.
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records

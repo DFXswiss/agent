@@ -1,4 +1,4 @@
-"""U-RUN-github: the agent of a session acts as the agent of its task (KONZEPT E-63, ADR-636; before HOT-14, ADR-070;
+"""U-RUN-github: the agent of a session acts as the agent of its task (KONZEPT E-65, ADR-636; before HOT-14, ADR-070;
 05-runner.md section 12 step 3). A personal connection is the task owner's, used only where the owner released it, and
 never the connection of the person who started the turn.
 
@@ -29,6 +29,7 @@ import pytest
 import agent_runner
 from agent_runner.credentials import acting, cache
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import identity
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -269,7 +270,7 @@ async def turn(kit: OKit, sid: str, actor: str | None) -> None:
 def test_a_shared_task_acts_with_the_github_of_its_owner_whoever_gave_the_instruction(
     store_dsn: str, start_github: Callable[..., GitHub]
 ) -> None:
-    """KONZEPT E-63: bob (connected, his account reaches the repository) instructs alice's task while alice is not
+    """KONZEPT E-65: bob (connected, his account reaches the repository) instructs alice's task while alice is not
     connected: the step waits for alice - the card names her - and GitHub never sees bob's token; once alice connects
     (released to the workgroup) it runs with hers; the audit keeps bob as the person of the turn."""
     world = seed()
@@ -335,7 +336,7 @@ def test_a_continuation_of_the_platform_acts_with_the_github_of_the_task_owner(
 
 def test_a_turn_of_nobody_known_acts_with_the_github_of_the_task_owner(store_dsn: str, github: GitHub) -> None:
     """A typed turn with no single writer attached, or prompts of two people in one turn: no person is named, and the
-    step acts with the task owner's released connection like any other (KONZEPT E-63: never "for nobody")."""
+    step acts with the task owner's released connection like any other (KONZEPT E-65: never "for nobody")."""
 
     async def body(kit: OKit, served: dict[str, Any]) -> None:
         await connect(kit, served, ALICE)
@@ -351,7 +352,7 @@ def test_a_turn_of_nobody_known_acts_with_the_github_of_the_task_owner(store_dsn
 
 
 def test_the_owners_own_connection_acts_only_where_it_is_released(store_dsn: str, github: GitHub) -> None:
-    """KONZEPT E-63 point 1B: alice's connection released to another workgroup acts for no task here - the step is
+    """KONZEPT E-65 point 1B: alice's connection released to another workgroup acts for no task here - the step is
     refused with the remedy, is not held and sends nothing to GitHub; released to this workgroup it acts."""
 
     async def body(kit: OKit, served: dict[str, Any]) -> None:
@@ -367,5 +368,28 @@ def test_the_owners_own_connection_acts_only_where_it_is_released(store_dsn: str
         released = await kit.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": "Now."})
         assert released.state == "succeeded", released.answer
         assert callers(github) == ["alice", "alice", "alice"]
+
+    two_people(store_dsn, github, body)
+
+
+def test_a_session_without_a_known_owner_is_refused_and_never_held(store_dsn: str, github: GitHub) -> None:
+    """ADR-628: the owner names the only identities a step may use; a session row without one refuses the step at
+    once (`OWNER_UNKNOWN`) and never holds it for anybody."""
+
+    async def body(kit: OKit, served: dict[str, Any]) -> None:
+        await connect(kit, served, ALICE)
+        await connect(kit, served, BOB)
+        sid = await kit.session(actor=BOB)
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
+        kit.hub.decisions.append({"state": "rejected", "error_code": "identity_forbidden"})
+        op = await kit.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": "Whose?"})
+        assert (op.state, op.held_until, op.actor_id) == ("rejected", None, BOB)
+        assert op.answer is not None
+        assert op.answer["error"] == {"code": "identity_forbidden", "message": identity.OWNER_UNKNOWN}
+        bodies = [item["body"] for kind, item in await kit.outbox() if kind == "event"]
+        assert [body for body in bodies if body.get("state") == "waiting"] == []
+        assert github.journal() == []
+        assert any(f"no_task_owner operation_id={op.id}" in line for line in kit.lines)
 
     two_people(store_dsn, github, body)

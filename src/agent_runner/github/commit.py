@@ -42,13 +42,15 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the repository, `commit_identity`): the
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
 the acting identity) and `author` (default the committer) must each be usable by the task owner (`identity.usable`,
-ADR-636; `identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does
-not open with a valid `login` and `user_id` is `identity_unavailable` (a company record whose author was revoked with
-the message of `identity.unverifiable`, naming the account and the step that repairs it), and so is a token GitHub names
-another account for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the
-formal checks) must each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
-instructors`, or the person of the turn; else `identity_forbidden`) with an own primary identity that is no copy of the
-operator's account (`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always
+ADR-628, ADR-636; `identity_forbidden`, also when the hub refuses the record with `403`; another person's own record
+also raises the alarm `identity.foreign`); a record that is gone, refused or does not open with a valid `login` and
+`user_id` is `identity_unavailable` (a company record whose author was revoked with the message of
+`identity.unverifiable`, naming the account and the step that repairs it), and so is a token GitHub names another
+account for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal
+checks) must each be a human who instructed the task (the author of a delivered prompt stored here,
+`credentials.acting.instructors`, or the person of the turn; else `identity_forbidden`) with an own primary identity
+that is no copy of the operator's account (`people.account`, login and account ID only; else
+`identity_unavailable`). A commit is **always
 signed** (FIX-03): with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record
 of the **same account** the task owner may use - the owner's primary record or a cached own or company record - whose
 key is registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
@@ -395,7 +397,9 @@ async def _person(
             raise (identity.revoked(str(identity_id), refused) or _unavailable()) from None
         if found is None:
             raise _unavailable()
-        user = resolved.acting_user
+        user = resolved.acting_user  # the task owner (ADR-628)
+        if found.owner_kind == identities.USER and found.owner != user:
+            raise identity.foreign(request.context, request.operation, "commit")
         usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
         if usable is None:
             raise identity.forbidden()
@@ -653,16 +657,32 @@ async def _marked(
     merge_commit.refuse_marked(bad)
 
 
-def trailers(message: str, co_authors: Sequence[Mapping[str, str]]) -> None:
+COAUTHOR_NAMES_AI = (
+    "vendor_names={codes}: the co-author trailer of {logins} would name AI. The platform builds that trailer from the"
+    " GitHub login of a person who instructed the task, and it writes no name of a vendor or model of AI to GitHub,"
+    " also not as part of a login (ADR-657; the rule has no exception list). Next step: commit without that person in"
+    " co_authors; in a commit of a company account the platform names the acting person by itself, so commit with"
+    " another identity (github_identity) there. The owner decides about such a login."
+)
+
+
+def trailers(message: str, co_authors: Sequence[Mapping[str, str]], *, listed: bool = True) -> None:
     """ADR-657: the message as it will be written, with the co-author trailers the platform adds, names no vendor or
-    model of AI - judged before anything is uploaded; a refusal names the co-author field, which the session can
-    change, not a line of its own message."""
+    model of AI - judged before anything is uploaded. The message alone was judged already (`text_gate.vendor_free`),
+    so a finding here is a trailer: a person's GitHub login that reads as such a name. The refusal names those logins
+    and the cause, and points at what the session can change: `co_authors` when it `listed` them, else the identity
+    of a company account's commit, whose acting person the platform names by itself."""
     if not co_authors:
         return
     found = vendor_names.findings(full_message(message, co_authors))
     if found:
+        logins = [item["name"] for item in co_authors if vendor_names.findings(full_message("", [item]))]
+        codes = sorted({item.code for item in found}, key=vendor_names.CODES.index)
+        text = COAUTHOR_NAMES_AI.format(codes=",".join(codes), logins=", ".join(logins))
         raise CheckFailed(
-            "params_invalid", pointers=["/params/co_authors"], message=vendor_names.refusal("co_authors", found)
+            "params_invalid",
+            pointers=["/params/co_authors" if listed else "/params/github_identity"],
+            message=text[: vendor_names.LIMIT],
         )
 
 
@@ -684,7 +704,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
     progress.phase("identity")
-    trailers(str(request.params["message"]), attribution["co_authors"])
+    trailers(str(request.params["message"]), attribution["co_authors"], listed="co_authors" in request.params)
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)

@@ -27,8 +27,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
-  Chromium of the login extra, `--version`. The running daemon is not touched; a release directory without its marker
-  is removed and prepared again, except the one `current` points to (`current_not_prepared`).
+  Chromium of the login extra (`login` and Chromium only where the device has its login browser, `Device.extras`),
+  `--version`. The daemon is not touched; a release without its marker is prepared again, except `current`'s.
 - `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
   when the daemon of `current` does not run): drain the
   operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
@@ -102,8 +102,12 @@ TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 release's own `images/`, so a build is the one `BUILT` records."""
 WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
 """Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install`."""
-WORKVM_TEMPLATE = "images/workvm.yaml"
-"""The runner's only tree file (`components.py` `RUNNER_TREE_FILES`), read by its work VM service alone (`plan`)."""
+WORKVM_SOURCES = ("images/workvm.yaml", "images/workvm", "images/no-auto-updates-check.sh", "images/versions.json")
+"""The runner's tree files (`components.py` `RUNNER_TREE_FILES` and `RUNNER_PINS_FILE`), read by its work VM service
+alone: on a device without work VMs a change of them alone is no runner change (`plan`)."""
+BROWSERS = "ms-playwright"
+"""Below the runner home: the Chromium of the `login` extra (`login.profile.BROWSERS_DIR`). A device that has none was
+stripped (rule E-62, ADR-538): a release gives it neither the extra nor the browser back (`Device.extras`)."""
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
@@ -342,6 +346,15 @@ class Device:
         """The configured images this device has: the work image only on a device with work VMs (its build needs
         their installation, `workvm_not_installed` otherwise)."""
         return [name for name in self.conf.images if name != "workvm" or self.workvms]
+
+    @property
+    def extras(self) -> str:
+        """`EXTRAS` for this device: without `login` on a device that has no login browser (`BROWSERS`) - a runner
+        device is only hardware (rule E-62), and a release never brings back what the strip of ADR-538 removed."""
+        wanted = [extra for extra in self.conf.extras.split(",") if extra]
+        if "login" in wanted and not present(Path(self.env["AGENT_RUNNER_HOME"]) / BROWSERS, "browsers_unreadable"):
+            wanted.remove("login")
+        return ",".join(wanted)
 
     @property
     def current(self) -> Path:
@@ -607,7 +620,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         fetch(device, sha)
         base = active(device)
         built = built_from(device)
-        args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
+        args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.extras]
         for name in device.images:
             args += ["--base", f"{name}={built.get(name, 'unknown')}"]
         named = ["runner", *device.images]
@@ -622,9 +635,11 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         try:
             found: dict[str, Any] = json.loads(done.stdout)
             runner_paths = [str(path) for path in found["runner"]["paths"]]
-            # the work VM template is read only by the work VM service: on a device without work VMs a change of it
+            # the work VM service alone reads the work image sources: on a device without work VMs a change of them
             # alone is no runner change (an unknown base, with no paths, stays one)
-            only_template = bool(runner_paths) and set(runner_paths) <= {WORKVM_TEMPLATE}
+            only_template = bool(runner_paths) and all(
+                any(path == top or path.startswith(top + "/") for top in WORKVM_SOURCES) for path in runner_paths
+            )
             cached = Plan(
                 runner=bool(found["runner"]["change"]) and (device.workvms or not only_template),
                 images={name: bool(found[name]["change"]) for name in device.images},
@@ -672,7 +687,8 @@ def prepare(device: Device, sha: str) -> None:
 
 def build(device: Device, sha: str) -> None:
     """`releases/<sha>` from the fetched commit: worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login
-    extra, `--version`, then the marker; whatever an earlier run left without its marker is removed first."""
+    extra (both only where the device still has its login browser, `Device.extras`), `--version`, then the marker;
+    whatever an earlier run left without its marker is removed first."""
     target = device.release(sha)
     git = ["git", "-C", str(device.repo)]
     # whatever an earlier prepare left (a worktree without its marker) goes; nothing there is no failure
@@ -683,10 +699,11 @@ def build(device: Device, sha: str) -> None:
     venv = target / ".venv"
     device.must(device.as_user([device.python, "-m", "venv", str(venv)]), "venv")
     python = str(venv / "bin/python")
-    spec = f"{target}[{device.conf.extras}]" if device.conf.extras else str(target)
+    extras = device.extras  # without `login` on a device that has no login browser (rule E-62)
+    spec = f"{target}[{extras}]" if extras else str(target)
     device.must(device.as_user([python, "-m", "pip", "install", "--quiet", "-e", spec]), "pip")
-    if "login" in device.conf.extras.split(","):
-        browsers = Path(device.env["AGENT_RUNNER_HOME"]) / "ms-playwright"
+    if "login" in extras.split(","):
+        browsers = Path(device.env["AGENT_RUNNER_HOME"]) / BROWSERS
         install = ["/usr/bin/env", f"PLAYWRIGHT_BROWSERS_PATH={browsers}", python, "-m", "playwright", "install"]
         device.must(device.as_user([*install, "chromium"]), "chromium")
     device.must(device.as_user([python, "-m", "agent_runner", "--version"]), "version")
@@ -876,6 +893,7 @@ def switch(device: Device, sha: str) -> None:
     clone = device.store.with_name(STORE_CLONE)
     # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
     drained = "unknown" if drain_supported(device, old) else "unsupported"
+    ends = drain_supported(device, device.release(sha))  # read before anything changes: unreadable is red, exit 1
     # the marker holds MAX_DRAIN_S from here: the health check ends in time for the way back to stop the new daemon
     until = None if drained == "unsupported" else device.system.clock() + MAX_DRAIN_S - STOP_S - PG_STOP_S - MARGIN_S
     try:
@@ -900,7 +918,7 @@ def switch(device: Device, sha: str) -> None:
     except Red as red:
         ok, reason = False, red.reason
     if ok:
-        switched(device, sha, previous, drained, started)
+        switched(device, sha, previous, drained if ends else "unsupported", started)
         return
     if started_new and migrates:
         no_way_back(device, sha, previous, reason)
@@ -914,9 +932,9 @@ def switch(device: Device, sha: str) -> None:
 def switched(device: Device, sha: str, previous: str, drained: str, started: float) -> None:
     """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back."""
     pending = device.base / SWITCH_PENDING
-    release = device.release(sha)
-    # only now: nothing ran twice if the way back had come (a release from before the drain has nothing to end)
-    resume(device, release, drained if drain_supported(device, release) else "unsupported")
+    # only now: nothing ran twice if the way back had come (a release from before the drain has nothing to end:
+    # `drained` is then `unsupported`, decided by `switch` before it changed anything)
+    resume(device, device.release(sha), drained)
     device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
     link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
     # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green

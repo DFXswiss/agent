@@ -161,10 +161,12 @@ def choosable(owner: UUID | str, org_id: UUID | str, *, enabled: bool) -> bool:
 def _choices(connection: Connection, user: UUID, orgs: list[Any], listed: list[Identity]) -> list[dict[str, Any]]:
     """`choices` of `GET /v1/me/github-identities`: for every workgroup the user has access to in one of the
     organizations it is an active member of (sorted by workgroup), the records a task there may choose (`usable_by`
-    with `wg_id`: the own records, then the company records, each in list order) and the record "Automatic" acts with
-    (`automatic`: the workgroup's default, else the organization's, each only while enabled for the workgroup; null in
-    a private organization or without such a default, then the task owner's own account acts where the owner released it
-    to the workgroup, ADR-636)."""
+    with `wg_id`: the own records, then the company records, each in list order - what a task the user owns may
+    choose), the records a task of another owner there may choose (`usable_others`: the company records alone, because
+    `PUT /v1/tasks/{task}/github-identity` also needs the owner to use them, ADR-628) and the record "Automatic" acts
+    with (`automatic`: the workgroup's default, else the organization's, each only while enabled for the workgroup;
+    null in a private organization or without such a default, then the task owner's own account acts where the owner
+    released it to the workgroup, ADR-636)."""
     wgs = connection.execute(
         "SELECT a.wg_id, w.org_id, o.private FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org o ON o.id = w.org_id"
@@ -200,7 +202,7 @@ def _choices(connection: Connection, user: UUID, orgs: list[Any], listed: list[I
         )
         named = [defaults.get(key) for key in (("wg", wg), ("org", org))]
         automatic = None if private else next((item for item in named if (item, wg) in enabled), None)
-        found.append({"wg_id": wg, "usable": own + usable, "automatic": automatic})
+        found.append({"wg_id": wg, "usable": own + usable, "usable_others": usable, "automatic": automatic})
     return found
 
 

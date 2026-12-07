@@ -271,7 +271,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   `max_connections`, `store.cluster.store_owner`): when a command uses the cluster at that moment it waits for it
   (`runner.store waiting reason=in_use`), and afterwards it holds the shared lock like every user. The daemon task
   `store-watch` asks every 5 s whether its own cluster runs and starts it again when not (`runner.store restarted`),
-  then replaces the pool's broken connections.
+  then replaces the pool's broken connections. A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
+  answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
+  answers again.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
@@ -381,8 +383,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
-  a new session on a device that is still catching up on the workgroup only when no other device has room
-  (03-api.md §4.6.2).
+  a new session on a device that is still catching up on the workgroup only when no other device with room has work
+  starts that do not wait (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
@@ -827,8 +829,9 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 
 **What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
-that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort and a device
-whose inbox is catching up still go last, as before), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
+that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
+work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
+order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
 VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
 session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
 session elsewhere, and when every device is over its bound a refusal would only delay the task.
@@ -1592,6 +1595,11 @@ session and the person it works for, never a person as sender. The runner checks
 before sending; an older guest's `400 request_invalid` to a request with `speaker` makes it send the request again
 without (log `speaker_unsupported`).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the
+> party that seals a prompt to the session key fetches, checks and opens its attachments and seals the files to the
+> session's guest, which imports them; the runner carries ciphertext, opens no attachment with `WK` and writes no
+> plaintext file on its host. The paragraph below describes today's state.
+
 **Attachments (ATT-01, ADR-109 §5).** A prompt whose body names attachments (`04-crypto.md` §4.14) is handed over
 only after its files are in the workspace: before step 1 the runner fetches every chunk
 (`GET /v1/device/attachments/{object}/chunks/{index}`), checks count, size and digest against the verified reference,
@@ -1736,6 +1744,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
 ### 6.5 Task title
 
 `task.set_title` operation (03 §9) → runner writes a device-authored `task.meta` event.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the text of the task operations (`task.set_title`, `task.complete`, `task.mode`, `human.question`,
+> `human.approval`, `person.request`) is sealed by the guest under the session key, and the party open decision
+> D-538-3 names for the session's events writes the event; the runner sees the type and the IDs.
 
 ### 6.6 Context checkpoints and restore (KOR-33, ADR-072)
 
@@ -1962,7 +1975,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
-  as the agent of its task (KONZEPT E-63, ADR-636); an instruction without the line has an unknown sender.
+  as the agent of its task (KONZEPT E-65, ADR-636); an instruction without the line has an unknown sender.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -2267,16 +2280,16 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   continuation keeps the person of the turn it continues for the audit, like the other continuations below: it takes
   the session's `turn_actor` when it is handed over (`credentials.acting.continue_turn`; for a typed turn its writer
   with the typed flag) and is stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
-  (KONZEPT E-63, ADR-636).
+  (KONZEPT E-65, ADR-636).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
-  `turn_actor` then) and whether that turn was typed (`actor_typed`, runner migration `0074_continuation_actor_typed`);
+  `turn_actor` then) and whether that turn was typed (`actor_typed`, runner migration `0077_continuation_actor_typed`);
   the prompt is stored with both (`runner.platform_prompt`) before it is handed to the guest, and its
   `prompt_accepted` makes that person the acting user of the continued turn (once, only for that session) - the
   continuation of a typed turn a typed turn again, so its writer is never a co-author or passed on (ADR-636 point 5) -
   so the operations after the continuation name the same person in the audit as before -
-  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-63,
+  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-65,
   ADR-636: the task owner's records, the owner's GitHub connection only where released). A turn without acting user
   stays without one. The person is remembered from an earlier turn, so it is checked again when the continuation is
   stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a person whom the verified log still gives
@@ -2494,7 +2507,9 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
 > from its keys); the login VMs leave the runner devices of the platform with P6.
-> `session` and `mac` stay on the runner device. This section describes the state built today.
+> `session` and `mac` stay on the runner device. Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
+> `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
+> by the runner as part of the residual of the dedicated Macs. This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
@@ -2532,11 +2547,13 @@ connection that began and ended between two rounds of the idle suspension (`atta
 logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt. Such a turn acts as the agent of the task
-like every turn (KONZEPT E-63, ADR-636); its acting user, for the audit only, is the one person attached to write
+like every turn (KONZEPT E-65, ADR-636); its acting user, for the audit only, is the one person attached to write
 (`terminal.attached.writer`: a connection paired with `write`, its verified requester; none when no or several writers
 are attached).
 
-Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is
+Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`; target of ADR-538 §4a,
+step P7: the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, note in
+§6.2, and the runner carries ciphertext): while the connection is
 joined, a follow-up `{session, files}` of the same owner names 1 to 10 prompt attachments of the session's workgroup
 (ADR-109 references) that the person dragged or pasted into the window. For a connection with `write` access the
 deliverer fetches, checks and opens them like the files of a prompt and imports them into
@@ -2730,15 +2747,18 @@ Pipeline for every `request_operation`:
    that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
    `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
-3. Runner formal checks (`03-api.md` §9) on plaintext: settings from the latest verified `settings.workgroup`
+3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
+   sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks
+   against the same contracts and hands the runner the outcome): settings from the latest verified `settings.workgroup`
    event (no event: the defaults, no repository list; a stored event that no longer opens: no repository allowed;
    ADR-054), repository list when set, a GitHub identity of the task present, sizes, secret patterns. For `github.commit` the runner takes **one** workspace export
    snapshot into the scratch directory `tmp/op-<id>` here, before registration; scan, local tree SHA and the later
    commit all use exactly this snapshot (`03-api.md` §9).
-   **The agent of the task (KONZEPT E-63, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
+   **The agent of the task (KONZEPT E-65, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
    its task: an operation that needs a personal connection (today every `github.*` type) opens only the **task
    owner's** records, and the owner's own GitHub connection only while its sealed body releases it to the session's
-   workgroup (`use.wgs`); never the connection of the person who started the turn. A typed turn, a prompt of any
+   workgroup (`use.wgs`); never the connection of the person who started the turn; a choice of another person's own account is refused and
+   alerted (`runner.alert github_identity_foreign`, ADR-628). A typed turn, a prompt of any
    writer and a continuation of the platform get the same access. The runner still keeps the person of every turn for
    the audit: the author of every verified prompt (`prompt_event.author_id`); the guest's `session.state
    prompt_accepted` of a main session sets the turn's acting user (for a turn of typed text the one person attached to
@@ -2798,7 +2818,8 @@ Pipeline for every `request_operation`:
    owner's own record is not released the operation is rejected `identity_unavailable` with the remedy
    (`agent-platform credentials release-github`); the owner's own records act only while the owner still writes in
    the workgroup by the verified log, an owner removed or without write access there is rejected
-   `identity_unavailable` (`acting.OWNER_LEFT`, not held) before GitHub is asked. Choices and defaults come from the
+   `identity_unavailable` (`acting.OWNER_LEFT`, not held) before GitHub is asked; a choice of another person's own
+   account is `identity_forbidden` and alerted (`runner.alert github_identity_foreign`, ADR-628). Choices and defaults come from the
    desired state and are kept in the store (`github_selection`, `github_default`), so a restart without the hub never falls back
    to another account; identity records are fetched by ID (`GET /v1/device/github-identities/{id}`), verified like
    every credential record (a company record only with an active admin of its organization as author) and opened with
@@ -2893,7 +2914,7 @@ Pipeline for every `request_operation`:
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
-| name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, and the variables of a GraphQL mutation, judged by the path of GraphQL's absolute URL; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
+| name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, the replacement of an issue's labels, the change, dismissal and submission of a review, the repository's description, and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup); CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3) |
@@ -2907,7 +2928,7 @@ Pipeline for every `request_operation`:
 | `github.get_job_logs` (ADR-552) | the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`: GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"` |
 | `github.rerun` (ADR-552) | pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's; the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied` |
 | `subagent.request` | hub returns `child_session_id`; runner starts the child (§13) |
-| `task.set_title` | device-authored `task.meta` event |
+| `task.set_title` | device-authored `task.meta` event (target of ADR-538 §4a, last steps of P7: note in §6.5) |
 
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
@@ -2960,7 +2981,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), for every turn of the
-  owner's task whoever started it (KONZEPT E-63 point 3A, ADR-636; `rights_denied` only for a session without a known
+  owner's task whoever started it (KONZEPT E-65 point 3A, ADR-636; `rights_denied` only for a session without a known
   owner), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
@@ -2992,6 +3013,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the answer is truncated), 0 after a failure.
 
 ## 13. Subagents (ADR-088, ADR-038)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the content of `subagent.*` - the purpose and prompt of a new child, each further instruction and the child's
+> answer that becomes the result - is sealed between the parent's guest and the child's guest; the runner starts,
+> resumes and ends the child and keeps the IDs, states and limits, and no longer builds or reads the prompt or the
+> result. Until then this section describes today's state.
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
@@ -3036,7 +3063,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (prompt ID = operation ID) and succeeds with `{session_id, instruction_id}`. The acting user of a child's turn is
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
   the `subagent.request`; nobody for an instruction from a typed turn, `subagents.turns.passed_on`): it decides only
-  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-64, ADR-636).
+  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-65, ADR-636).
   This hand-over is local; to a child on another device (below) the parent's device routes the instruction through
   the hub instead (outbox item `child_prompt`, step `routed`), the child's device hands it over one per turn and
   answers step `accepted` (or step `refused` with a code when it can never hand it over), and the executor succeeds
@@ -3107,6 +3134,11 @@ form; an audit row's `detail` keeps only flat tokens and an untokenised `target_
 `platform.read` event and a `read.session.<tool>` audit row with `read_wg_id` and `triggered_by`. The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks. A session with the profile
 `analysis` is restricted like any other profile; its main session's harness names the analysis brief.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the central executor answers every platform read tool of a session on a platform device - these four and
+> `list_tasks`, `get_task`, `get_task_messages`, `get_whiteboard` and the others -, checks the rows and seals the
+> answer under the session key; the runner carries the request and the answer.
 
 ## 14. Metrics
 

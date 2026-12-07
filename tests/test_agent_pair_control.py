@@ -20,7 +20,10 @@ def _pair_as(client: TestClient, code: str, device_id: str, agent: str) -> str:
     )
     assert prepared.status_code == 200
     sign_in(client, code)
-    confirmed = client.post("/pair/confirm", json={"challenge": challenge, "as_login": agent})
+    confirmed = client.post(
+        "/pair/confirm",
+        json={"challenge": challenge, "pair_code": prepared.json()["pair_code"], "as_login": agent},
+    )
     assert confirmed.status_code == 200, confirmed.text
     waited = client.get("/pair/wait", params={"device_id": device_id, "challenge": challenge})
     assert waited.status_code == 200
@@ -55,7 +58,12 @@ def test_pair_as_agent_authorization(agent_hub: TestClient) -> None:
         assert prepared.status_code == 200, prepared.text
         sign_in(agent_hub, code)
         response = agent_hub.post(
-            "/pair/confirm", json={"challenge": challenge, "as_login": target}
+            "/pair/confirm",
+            json={
+                "challenge": challenge,
+                "pair_code": prepared.json()["pair_code"],
+                "as_login": target,
+            },
         )
         assert response.status_code == expected
 

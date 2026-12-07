@@ -28,7 +28,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..operations.kit import TASK, WG
+from ..operations.kit import OWNER, TASK, WG
 from ..reconcile.rig import pid
 from ..sessions.kit import ORG, verify_world
 from ..sync.fakehub import SCHEMAS
@@ -361,6 +361,34 @@ def test_a_hub_away_or_an_identity_that_no_longer_opens_is_tried_again(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_pull_request_of_a_task_whose_owner_left_is_read_for_nobody(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-628, ADR-636: the read uses the task owner's identities, so the owner must still write in the workgroup; the
+    person of the last turn, another writer who still writes, does not carry the owner's connection (`owner_gone`)."""
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        bob = pid("bob")
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_actor = %s WHERE id = %s", (bob, sid))
+        log = r.ok.env.world.orgs[ORG].log
+        log.add("role", "alice", subject=bob, role="admin")
+        log.add("remove", "bob", subject=pid("alice"))
+        await verify_world(r.ok.env)
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        unread = [line for line in r.ok.lines if "pr_outcome_unread" in line]
+        assert [line.rsplit(" ", 1)[-1] for line in unread] == ["reason=owner_gone"]
+        assert reads(github) == 0
+        assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 
@@ -373,6 +401,31 @@ def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: 
         assert [line.rsplit(" ", 1)[-1] for line in unread] == ["reason=identity_github_not_connected"]
 
     run10(store_dsn, github, tmp_path, body, token="not a token")
+
+
+def test_a_hub_that_cannot_name_the_identity_leaves_the_read_for_later(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity of the task owner (ADR-628) cannot be read from the hub: the read waits for the next round, and the
+    stand-in operation names the session's owner."""
+    github = start_github(world=world())
+    seen: list[Any] = []
+
+    async def unreachable(request: Any) -> Any:
+        seen.append(request.operation)
+        raise HubTransportError("hub_unreachable")
+
+    monkeypatch.setattr(identity, "resolve", unreachable)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        missing = await opened(r, sid)
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        assert any(f"pr_outcome_unread operation_id={missing} reason=identity" in line for line in r.ok.lines)
+        assert [operation.owner_id for operation in seen] == [OWNER]
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 @pytest.mark.parametrize("failure", [HubTransportError("hub_unreachable"), ops.NotConnected("github")])

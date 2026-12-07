@@ -1,13 +1,25 @@
 """The GitHub identity an operation acts with (KOR-47, ADR-078 sections 2 and 3; 03-api.md section 9; 05-runner.md
 section 12 step 3).
 
-The human H of ADR-078 is the **task owner** (KONZEPT E-63, ADR-636; `credentials.acting.identity_user`): the agent acts
+The human H of ADR-078 is the **task owner** (KONZEPT E-65, ADR-636; `credentials.acting.identity_user`): the agent acts
 as the agent of its task, so the identity follows from the task, its workgroup and organization, never from the person
 whose prompt or typed text started the turn. H's own records act only while H released them to the session's workgroup
 (`acting.released`); an unreleased own record is skipped like a missing one, and when nothing else acts the operation is
 refused `identity_unavailable` with the remedy (`acting.NOT_RELEASED`, not held). A session whose owner is not known
 acts with no identity (`identity_forbidden`, `acting.OWNER_UNKNOWN`). Every opening of a record goes through
 `credentials.acting` (`acting.opened`, `acting.opened_identity`).
+
+**Alarm** (`foreign`, ADR-628): an explicit choice (parameter, session or task; a commit's author or committer; a
+subagent's identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`,
+the refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
+rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
+task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
+operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
+refused without the alarm. A choice stored before ADR-628 that names a writer's own account stays stored; every step
+of that task is refused and alerted until a writer of the task chooses again on the task page - a child session's
+choice, which comes before the task's and which no endpoint changes, until that session ends (ADR-628,
+Consequences). The executors refuse the same at the opening
+(`ops.identity_body`), so data written by an older pre-check never reaches another person's token.
 
 **Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H
 when it is H's own (owner = H, source `own`), a company record of O enabled for W (`selection.enabled`, ADR-113) while
@@ -145,6 +157,10 @@ NOT_READER = (
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
+OWNER_UNKNOWN = acting.OWNER_UNKNOWN
+"""The refusal text of a session whose task owner is not known on this device (one text, `credentials.acting`)."""
+ALERT = "github_identity_foreign"
+FOREIGN_ATTRIBUTE = "github_identity_foreign"
 
 Check = Callable[[PrecheckRequest], Awaitable[PrecheckResult]]
 
@@ -253,6 +269,53 @@ def refused_own(error: Exception) -> str | None:
     if isinstance(error, CredentialUnavailable) and error.reason in OWN_REFUSALS:
         return error.reason
     return None
+
+
+@dataclass
+class ForeignCount:
+    """Refused uses of another person's personal record since the daemon started (`foreign`)."""
+
+    total: int = 0
+
+
+def foreign_counts(context: Any) -> ForeignCount:
+    found = getattr(context, FOREIGN_ATTRIBUTE, None)
+    if not isinstance(found, ForeignCount):
+        found = ForeignCount()
+        setattr(context, FOREIGN_ATTRIBUTE, found)
+    return found
+
+
+def foreign_total(context: Any, _dropped: int) -> int:
+    """The metric `agent_runner_github_identity_foreign_total` (`metrics.counters`)."""
+    return foreign_counts(context).total
+
+
+def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
+    """Count and log a refused use of another person's personal record (module docstring, "Alarm"); the refusal
+    (`forbidden`). A person's own read on their own device (an operation with `own_read`, `pull_status.Reader`) is
+    refused without the alarm: no step of a task asked for it."""
+    if getattr(operation, "own_read", False):
+        return forbidden()
+    foreign_counts(context).total += 1
+    log = getattr(context, "log", None)
+    if log is not None:
+        log.write(
+            f"runner.alert {ALERT} operation_id={getattr(operation, 'id', None)}"
+            f" task_id={getattr(operation, 'task_id', None)} session_id={getattr(operation, 'session_id', None)}"
+            f" source={source}\n"
+        )
+        log.flush()
+    return forbidden()
+
+
+def person(operation: Any) -> str:
+    """The identity person of an operation: the task owner (`acting.identity_user`), whoever started the turn
+    (ADR-636); `CheckFailed` while the owner is not known."""
+    user = acting.identity_user(operation)
+    if user is None:
+        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
+    return user
 
 
 async def waiting_helps(context: Any, user: str) -> bool:
@@ -387,7 +450,9 @@ async def opens(context: Any, operation: Any, found: Identity, *, operator: bool
         return False
 
 
-async def _explicit(context: Any, book: OrgBook, request: PrecheckRequest, user: str, identity_id: str) -> Resolved:
+async def _explicit(
+    context: Any, book: OrgBook, request: PrecheckRequest, user: str, identity_id: str, *, chosen_by: str
+) -> Resolved:
     try:
         found = await identities.meta(context, identity_id)
     except HubRefusal as refusal:
@@ -396,6 +461,8 @@ async def _explicit(context: Any, book: OrgBook, request: PrecheckRequest, user:
         raise (revoked(identity_id, refused) or not_connected()) from None
     if found is None:
         raise not_connected()
+    if found.owner_kind == USER and found.owner != user:
+        raise foreign(context, request.operation, chosen_by)
     source = await usable_in(context, book, found, user=user, session=request.session)
     if source is None:
         raise forbidden()
@@ -666,9 +733,10 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     if picked is None:
         raise not_connected()  # a subagent session whose identity is not known yet: wait for it
     book = await loaded(context)
-    for explicit in (request.params.get("github_identity"), picked.session, picked.task):
+    chosen = (("param", request.params.get("github_identity")), ("session", picked.session), ("task", picked.task))
+    for chosen_by, explicit in chosen:
         if explicit is not None:
-            return await _explicit(context, book, request, user, str(explicit))
+            return await _explicit(context, book, request, user, str(explicit), chosen_by=chosen_by)
     try:
         for default in (wg_default, org_default):
             found = None if default is None else await _default(context, book, request, user, default)

@@ -135,6 +135,10 @@ account with the person as co-author):
 > (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
 > part "each person's own account" stays as written. Since [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
 > that own account is the task owner's, where the owner released it to the workgroup.
+>
+> **Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04):** "each person's own account" means
+> the task owner's own account for the owner's tasks; another person who gives an instruction in that task never acts
+> with their own account there.
 
 ## Consequences
 

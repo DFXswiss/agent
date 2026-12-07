@@ -186,8 +186,8 @@ def session_of(
 def operation_of(
     actor: str | None = ALICE, op_type: str = "github.comment", *, owner: str | None = None, wg: str = RELEASED_WG
 ) -> Any:
-    """An operation with its stamped acting user (HOT-14) of a task of `owner` (default: the actor; ADR-636) in the
-    test workgroup."""
+    """An operation with its stamped acting user (HOT-14) of a task of `owner` (default: the actor; ADR-628, ADR-636)
+    in the test workgroup."""
     return SimpleNamespace(
         id=uuid7(), type=op_type, actor_id=actor, owner_id=actor if owner is None else owner, wg_id=wg, params={}
     )

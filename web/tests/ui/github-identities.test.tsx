@@ -524,7 +524,7 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
     expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
-      "always use the task owner's own GitHub account, where the owner released it to the workgroup",
+      "always use the task owner's own GitHub account, where the owner released it",
     );
   });
 
@@ -669,7 +669,7 @@ describe('the identity of a task', () => {
       if (fail) throw new HubError('identity_forbidden', 403);
       return {};
     });
-    fireEvent.click(await screen.findByTestId('task.identity.change')); // once the identities are loaded
+    fireEvent.click(screen.getByTestId('task.identity.change'));
     fireEvent.click(screen.getByTestId('task.identity.cancel'));
     fireEvent.click(screen.getByTestId('task.identity.change'));
     fireEvent.change(await screen.findByTestId('task.identity.select'), { target: { value: OWN } });
@@ -684,53 +684,52 @@ describe('the identity of a task', () => {
     expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
   });
 
-  /** The task page of a task another person owns, with the viewer's own account and a company account that is
-   *  enabled for the workgroup or not. */
-  async function foreignTaskPage(enabled: boolean, chosen: string | null = null) {
-    const w = await setup();
-    const { t, hub } = w;
-    own(hub, OWN, await sealed(t), { primary: true });
-    company(hub, COMPANY);
-    hub.enablement = enabled ? [{ identity_id: COMPANY, wg_id: t.wg }] : [];
-    const task = taskRow(t, { github_identity: chosen, owner_id: '01930001-0000-7000-8000-0000000000ef' }) as TaskRow;
-    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
-    putTasks(t.store, [task]);
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
-    await screen.findByTestId('task.screen');
-    return w;
-  }
-
-  it('lets a writer go back to "Automatic" from an identity the task may no longer use', async () => {
-    // the chosen company account is no longer enabled for the workgroup: nothing else to choose, but "Automatic"
-    const { t } = await foreignTaskPage(false, COMPANY);
-    t.client.on(`PUT /v1/tasks/${TASK}/github-identity`, () => ({}));
+  it("offers a writer of another person's task no own account, only the company accounts (ADR-628)", async () => {
+    await taskPage({ github_identity: null, owner_id: '01930001-0000-7000-8000-0000000000ff' });
     fireEvent.click(await screen.findByTestId('task.identity.change'));
     const select = await screen.findByTestId('task.identity.select');
-    expect(document.querySelector(`option[value="${COMPANY}"]`)).toBeDisabled();
-    fireEvent.change(select, { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('task.identity.save'));
-    await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
-    expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)[0]!.body).toEqual({ identity_id: null });
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Automatic', expect.stringContaining('Company account of')]);
   });
 
-  it("offers a writer who is not the task's owner the enabled company accounts, never the writer's own", async () => {
-    // ADR-636: the task acts with its owner's records, so the writer's own account would never act for it
-    await foreignTaskPage(true);
-    fireEvent.click(await screen.findByTestId('task.identity.change'));
-    await waitFor(() => expect(document.querySelector(`option[value="${COMPANY}"]`)).not.toBeNull());
-    expect(document.querySelector(`option[value="${OWN}"]`)).toBeNull();
-  });
-
-  it('shows no "Change" to a writer who is not the owner when there is nothing to choose', async () => {
-    await foreignTaskPage(false);
-    await waitFor(() => expect(screen.getByTestId('task.identity')).toBeVisible());
-    // the identities are loaded once the page names the account "Automatic" acts with
-    expect(await screen.findByTestId('task.identity.own')).toBeVisible();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByTestId('task.identity.change')).toBeNull();
-  });
+  it.each([
+    ['a team', false, ['Automatic', 'octo-cat', expect.stringContaining('Company account of')]],
+    ['a private', true, ['Automatic', 'octo-cat']],
+  ])(
+    'keeps a stored choice that is not offered until a writer clears it in %s organization (ADR-628)',
+    async (_kind, isPrivate, options) => {
+      const { t } = await taskPage(
+        { github_identity: OWN, owner_id: '01930001-0000-7000-8000-0000000000ff' },
+        { private: isPrivate },
+      );
+      t.client.on(`PUT /v1/tasks/${TASK}/github-identity`, () => ({}));
+      fireEvent.click(await screen.findByTestId('task.identity.change'));
+      const select = await screen.findByTestId('task.identity.select');
+      await waitFor(() =>
+        expect(
+          within(select)
+            .getAllByRole('option')
+            .map((option) => option.textContent),
+        ).toEqual(options),
+      );
+      expect(select).toHaveValue(OWN);
+      // saving without a change sends nothing and keeps the stored choice
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      expect(await screen.findByTestId('task.identity.change')).toBeVisible();
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(0);
+      expect(screen.queryByTestId('task.identity.automatic')).toBeNull();
+      // choosing "Automatic" clears it
+      fireEvent.click(screen.getByTestId('task.identity.change'));
+      fireEvent.change(await screen.findByTestId('task.identity.select'), { target: { value: '' } });
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)[0]!.body).toEqual({ identity_id: null });
+      expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
+    },
+  );
 
   it('names the account "Automatic" acts with: the enabled workgroup default, else the own account', async () => {
     const { t, hub } = await taskPage({ github_identity: null });
@@ -738,13 +737,9 @@ describe('the identity of a task', () => {
     expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'false');
     expect(screen.queryByTestId('task.identity.private')).toBeNull();
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
-    fireEvent.click(await screen.findByTestId('task.identity.change')); // the choice loads the identities again
+    fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
     expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
-    // a typed turn's commit names the task owner, never the typing writer (ADR-636)
-    expect(screen.getByTestId('task.identity.company')).toHaveTextContent(
-      "for text typed into the task's window, the task owner",
-    );
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
@@ -752,7 +747,7 @@ describe('the identity of a task', () => {
     expect(await screen.findByTestId('task.identity.own')).toBeVisible();
     await replacedAuthor(t, hub, COMPANY);
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
-    fireEvent.click(await screen.findByTestId('task.identity.change')); // the choice loads the identities again
+    fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     expect(await screen.findByTestId('task.identity.unverifiable')).toHaveTextContent(
       'Not verifiable (author_not_writer)',
     );

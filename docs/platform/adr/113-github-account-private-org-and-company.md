@@ -4,14 +4,15 @@ Status: Accepted (2026-12-01); amended by [ADR-681](681-github-app-company-ident
 account of a team organization is a GitHub App owned by its GitHub organization, acting as `<slug>[bot]`; a person's
 user token is no longer a company account (those records were removed on 2026-12-05), GitHub signs the App's commits
 instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5);
-amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-63](../KONZEPT.md#e-63) point
+amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-65](../KONZEPT.md#e-65) point
 1B): "the person who gave the instruction" whose own account acts (sections 1 and 3) is the task owner, whose own
 account acts only where released to the workgroup; the person of the turn is named as `Co-authored-by` and in the
 audit only, and a typed turn or a turn without one known person names the task owner as co-author.
+Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): "the person" whose own account writes is the task owner, not the person who gave the instruction; the co-author line still names the person who gave the instruction.
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the person who gave the instruction, never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
+- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the task owner (ADR-628; before: of the person who gave the instruction), never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
 
 Builds on [ADR-053](053-operator-github-account.md) (the operator's account), [ADR-070](070-personal-connections-follow-the-instruction.md)
 (a personal connection follows the person who gave the instruction) and [ADR-078](078-github-identities.md) (GitHub
@@ -37,20 +38,20 @@ What ADR-078 left open:
 
 ### 1. The private organization: always the person's own account
 In a private organization (the `private` flag of its verified genesis; the hub's `org.private`) every `github.*`
-write – commit, push, pull request, comment and every other type – acts with the own GitHub connection of the person
-who gave the instruction (the acting user of ADR-070). A company account, a default and the operator's account are
-never chosen there and never a fallback:
+write – commit, push, pull request, comment and every other type – acts with the own GitHub connection of the task
+owner (ADR-628; until then of the person who gave the instruction, the acting user of ADR-070). A company account, a
+default and the operator's account are never chosen there and never a fallback:
 - the runner's rule `identity.usable` answers nothing but `own` for a task of a private organization; the resolution
   of ADR-078 section 3 therefore skips every default and step 7, and an explicit choice of another record is
   `identity_forbidden`;
-- without the person's connection the operation waits for it (`github_not_connected`, held, E-05) – the existing card
-  asks exactly that person (ADR-070);
+- without the owner's connection the operation waits for it (`github_not_connected`, held, E-05) – the existing card
+  asks exactly the task owner (ADR-628);
 - the hub refuses a company record as task choice, workgroup or organization default and enablement in a private
   organization (`403 identity_forbidden`) and denies the registration of an operation that names a company record for
   a task of a private organization (H2a, `rights_denied`), so an older runner cannot act with one there either.
 An organization whose verified log the runner has not loaded counts as private (fail closed).
 
-> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-63](../KONZEPT.md#e-63)
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-65](../KONZEPT.md#e-65)
 > point 1B):** the own connection that acts is the task owner's, and only while the owner released it to the
 > workgroup (`use.wgs`); without it every GitHub step of a private organization is refused with that remedy, whoever
 > instructs. The person of the turn is named in the audit only.
@@ -113,7 +114,7 @@ When the author or the committer of `github.commit` is a company record:
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
 turn's prompt, the co-author is that person.
 
-> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-63](../KONZEPT.md#e-63)):**
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-65](../KONZEPT.md#e-65)):**
 > the acting user decides no account any more; it is named as the first co-author and in the audit only. A turn
 > typed into the window (whose writer is only a guess) and a turn without one known person name the task owner as the
 > first co-author instead, so such a commit still carries the human trailer that section 5 lets a repository require.

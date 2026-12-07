@@ -15,7 +15,7 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
    operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
-   the owner still writes in the session's workgroup - KONZEPT E-63, ADR-636, `credentials.acting.writing_owner`; else
+   the owner still writes in the session's workgroup - KONZEPT E-65, ADR-636, `credentials.acting.writing_owner`; else
    the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). `merged` with
    `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged with
    its kind, never with repository or number);
@@ -101,6 +101,9 @@ class Reader:
     wg_id: str
     type: str = READ_TYPE
     id: str = NIL
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session of the pull request (named by the alarm line, `identity.foreign`)."""
 
 
 async def work(conn: AsyncConnection[Any]) -> list[Pull]:
@@ -144,7 +147,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("repo_not_allowed")
     if owner is None and session.owner_id is not None:
         raise Unread("owner_gone")  # the task owner no longer writes in the session's workgroup
-    operation = cast(Any, Reader(owner, session.wg_id))
+    operation = cast(Any, Reader(owner, session.wg_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)

@@ -1,8 +1,9 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
 Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-63](../KONZEPT.md#e-63)): the keeper acts with the identity of the task's operations while the task owner still
-writes in the workgroup (`credentials.acting.writing_owner`, skip `no_owner`), not for the person of the last turn;
+[E-65](../KONZEPT.md#e-65)): the keeper acts with the identity of the task's operations while the task owner still
+writes in the workgroup (`credentials.acting.writing_owner`, skip `owner_gone`), not for the person of the last turn;
+amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the keeper acts with the identity of the task owner;
 amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
 in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
@@ -93,7 +94,7 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   within the workgroup's repository list and never on a protected branch. That person counts only
   while the device's verified log still gives them `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`; since ADR-636 the task owner, `writing_owner`); otherwise the round does nothing
-  (`no_owner`) and no personal connection is used.
+  (`owner_gone`; `no_owner` while the owner is not known) and no personal connection is used.
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).
@@ -107,8 +108,7 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   notice and no new instruction; with the imitation sentence of ADR-083 when its text holds a look-alike of a sender
   line), stored with the person of the last turn (cause `branch`, runner migration `0048_branch_keeper`) like the
   continuations - with nobody when that person no longer writes in the workgroup; a suspended session is resumed for
-  it. The branch names, paths and file names it quotes stand on one line with their control characters and backslashes
-  escaped (ADR-083 section 1).
+  it. The branch names, paths and file names it quotes stand on one line, escaped as ADR-083 section 1 says.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).

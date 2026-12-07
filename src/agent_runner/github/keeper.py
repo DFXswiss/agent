@@ -21,7 +21,7 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
    records as every operation of the task while the owner still writes in the session's workgroup
-   (`credentials.acting.writing_owner`, KONZEPT E-63, ADR-636; the person of the last turn plays no part); an unknown
+   (`credentials.acting.writing_owner`, KONZEPT E-65, ADR-636; the person of the last turn plays no part); an unknown
    owner, one who no longer writes there, or no usable identity, is a round without action; the workgroup's
    repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
@@ -107,7 +107,7 @@ whenever there is one).
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH` (with the imitation note
 when its text holds a look-alike of a sender line, `speaker.register`); each of its paragraphs - the outcome text with
 the branch names and conflicting paths, and every migration note (`keeper_migrations.note`, `merge_note`) - is one line
-with its control characters and backslashes escaped (`notice_text`, `speaker.inline`), whatever the paths hold; the
+escaped as `speaker.inline` says (`notice_text`; ADR-083 section 1), whatever the paths hold; the
 rows and merge commit messages keep the notes as they are. It is stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so the audit of a turn that resolves
 conflicts names that person (its access follows the task, ADR-636). A suspended session is resumed for it, as for the
@@ -355,6 +355,9 @@ class Stand:
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
     `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session the round reads for (named by the alarm line, `identity.foreign`)."""
 
     def on(self, repo: str) -> Stand:
         """The stand-in for one candidate's repository, scoped as the keeper's merge (`MERGE_TYPE`)."""
@@ -1073,7 +1076,7 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(owner, session.wg_id))
+    operation = cast(Any, Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
@@ -1094,8 +1097,8 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         owner = None if session is None else await acting.writing_owner(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
-    if owner is None:
-        raise Skip("no_owner")  # unknown, or no longer writing in the workgroup: nobody's records act
+    if owner is None:  # nobody's records act: the owner no longer writes in the workgroup, or is not known
+        raise Skip("owner_gone" if acting.task_owner(session) is not None else "no_owner")
     operation, data, settings = await _client_data(env, session, owner)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

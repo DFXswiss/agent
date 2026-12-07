@@ -1364,7 +1364,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse; geändert durch [E-63](#e-63): ein getippter Turn handelt wie jeder Turn als
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-65](#e-65): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
@@ -1650,13 +1650,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
-  Turn handelt seit [E-63](#e-63) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Turn handelt seit [E-65](#e-65) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
-  **Geändert durch [E-63](#e-63):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  **Geändert durch [E-65](#e-65):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
@@ -1878,7 +1878,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-64"></a>
 
-### E-64 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-64 – GitHub nur mit einer Identität der Aufgabe oder ihres Eigentümers
+
+- **Datum:** 2026-12-04
+- **Regel:** Ein GitHub-Schritt einer Session nutzt nur eine GitHub-Identität ihrer Aufgabe oder des Eigentümers der
+  Aufgabe (sein eigenes Konto oder ein Firmenkonto, das er nutzen darf), nie das eigene Konto einer anderen Person,
+  auch nicht der Person, die die Anweisung gegeben hat. Fehlt die richtige Identität, bricht der Schritt mit einer
+  klaren Meldung ab (oder wartet, bis der Eigentümer GitHub verbindet). Die Wahl des eigenen Kontos einer anderen
+  Person wird abgelehnt, gezählt und alarmiert; dazu gibt es einen Test.
+- **Wortlaut:**
+  > Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die einer anderen Person.
+  > Fehlt die richtige, bricht der Schritt mit klarer Meldung ab. Dazu Test und Alarm.
+- **Bezug:** **ersetzt den GitHub-Satz der Auslegung [A15](#a-15)** („GitHub-Aktionen laufen nur mit Identitäten,
+  die der Anweisende nutzen darf“) und damit für GitHub die persönliche Verbindung des Anweisenden aus
+  [ADR-070](adr/070-personal-connections-follow-the-instruction.md) und [ADR-078](adr/078-github-identities.md)
+  Abschnitt 2. Die Anweisung trägt weiter ihren verifizierten Menschen ([A15](#a-15), „ausgelöst durch“).
+- **Umsetzung:** gebaut – [ADR-628](adr/628-github-identity-of-the-task-owner.md): `credentials.acting.identity_user`
+  (der Eigentümer der Aufgabe), Hub-Prüfung H2a und die Wahl der Aufgaben-Identität gegen den Eigentümer, Zähler
+  `agent_runner_github_identity_foreign_total` und Alarm `agent-runner-github-identity-foreign`.
+
+
+<a id="e-65"></a>
+
+### E-65 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
@@ -1911,13 +1933,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Auf die Frage nach den drei Stellen, an denen ohne Person der Zugang einer Person an andere ginge (persönliche
   GitHub-Verbindung, Lesen anderer Workgroups, DFX-Debug-Anmeldung), mit den Optionen und der Empfehlung „1B 2C 3A“:
   > 1B 2C 3A. Bitte so umsetzen und den PR #636 fertigstellen.
-- **Bezug:** **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten“)
-  und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über Workgroups: Besitzer **und**
-  anweisende Person – jetzt nur die eigene Workgroup) und **ersetzt den GitHub-Satz von [A15](#a-15)** („GitHub-Aktionen
-  laufen nur mit Identitäten, die der Anweisende nutzen darf“); die Folgen einer Anweisung gehören dem Menschen nur
-  noch im Audit („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des
-  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-113 Abschnitte 1
-  und 3, ADR-484, ADR-544 und ADR-681 Abschnitte 3 und 4.
+- **Bezug:** **ändert [E-65](#e-65)** (ein Turn ohne bekannten Anweisenden handelt nicht mehr „mit keiner Identität“,
+  und das eigene Konto des Besitzers handelt nur mit Freigabe an die Workgroup, Punkt 1B; Zähler und Alarm für die
+  Wahl eines fremden Kontos bleiben), **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine
+  persönlichen Zugangsdaten“) und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über
+  Workgroups: Besitzer **und** anweisende Person – jetzt nur die eigene Workgroup) und gilt für den GitHub-Satz von
+  [A15](#a-15), den schon E-64 ersetzt hat; die Folgen einer Anweisung gehören dem Menschen nur noch im Audit
+  („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des Anweisenden),
+  ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-113 Abschnitte 1 und 3,
+  ADR-484, ADR-544, ADR-628 Punkte 1 und 2 und ADR-681 Abschnitte 3 und 4.
   Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
   [E-46](#e-46) (nichts vom Terminal wird gespeichert).
 - **Umsetzung:** gebaut – [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md).
@@ -1978,7 +2002,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
-  [E-63](#e-63) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+  [E-65](#e-65) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -1993,8 +2017,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-15"></a>
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
-  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). GitHub-Aktionen laufen nur mit
-  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-63](#e-63): der Agent
+  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
+  handelt, regelt seit dem 2026-12-04 [E-65](#e-65) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-65](#e-65): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
@@ -2100,6 +2124,6 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
-| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
+| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

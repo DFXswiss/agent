@@ -7,7 +7,7 @@
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
    whether a GitHub identity may be available for the task (`github.identity.available`, KOR-47; the task owner's
-   records, `credentials.acting.identity_user`, KONZEPT E-63: the agent acts as the agent of its task, whoever started
+   records, `credentials.acting.identity_user`, KONZEPT E-65: the agent acts as the agent of its task, whoever started
    the turn), the task's commits, then the formal checks (`checks.check`), the type enabled on this device (an
    executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check
    (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` -
@@ -520,7 +520,11 @@ class Pipeline:
             assert session is not None
             version = await self._github_version(op)
             ended = op.held and session.state in SESSION_ENDED
-            if ended or (
+            if acting.needs(op.type) is not None and acting.identity_user(op) is None:
+                # the session names no task owner: no identity to act with, never held (ADR-628)
+                self.line(f"no_task_owner operation_id={op.id} session_id={session.id}")
+                error = CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN).error()
+            elif ended or (
                 op.held_reason == "github_connection"
                 and op.held
                 and version is not None

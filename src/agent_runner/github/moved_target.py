@@ -40,8 +40,9 @@ settled): its drafts are not read again.
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
    GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
-   now - `mergeable` still unknown, no identity, a passing refusal, the account's quota below its reserve
-   (`client.low()`, HOT-52) - the check is repeated in the next tick.
+   now - `mergeable` still unknown, no identity (also while the person of the last turn or the task owner, whose
+   identities the keeper uses, ADR-628, no longer writes in the workgroup), a passing refusal, the account's quota
+   below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
 since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers

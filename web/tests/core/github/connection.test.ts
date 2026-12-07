@@ -210,6 +210,7 @@ describe('credentialKey and authorKey', () => {
       { ...own, scope: 'wg' },
       { ...own, scope_id: t.device.id },
       { ...own, epoch: 2 },
+      { ...own, epoch: 'one' },
       { ...own, wrap: 1 },
       { ...own, sig: 'AAAA' },
     ];

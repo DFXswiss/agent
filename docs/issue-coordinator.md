@@ -414,8 +414,9 @@ for worker in workers.values():
   `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `TZ`, `LANG`,
   `LANGUAGE`, every `LC_*` variable, `AGENT_HOME`, the A38 runner's settings
   `A38_LOCAL_CI_REVISION`, `A38_MAX_IN_FLIGHT`, `A38_LOCK_ROOT` and
-  `A38_LOCK_POLL_SECONDS`, and the local Docker endpoint `DOCKER_HOST`,
-  `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`CHECK_ENV_KEEP` in
+  `A38_LOCK_POLL_SECONDS`, and the Docker endpoint settings `DOCKER_HOST`,
+  `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY` and
+  `DOCKER_CERT_PATH` (`CHECK_ENV_KEEP` in
   `src/agent_cli/coordinator_exec.py`), every variable the operator names in
   the coordinator's `AGENT_CHECK_ENV_KEEP` (names separated by spaces or
   commas, for example the companion checkout and ref variables of an A38
@@ -434,6 +435,16 @@ for worker in workers.values():
   trusted operator command with the coordinator's environment and passes the
   context variables in the argv after `--`, as `check_execution` above
   describes.
+- Update note for an existing coordinator: before this allow-list, a local
+  check inherited the whole coordinator environment. A check that took a
+  setting from there now starts without it and fails. Before the update, list
+  every such setting in the coordinator's `AGENT_CHECK_ENV_KEEP`, in
+  particular the test database settings `AGENT_TEST_PG` and
+  `AGENT_CORE_TEST_POSTGRES` ([CONTRIBUTING.md](../CONTRIBUTING.md)), proxy
+  settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lower-case
+  forms), certificate settings (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`) and the temporary directory
+  variables `TMP` and `TEMP`.
 - Models only edit/review/read. They never Git, GitHub, test, monitor, or merge.
   Reviewer approval is only `STATUS: complete` plus `RESULT: approved`.
 - Coordinator control/spec/log files live under

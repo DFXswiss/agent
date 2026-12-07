@@ -191,9 +191,14 @@ def _workgroup_choice(item: object) -> dict[str, Any]:
         or not isinstance(item.get("usable"), list)
         or not all(isinstance(value, str) for value in item["usable"])
         or not isinstance(item.get("automatic", 0), str | None)
+        or not isinstance(item.get("usable_others", []), list)
+        or not all(isinstance(value, str) for value in item.get("usable_others", []))
     ):
         raise unverified("response_invalid")
-    return {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+    choice = {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+    if "usable_others" in item:  # what a task of another owner may choose (ADR-628; absent from an older hub)
+        choice["usable_others"] = item["usable_others"]
+    return choice
 
 
 @dataclass(frozen=True)
@@ -257,7 +262,7 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key

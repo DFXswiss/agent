@@ -27,14 +27,15 @@
 // - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
 //   (ADR-113; admins of its organization).
 // - `usableIdentities` / `automaticIdentity` / `identityName`: the identities a task may choose and the one
-//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; the browser only drops what it
-//   could not verify itself) and the name of an identity for the Operations tab.
+//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; `usable` for a task the viewer
+//   owns, `usable_others` for a task of another owner, ADR-628; the browser only drops what it could not verify
+//   itself) and the name of an identity for the Operations tab.
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
+import { listOwnKeys, type OwnKey, ownKeys, sealingKey, sealRecord } from '../credentials/records';
 import { ORG, USER } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -109,9 +110,12 @@ export interface GithubEnablement {
 /** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-58). */
 export interface GithubChoice {
   readonly wgId: string;
-  /** The own records, then the company records enabled for the workgroup (none in a private organization). */
+  /** What a task the viewer owns may choose: the own records, then the company records enabled for the workgroup
+   *  (none in a private organization). */
   readonly usable: readonly string[];
-  /** The record "Automatic" acts with; null: the task owner's own account, where released (ADR-636). */
+  /** What a task of another owner may choose: the company records alone (ADR-628; empty from an older hub). */
+  readonly usableOthers: readonly string[];
+  /** The record "Automatic" acts with; null: the task owner's own account (ADR-628). */
   readonly automatic: string | null;
 }
 
@@ -178,6 +182,7 @@ const isChoice = (value: unknown): boolean =>
   isText(value.wg_id) &&
   Array.isArray(value.usable) &&
   value.usable.every(isText) &&
+  (value.usable_others === undefined || (Array.isArray(value.usable_others) && value.usable_others.every(isText))) &&
   (value.automatic === null || isText(value.automatic));
 
 /** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
@@ -223,6 +228,7 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
     choices: (body.choices as Record<string, unknown>[]).map((item) => ({
       wgId: item.wg_id as string,
       usable: item.usable as string[],
+      usableOthers: (item.usable_others as string[] | undefined) ?? [],
       automatic: item.automatic as string | null,
     })),
   };
@@ -416,10 +422,14 @@ const CONCURRENT: ReadonlySet<string> = new Set(['version_conflict', 'epoch_stal
 
 // --- re-sealing under the newest own key ---
 
-/** Re-seals one own record under the newest `CK` (same ID, version + 1, author the user); false when skipped. */
-async function reseal(context: RequestsContext, meta: IdentityMeta, keys: readonly OwnKey[]): Promise<boolean> {
+/** Re-seals one own record under `latest` (same ID, version + 1, author the user); false when skipped. */
+async function reseal(
+  context: RequestsContext,
+  meta: IdentityMeta,
+  keys: readonly OwnKey[],
+  latest: OwnKey,
+): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
-  const latest = keys[0]!;
   const answer = await fetchIdentity(context, meta.id);
   if (answer === null) return false;
   let opened: OpenedIdentity;
@@ -457,12 +467,17 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
   const listed = await listIdentities(context);
   const own = listed.identities.filter((item) => item.ownerKind === USER && item.ownerId === userId && !item.primary);
   if (own.length === 0) return 0;
-  const keys = await ownKeys(context, userId, identity);
-  const latest = keys[0];
-  if (latest === undefined) return 0;
+  const owned = await listOwnKeys(context, userId, identity);
+  let latest: OwnKey;
+  try {
+    latest = sealingKey(context.store, owned);
+  } catch {
+    // no own key, or one only an agent wrapped while a log is missing or blocked: a later run re-seals
+    return 0;
+  }
   let count = 0;
   for (const meta of own) {
-    if (meta.epoch < latest.epoch && (await reseal(context, meta, keys))) count += 1;
+    if (meta.epoch < latest.epoch && (await reseal(context, meta, owned.keys, latest))) count += 1;
   }
   return count;
 }
@@ -474,6 +489,8 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
 export interface TaskScope {
   readonly wg: string;
   readonly private: boolean;
+  /** A task of another owner than the viewer: the hub's `usable_others` apply (ADR-628). */
+  readonly others?: boolean;
 }
 
 /** The workgroups a company record is enabled for (null: not known, a hub before ADR-113). */
@@ -483,38 +500,37 @@ export const enabledWorkgroups = (enablement: readonly GithubEnablement[] | null
 const choiceOf = (choices: readonly GithubChoice[], wg: string): GithubChoice | undefined =>
   choices.find((item) => item.wgId === wg);
 
-/** The records the hub lets a task of the workgroup choose, in its order (none for a workgroup it does not list). */
-export const usableIn = (choices: readonly GithubChoice[], wg: string): readonly string[] =>
-  choiceOf(choices, wg)?.usable ?? [];
+/** The records the hub lets a task of the workgroup choose, in its order (none for a workgroup it does not list): for
+ *  a task of another owner the hub's `usable_others` (ADR-628). */
+export const usableIn = (choices: readonly GithubChoice[], wg: string, others = false): readonly string[] => {
+  const found = choiceOf(choices, wg);
+  return (others ? found?.usableOthers : found?.usable) ?? [];
+};
 
 /**
  * The identities a task may choose, in the hub's order (`choices` of `GET /v1/me/github-identities`, ADR-078 section 3,
  * ADR-113, E-58: the hub decides which accounts a workgroup may use). The browser keeps only its own checks against
  * what it verified itself (zero trust): an own account only when its record verified, a company account only when the
- * verified log names a team organization and no revoked agent wrote its newest version. With `owner` (an existing task)
- * an own account counts only when it is the task owner's: a task acts with its owner's records (KONZEPT E-63, ADR-636),
- * so another writer is offered the company accounts only.
+ * verified log names a team organization and no revoked agent wrote its newest version.
  */
 export function usableIdentities(
   identities: readonly GithubIdentity[],
   choices: readonly GithubChoice[],
   scope: TaskScope,
-  owner?: string,
 ): (VerifiedIdentity | CompanyIdentity)[] {
-  return usableIn(choices, scope.wg).flatMap((id) =>
+  return usableIn(choices, scope.wg, scope.others === true).flatMap((id) =>
     identities.filter(
       (item): item is VerifiedIdentity | CompanyIdentity =>
         item.id === id &&
-        ((item.status === 'verified' && (owner === undefined || item.ownerId === owner)) ||
-          (item.status === 'company' && !scope.private && item.revokedAuthor !== true)),
+        (item.status === 'verified' || (item.status === 'company' && !scope.private && item.revokedAuthor !== true)),
     ),
   );
 }
 
 /**
  * The company record "Automatic" acts with in a task, as the hub computes it (`choices`, ADR-078 section 3, ADR-113,
- * E-58); null – the task owner's own account, where released (ADR-636) – without one, and while the verified log does
- * not name a team organization.
+ * E-58); null – the task owner's own account (ADR-628) – without one, and while the verified log does not name a team
+ * organization.
  */
 export function automaticIdentity(choices: readonly GithubChoice[], scope: TaskScope): string | null {
   return scope.private ? null : (choiceOf(choices, scope.wg)?.automatic ?? null);

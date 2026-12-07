@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
@@ -462,9 +462,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
   (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
   subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
-  the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
-  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
-  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  the own ones under "Used by your tasks, owned by others", their third level with a link to "Who used how much",
+  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
   100 most recently changed; when the hub's bound left some out, a note under them says
   so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
@@ -504,6 +503,24 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
   measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
   the range changes and every minute; only the user reads it.
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
+  below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
+  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`: the tokens the overview "Who used how much"
+  counts, every use of the user's own subscriptions and the user's own use of other people's; the browser sums
+  nothing), an hour without use an empty slot. The hours are those of the viewer's clock (they begin at the minute of
+  the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
+  and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
+  form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
+  end) and the exact value under the mouse, and on the keyboard – the chart takes the focus, the arrow keys, Page Up and
+  Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars
+  on a phone and the data table with the hours and their exact values, newest first (at most 360 rows, §9.1: for 30 and
+  90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
+  keyboard). Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
+  shows them. Read when shown, when the range changes and every minute; only the user
+  reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
+  use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+  person's use of other people's subscriptions.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -540,9 +557,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
-  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  long), linked below the page's heading ("Who used how much") and from level 3 of each subscription of another owner
+  (ADR-703, rule E-61); a link "Back to My subscriptions" leads back. The same
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
-  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  overview (`GET /v1/me/subscriptions/usage`), and only while it is open; the page itself reads only the hourly sums of
+  its bar chart (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). The sub-page loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
   heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
   "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
@@ -1484,8 +1503,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 - **Links.** A pull request belongs to a task through a link: the device registers one after
   `github.create_pull_request`, a person links one by its address. `GET /v1/workgroups/{wg}/pr-links` (`?task=` for
-  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by}`;
-  the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
+  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by,
+  outcome, outcome_at}`; a row without `outcome` and `outcome_at` (the form before contracts/changes/PR-LINKS.md) is
+  refused; the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
   task and origin (`device:<session_id>` / `user:<linked_by>`), and recomputes the tag (04-crypto.md §4.11a). A
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
@@ -1498,7 +1518,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task. `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again". A pull request whose head is in another
-  repository (a fork) says that "Fix conflicts" is not available.
+  repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
+  `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
+  "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
+  "Check again" still reads it.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1526,15 +1549,19 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
-  for the entries on screen). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
+  `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
+  ended shows its outcome at once) and never reads the
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.
 - **Volume** (ADR-086 §1): the rows of the view and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   50 rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
-  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest with a link to the
-  task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
-- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`,
+  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
+  with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
+- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
+  (`data-at`: the hub's time of an outcome),
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
@@ -1854,7 +1881,7 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
   `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
   only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
-- **Release (ADR-636, KONZEPT E-63 point 1B):** a connected account shows checkboxes of the workgroups of the user's
+- **Release (ADR-636, KONZEPT E-65 point 1B):** a connected account shows checkboxes of the workgroups of the user's
   organizations with explicit access (and those it is released to already); "Save the release" opens the primary
   record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
   concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked
@@ -1909,10 +1936,9 @@ workgroup or organization default, else "the task owner's own GitHub account (wh
 for a company account, that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636). Which accounts a workgroup offers and which account "Automatic" names the hub computes per
-workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could
-not verify, a company account a revoked agent wrote and, while the verified log does not name a team organization,
-every company account – and on a task of another person the viewer's own records, which that task never uses
-(ADR-636). Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
+workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no
+own account of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a
+revoked agent wrote and, while the verified log does not name a team organization, every company account. Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
 <login>", `opened_by` of `github.pull_status`). German and English.
 
 **A GitHub App as company account (ADR-681).** A company account whose metadata names a GitHub App (`app {app_id,
@@ -2389,7 +2415,9 @@ Firefox also that a changed lazy chunk or stylesheet is refused (§10.2, automat
 ### 12.8 Community
 
 The community screen (`/community`), its navigation entry with the unread badge, the settings section "Account" and
-the background job are specified in `14-community.md` §6 (KOR-26, ADR-069).
+the background job are specified in `14-community.md` §6 (KOR-26, ADR-069). The badge shows the hub's unread count,
+the message menu the hub's actions of the message and the first-post notice the hub's `posted`; the client computes none
+of them (`14-community.md` §4.2).
 
 ### 12.8a Support release (ADR-096, KOR-56)
 

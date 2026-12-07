@@ -1,4 +1,4 @@
-// E2E-53 (KONZEPT E-63, ADR-636; 05-runner.md section 12 step 3; 03-api.md sections 9, 10): a session's agent acts as
+// E2E-53 (KONZEPT E-65, ADR-636; 05-runner.md section 12 step 3; 03-api.md sections 9, 10): a session's agent acts as
 // the agent of its task, whoever instructs it. Ada owns a task and has connected her own GitHub account; Wendy (member,
 // write access to the default workgroup, no GitHub) writes in Ada's task. While Ada's connection is released to no
 // workgroup, Wendy's comment is refused `identity_unavailable` and the GitHub double receives no request - nobody's
@@ -75,7 +75,7 @@ test("@E2E-53 @needs-vm in a shared task every GitHub operation acts with the ta
   await platformDevice(orchestrator);
   await poolReady(orchestrator);
   await authenticator('platform');
-  const onboarded = await onboard(page, orchestrator, 'Ada kz53-name-a1');
+  const onboarded = await onboard(page, orchestrator, ADA_NAME);
   const org = onboarded.org;
   const ada = await PageUser.open(page, onboarded.recoveryCode);
 
@@ -85,6 +85,7 @@ test("@E2E-53 @needs-vm in a shared task every GitHub operation acts with the ta
   await releaseGitHub(page, []);
   const wendy = await joinAsNewUser(browser, e2e, org, await inviteMember(page, org, {}), WENDY_NAME);
   await expect(wendy.page.getByTestId('bell.link')).toBeVisible();
+  await connectGitHubToken(wendy.page, WENDY_TOKEN, WENDY_LOGIN);
 
   // Ada's task, answered with text.
   await home(page);
