@@ -7,9 +7,9 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
 0. a new main session first passes the host's check (`_host_gate`, ADR-626 addendum of 2026-12-07): while the host is
    over its CPU bound (`Admission.cpu_ok`) or short of really free memory (`Capacity.measured_short`) it is refused
    `capacity_exhausted` (`host_cpu`, `host_memory`) before any VM is chosen - also a running VM with room, whose room
-   check measures that VM only -, and the hub places the next attempt on another device. A task this device refused
-   before (its hold, `Admission.hold`) is the hub's last resort: it is placed as without the check
-   (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so the next
+   check measures that VM only -, and the hub places the next attempt on another device. A task whose newest earlier
+   main session here was not placed (`records.refused_before`) is the hub's last resort: it is placed as without the
+   check (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so the next
    check counts it. A subagent, a resume, the restart of a failed start (HOT-42) and a test task's own VM pass no such
    check;
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
@@ -476,12 +476,10 @@ class VmManager:
         logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         resume = session_id is None and bond is not None and bond.vm_id is not None
         # a new main session (not a subagent, a resume or a test task's own VM) passes the host's check first
-        gated = session_id is not None and dedicated is None and bond is not None and bond.depth == 0
-        gated = gated and bond is not None and bond.vm_id is None
+        gate = bond if session_id is not None and dedicated is None and bond is not None else None
+        gate = gate if gate is not None and gate.depth == 0 and gate.vm_id is None else None
         waited = 0.0
         with requesting(task_id or dedicated):
-            # this device refused the task's earlier attempt and the hub sent it back: its last resort (`_host_gate`)
-            returned = task_id is not None and self.env.admission.hold(SESSION) is not None
             while True:
                 placement = Placement()
                 asked = self.env.clock()
@@ -490,8 +488,8 @@ class VmManager:
                     if resume:
                         self._release(str(logged))  # a hold of an earlier attempt never counts against the session
                     try:
-                        if gated:
-                            await self._host_gate(wg_id, returned=returned)
+                        if gate is not None:
+                            await self._host_gate(wg_id, gate)
                         if dedicated is None:
                             row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                         else:
@@ -504,7 +502,7 @@ class VmManager:
                     else:
                         if session_id is not None:
                             await records.assign_session(self.env.db, session_id, row.id)
-                            if gated and placement.room is not None:
+                            if gate is not None and placement.room is not None:
                                 # a start on a running VM boots no VM: its agent's start holds a core like a boot
                                 # (`START_S`), so the next new session's host check counts it (a start in flight)
                                 self.env.admission.booting()
@@ -534,18 +532,20 @@ class VmManager:
             if not found:
                 del held[vm_id]
 
-    async def _host_gate(self, wg_id: str, *, returned: bool) -> None:
+    async def _host_gate(self, wg_id: str, bond: Bond) -> None:
         """The host's check of a new main session before any VM is chosen (ADR-626 addendum of 2026-12-07): the room
         check of a running VM measures that VM only (`vm.room`), so a host over its CPU bound or short of really free
         memory would still take new sessions into the VMs it runs. While the admission would refuse a session's VM for
         the CPU (`Admission.cpu_ok`, the heartbeat's `cpu_load_pct` over `cpu_load_max_pct`) or less than a tenth of
         the RAM above the reserve is really free (`Capacity.measured_short`, the hub's `memory` reason), the session is
         refused `capacity_exhausted` (`host_cpu`, `host_memory`; logged `vm.slot_refused`) with the hold of every
-        refusal (`Admission.refused`), so the hub places its next attempt on another device. When this device refused
-        the task's earlier attempt (`returned`: its hold was there before this start) the hub sent it back because no
-        other device could take it - its last resort, as every device is over its capacity or the task is pinned
-        here: then the session is not refused again but placed as without the check (`vm.host_last_resort`), so no
-        task is refused for ever."""
+        refusal (`Admission.refused`, VM-QUEUE), so the hub places its next attempt on another device. When the task's
+        newest earlier main session on this device was not placed (`records.refused_before`: it ended `failed` without a
+        VM) the hub sent the task back although this device refused it - its last resort, as every other device was
+        refused or worse, or the task is pinned here: then the session is placed as without the check
+        (`vm.host_last_resort`). The store decides, not a hold in memory that may run out before the hub's next attempt
+        (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be longer) or end with a restart: each device refuses a task at most once
+        in a row, so no task is refused for ever."""
         admission = self.env.admission
         numbers: dict[str, float | int | str]
         if not await admission.cpu_ok(SESSION):
@@ -556,7 +556,7 @@ class VmManager:
                 return
             reason = MEMORY
             numbers = {"measured_free_mib": capacity.measured_free_mib, "budget_mib": capacity.budget_mib}
-        if returned:
+        if await records.refused_before(self.env.db, bond.task_id, bond.session_id):
             fields: dict[str, str | int] = {"wg_id": wg_id, "reason": reason}
             fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
             self.env.log("vm.host_last_resort", fields)

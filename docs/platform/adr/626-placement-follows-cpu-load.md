@@ -189,14 +189,16 @@ and 87 sessions at 36-38 %. Tasks restarted that day landed on it three times.
 
 **Hub.** This ADR's order (section 1) already ranks such a device after every usable device that is not over its
 capacity, whatever their levels: keys 3 and 4 (`cpu_over`, `memory_short`) come before the level, so a running VM of
-the workgroup (level 1, whose room the hub counts as unbounded) does not win on a device over its capacity. The only
-devices before it are the last resort (level 4: it refused the workgroup and has no free slot) and a device catching
-up on its inbox (key 2). Every path that chooses a device for a main session uses this order (`core.choose`): a new
+the workgroup (level 1, whose room the hub counts as unbounded) does not win on a device over its capacity. It still
+ranks before a device that is the last resort (key 1, level 4: it refused the workgroup and has no free slot) or
+catches up on its inbox (key 2), so it wins when every other usable device is over its capacity too, is the last
+resort or catches up, when it is the only candidate, and when it is chosen (`placement`). Every path that chooses a device for a main session uses this order (`core.choose`): a new
 task, a follow-up after a stop, the next attempt after a refusal (`sessions.retry`), re-scheduling
 (`scheduler.reschedule`, which books its starts in flight) and the device failover (`failover.sweep.target`); a
 subagent follows its parent's device and is not placed by it. `tests/platform/hub/scheduler/test_over_capacity.py`
 pins this with the finding's figures. Before this ADR the order ranked by the warning and the free RAM, where a running
-VM of the workgroup could still win on such a device.
+VM of the workgroup could still win on such a device; this ADR was merged at 16:49 UTC of the same day, so the
+restarts of the finding were placed by the old order or by the new one within a heartbeat's lag.
 
 **Runner.** What the hub cannot see, the runner refuses: the hub's view lags the device's heartbeat (15 s), and a
 running VM's room check measures that VM only (05-runner.md §3.3.1), never the host. So a new
@@ -212,12 +214,15 @@ like a boot (`Admission.booting`, `START_S`), so the check of the next new sessi
 
 **Every device over its capacity.** The hub still places the session (keys 3-5 rank the devices that are least over
 first), and the runner refuses the task once per device. When the hub sends the task's next attempt back to a device
-that refused it while its hold lasts (`REFUSAL_HOLD_S`, the hold of every refusal), no device without a refusal had
-room: that is the last resort, and the runner places it as without the check and logs `vm.host_last_resort`. So no
-task is refused for ever: each device refuses a task at most once per hold, the hub's refusal limit holds the attempts
-back as before, and a device back under its bound takes the task at once. A chosen device (`placement`) is the only
-candidate: a device over its capacity refuses its task once, and the next attempt, sent back at once as level 4, is
-placed there. An organization's own devices follow the same rule.
+whose newest earlier main session of that task was not placed (`vm.records.refused_before`: it ended `failed` without
+a VM), the hub found no better device: that is the last resort, and the runner places it as without the check and logs
+`vm.host_last_resort`. The runner's own store decides, not a hold in memory: such a hold (`REFUSAL_HOLD_S`, 120 s) could
+run out before the hub's next attempt (`AGENT_HUB_REFUSAL_HOLD_SECONDS` may be set up to a day) or end with a restart
+of the runner, and the task would be refused again on every round. So no task is refused for ever: each device
+refuses a task at most once in a row, the hub's refusal limit holds the attempts back as before, and a device back
+under its bound takes the task at once. A chosen device (`placement`) is the only candidate: a device over its
+capacity refuses its task once, and the next attempt the hub places there (at once as level 4 with a running VM of the
+workgroup, else after the device's next heartbeat) is admitted. An organization's own devices follow the same rule.
 
 **Not changed.** A running session, a follow-up prompt to a live session, the resume of a suspended session on its own
 VM and the subagents of a running parent are not refused: they are tied to their VM or device (05-runner.md §3.3

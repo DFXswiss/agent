@@ -144,10 +144,11 @@ before it (last resort, catching up, CPU over, memory short, and for the RAM ste
 candidates.*
 
 *Addendum 2026-12-07 ([ADR-626](626-placement-follows-cpu-load.md), its addendum): a device over its capacity gets no
-new main session while another usable device is not, also not into a running VM of the workgroup - the hub's order
-already ranks it so, and its runner refuses a new main session while its host is over its CPU bound or short of
+new main session while another usable device is not (and is neither the last resort nor catching up), also not into a
+running VM of the workgroup - the hub's order already ranks it so, and its runner refuses a new main session while its host is over its CPU bound or short of
 really free memory (05-runner.md §3.3), so the hub places the attempt elsewhere. With every device over its capacity
-the attempt the hub sends back to a device that refused the task is admitted there (the last resort).*
+the attempt the hub sends back to a device that refused the task's previous attempt there is admitted (the last
+resort).*
 
 ### 5. Visible
 

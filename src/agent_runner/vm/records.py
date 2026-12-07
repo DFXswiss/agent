@@ -308,6 +308,18 @@ async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> 
     return bool(rows)
 
 
+async def refused_before(db: Any, task_id: str, session_id: str) -> bool:
+    """Whether the newest main session of the task on this device other than `session_id` ended `failed` without a VM:
+    this device could not place the task's earlier attempt (`VmManager._host_gate`, its last resort)."""
+    rows = await _rows(
+        db,
+        "SELECT state = 'failed' AND vm_id IS NULL AS refused FROM runner.session"
+        " WHERE task_id = %s AND depth = 0 AND id <> %s ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id, session_id),
+    )
+    return bool(rows) and bool(rows[0]["refused"])
+
+
 async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
     """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
     `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once

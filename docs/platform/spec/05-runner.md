@@ -571,12 +571,12 @@ point 9).
   session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
-  still fill its running VMs. The hub places the next attempt elsewhere (ADR-049). An attempt of a task this device
-  refused while that refusal's hold lasts (`REFUSAL_HOLD_S`) is the hub's last resort - no device without a refusal had
-  room, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`). A start placed on a
-  running VM holds `START_CORES` for `START_S` like a boot (§3.8), so the next check counts it. Order
-  (deterministic): (1) the VM the hub
-  names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  still fill its running VMs. The hub places the next attempt elsewhere (ADR-049). An attempt of a task whose newest
+  earlier main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and
+  however long the hub held the attempt back) is the hub's last resort - it found no better device, or the task is
+  pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): a device refuses a task at most once in a
+  row. A start placed on a running VM holds `START_CORES` for `START_S` like a boot (§3.8), so the next check counts
+  it. Order (deterministic): (1) the VM the hub names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48). A new

@@ -25,8 +25,10 @@ from .test_preferred_room import task_of
 
 
 def attempt(harness: Harness, task: str | None = None) -> tuple[str, str]:
-    """A new main session in `vm_assigning` of `task` (a new task when None): its ID and its task."""
+    """A new main session in `vm_assigning` of `task` (a new task when None), newer than every one before: its ID and
+    its task."""
     session = new_session(harness)
+    harness.sql("UPDATE runner.session SET created_at = clock_timestamp() WHERE id = %s", (session,))
     if task is None:
         return session, task_of(harness, session)
     harness.sql("UPDATE runner.session SET task_id = %s WHERE id = %s", (task, session))
@@ -36,6 +38,11 @@ def attempt(harness: Harness, task: str | None = None) -> tuple[str, str]:
 async def start(manager: VmManager, session: str, task: str, *, depth: int = 0) -> Any:
     """The start's step `vm` of a new session (`sessions.start.Starter._ensure_vm`)."""
     return await manager.ensure_vm(ORG, WG_A, session_id=session, bond=Bond(session, task, depth), task_id=task)
+
+
+def failed(harness: Harness, session: str) -> None:
+    """The session ended `failed` (the start ends a refused session so, `sessions.start`)."""
+    harness.sql("UPDATE runner.session SET state = 'failed' WHERE id = %s", (session,))
 
 
 def logged(harness: Harness, name: str) -> list[dict[str, str | int]]:
@@ -84,6 +91,7 @@ def test_a_host_over_its_cpu_bound_takes_no_new_session_into_a_running_vm_until_
         with pytest.raises(RunnerError) as caught:
             await start(manager, second, other)
         refused = (caught.value.code, caught.value.name, holds(manager), list(seen))
+        failed(harness, second)  # the start ends the refused session (`sessions.start`)
         # the hub's next attempt of the task comes back here: no other device could take it
         again, _task = attempt(harness, other)
         back = await start(manager, again, other)
@@ -101,6 +109,36 @@ def test_a_host_over_its_cpu_bound_takes_no_new_session_into_a_running_vm_until_
     lines = placements(harness)
     assert (lines[-2]["reason"], lines[-2]["code"], lines[-2]["detail"]) == ("refused", "capacity_exhausted", "host_cpu")
     assert (lines[-1]["reason"], lines[-1]["vm_id"]) == ("room", vm)
+
+
+def test_the_last_resort_follows_the_store_not_a_hold_in_memory(harness: Harness) -> None:
+    """The hold of the refusal ran out (or the runner restarted) before the hub sent the task back - its refusal hold
+    may be longer than `REFUSAL_HOLD_S`: the refused session in the store still makes the attempt the last resort. A
+    task whose earlier session here was placed is refused again: only a refusal in a row lets it through."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, task = attempt(harness)
+    second, other = attempt(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        vm = await start(manager, first, task)
+        busy(manager)
+        with pytest.raises(RunnerError):
+            await start(manager, second, other)
+        failed(harness, second)
+        manager.env.admission.tickets.clear()  # no hold left
+        again, _task = attempt(harness, other)
+        back = await start(manager, again, other)
+        failed(harness, again)  # it ended later; the task's next session here is checked again
+        later, _task = attempt(harness, other)
+        with pytest.raises(RunnerError) as caught:
+            await start(manager, later, other)
+        return vm.id, back.id, caught.value.name
+
+    vm, back, name = harness.run(body)
+    assert (back, name) == (vm, "host_cpu")
+    assert [fields["reason"] for fields in logged(harness, "vm.host_last_resort")] == ["cpu"]
 
 
 def test_a_host_short_of_really_free_memory_refuses_a_new_session(harness: Harness) -> None:

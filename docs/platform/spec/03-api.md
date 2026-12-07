@@ -435,13 +435,13 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 **A device over its capacity** (ADR-626 and its addendum of 2026-12-07): the order above puts a device over its CPU
 bound (with its starts in flight) or short of memory after every usable device that is not, at every level - a running
-VM of the workgroup does not make it win - on every path that places a main session (a new task, a follow-up after a
+VM of the workgroup does not make it win; only the last resort and a device catching up rank after it - on every path that places a main session (a new task, a follow-up after a
 stop, an attempt after a refusal, re-scheduling, a failover). Its runner refuses a new main session with
 `capacity_exhausted` while the host is over its CPU bound or less than a tenth of its RAM above the reserve is really
 free, also into a running VM with room (`05-runner.md` §3.3), so the hub's lag of a heartbeat places the attempt
 elsewhere as above. When every candidate is over its capacity the hub still places the session (the least over first);
-an attempt it sends back to a device that refused the task within that refusal's hold is the last resort and is
-admitted there (`vm.host_last_resort`), also for a chosen device. A running session, a follow-up to a live session, a
+an attempt it sends back to a device whose newest earlier session of the task there was refused is the last resort and
+is admitted there (`vm.host_last_resort`), also for a chosen device: each device refuses a task at most once in a row. A running session, a follow-up to a live session, a
 resume on its own VM and a subagent are not refused for it.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
