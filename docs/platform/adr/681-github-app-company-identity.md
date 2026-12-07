@@ -171,7 +171,9 @@ bot is never counted as that human.
   --org <org> --app-id <app_id> --private-key <file> --identity <record>`; `--org --identity` alone applies only to the
   operator's account; the web shows that agent-tool command instead of a reconnect.
 - ADR-078 section 1: a company record may hold the App form; section 4/5: an App commit carries no author, committer or
-  own signature; addendum FIX-03: an App commit counts as signed.
+  own signature; addendum FIX-03: an App commit counts as signed. Section 1 (`github.connect` for an organization): a
+  device ends a `github.connect` whose `org_id` is not the operator's organization with `flow_unavailable`, right after
+  the admin check and before any call to GitHub; the flow "as for a user" runs only for the operator's organization.
 - ADR-113 section 2: the company account of a team organization is a GitHub App; a person's user token as company
   account is no longer the way (the records of that kind were removed on 2026-12-05): the web no longer offers to
   connect a token as a company account, and `github connect --org` without `--app-id` stores only the operator's
