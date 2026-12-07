@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-07; concept only – nothing is built until the owner takes the decisions of §9)
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
-- Deviates from DESIGN.md: yes (§2, §19.6, §25.18)
+- Deviates from DESIGN.md: yes (§2, §19, §19.1, §19.6, §19.7, §20, §25.18)
 - Summary: A person switches auto-merge on for a task (working mode `auto_merge`) or for one pull request (on, off or as the task; the pull request wins). A platform driver, not a model, then merges such a pull request with `github.merge` at exactly its current head once every condition of §3 holds on that head, and only into an allowed base such as `develop`. It never merges into a release branch (`staging`, `main`) and never a change of the merge gate itself: people watch the releases and merge the release pull requests by hand.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
@@ -130,7 +130,8 @@ content-free notice.
 3. Runner: the driver, the conditions, the audit, the metric `agent_auto_merge_total{result}`.
 4. Documents, each saying that a person merges only release branches and protected paths while auto-merge is on:
    `docs/pull-request-lifecycle.md`, `CONTRIBUTING.md` (the rule "A human merges" and its review steps),
-   `AGENTS.md` (the merge rule), DESIGN.md §2, §19.6 and §25.18 (see "Deviation from DESIGN.md"), the row `a38` of
+   `AGENTS.md` (the merge rule), a row of the table in `docs/platform/PLATFORM-DESIGN.md` §5 for the DESIGN.md
+   sections this ADR replaces (see "Deviation from DESIGN.md"; DESIGN.md itself stays unchanged), the row `a38` of
    ADR-098 ("merge stays human" unless auto-merge is on), the session rules and the guide.
 5. The release pull request body (§6).
 6. First `DFXswiss/agent` with `develop`, then every other repository by its own `.github/pr-guard.json`.
@@ -166,9 +167,14 @@ content-free notice.
 
 ## Deviation from DESIGN.md
 
-Yes: DESIGN.md §2 ("Merge | The client never merges. A human merges."), §19.6 ("A human merges; claim completion only
-after that merge is verified.") and §25.18 ("Autonomous merge. A human merges.") refuse what this ADR proposes for pull
-requests with auto-merge into an allowed base. A person still merges the release pull requests and every pull request
-of §4. As for the earlier deviations of the platform ([ADR-001](001-platform-packages-and-coexistence.md),
-[ADR-002](002-hub-as-coordinator.md)), the deviation is recorded in this ADR, and the owner's acceptance of it with
-decisions D5 and D6 is the owner decision behind it; until then DESIGN.md and the rules of §8 point 4 stand unchanged.
+Yes: DESIGN.md refuses what this ADR proposes for pull requests with auto-merge into an allowed base: §2 ("Merge | The
+client never merges. A human merges."), §19 ("this client delegates merge to no one"), §19.1 ("Merge | Human | Never a
+client command"), §19.6 ("A human merges; claim completion only after that merge is verified."), §19.7 step 7 ("The
+human reviews and merges on GitHub"), §20 ("Autonomous merge | Already forbidden. Stays forbidden.") and §25.18
+("Autonomous merge. A human merges."). A person still merges the release pull requests and every pull request of §4.
+
+As for the earlier deviations of the platform ([ADR-001](001-platform-packages-and-coexistence.md),
+[ADR-002](002-hub-as-coordinator.md)), DESIGN.md stays unchanged on `develop`: the deviation is recorded in this ADR
+and, once the owner accepts it with decisions D5 and D6, as a row of the table in `docs/platform/PLATFORM-DESIGN.md`
+§5 ("§2 Merge, §19, §19.1, §19.6, §19.7, §20 Autonomous merge, §25.18 | ADR-695"). Until then those sections and the
+rules of §8 point 4 stand unchanged.
