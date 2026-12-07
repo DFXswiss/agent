@@ -5,7 +5,6 @@
   "loading": "Loading audit rows…",
   "failed": "The audit rows could not be loaded ({code}).",
   "empty": "No audit rows match these filters.",
-  "more": "Load more",
   "filter.action": "Action or group",
   "filter.actor": "Actor",
   "filter.wg": "Workgroup",

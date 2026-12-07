@@ -164,21 +164,54 @@ def test_even_a_progressing_start_ends_after_the_longest_start(rig: Rig) -> None
     run(rig, body)
 
 
-def test_a_subagent_that_does_not_start_fails_as_before(rig: Rig) -> None:
-    """A subagent is not started a second time - its first instruction comes from the request that started it -:
-    `agent_start_failed`, no new attempt."""
+def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -> None:
+    """ADR-364 addendum 1, point 7: a new subagent may run on another VM than its parent, so its stalled start is set up
+    again elsewhere like a main session's (formerly it ended `agent_start_failed` at once); when that start makes no
+    progress either it ends `agent_start_failed` - its parent learns it, the hub places no attempt for a child."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
         child = session_id(2)
         report = await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))
         assert report.started
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
+        old = (await found.stored(child)).vm_id
         reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
         await step(env)
         now[0] += AGENT_START_TIMEOUT_S
         found.guest.cpu_usec = {}  # the guest answers, but does not report the session: no progress
         await step(env)
+        moved = await found.stored(child)
+        assert (moved.state, moved.vm_id != old) == ("agent_starting", True)
+        assert f"runner.session start_restarted session_id={child} from_vm={old} vm_id={moved.vm_id}" in found.lines
+        await step(env)  # watched again from now on
+        now[0] += AGENT_START_TIMEOUT_S
+        await step(env)
         assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+
+    run(rig, body)
+
+
+def test_a_child_whose_restart_cannot_be_set_up_fails_agent_start_failed(rig: Rig) -> None:
+    """No VM can be had: `agent_start_failed`. A child whose request the subagent area no longer keeps (after a daemon
+    restart) is not set up again at all - no VM is booked or cloned for a start that cannot be completed."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        first, second = session_id(2), session_id(3)
+        for number in (2, 3):
+            assert (
+                await Starter(found.session_env).start(desired(number, depth=1, parent_session_id=session_id()))
+            ).started
+        calls = len(found.vms.calls)
+        await reconcile._start_again(env.context, service, await found.stored(first))  # no subagent area: no request
+        assert len(found.vms.calls) == calls
+        assert f"runner.session start_restart_failed session_id={first} code=subagent_not_requested" in found.lines
+        assert (await found.transitions(first))[-1] == ("failed", "agent_start_failed")
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={second: object()}))
+        found.vms.error = RunnerError("capacity_exhausted", "golden")
+        await reconcile._start_again(env.context, service, await found.stored(second))
+        assert (await found.transitions(second))[-1] == ("failed", "agent_start_failed")
 
     run(rig, body)
 
@@ -219,22 +252,38 @@ def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Ri
 
 
 def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
-    """A subagent (its first instruction comes from the request that started it), a session of a test workgroup (its
-    task's own VM), a VM that cannot be had and a
-    guest that is not ready: `Starter.restart` answers False and says why."""
+    """A session of a test workgroup (its task's own VM), one without a VM, a VM that cannot be had, a guest that is not
+    ready and a request amender that refuses (a child the subagent area no longer knows): `Starter.restart` answers
+    False and says why."""
 
     async def body(env: Any) -> None:
         found, _service, _now = await started(env)
         sid = session_id()
         session = await found.stored(sid)
         starter = Starter(found.session_env)
-        assert not await starter.restart(replace(session, depth=1), desired())
         assert not await starter.restart(session, desired(vm_dedicated=True))
         assert not await starter.restart(replace(session, vm_id=None), desired())
+        # a VM made for a test workgroup's task, also for a child the hub does not list yet (no `vm_dedicated`)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.vm SET dedicated_task_id = %s WHERE id = %s", (session.task_id, session.vm_id)
+            )
+        assert not await starter.restart(session, desired())
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET dedicated_task_id = NULL WHERE id = %s", (session.vm_id,))
         assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 3
         found.guest.fail["health"] = guest_unreachable()
         assert not await starter.restart(session, desired())
         assert f"runner.session start_restart_failed session_id={sid} code=guest_unreachable" in found.lines
+        del found.guest.fail["health"]
+
+        class Refusing:
+            async def amend(self, _context: Any, _session: Any, _request: Any) -> None:
+                raise RunnerError("subagent_not_requested")
+
+        found.session_env.amenders.append(Refusing())  # type: ignore[arg-type]
+        assert not await starter.restart(await found.stored(sid), desired())
+        assert f"runner.session start_restart_failed session_id={sid} code=subagent_not_requested" in found.lines
 
     run(rig, body)
 

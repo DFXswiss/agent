@@ -17,7 +17,8 @@ A history is a list of cumulative file sets; the loader of the series is run onc
 sequences (owner, row-security flags, grants, sequence settings), columns (name, type, default, nullability, identity -
 not the position, which two late `ADD COLUMN` may swap), types and enum labels in their order, constraints, indexes,
 functions, triggers (also whether they are enabled), policies, grants (the test roles of a database replaced by
-placeholders) and the rows of every table but `schema_version` (as `jsonb`, by column name, not position).
+placeholders) and the rows of every table but `schema_version` (as `jsonb`, by column name, not position), without the
+columns of `RUN_TIME_COLUMNS` (values a migration wrote with the time it ran).
 """
 
 from __future__ import annotations
@@ -149,6 +150,14 @@ _QUERIES: dict[str, str] = {
 }
 
 
+RUN_TIME_COLUMNS: dict[tuple[str, str], tuple[str, ...]] = {
+    # `0083_prompt_steps_by_time` writes one row with `now()`: since when the time rule of prompt steps applies
+    ("hub", "prompt_steps_by_time"): ("since",),
+}
+"""Columns of migration-written rows that hold the time the migration ran, by `(schema, table)`; `snapshot` leaves
+them out of the rows."""
+
+
 def _normal(value: Any, roles: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         for name, placeholder in roles.items():
@@ -166,8 +175,9 @@ def snapshot(
     roles: Mapping[str, str] | None = None,
 ) -> Snapshot:
     """The normalized catalog of `schema` (module docstring); `roles` maps role names to placeholders. The rows of every
-    table but `schema_version` (whose rows differ in time) are part of it: a database that only ran migrations holds no
-    other rows than those the migrations wrote."""
+    table but `schema_version` (whose rows differ in time) are part of it, without the columns of `RUN_TIME_COLUMNS`
+    (values a migration wrote with the time it ran): a database that only ran migrations holds no other rows than those
+    the migrations wrote."""
     names = dict(roles or {})
     found: Snapshot = {}
     for key, query in _QUERIES.items():
@@ -179,11 +189,13 @@ def snapshot(
         {"schema": schema},
     ).fetchall()
     for table in sorted(str(row[0]) for row in tables):
-        # by name (jsonb sorts its keys), not `t::text`, which lists the values in column order
-        select = sql.SQL("SELECT to_jsonb(t)::text FROM {}.{} t ORDER BY 1").format(
+        # by name (jsonb sorts its keys), not `t::text`, which lists the values in column order; without the columns a
+        # migration fills with the time it ran (RUN_TIME_COLUMNS), which differ between any two databases
+        select = sql.SQL("SELECT (to_jsonb(t) - %(skip)s::text[])::text FROM {}.{} t ORDER BY 1").format(
             sql.Identifier(schema), sql.Identifier(table)
         )
-        found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select).fetchall()]
+        skip = list(RUN_TIME_COLUMNS.get((schema, table), ()))
+        found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select, {"skip": skip}).fetchall()]
     return found
 
 

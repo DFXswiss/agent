@@ -1,5 +1,5 @@
 {
-  "about": "Invitation code text, derivations, sealed package and registration proof of 04-crypto.md sections 3 and 4.6 (proof: ADR-043).",
+  "about": "Invitation code text, derivations, sealed package, registration proof (ADR-043) and lookup proof of 04-crypto.md sections 3 and 4.6.",
   "code": "M2rYJQhngn-LKLSqKSTJsg",
   "invalid": [
     {
@@ -204,9 +204,65 @@
       "error": "header_invalid",
       "name": "register_empty_user",
       "op": "verify_register"
+    },
+    {
+      "args": {
+        "invite_id": "plREu9m2FFw-K5kkNKkZ4A",
+        "lookup_sig": "79naaDhMzsUydwH4PLt9x647q5vGfE_ngyGarAAkEKeBIuVtUqV9clWG2MdaJOxT5SMUpDQ6hr9hLKeJ_YViDg",
+        "pk_inv": "9iApfrKNjBORGcYZ0TfHWJdLU79nQ25bZ0c9bTGjU1o"
+      },
+      "error": "signature_invalid",
+      "name": "lookup_other_invite",
+      "op": "verify_lookup"
+    },
+    {
+      "args": {
+        "invite_id": "vtpuf5NcUZGRaGRAMT35HA",
+        "lookup_sig": "79naaDhMzsUydwH4PLt9x647q5vGfE_ngyGarAAkEKeBIuVtUqV9clWG2MdaJOxT5SMUpDQ6hr9hLKeJ_YViDg",
+        "pk_inv": "5ZpEqtNeO9hVAuRVK8MKAt9Lzeet68I1_T1Ahbq0TVk"
+      },
+      "error": "signature_invalid",
+      "name": "lookup_other_code",
+      "op": "verify_lookup"
+    },
+    {
+      "args": {
+        "invite_id": "vtpuf5NcUZGRaGRAMT35HA",
+        "lookup_sig": "J_3iewmEvG3EHnYbGu_Tnu7GqNWwothFZpenAEv7hK3YVIIJYkKyWui8GvRuKvD3k6-1amke9drkAuBZg8BLBg",
+        "pk_inv": "9iApfrKNjBORGcYZ0TfHWJdLU79nQ25bZ0c9bTGjU1o"
+      },
+      "error": "signature_invalid",
+      "name": "lookup_register_proof",
+      "op": "verify_lookup"
+    },
+    {
+      "args": {
+        "invite_id": "AAAA",
+        "lookup_sig": "79naaDhMzsUydwH4PLt9x647q5vGfE_ngyGarAAkEKeBIuVtUqV9clWG2MdaJOxT5SMUpDQ6hr9hLKeJ_YViDg",
+        "pk_inv": "9iApfrKNjBORGcYZ0TfHWJdLU79nQ25bZ0c9bTGjU1o"
+      },
+      "error": "header_invalid",
+      "name": "lookup_short_invite_id",
+      "op": "verify_lookup"
+    },
+    {
+      "args": {
+        "invite_id": "vtpuf5NcUZGRaGRAMT35HA",
+        "lookup_sig": null,
+        "pk_inv": "9iApfrKNjBORGcYZ0TfHWJdLU79nQ25bZ0c9bTGjU1o"
+      },
+      "error": "signature_invalid",
+      "name": "lookup_missing_proof",
+      "op": "verify_lookup"
     }
   ],
   "invite_id": "vtpuf5NcUZGRaGRAMT35HA",
+  "lookup": {
+    "invite_id": "vtpuf5NcUZGRaGRAMT35HA",
+    "lookup_sig": "79naaDhMzsUydwH4PLt9x647q5vGfE_ngyGarAAkEKeBIuVtUqV9clWG2MdaJOxT5SMUpDQ6hr9hLKeJ_YViDg",
+    "pk_inv": "9iApfrKNjBORGcYZ0TfHWJdLU79nQ25bZ0c9bTGjU1o",
+    "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL2ludml0ZS1sb29rdXAAdnRwdWY1TmNVWkdSYUdSQU1UMzVIQQ"
+  },
   "nonce": "blLz3jmB83EAEvXz",
   "package": {
     "founder": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",

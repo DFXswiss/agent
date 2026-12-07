@@ -362,9 +362,17 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     sample = defs(contracts, "outbox/objects.json")["metric_sample"]
     row = defs(contracts, "api/objects.json")["metric_sample"]
     # `session_id`: work VM samples only (KOR-29), optional in the schema; `vm_queue`: device samples only, not a column
-    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`)
-    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id", "vm_queue"}
-    assert sample["required"] == ["entity_kind", "entity_id", *row["required"]]
+    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`); the network rates
+    # and the figures of the row are the hub's, computed when it reads a sample (`agent_hub.monitoring.read.net_rates`,
+    # `share`, `stale_at`), never reported
+    rates = {"net_rx_rate", "net_tx_rate", "mem_share", "disk_share", "guest_mem_available_share", "stale_at"}
+    assert set(sample["properties"]) == set(row["properties"]) - rates | {
+        "entity_kind",
+        "entity_id",
+        "session_id",
+        "vm_queue",
+    }
+    assert sample["required"] == ["entity_kind", "entity_id", *(name for name in row["required"] if name not in rates)]
 
 
 # ------------------------------------------------------------------------------------------------ bodies, logs

@@ -1,4 +1,10 @@
 {
   "devices": [],
-  "vms": []
+  "vms": [],
+  "summary": {
+    "devices": 0,
+    "online": 0,
+    "vms": 0,
+    "memory_alarms": 0
+  }
 }
