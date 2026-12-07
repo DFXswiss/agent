@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from coverage import CoverageData
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -96,8 +98,15 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.changed_paths(env, root) == ["web/x.ts"]
     assert PLAN.main(["web"], env, root) == 0
     assert capsys.readouterr().out == "run=true\n"
-    assert PLAN.main(["platform"], {"EVENT": "push"}, root) == 0
-    assert "targets=tests/platform\n" in capsys.readouterr().out
+    # a push to develop runs every suite in full, with the whole gate, whatever it changed
+    push = {"EVENT": "push", "BASE_REF": ""}
+    assert PLAN.main(["platform"], push, root) == 0
+    assert capsys.readouterr().out == (
+        "targets=tests/platform\nshards=12\nshard_list=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\ncover=\n"
+        "guest_linux=true\n"
+    )
+    assert PLAN.main(["web"], push, root) == 0
+    assert capsys.readouterr().out == "run=true\n"
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")
@@ -106,3 +115,62 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert "cover=\n" in capsys.readouterr().out
     assert PLAN.main(["nonsense"], env, root) == 2
     assert PLAN.main([], env, root) == 2
+    assert PLAN.main(["measured", "extra"], env, root) == 2
+
+
+def _coverage_of(root: Path, *modules: str) -> None:
+    """Combined coverage data at `root/.coverage` that measured `modules` (paths below `root`), and nothing else."""
+    data = CoverageData(basename=str(root / ".coverage"))
+    data.add_lines({str(root / module): {1} for module in modules})
+    data.write()
+
+
+COVER = "*/src/agent_hub/a.py,*/src/agent_hub/b.py"
+
+
+def test_the_gate_fails_for_a_changed_module_the_run_did_not_measure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _coverage_of(tmp_path, "src/agent_hub/a.py")
+    assert PLAN.main(["measured"], {"COVER": COVER}, tmp_path) == 1
+    assert capsys.readouterr().err == "changed module without coverage data in this run: src/agent_hub/b.py\n"
+    _coverage_of(tmp_path, "src/agent_hub/a.py", "src/agent_hub/b.py")
+    assert PLAN.main(["measured"], {"COVER": COVER}, tmp_path) == 0
+    # the whole gate (a push, a change the selection cannot narrow) and a change of no module need no such check
+    for cover in ("", "none"):
+        assert PLAN.main(["measured"], {"COVER": cover}, tmp_path) == 0
+    assert PLAN.main(["measured"], {}, tmp_path) == 0
+    # no coverage data at all: every changed module is missing, never "nothing to report"
+    assert PLAN.main(["measured"], {"COVER": COVER}, tmp_path / "nothing") == 1
+    assert capsys.readouterr().err.count("changed module without coverage data") == 2
+
+
+def test_a_measured_file_matches_by_its_path_below_any_root() -> None:
+    assert PLAN.unmeasured(COVER, ["src/agent_hub/a.py", "C:\\w\\agent\\src\\agent_hub\\b.py"]) == []
+    # a file whose name only ends like the module is another file
+    assert PLAN.unmeasured(COVER, ["/w/src/agent_hub/a.py", "/w/src/agent_hub/xb.py"]) == ["src/agent_hub/b.py"]
+
+
+def test_the_report_alone_would_drop_an_unmeasured_module_from_the_gate(tmp_path: Path) -> None:
+    """Why `measured` runs before the report: `coverage report --include` passes 100 % over a changed module that no
+    test of the run loaded, because its data does not name it."""
+    package = tmp_path / "src/sample"  # not an installed package's name, which would be imported instead
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "a.py").write_text("A = 1\n")
+    (package / "b.py").write_text("B = 1\nC = 2\n")
+    (tmp_path / "run.py").write_text("import sys\nsys.path.insert(0, 'src')\nimport sample.a\n")
+    cover = "*/src/sample/a.py,*/src/sample/b.py"
+    # a clean coverage of its own: no variable of the run that measures this test (data file, subprocess patch)
+    env = {name: value for name, value in os.environ.items() if not name.startswith("COVERAGE")}
+
+    def coverage(*args: str) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, "-m", "coverage", *args]
+        return subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+
+    assert coverage("run", "run.py").returncode == 0
+    report = coverage("report", f"--include={cover}", "--fail-under=100")
+    assert report.returncode == 0, report.stdout + report.stderr  # b.py is not in the report at all
+    assert "a.py" in report.stdout
+    assert "b.py" not in report.stdout
+    assert PLAN.main(["measured"], {"COVER": cover}, tmp_path) == 1

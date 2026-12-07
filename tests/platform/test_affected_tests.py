@@ -236,6 +236,24 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
     assert (unknown["targets"], unknown["shards"], unknown["web"]) == (["tests/platform"], SCRIPT.SHARDS, True)
 
 
+def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow
+    for unknown in (".github/workflows/platform-runner.yml", "Makefile", ".coveragerc-platform", "new/thing.bin"):
+        found = SCRIPT.plan(["src/agent_guest/attach.py", unknown], root)
+        assert found == {
+            "targets": ["tests/platform"],
+            "shards": SCRIPT.SHARDS,
+            "cover": [],  # the whole gate
+            "guest_linux": True,
+            "web": found["web"],
+        }, unknown
+    assert SCRIPT.plan([".github/workflows/platform-web.yml"], root)["web"] is True
+
+
 def test_many_test_files_get_more_shards(tmp_path: Path) -> None:
     root = tree(tmp_path)
     for index in range(SCRIPT.FILES_PER_SHARD + 1):

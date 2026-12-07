@@ -92,7 +92,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
 - **Operator subscriptions (c).** The runner serves a session from the pool when the session's organization is
   granted by its latest `org_operator_subscriptions` in the **verified platform log**; an organization without such
   an entry is served while `OPERATOR_SUBSCRIPTION_ORGS` lists it (the move into the log; **an entry of the log wins**,
-  also a revocation). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
+  also a revocation). The main session of a user's hosted orchestrator is judged for the first organization of that
+  user the pool serves this way, not for its private organization (ADR-320, change of 2026-12-04). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
   grant serves the next start, a revocation withdraws the access of bound sessions at the next renewal (ADR-052 §7).
   `OPERATOR_SUBSCRIPTION_DIR` alone is now valid; the list without it stays `config_invalid`. The move ends when every
   listed organization has an entry in the log; then the variable is removed at the next restart. All members of a

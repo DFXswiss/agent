@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-involvement-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/pr-involvement response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/pr-involvement: 201 with created true and the new row, or 200 with created false and the row stored under that ID before.",
+  "type": "object",
+  "properties": {
+    "created": {
+      "type": "boolean"
+    },
+    "involvement": {
+      "$ref": "objects.json#/$defs/pr_involvement_row"
+    }
+  },
+  "required": [
+    "created",
+    "involvement"
+  ],
+  "additionalProperties": false
+}

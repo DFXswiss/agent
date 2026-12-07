@@ -26,7 +26,9 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
     if not isinstance(initial, Mapping):
         return
     async with store_session(context.pool) as conn:
-        await queue.set_state(conn, str(initial["prompt_id"]), "pending", expected=("registered",))
+        await queue.set_state(
+            conn, str(initial["prompt_id"]), "pending", expected=("registered",), session_id=session.id
+        )
     context.log.write(f"runner.model first_prompt_held session_id={session.id}\n")
     context.log.flush()
 

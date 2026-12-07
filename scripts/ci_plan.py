@@ -9,6 +9,13 @@ push to develop, a manual run) tests everything. One suite per call:
   platform modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate)
   and `guest_linux` (`true`/`false`);
 - `web`: `run` (`true`/`false`).
+
+`ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
+coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
+`coverage report --include` reports only the files its data names, so without this step a changed module no test of
+the run loaded would drop out of the gate instead of failing it (and with no such file at all the report would say
+"No data to report"). A push and a change the selection cannot narrow gate the whole configuration, which this step
+does not need.
 """
 
 from __future__ import annotations
@@ -18,7 +25,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -69,12 +76,37 @@ def outputs(suite: str, plan: Mapping[str, object], full: bool, root: Path = REP
     raise ValueError(f"unknown suite {suite!r}")
 
 
+def unmeasured(cover: str, measured: Iterable[str]) -> list[str]:
+    """The changed modules of `cover` (the `--include` patterns `outputs` writes, `*/<path>`) that no file of the
+    coverage data `measured` is (module docstring); none for the whole gate (`""`) or nothing to gate (`none`)."""
+    if cover in ("", "none"):
+        return []
+    names = [name.replace("\\", "/") for name in measured]
+    wanted = [pattern.removeprefix("*/") for pattern in cover.split(",") if pattern]
+    return [path for path in wanted if not any(name == path or name.endswith(f"/{path}") for name in names)]
+
+
+def measured_files(data_file: Path) -> list[str]:
+    """The files the coverage data at `data_file` names; none when there is no such file."""
+    from coverage import CoverageData  # noqa: PLC0415 - the jobs `plan` run this script without coverage installed
+
+    data = CoverageData(basename=str(data_file))
+    data.read()
+    return sorted(data.measured_files())
+
+
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None, root: Path = REPO_ROOT) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    env = os.environ if env is None else env
+    if args == ["measured"]:
+        missing = unmeasured(env.get("COVER", ""), measured_files(root / ".coverage"))
+        for path in missing:
+            sys.stderr.write(f"changed module without coverage data in this run: {path}\n")
+        return 1 if missing else 0
     if len(args) != 1 or args[0] not in ("platform", "web"):
-        sys.stderr.write("usage: ci_plan.py platform|web\n")
+        sys.stderr.write("usage: ci_plan.py platform|web|measured\n")
         return 2
-    paths = changed_paths(os.environ if env is None else env, root)
+    paths = changed_paths(env, root)
     plan = affected_tests.plan(paths, root)
     # the whole coverage gate whenever the whole suite runs (a push, or a change the selection cannot narrow)
     full = paths is None or plan["targets"] == [affected_tests.TESTS]

@@ -3,7 +3,8 @@
 /v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
-it at once ("Choose automatically" while the chosen device is offline or full).
+it at once ("Choose automatically" while the chosen device is offline or full), and sends the task's attention record
+again: its next step depends on the choice (`agent_hub.attention.store.announce`).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -23,6 +25,7 @@ from agent_hub.placement import service
 from agent_hub.scheduler import reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.routes import VM_ID, body_id
 from agent_hub.tasks.service import task_for_write
 from agent_hub.workgroups.routes import path_id
@@ -74,12 +77,15 @@ def _put(
 def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | None, vm: str | None) -> dict[str, Any]:
     scheduler_signals.bind(context)
     settings.bind(context.config)
+    effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         task = task_for_write(connection, user, task_id)
-        service.set_task(
-            connection, user, (task.id, task.org_id, task.wg_id), device=device, vm=vm, now=context.clock()
-        )
+        now = context.clock()
+        service.set_task(connection, user, (task.id, task.org_id, task.wg_id), device=device, vm=vm, now=now)
+        # the record's next step depends on the choice (`blocked/device_failed` offers "Choose automatically")
+        attention.announce(connection, task.id, now, effects)
         wg = task.wg_id
+    effects.flush()
     reschedule.reschedule(context, [wg])
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}

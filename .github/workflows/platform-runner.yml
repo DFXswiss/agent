@@ -3,10 +3,16 @@
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
-# waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes.
-# A pull request runs only the tests its change touches (`plan`, scripts/affected_tests.py --ci: the tests of the
-# changed areas and every test that uses a changed module, the top-level tests always), in as few shards as they need,
-# and gates the coverage of the modules it changed; a push to develop runs the whole suite and the whole gate.
+# waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes. On a pull
+# request every job waits for the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the
+# head exists, and platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never
+# skipped.
+# A pull request runs only the tests its change touches (`plan`, scripts/ci_plan.py over scripts/affected_tests.py: the
+# tests of the changed areas and every test that uses a changed module, the top-level tests always), in as few shards
+# as they need, and gates the coverage of the modules it changed, each of which must be in the run's coverage data;
+# the Linux guest tests run when the guest, the images or what uses them changed and are skipped otherwise (a skip
+# `plan` chose, never one of a held run). A change the selection cannot classify, and every push to develop, runs the
+# whole suite with the whole gate.
 name: platform-runner
 
 on:
@@ -15,8 +21,13 @@ on:
   push:
     branches: [develop]
 
+# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
+# and its comments
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
+  issues: read
 
 # a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
 concurrency:
@@ -24,7 +35,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  review-1:
+    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
+    # develop skips both steps and passes
+    name: review 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Sources of the review hold (default branch)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .review-hold
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            src/agent_cli
+      - name: review 1
+        if: github.event_name == 'pull_request'
+        working-directory: .review-hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOLD_REPO: ${{ github.repository }}
+          HOLD_PR: ${{ github.event.pull_request.number }}
+          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
+          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+
   plan:
+    # what this run tests (scripts/ci_plan.py platform): on a pull request what its change touches, else everything;
+    # held, it fails at once instead of being skipped (ADR-692)
+    needs: review-1
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     outputs:
@@ -34,6 +81,11 @@ jobs:
       cover: ${{ steps.plan.outputs.cover }}
       guest_linux: ${{ steps.plan.outputs.guest_linux }}
     steps:
+      - name: The run is not held for Review 1
+        if: needs.review-1.result != 'success'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (review 1: ${{ needs.review-1.result }})"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -45,13 +97,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-        run: PYTHONPATH=scripts python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
+        run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
 
   runner:
     # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
     # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
-    needs: plan
+    needs: [review-1, plan]
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
@@ -113,25 +165,36 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
-    needs: plan
-    if: needs.plan.outputs.guest_linux == 'true'
+    # held: it fails at once instead of being skipped (ADR-692); not held, it runs unless `plan` answered `false` (a
+    # failed `plan` answers nothing, and then it runs)
+    needs: [review-1, plan]
+    if: ${{ !cancelled() && (needs.review-1.result != 'success' || needs.plan.outputs.guest_linux != 'false') }}
     uses: ./.github/workflows/platform-guest-linux.yml
+    with:
+      held: ${{ needs.review-1.result != 'success' }}
 
   combine:
-    needs: [plan, runner, guest-linux]
+    # runs also when a job before it did not pass, and then fails: a held or failed run never leaves it skipped
+    needs: [review-1, plan, runner, guest-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
-      - name: Every shard passed, and the Linux guest tests when they ran
+      - name: The run is not held for Review 1
+        if: needs.review-1.result != 'success'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (review 1: ${{ needs.review-1.result }})"
+          exit 1
+      - name: Every shard passed, and the guest tests unless plan left them out
         if: >-
           needs.plan.result != 'success' || needs.runner.result != 'success'
-          || (needs.guest-linux.result != 'success' && needs.guest-linux.result != 'skipped')
+          || (needs.guest-linux.result != 'success'
+          && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false'))
         run: |
           echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}"
-          echo "guest-linux: ${{ needs.guest-linux.result }}"
+          echo "guest-linux: ${{ needs.guest-linux.result }} (selected: ${{ needs.plan.outputs.guest_linux }})"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,13 +208,12 @@ jobs:
           pattern: coverage-*
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
-      # the whole gate on a push; on a pull request the gate of the modules it changed (none: nothing to gate)
-      - if: env.COVER != 'none'
+      # the whole gate on a push and for a change the selection cannot narrow (COVER empty); on a pull request the gate
+      # of the modules it changed (`none`: it changed none), each of which must be in the data of this run: a changed
+      # module no test of the run measured fails here instead of dropping out of the report
+      - name: Every changed module is in the coverage data
+        run: python scripts/ci_plan.py measured
+      - name: Coverage gate
         run: |
-          # a changed module that no test measures (deleted, or excluded in the configuration) has nothing to report
-          set +e
-          out=$(coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"} 2>&1)
-          status=$?
-          echo "$out"
-          if [ $status -ne 0 ] && [ -n "$COVER" ] && echo "$out" | grep -q "No data to report"; then exit 0; fi
-          exit $status
+          if [ "$COVER" = none ]; then echo "the pull request changed no platform module: nothing to gate"; exit 0; fi
+          coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}

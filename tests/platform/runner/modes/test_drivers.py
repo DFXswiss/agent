@@ -16,6 +16,7 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
 from agent_runner.modes.drivers import Budget, Current, Step, TestDriver
@@ -59,6 +60,19 @@ class Rig:
     async def store(self, desired: dict[str, Any]) -> None:
         async with self.pool.connection() as conn:
             await state.store(conn, desired)
+
+
+@pytest.fixture(autouse=True)
+def gone(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The people who no longer write in the session's workgroup; everybody else still does. These suites run without
+    a verified log, so the decision of `acting.still_acting` stands in here (its own suite: `test_still_acting.py`)."""
+    left: set[str] = set()
+
+    async def still_acting(_context: Any, _conn: Any, _session_id: str, person: str | None) -> str | None:
+        return None if person in left else person
+
+    monkeypatch.setattr(acting, "still_acting", still_acting)
+    return left
 
 
 @pytest.fixture
@@ -133,6 +147,58 @@ def test_a_step_becomes_an_operation_of_the_main_session(store_dsn: str, rig_fac
         await rig.store(section({}))  # the mode is off: the driver stops at its step boundary
         assert await drivers.run_once(rig.context, now=NOW) == 0
         assert await rig.rows("SELECT count(*) FROM runner.mode_driver") == [(0,)]
+
+    _run(store_dsn, body)
+
+
+def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
+    store_dsn: str, gone: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person who chose the mode lost the write right on the session's workgroup: until the hub switches the mode
+    off (`chooser_left`) the driver takes no step, requests nothing, keeps its state and hands over no wake."""
+    ref = "0193000c-0000-7000-8000-000000000034"
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        deliverer = Deliverer(env)
+
+        async def vm_running(_env: Any, _session: Any) -> Any:
+            return SimpleNamespace(id="vm-00000001")
+
+        monkeypatch.setattr(drivers, "vm_running", vm_running)
+        monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
+        monkeypatch.setattr(drivers, "runtime", lambda _c: None)
+        rig = Rig(pool, Hub(), [])
+        async with pool.connection() as conn:
+            await session(conn)
+        await rig.store(section())
+        stored = "SELECT actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s"
+        held = stable_ping_id("mode.wake", ref)
+        env.failure = RunnerError("guest_unreachable", "x")
+        assert not await drivers.wake(rig.context, MAIN, ref, CHOOSER)  # stored for the chooser, not handed over
+        assert await rig.rows(stored, held) == [(CHOOSER,)]
+        env.failure = None
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="suspended")
+        gone.add(CHOOSER)
+        assert await drivers.run_once(rig.context, now=NOW) == 0
+        assert await rig.rows("SELECT count(*) FROM runner.operation") == [(0,)]
+        assert await rig.rows("SELECT count(*) FROM runner.mode_driver") == [(0,)]
+        assert not await drivers.wake(rig.context, MAIN, ref, CHOOSER)  # a wake left from before is held as well
+        assert await rig.rows(stored, held) == [(None,)]  # and its stored person is cleared
+        assert env.prompts == []
+        assert deliverer.resumed == []  # a held wake leaves the paused session as it is
+        gone.clear()  # writes again (or the mode was chosen anew): the driver goes on from where it stood
+        assert await drivers.run_once(rig.context, now=NOW) == 1
+        [(op_id, actor)] = await rig.rows("SELECT id::text, actor_id::text FROM runner.operation")
+        assert actor == CHOOSER
+        assert [sent for _sid, sent, _text in env.prompts] == [stable_ping_id("mode.wake", op_id)]
+        assert deliverer.resumed == [MAIN]
+        assert await rig.rows(stored, stable_ping_id("mode.wake", op_id)) == [(CHOOSER,)]
+        # the wake held before goes out once the chooser writes again, and its row names the chooser again
+        assert await drivers.wake(rig.context, MAIN, ref, CHOOSER)
+        assert await rig.rows(stored, held) == [(CHOOSER,)]
+        assert [sent for _sid, sent, _text in env.prompts][-1] == held
 
     _run(store_dsn, body)
 
@@ -391,7 +457,7 @@ def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: 
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: None)
         assert not await drivers.wake(None, MAIN, ref)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
-        assert not await drivers.wake(None, MAIN, ref)  # no such session
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)  # no such session
         async with pool.connection() as conn:
             await session(conn)
         assert await drivers.wake(None, MAIN, ref, CHOOSER)
