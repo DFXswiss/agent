@@ -1,6 +1,6 @@
 """U-HUB-starts (volume, E-02): 1 000 open tasks in 10 workgroups, each with a main session, three subagents and a
 child of each subagent, plus 2 000 tasks closed long ago - the start tree of the readable half comes in one request
-within a generous time bound: the newest 200 tasks with all 1 000 of their sessions, the rest counted, nothing of the
+within a generous time bound: the newest 200 tasks with all 1 400 of their sessions, the rest counted, nothing of the
 other half and nothing closed long ago (ADR-715)."""
 
 from __future__ import annotations
