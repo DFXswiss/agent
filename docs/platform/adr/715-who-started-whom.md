@@ -8,6 +8,8 @@ Status: Proposed (2026-12-07)
 
 (Numbered after its pull request, `adr/README.md`.)
 
+![The page with test data: an orchestrator, the pinned task first, subagents on three levels](715-who-started-whom.png)
+
 ## Context
 
 Which session started which one could only be put together from one `session show` per session: minutes of calls
