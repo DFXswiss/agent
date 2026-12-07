@@ -370,9 +370,10 @@ def test_a_start_is_decided_again_under_the_task_lock(checkpoints: Checkpoints) 
 
 
 def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints: Checkpoints) -> None:
-    """Conformity 4 and defect 5 of review 1: `checking` keeps a stored conflict, its start and its notice; a notice
-    is handed out only while the link is in the conflict it names; `merged`/`closed` drop the notice, and a merged pull
-    request is no longer assigned; a session told of a newer conflict ends an older waiting notice."""
+    """Conformity 4 and defect 5 of review 1, defect 1 of round 8: `checking` keeps a stored conflict, its start and
+    its notice; a notice is handed out while the link is in a conflict - also a newer one (the device then takes only
+    the person sealed into it) - and not once the conflict is resolved; `merged`/`closed` drop the notice, and a merged
+    pull request is no longer assigned; a session told of a newer conflict ends an older waiting notice."""
     desk = checkpoints.outbox.desk
     _task, _session = scene(checkpoints)
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("live")]})
@@ -381,9 +382,10 @@ def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints
     kept = links(checkpoints)[0]["watch"]
     assert (kept["state"], kept["conflict_since"]) == ("conflict", since)
     assert [entry["conflict_key"] for entry in watched(checkpoints)["notices"]] == [KEY]
-    # a newer conflict without a notice of its own: the old notice is no longer handed out, a told session ends it
+    # a newer conflict without a notice of its own: the old notice is still handed out (for its person), a told
+    # session ends it
     assert report(checkpoints, item(key=NEWER)) == (200, {"items": [answer()]})
-    assert watched(checkpoints)["notices"] == []
+    assert [entry["conflict_key"] for entry in watched(checkpoints)["notices"]] == [KEY]
     assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(KEY,)]
     assert report(checkpoints, item(key=NEWER, told_session_id=_session)) == (200, {"items": [answer("told")]})
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]

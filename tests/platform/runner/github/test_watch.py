@@ -164,6 +164,18 @@ def test_a_pull_request_the_task_did_not_open_is_watched_and_told(
         hub.down = True
         await watch.run_once(deliverer)
         assert watch.extra(context, []) == []
+        # nor when the round fails on the way (the keeper's tick runs after a failed watch round)
+        hub.down = False
+        await watch.run_once(deliverer)
+        assert len(watch.extra(context, [])) == 1
+
+        async def broken(*_args: Any) -> list[watch.Link]:
+            raise RuntimeError("database gone")
+
+        monkeypatch.setattr(watch, "local_links", broken)
+        with pytest.raises(RuntimeError):
+            await watch.run_once(deliverer)
+        assert watch.extra(context, []) == []
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

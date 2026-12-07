@@ -51,9 +51,9 @@ differently on the same tip was never told.
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
      notice arrives at its next step. A prompt of a person that waits for the session comes first; the notice follows in
-     a later round. A session that holds or took a notice of the same conflicting files for an older base tip gets no
-     second one while it is in a turn (each notice asks it to end the turn, and it may be fixing them): the new tip's
-     row stays untold until the session is idle (`_knows`);
+     a later round. A session that holds or took a notice of the same conflicting files for an older base tip and the
+     same head gets no second one while it is in a turn (each notice asks it to end the turn, and it may be fixing
+     them): the new tip's row stays untold until the session is idle (`_knows`);
    - `failed`, `stopped`: no session of this device can take it. The notice text is sealed for the hub
      (`crypto.prnotice.seal_notice`, with the person of the session's last turn while that person still writes in the
      workgroup, else none) and reported (`notice`); the hub keeps it and starts a new main session of the open task
@@ -569,14 +569,17 @@ async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
 
 KNOWS = (
     "SELECT EXISTS (SELECT 1 FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
-    " AND base_sha <> %s AND outcome = 'conflict' AND notified_at IS NOT NULL AND conflicts::jsonb = %s::jsonb)"
+    " AND base_sha <> %s AND head_sha = %s AND outcome = 'conflict' AND notified_at IS NOT NULL"
+    " AND conflicts::jsonb = %s::jsonb)"
 )
 
 
-async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, paths: list[str]) -> bool:
-    """The session was handed a notice of the same conflicting files of this pull request for another base tip."""
+async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, head_sha: str, paths: list[str]) -> bool:
+    """The session was handed a notice of the same conflicting files of this pull request for another base tip and the
+    same head: the conflict it knows is still open (a branch that moved since means the session acted - a fixed
+    conflict that comes back in the same files is a new one, told at once)."""
     async with env.transaction() as conn:
-        cur = await conn.execute(KNOWS, (*item.key(), base_sha, json.dumps(paths)))
+        cur = await conn.execute(KNOWS, (*item.key(), base_sha, head_sha, json.dumps(paths)))
         row = await cur.fetchone()
     return bool(row and row[0])
 
@@ -665,7 +668,7 @@ async def _deliver(
                 text=_text(item, base_ref, head["ref"], paths),
             )
         return
-    if session.state in HELD and await _knows(env, item, base_sha, paths):
+    if session.state in HELD and await _knows(env, item, base_sha, head["sha"], paths):
         # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
@@ -888,10 +891,12 @@ def _notice_key(item: dict[str, Any]) -> tuple[str, int, str] | None:
 async def run_once(deliverer: Any) -> int:
     """One round (module docstring); the number of items reported."""
     env: SessionEnv = deliverer.env
-    found = await assignment(deliverer)
     kept = memory(env.context)
+    # the keeper's candidates are only this tick's assignment: none until it was read and opened (a hub that cannot be
+    # asked, or a failure on the way, leaves the keeper no candidate of an old one - a link removed or moved since)
+    kept.links = []
+    found = await assignment(deliverer)
     if found is None:
-        kept.links = []  # no assignment this tick: the keeper gets no candidate of an old one (a link removed since)
         return 0
     links, notices, unopened = found
     links += await local_links(env, links)

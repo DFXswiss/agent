@@ -45,9 +45,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
   this round) changes nothing but `polled_at` - the stored state keeps the time it was read, so `pr list` reads it
-  fresh once it is older than 15 minutes. A
-  kept notice is handed out only while the link's stored state is the conflict it names, of an open task whose link
-  has no final outcome. The device dedupes its own notices the same way (`agent_runner.github.watch`).
+  fresh once it is older than 15 minutes. A kept notice is handed out only while the link is in a conflict (also a
+  newer one: the device then takes only the person sealed into it), of an open task whose link has no final outcome.
+  The device dedupes its own notices the same way (`agent_runner.github.watch`).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
   `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned; a closed one stays (it may be
   reopened) and moves to the end of the assignment with every report like every other.
@@ -110,11 +110,13 @@ _NOTICES = (
     " JOIN hub.pr_link_watch w ON w.wg_id = p.wg_id AND w.epoch = p.epoch AND w.tag = p.tag"
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='p.task_id')}) n ON true"
     " WHERE p.wg_id = ANY(%s) AND n.device_id = %s AND n.state <> ALL(%s) AND t.state <> 'closed'"
-    " AND l.outcome IS NULL AND w.state = 'conflict' AND w.conflict_key = p.conflict_key"
+    " AND l.outcome IS NULL AND w.state = 'conflict'"
     ' ORDER BY p.created_at, p.epoch, p.tag COLLATE "C" LIMIT %s'
 )
-"""The kept notices of open tasks whose link is still in the conflict the notice names (never one of an ended pull
-request or of a conflict that was resolved or replaced)."""
+"""The kept notices of open tasks whose link is still in a conflict (never one of an ended pull request or of a
+resolved conflict). A notice of a conflict that a newer one replaced since is still handed out: the device hands its
+text only for the conflict it names and otherwise takes only the person sealed into it (a session the hub started has
+no turn of its own, and `develop` moves while it starts)."""
 _LINK = (
     "SELECT l.task_id, t.state, n.id, n.state, n.device_id, t.org_id FROM hub.pr_link l"
     " JOIN hub.task t ON t.id = l.task_id"

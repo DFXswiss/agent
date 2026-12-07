@@ -73,8 +73,8 @@ head are the same conflict and are not told again). It is told:
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
   never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first. A
-  session that holds or took a notice of the same conflicting files for an older base tip gets no second one while it
-  is in a turn (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
+  session that holds or took a notice of the same conflicting files for an older base tip and the same head gets no
+  second one while it is in a turn (a branch that moved since means it acted: told at once) (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
   conflict is told once the session is idle, if it still conflicts then;
 - **failed, stopped**: sealed for the hub with the person of the session's last turn while that person still writes
   in the workgroup, else with none (cause 2, section 3).
@@ -122,8 +122,9 @@ line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn
 (re-checked) - the hub never chooses who a session acts for. The device hands it over in the round of its link and
 only while that round reads the same conflict; it carries the prompt ID of the conflict's keeper row, so it and the
 round's own notice (same text, same person) are one notice: a conflict is told once, and a resolved or replaced one is
-never told late. The hub hands out a
-kept notice only while the link's stored state is the conflict it names. A notice that cannot be delivered now (a
+never told late. The hub hands out a kept notice while the link is in a conflict - also after a newer conflict
+replaced the one it names (`develop` moves while the started session comes up): the device then hands not its text
+but the round's own notice, acting for the person sealed into it. A notice that cannot be delivered now (a
 person stopped the session, no device free) waits for the next main session of the task.
 
 ### 4. Closed tasks

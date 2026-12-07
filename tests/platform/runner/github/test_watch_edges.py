@@ -305,6 +305,14 @@ def test_a_working_session_gets_no_second_notice_of_the_same_files_for_a_new_tip
         await state(r, sid, "idle")
         await keeper.run_once(deliverer)  # idle: the keeper tells the new tip's conflict
         assert len(files.prompts) == 2
+        # the notices it knows were of another head (it acted since - say it fixed them and they came back): a new tip
+        # with the same files in a turn is told at once (defect 2 of review 1 round 8)
+        await state(r, sid, "working")
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.branch_keeper SET head_sha = %s", ("f" * 40,))
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 3
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
