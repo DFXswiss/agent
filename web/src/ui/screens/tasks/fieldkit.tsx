@@ -89,6 +89,44 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
 }
 
 /**
+ * A selector of the definitions of every topic of the organizations in `key` (IDs joined by commas), by organization:
+ * the same map while every organization's map is the same. Create it once per key.
+ */
+export function selectDefsOf(
+  key: string,
+): (state: StoreState) => ReadonlyMap<string, ReadonlyMap<string, readonly FieldDef[]>> {
+  let last: ReadonlyMap<string, ReadonlyMap<string, readonly FieldDef[]>> | null = null;
+  return (state) => {
+    const next = new Map(key.split(',').map((org) => [org, selectDefsByTopic(org)(state)]));
+    if (last === null || [...next].some(([org, found]) => last!.get(org) !== found)) last = next;
+    return last;
+  };
+}
+
+/**
+ * Field ID → its name, from the definitions of every topic of the organizations `orgs` (the dashboard: a view's field
+ * filter may name a field of another topic than the topic filter's, or have no topic filter); pulls them once.
+ */
+export function useFieldNamesOf(orgs: readonly string[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const key = orgs.join(',');
+  useEffect(() => {
+    for (const org of key.split(',')) loadFieldDefs(app.tasks, org).catch(() => 0);
+  }, [app, key]);
+  const select = useMemo(() => selectDefsOf(key), [key]);
+  const byOrg = useStore(select, app.store);
+  return useMemo(
+    () =>
+      new Map(
+        [...byOrg.values()].flatMap((topics) =>
+          [...topics.values()].flat().map((def): [string, string] => [def.id, def.name]),
+        ),
+      ),
+    [byOrg],
+  );
+}
+
+/**
  * The tasks "not unique" among the topics of `rows`, as the agent tool counts them (`selectNotUnique`: per topic,
  * every task of it in the organization's readable workgroups, independent of shown columns), field ID → tasks. Only
  * while `active` ("Only not unique" is on, or a unique field is being edited): it pulls the field definitions of the

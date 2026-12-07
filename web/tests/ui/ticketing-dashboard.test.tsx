@@ -315,6 +315,11 @@ describe('the dashboard of ADR-455', () => {
     chooseView(OWN);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
+    // named above the list by the field's own name, though no topic filter names its fields
+    const entry = screen
+      .getAllByTestId('tasks.active-filters.item')
+      .find((node) => node.dataset.column === fieldColumn(FIELD))!;
+    expect(entry.firstElementChild).toHaveTextContent(/^ID: “sec-”$/);
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
     fireEvent.click(screen.getByTestId('views.submit'));

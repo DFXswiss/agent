@@ -58,7 +58,7 @@ import {
   ticketFiltered,
 } from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
-import { useFieldDefs, useLabelsOf } from './fieldkit';
+import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
@@ -250,6 +250,9 @@ export function OverviewScreen() {
       ? null
       : ([...topicsBy].find(([, topics]) => topics.some((topic) => topic.id === tickets.topic))?.[0] ?? null);
   const fields = useFieldDefs(topicOrg ?? org, topicOrg === null ? null : tickets.topic);
+  // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
+  // field outside the topic filter, or set without one (a view's field filter)
+  const fieldNames = useFieldNamesOf(all);
   // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
   // several) when there are some
   const verified = all.filter((id) => logs.has(id));
@@ -673,7 +676,7 @@ export function OverviewScreen() {
         name={(column) => {
           const field = fieldOf(column);
           if (field === null) return t(`ticketing.column.${column}`);
-          return fields.find((def) => def.id === field)?.name ?? t('ticketing.field.unknown');
+          return fieldNames.get(field) ?? t('ticketing.field.unknown');
         }}
         onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
         onClearNotUnique={table.notUnique && !uniqueShown ? () => setTable({ ...table, notUnique: false }) : null}
