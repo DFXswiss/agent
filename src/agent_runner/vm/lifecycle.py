@@ -9,9 +9,9 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    `capacity_exhausted` (`host_cpu`, `host_memory`) before any VM is chosen - also a running VM with room, whose room
    check measures that VM only -, and the hub places the next attempt on another device. A task whose newest earlier
    main session here was not placed (`records.refused_before`) is the hub's last resort: it is placed as without the
-   check (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so the next
-   check counts it. A subagent, a resume, the restart of a failed start (HOT-42) and a test task's own VM pass no such
-   check;
+   check (`vm.host_last_resort`). A start placed on a running VM holds a core like a boot (`Admission.booting`), so
+   the next check counts it. A subagent, a resume, the restart of a failed start (HOT-42) and a test task's own VM
+   pass no such check;
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
    (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by

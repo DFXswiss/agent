@@ -1,7 +1,8 @@
-"""U-RUN-vm host check (ADR-626 addendum of 2026-12-07; 05-runner.md section 3.3): a new main session joins no running VM
-while the host is over its CPU bound or short of really free memory - the room check of a running VM measures that VM
-only. It is refused `capacity_exhausted` with the hold of every refusal, so the hub places its next attempt on another
-device; the task's next attempt that the hub sends back here (its last resort) is placed as without the check. A start
+"""U-RUN-vm host check (ADR-626 addendum of 2026-12-07; 05-runner.md section 3.3): a new main session joins no running
+VM while the host is over its CPU bound or short of really free memory - the room check of a running VM measures that
+VM only. It is refused `capacity_exhausted` with the hold of every refusal, so the hub places its next attempt on
+another device; the task's next attempt that the hub sends back here after that refusal (its last resort, read from
+the store) is placed as without the check. A start
 placed on a running VM counts as a start in flight for the next check. Subagents, resumes and the restart of a failed
 start pass no such check.
 
@@ -107,7 +108,8 @@ def test_a_host_over_its_cpu_bound_takes_no_new_session_into_a_running_vm_until_
         {"wg_id": WG_A, "reason": "cpu", "load_pct": 150, "max_pct": 100, "source": "load"}
     ]
     lines = placements(harness)
-    assert (lines[-2]["reason"], lines[-2]["code"], lines[-2]["detail"]) == ("refused", "capacity_exhausted", "host_cpu")
+    refusal = (lines[-2]["reason"], lines[-2]["code"], lines[-2]["detail"])
+    assert refusal == ("refused", "capacity_exhausted", "host_cpu")
     assert (lines[-1]["reason"], lines[-1]["vm_id"]) == ("room", vm)
 
 
