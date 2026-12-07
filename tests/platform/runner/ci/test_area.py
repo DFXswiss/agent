@@ -397,6 +397,44 @@ def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: 
     assert "memory" not in {command for _vm, command in world.shell_calls}
 
 
+def test_a_check_whose_vm_stopped_answering_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM that did not answer for the job (the check ends `vm_lost`, and the
+    summary's call fails too) is not asked for the timeline again, even without its alarm; the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        original = area.workvms.deps.shell_for
+
+        def silent(vm: Any) -> Any:
+            shell = original(vm)
+
+            async def call(argv: Any, **kwargs: Any) -> ShellResult:
+                if len(argv) > 3 and argv[3] == "wait":  # the VM stops answering once the job runs
+                    raise WorkVmError("workvm_timeout")
+                return await shell(argv, **kwargs)
+
+            return call
+
+        area.workvms.deps.shell_for = silent
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool)
+    assert (answer["state"], answer["reason"]) == ("error", "vm_lost")
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
 def test_the_unpack_strips_github_s_top_directory() -> None:
     assert "--strip-components=1" in UNPACK_SCRIPT
     assert "--no-same-owner" in UNPACK_SCRIPT

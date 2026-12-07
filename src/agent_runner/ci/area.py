@@ -527,10 +527,12 @@ class Area:
                 return
             await asyncio.sleep(0)  # a wait that answered at once still lets the other checks and `cancel` run
 
-    async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> None:
-        """The summary and the stored log of the check's job (no log without output or when the capture fails)."""
+    async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> bool:
+        """The summary and the stored log of the check's job (no log without output or when the capture fails); False
+        when the VM did not answer for the job (HOT-45: its timeline is not asked for then)."""
         shell = self.workvms.deps.shell_for(vm)
-        with contextlib.suppress(WorkVmError):
+        answered = True
+        try:
             piece = jobs.parse_piece(
                 await shell(
                     jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
@@ -540,6 +542,9 @@ class Area:
                 ),
                 limit=TAIL_CHARS * 4,
             )
+        except WorkVmError:
+            answered = False
+        else:
             found.summary = summarize(jobs.text(piece.body)[-TAIL_CHARS:])
             found.output_bytes = max(found.output_bytes, piece.output_bytes)
             found.duration_ms = max(found.duration_ms, piece.duration_ms)
@@ -552,14 +557,15 @@ class Area:
                 )
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
+        return answered
 
-    async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
+    async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime, *, silent: bool) -> None:
         """The memory timeline of the check's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`), under
         the session that bears the check: the runner's window is the job's start and `ended` (taken before the log
         capture, which may take minutes); without a start time it began `duration_ms` before `ended`. A VM whose alarm
-        is raised is not asked (HOT-45, like `WorkVms._remember`): the check has no timeline, and the log line says
-        why."""
-        if vm.id in self.workvms.alerted:
+        is raised, or that did not answer for the job just before (`silent`), is not asked (HOT-45, like
+        `WorkVms._remember`): the check has no timeline, and the log line says why."""
+        if silent or vm.id in self.workvms.alerted:
             self.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
         started = found.job_started_at or ended - timedelta(milliseconds=found.duration_ms)
@@ -582,8 +588,8 @@ class Area:
         ended = self.workvms.deps.now()  # the job's end, before the log capture takes its time
         try:
             if found.job_id is not None:
-                await self._keep(vm, found, found.job_id)
-                await self._remember(vm, found, found.job_id, ended)
+                answered = await self._keep(vm, found, found.job_id)
+                await self._remember(vm, found, found.job_id, ended, silent=not answered)
         finally:
             await self.workvms.delete(vm, reason="ci_ended")
             self._closed(found)

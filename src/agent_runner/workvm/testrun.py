@@ -494,7 +494,7 @@ class TestRuns:
         spool = outcome.spool
         tail = ""
         if spool is None or spool.end < outcome.output_bytes or outcome.silent:
-            with contextlib.suppress(WorkVmError):
+            try:
                 piece = jobs.parse_piece(
                     await self.workvms.deps.shell_for(vm)(
                         jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
@@ -504,6 +504,9 @@ class TestRuns:
                     ),
                     limit=TAIL_CHARS * 4,
                 )
+            except WorkVmError:
+                outcome.unanswered = True  # HOT-45: its timeline is not asked for then (`_remember`)
+            else:
                 tail = jobs.text(piece.body)[-TAIL_CHARS:]
                 outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
@@ -519,13 +522,16 @@ class TestRuns:
             log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
         return tail, log
 
-    async def _remember(self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime) -> None:
+    async def _remember(
+        self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime, *, silent: bool
+    ) -> None:
         """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
         and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
-        moves the timeline. A VM whose alarm is raised is not asked (HOT-45, like `WorkVms._remember`): the run has
-        no timeline, and the log line says why."""
-        if vm.id in self.workvms.alerted:
+        moves the timeline. A VM whose alarm is raised, or that did not answer when `_keep` asked it for the job's end
+        (`silent`; a run that ended `vm_lost` by silence is always asked there), is not asked (HOT-45, like
+        `WorkVms._remember`): the run has no timeline, and the log line says why."""
+        if silent or vm.id in self.workvms.alerted:
             self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
         await jobmemory.remember(
@@ -568,7 +574,7 @@ class TestRuns:
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
-                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended)
+                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
         state = str(outcome.state)
@@ -700,7 +706,7 @@ class TestRuns:
                 )
             ended = self.store.now()  # killed just now; the capture below may take minutes
             kept = await self._keep(vm, run, outcome, job_id)
-            await self._remember(vm, run, job_id, None, ended)
+            await self._remember(vm, run, job_id, None, ended, silent=outcome.unanswered)
             return kept
         finally:
             await self.workvms.delete(vm, reason="restart")
@@ -826,6 +832,8 @@ class Outcome:
     spool: Spool | None = None
     silent: bool = False
     """The run ended because its VM gave no answer for `LOST_SECONDS` (reason `vm_lost`)."""
+    unanswered: bool = False
+    """The VM gave no answer when `_keep` asked it for the job's end (its timeline is not asked for then, HOT-45)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent

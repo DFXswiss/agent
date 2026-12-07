@@ -24,7 +24,7 @@ from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, testrun
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.testrun import Spool, Store, read_output, summarize
@@ -249,6 +249,49 @@ def test_a_run_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: Wo
         )
 
     world.run(body)
+    assert world.reported == []
+    assert any(line.endswith("reason=unresponsive") and "job_memory_missing" in line for line in world.logs)
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+def test_a_run_whose_vm_stopped_answering_for_its_end_is_not_asked_for_the_timeline(world: World) -> None:
+    """HOT-45 at the teardown of a run's VM: a VM that gave no answer when the run's end was read (`_keep`) is not
+    asked for the timeline again, even without its alarm; the run has no timeline and the log line says why."""
+    world.scripts["pytest"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def broken(*_args: Any) -> dict[str, Any] | None:
+        raise OSError("vm gone")
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = runs_for(vms, capture=broken)
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if argv[3] == "wait" and argv[5] == "-1":  # the read of the job's end: the VM stopped answering
+                    raise WorkVmError("workvm_timeout")
+                answer = await call(argv, **kwargs)
+                if argv[3] == "wait" and argv[5] == "0":  # the first poll brings only the first ten bytes
+                    header, rest = answer.stdout.split(b"\n", 1)
+                    head = json.loads(header) | {"body_bytes": 10, "state": "exited"}
+                    return ShellResult(0, json.dumps(head).encode() + b"\n" + rest[:10], False)
+                if argv[3] == "wait":
+                    return ShellResult(124, b"", False)
+                return answer
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        result = await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+        assert not vms.alerted  # no alarm: the failed read alone keeps the VM from being asked
+        return result
+
+    result = world.run(body)
+    assert result["state"] == "failed"
     assert world.reported == []
     assert any(line.endswith("reason=unresponsive") and "job_memory_missing" in line for line in world.logs)
     assert "memory" not in {command for _vm, command in world.shell_calls}
