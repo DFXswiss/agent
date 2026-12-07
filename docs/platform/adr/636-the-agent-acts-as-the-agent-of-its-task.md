@@ -72,7 +72,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    agent) counts as a writer of the session (`agent_runner.terminal.attached.writing`). A turn of typed text (a
    `prompt_accepted` whose prompt ID names neither a delivery nor a continuation of the session, the `typed_prompt` of
    ADR-544) gets as its acting user the one writer attached now or within `GRACE_SECONDS` (`attached.writer`; the
-   journal arrives a moment after the keys); none when no or several writers are attached. The writer is read when the
+   journal arrives a moment after the keys); none when no or several writers are attached, and none for a turn typed
+   into a subagent's pane (every session can be attached since ADR-544's change of 2026-12-04: a child's accepted
+   prompt that is no instruction of its parent has no acting user, `acting.instruction_accepted`, and its access is
+   the task's all the same). The writer is read when the
    journal record arrives, not when the keys were pressed: a journal that arrives more than `GRACE_SECONDS` after its
    writer left, while another person is attached to write, names that other person. The name is attribution in the
    audit only and grants nothing (points 1-4), so the limit is accepted and stated here; for the same reason a commit

@@ -1,9 +1,11 @@
-"""A person's sealed credential that its owner released to workgroups, opened on the device for one operation of the
-owner's own instruction - the one check of `dfx.debug` (ADR-110 section 3) and of the Cloudflare Pages operations
+"""A person's sealed credential that its owner released to workgroups, opened on the device for one operation of a
+task of the owner - the one check of `dfx.debug` (ADR-110 section 3) and of the Cloudflare Pages operations
 (ADR-524 section 3), and the one way their executors pass a message of the outside service on.
 
-`open_released(context, operation, session, kind, texts)` returns `(record_id, owner_id, body)` of the task owner's
-record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05):
+`open_released(context, operation, session, kind, texts, any_turn=False)` returns `(record_id, owner_id, body)` of the
+task owner's record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05). With `any_turn` the first
+point asks only for a known task owner: every turn of the owner's task may use the record, whoever started it - the
+debug sign-in (KONZEPT E-65 point 3A, ADR-636). Without it (the Cloudflare Pages token, ADR-524 section 3):
 
 - the operation belongs to a task of the owner (`session.owner_id`) and the person whose instruction started the turn
   is that owner (`operation.actor_id`; a shared session's other writers and a turn of unknown origin use nobody's
@@ -27,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.book import book_for
@@ -47,19 +49,12 @@ class Texts:
     unreachable: str
 
 
-def released_to(body: dict[str, Any], wg_id: str) -> bool:
-    """The body's sealed release `use.wgs` names `wg_id`."""
-    use = body.get("use")
-    wgs = use.get("wgs") if isinstance(use, dict) else None
-    return isinstance(wgs, list) and wg_id in wgs
-
-
 async def open_released(
-    context: Any, operation: Any, session: Any, kind: str, texts: Texts
+    context: Any, operation: Any, session: Any, kind: str, texts: Texts, *, any_turn: bool = False
 ) -> tuple[str, str, dict[str, Any]]:
     """The owner's released record of `kind` for this operation (module docstring); `CheckFailed` otherwise."""
     owner = session.owner_id
-    if owner is None or operation.actor_id != owner:
+    if owner is None or not (any_turn or operation.actor_id == owner):
         raise CheckFailed("rights_denied", message=texts.not_owner)
     try:
         async with store_session(context.pool) as conn:
@@ -76,7 +71,8 @@ async def open_released(
     except (HubRefusal, HubTransportError):
         raise CheckFailed("hub_unreachable", message=texts.unreachable) from None
     log = book_for(context).log(session.org_id)
-    if not released_to(body, session.wg_id) or log is None or log.state.explicit_access(owner, session.wg_id) is None:
+    access = None if log is None else log.state.explicit_access(owner, session.wg_id)
+    if not acting.released(body, session.wg_id) or access is None:
         body.clear()
         raise CheckFailed("rights_denied", message=texts.not_released)
     return str(record["header"]["id"]), owner, body

@@ -258,9 +258,11 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    (`sessions/consume.py`, HOT-40). A person who types at once after the end
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
-   the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
-   (pull request #636, "the agent acts as the agent of its task"); until that is merged, a typed turn of a subagent has
-   no acting person, like one of the main session ([E-52](../KONZEPT.md#e-52)). Nothing here depends on the depth.
+   the agent may use in it follows the same rule as a typed turn in the main session: the agent acts as the agent of
+   its task ([E-65](../KONZEPT.md#e-65), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)), so the access
+   does not depend on the depth. Only the audit differs: a typed turn of a subagent names no person (a child's
+   accepted prompt that is no instruction of its parent has no acting user, `credentials.acting.instruction_accepted`),
+   while one of the main session names the one writer attached to its pane (ADR-636 point 5).
 4. **`window open TASK --session SESSION`** (`agent_platform.window`): the window of that session of the task. It
    connects again after a break like the task's window, and closes once that session ended instead of waiting for the
    task's next main session. A session that is not the task's is refused (`session_not_in_task`).
