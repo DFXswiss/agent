@@ -729,10 +729,13 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
-waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
-device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+budget), and every input of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `CAPACITY-STATE.md`):
+`memory_free_mib` (the room as far as the memory goes, whatever the CPU, at most the RAM above the reserve - the room
+`vm_slots_free` is derived from), `memory_measured_free_mib` (the real room alone), `memory_promised_mib` with its
+bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's queue with their RAM (`vms_queued`,
+`memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
+so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
+`cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The

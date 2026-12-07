@@ -12,8 +12,9 @@ decrypts it itself); `name_hint` is the hardware name the runner proposed. No ta
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, capacity (its `cpus` is
-  the number of CPUs), `capacity_low`, `name_hint` (absent while none is known), the newest device sample (`latest`)
-  and `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`).
+  the number of CPUs), `capacity_low` with `capacity_reasons` (`scheduler.core.Capacity.warning`), `name_hint`
+  (absent while none is known), the newest device sample (`latest`) and `stale` (no sample or older than 60 s,
+  `agent_hub.monitoring.read`).
 - `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
@@ -109,7 +110,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
                 "capacity": capacity.json(),
-                "capacity_low": capacity.low,
+                **capacity.warning(),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(sample, now),
