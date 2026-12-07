@@ -1,0 +1,330 @@
+// The one presentation of a device (06-web.md section 7.3, ADR-760, ADR-642): the card of the page "Devices". It shows
+// what the verified log says of the device (name, kind, workgroups or "Whole organization", decertified), what the
+// hub's device list adds (presence, last seen, version, the memory and CPU bars with the capacity-low badge and its (i),
+// the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
+// 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
+// prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
+// `monitoring/tree.ts`) and "Charts". Every figure is shown once: the memory only as the bar of the hub's `memory_use`
+// (the measured use against the RAM above the device's reserve, the installed RAM and the reserve beside it), the CPU
+// only as the bar of `cpu_use` (its measured series in the charts), the free disk only while no disk bar names it. The
+// admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
+import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
+import { capacityDetails, type DeviceRow, type HubDevice } from '../../../core/org/devices';
+import { useNow } from '../../countdown/useNow';
+import { useI18n } from '../../i18n';
+import type { RowAttributes } from '../../lists/WindowedList';
+import { Chips } from '../members/Chips';
+import { BUTTON } from '../members/ActionDialog';
+import { Age, Toggle } from '../monitoring/parts';
+import { Charts, useTree } from '../monitoring/rows';
+import { vmsKey } from '../monitoring/tree';
+import { useUnits } from '../monitoring/units';
+import { Bar, CapacityBars, CapacityLow } from './Capacity';
+import { deviceName } from './parts';
+
+export type Open =
+  | { readonly kind: 'assign' }
+  | { readonly kind: 'to-wg'; readonly row: DeviceRow }
+  | { readonly kind: 'rename'; readonly row: DeviceRow }
+  | { readonly kind: 'unpair'; readonly row: DeviceRow }
+  | { readonly kind: 'assign-org'; readonly row: DeviceRow }
+  | { readonly kind: 'unassign-org'; readonly row: DeviceRow }
+  | { readonly kind: 'unassign'; readonly row: DeviceRow; readonly wg: string };
+
+/** What a card shows besides its device: the viewer's rights, the workgroup names, the dialog opener (one object for
+ *  the list, so a row compares by identity). */
+export interface CardContext {
+  readonly admin: boolean;
+  /** The user may give devices to the whole organization (admin holding the current `OK`). */
+  readonly toOrg: boolean;
+  readonly names: ReadonlyMap<string, string>;
+  readonly onOpen: (open: Open) => void;
+}
+
+/** The card of a device as a row of the page's windowed list (its VMs follow it while it is open). */
+export interface CardRow {
+  readonly kind: 'card';
+  readonly key: string;
+  readonly level: 0;
+  readonly row: DeviceRow;
+  readonly context: CardContext;
+  /** The device in the monitoring overview; null while the overview is not loaded or does not list it. */
+  readonly monitored: MonitoredDevice | null;
+  /** The VMs of the user's workgroups on the device (the overview's), null without the overview. */
+  readonly count: number | null;
+  readonly open: boolean;
+  readonly charts: boolean;
+  /** The measured values are older than the hub's `stale_at` (greyed with their age). */
+  readonly stale: boolean;
+}
+
+/** The capacity details the runner reports (ADR-075 section 2); memory and disk in GiB. */
+function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly diskBar: boolean }) {
+  const { t, locale } = useI18n();
+  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const details = capacityDetails(hub, diskBar);
+  if (details.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700" data-testid="devices.item.details">
+      {details.map(([field, value]) => {
+        const text =
+          (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
+            ? t(`devices.detail.${field}.none`)
+            : t(`devices.detail.${field}`, {
+                value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
+              });
+        return (
+          <li key={field} data-detail={field}>
+            {text}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The disk bar of the measured volume (used of its size), null while the sample names neither. */
+function DiskBar({ device }: { readonly device: MonitoredDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const latest = device.latest;
+  const used = latest?.disk_used_bytes ?? null;
+  const size = latest?.disk_limit_bytes ?? null;
+  if (used === null || size === null || size === 0) return null;
+  const share = latest?.disk_share ?? Math.min(used / size, 1);
+  return (
+    <Bar
+      testId="devices.item.disk"
+      text={t('devices.disk', { used: units.bytes(used), total: units.bytes(size) })}
+      share={share}
+      short={false}
+      now={Math.min(used, size)}
+      max={size}
+    />
+  );
+}
+
+/** Whether the overview's newest sample names a disk bar (`DiskBar`). */
+const hasDiskBar = (device: MonitoredDevice | null): boolean => {
+  const latest = device?.latest ?? null;
+  return (
+    latest !== null &&
+    latest.disk_used_bytes !== null &&
+    latest.disk_limit_bytes !== null &&
+    latest.disk_limit_bytes > 0
+  );
+};
+
+/** The measured facts in plain sentences: network, uptime, the prepared VMs. */
+function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice | null }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const latest = card.monitored?.latest ?? null;
+  const rates = card.monitored === null ? null : netRates(card.monitored);
+  const rx = latest?.net_rx_bytes ?? null;
+  const tx = latest?.net_tx_bytes ?? null;
+  const uptime = latest?.uptime_seconds ?? null;
+  const pool = hub?.capacity.pool_ready ?? card.monitored?.capacity.pool_ready ?? null;
+  const items: [string, string][] = [];
+  if (rates !== null)
+    items.push(['network', t('devices.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })]);
+  else if (rx !== null && tx !== null)
+    items.push(['network', t('devices.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) })]);
+  if (uptime !== null) items.push(['uptime', t('devices.uptime', { value: units.duration(uptime) })]);
+  if (pool !== null) items.push(['pool', t('devices.pool', { count: pool })]);
+  if (items.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
+      {items.map(([field, text]) => (
+        <li key={field} data-testid={`devices.item.${field}`}>
+          {text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The card of one device (module comment). */
+export function DeviceCard({ card }: { readonly card: CardRow }) {
+  const { row, context, monitored } = card;
+  const { admin, toOrg, names, onOpen } = context;
+  const { t, locale } = useI18n();
+  const { flip } = useTree();
+  const now = useNow(false);
+  const name = deviceName(t, row);
+  const hub = row.hub;
+  const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
+  const reachable = monitored?.latest?.reachable ?? null;
+  const state = monitored?.latest?.state ?? null;
+  const measured = card.stale ? 'text-gray-600' : '';
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-medium" data-testid="devices.item.name">
+          {name}
+        </h2>
+        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="devices.item.kind">
+          {t(`devices.kind.${row.kind}`)}
+        </span>
+        <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
+          {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
+        </span>
+        {reachable === false && (
+          <span className="text-sm text-red-900" data-testid="devices.item.unreachable">
+            {t('devices.unreachable')}
+          </span>
+        )}
+        {state === 'sync_fatal' && (
+          <span
+            className="rounded bg-red-100 px-2 text-sm text-red-900"
+            data-testid="devices.item.state"
+            data-state={state}
+          >
+            {t('devices.state.sync_fatal')}
+          </span>
+        )}
+        {hub !== null && <CapacityLow hub={hub} />}
+        {row.decertified && (
+          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.decertified">
+            {t('devices.decertified')}
+          </span>
+        )}
+      </div>
+      {(hub !== null || monitored !== null) && (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+          {hub !== null && (
+            <span data-testid="devices.item.last-seen">
+              {hub.last_seen_at === null
+                ? t('devices.never-seen')
+                : t('devices.last-seen', {
+                    time: formatEventTime(Date.parse(hub.last_seen_at), { locale, timeZone: localTimeZone(), now }),
+                  })}
+            </span>
+          )}
+          {hub !== null && (
+            <span data-testid="devices.item.version">{t('devices.version', { version: hub.agent_version })}</span>
+          )}
+          {monitored !== null && <Age item={monitored} testId="devices.item.age" />}
+        </div>
+      )}
+      {hub !== null && <CapacityBars hub={hub} />}
+      {monitored !== null && (
+        <div
+          className={`flex flex-col gap-2 ${measured}`}
+          data-testid="devices.item.measured"
+          data-stale={String(card.stale)}
+        >
+          <DiskBar device={monitored} />
+        </div>
+      )}
+      <div className={measured}>
+        <Facts card={card} hub={hub} />
+      </div>
+      {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
+      <Chips
+        items={row.explicit}
+        wgOf={sameWg}
+        testId="devices.item.wgs"
+        label={t('devices.workgroups')}
+        more="devices.wgs.more"
+        {...(row.workgroups.length === 0 && {
+          empty: <li className="text-gray-600">{t('devices.no-workgroups')}</li>,
+        })}
+        {...(row.org && {
+          lead: (
+            <li className="rounded border border-gray-200 px-2 font-medium" data-testid="devices.item.org">
+              {t('devices.whole-org')}
+            </li>
+          ),
+        })}
+        render={(wg) => (
+          <>
+            <span>{wgName(wg)}</span>
+            {admin && (
+              <button
+                type="button"
+                className="min-h-11 min-w-11 underline"
+                onClick={() => onOpen({ kind: 'unassign', row, wg })}
+                aria-label={t('devices.unassign.label', { name, wg: wgName(wg) })}
+                data-testid="devices.item.unassign"
+              >
+                ×
+              </button>
+            )}
+          </>
+        )}
+      />
+      {card.count !== null && (
+        <div className="flex flex-wrap gap-2">
+          <Toggle open={card.open} onToggle={() => flip(vmsKey(row.id))} testId="devices.item.vms-toggle">
+            {t('devices.vms.toggle', { count: card.count })}
+          </Toggle>
+          <Charts kind="device" id={row.id} open={card.charts} />
+        </div>
+      )}
+      {admin && (
+        <div className="flex flex-wrap gap-2">
+          {row.kind === 'org' && !row.org && (
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => onOpen({ kind: 'to-wg', row })}
+              data-testid="devices.item.to-wg"
+            >
+              {t('devices.to-wg.open')}
+            </button>
+          )}
+          {!row.org && toOrg && !row.decertified && (
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => onOpen({ kind: 'assign-org', row })}
+              data-testid="devices.item.assign-org"
+            >
+              {t('devices.assign-org.open')}
+            </button>
+          )}
+          {/* a device that joined by itself would join again (ADR-471): "Unpair" keeps it out */}
+          {row.org && !row.selfJoined && (
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => onOpen({ kind: 'unassign-org', row })}
+              data-testid="devices.unassign-org"
+            >
+              {t('devices.unassign-org.open')}
+            </button>
+          )}
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => onOpen({ kind: 'rename', row })}
+            data-testid="devices.item.rename"
+          >
+            {t('devices.rename.open')}
+          </button>
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => onOpen({ kind: 'unpair', row })}
+            data-testid="devices.item.unpair"
+          >
+            {t('devices.unpair.open')}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const sameWg = (wg: string) => wg;
+
+/** The `<li>` of a card. */
+export const cardAttributes = (card: CardRow): RowAttributes => ({
+  className: 'flex flex-col gap-2 border-b border-gray-200 py-3',
+  'data-testid': 'devices.item',
+  'data-device': card.row.id,
+  'data-assigned-org': String(card.row.org),
+  'data-stale': String(card.stale),
+});

@@ -15,9 +15,21 @@ import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs'
 import { DevicesScreen, POLL_MS } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { mount, names } from './org-world';
+import { mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
+
+/** The screen as `mountWorld` mounts it, with the live monitoring view and an overview that lists no device (the
+ *  measured values of a card and its VMs: `monitoring.test.tsx`). */
+function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: string, extra: object = {}) {
+  w.client.on('GET /v1/monitoring/overview', () => ({
+    devices: [],
+    vms: [],
+    sessions: [],
+    summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 },
+  }));
+  return mountWorld(w, routes, path, { watchMonitoring: () => () => undefined, ...extra });
+}
 
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
@@ -880,10 +892,13 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       'devices.item.cpu',
     ]);
     expect(within(row).getByTestId('devices.item.memory.block').firstElementChild).toBe(memory);
-    // the cores stand in the CPU bar, not a second time in the details (06-web.md section 12.3b)
-    const details = within(row).getByTestId('devices.item.details');
-    expect(details).not.toHaveTextContent('CPUs');
-    expect(details).toHaveTextContent('Memory: 512 GiB');
+    // the cores stand in the CPU bar and the installed memory beside the memory bar with the reserve that makes its
+    // total smaller, not a second time in the details (06-web.md section 12.3b, ADR-760)
+    // (the busy device reports nothing else: no details at all)
+    expect(within(row).queryByTestId('devices.item.details')).toBeNull();
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      '512 GiB installed, 24 GiB of it reserved for the system',
+    );
     const badge = within(row).getByTestId('devices.item.capacity-low');
     expect(badge).toHaveTextContent('Capacity low: CPU');
     expect(badge).toHaveAttribute('data-reasons', 'cpu');
@@ -1351,7 +1366,7 @@ describe('whom a platform device serves (ADR-471)', () => {
 });
 
 describe('the whole organization (ADR-075)', () => {
-  it('shows the capacity details, the VMs with workgroup and sessions, and "Whole organization"', async () => {
+  it('shows the capacity details, each once, and "Whole organization"', async () => {
     const { w, one, devices } = await deviceWorld({ as: 'bob' });
     const dev1 = w.others.dev1;
     devices[0] = hubRow(dev1.id, {
@@ -1387,7 +1402,6 @@ describe('the whole organization (ADR-075)', () => {
     const details = within(row).getByTestId('devices.item.details');
     for (const text of [
       'CPUs: 8',
-      'Memory: 16 GiB',
       'Free disk: 100.5 GiB',
       'Running VMs: 2',
       'Active sessions: 4',
@@ -1396,15 +1410,18 @@ describe('the whole organization (ADR-075)', () => {
     ]) {
       expect(details).toHaveTextContent(text);
     }
-    const vms = within(row).getAllByTestId('devices.vm');
-    expect(vms[0]).toHaveTextContent('vm-1a2b3c4d · One · 3 of 16 sessions');
-    expect(vms[0]).toHaveAttribute('data-wg', one);
-    expect(vms[0]).toHaveAttribute('data-sessions', '3');
-    expect(vms[1]).toHaveTextContent('vm-5e6f7a8b · Workgroup · 0 of 16 sessions');
+    // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
+    expect(details).not.toHaveTextContent('Memory');
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      '16 GiB installed, 8 GiB of it reserved for the system',
+    );
+    // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
+    expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
+    expect(screen.queryByTestId('devices.vm')).toBeNull();
     const other = item(w.others.dev2.id);
     expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('Sessions per VM: no limit');
     expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('VMs: up to 4');
-    expect(within(other).getByTestId('devices.vm')).toHaveTextContent('vm-9c9c9c9c · One · 5 sessions');
+    expect(within(other).queryByTestId('devices.item.memory.reserve')).toBeNull();
     expect(screen.queryByTestId('devices.unassign-org')).toBeNull();
     expect(screen.queryByTestId('devices.item.assign-org')).toBeNull();
   });

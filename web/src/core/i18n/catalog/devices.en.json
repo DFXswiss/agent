@@ -83,9 +83,6 @@
   "detail.macs_free": "free: {value}",
   "detail.macs_assigned": "assigned: {value}",
   "detail.macs_erasing": "being erased: {value}",
-  "vms": "VMs",
-  "vm.sessions": "{sessions} sessions",
-  "vm.sessions-of": "{sessions} of {limit} sessions",
   "assign.scope": "Assign to",
   "assign-org.open": "Assign to the whole organization",
   "assign-org.title": "Assign {name} to the whole organization",
@@ -101,5 +98,14 @@
   "list.top": "Back to the top",
   "invites.truncated": "The hub sent only the newest device invitations of a longer list.",
   "truncated": "The hub sent the status of the newest devices only; for the others it is unknown.",
-  "assign.truncated": "The hub sent only part of the available platform devices."
+  "assign.truncated": "The hub sent only part of the available platform devices.",
+  "capacity.reserve": "{installed} GiB installed, {reserve} GiB of it reserved for the system",
+  "disk": "{used} of {total} disk space in use",
+  "network.rate": "Network: ↓ {rx} ↑ {tx}",
+  "network.total": "Network: ↓ {rx} ↑ {tx} in total",
+  "uptime": "Running for {value}",
+  "pool": "Prepared VMs: {count}",
+  "unreachable": "Unreachable",
+  "state.sync_fatal": "Synchronisation stopped",
+  "vms.toggle": "VMs of your workgroups ({count})"
 }

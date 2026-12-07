@@ -14,7 +14,7 @@ import type { InviteRow } from '../../src/core/org/invites';
 import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
-import { DeviceList } from '../../src/ui/screens/devices/DevicesScreen';
+import { DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
 import { CHIP_LIMIT } from '../../src/ui/screens/members/Chips';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MemberList } from '../../src/ui/screens/members/MembersScreen';
@@ -132,7 +132,8 @@ describe('organization lists at volume', () => {
       selfJoined: false,
       hub: null,
     }));
-    show(<DeviceList rows={rows} admin={false} toOrg={false} names={names} onOpen={() => undefined} />);
+    const context = { admin: false, toOrg: false, names, onOpen: () => undefined };
+    show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
     expect(shown('devices.list').rows).toBe(2 * PAGE);
     expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more devices – show');
     showAll('devices.list');

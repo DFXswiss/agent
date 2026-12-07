@@ -1751,6 +1751,17 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 
 ### 7.3 Devices (`/o/:org/devices`)
 
+- **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
+  and nowhere else in the organization's pages. Besides what the next point lists, the card shows what the monitoring
+  overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
+  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"), network ("Network:
+  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
+  buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
+  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM with the reserve that makes the
+  bar's total smaller ("32 GiB installed, 4 GiB of it reserved for the system"), so the bar's "18 of 28 GiB" is never
+  read as a second figure of the same memory; the sample's own CPU and memory figures are not shown (the bars carry the
+  hub's, the charts both series), and the details leave out what a bar names (the installed memory, and the free disk
+  while there is a disk bar).
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
@@ -1770,8 +1781,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
   warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
   badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
-  VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions", the limit the hub's `session_limit`) (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
+  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -2091,15 +2102,18 @@ stored credentials (§8.2) shows the record with its length.
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
-- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
-  uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
-  tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
-  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning gives the hub's count of the VMs and work VMs
-  with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
-  overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
-  (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
+- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`). The devices are not shown here
+  (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
+  the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,
+  cost, context %), below a session its work VMs (KOR-29: CPU, memory, disk, network, runtime, charts), and the charts
+  of each. The page shows a warning with the hub's count of the VMs and work VMs with a memory alarm in a sample that
+  is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
+  of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
+  on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices". A workgroup VM and a
+  work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
+  OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device
+  names the hub's session limit of the device in its toggle ("Sessions (3 of 16)"). The network shows the hub's rates
+  of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
   greyed with its age once the client clock is past the hub's `stale_at` of its sample.

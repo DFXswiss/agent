@@ -8,13 +8,13 @@
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
-import { capacityReasons } from '../../../core/org/capacity';
+import { capacityReasons, count } from '../../../core/org/capacity';
 import { cpuDigits, type CpuUse, type HubDevice, memoryFigures } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
 import { CapacityBadge, useCapacityText } from './CapacityBadge';
 
 /** One bar of the card: the busy share of a resource, red while it is short, and its text below it. */
-function Bar(props: {
+export function Bar(props: {
   readonly testId: string;
   readonly text: string;
   readonly share: number;
@@ -81,6 +81,10 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const figures = memoryFigures(hub.capacity);
   // an empty queue says nothing: the line names it only while VMs wait
   const queued = figures.queued !== null && figures.queued.vms > 0 ? figures.queued : null;
+  // the installed RAM (`memory_total_mib`) and the part the device keeps for its own system: the bar counts against the
+  // RAM above that reserve, so its total is smaller than the RAM the device has (ADR-760)
+  const installed = (hub.capacity as unknown as Record<string, unknown>).memory_total_mib;
+  const physical = count(installed) && installed >= memory.budget_mib ? installed : null;
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
       <div className="flex flex-col gap-1" data-testid="devices.item.memory.block">
@@ -92,6 +96,14 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           now={used}
           max={total}
         />
+        {physical !== null && (
+          <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.reserve">
+            {t('devices.capacity.reserve', {
+              installed: wholeGib(physical),
+              reserve: wholeGib(physical - memory.budget_mib),
+            })}
+          </span>
+        )}
         {(figures.promised !== null || queued !== null) && (
           // the promise and the queue beside the measured use: RAM promised or waited for is not RAM in use
           <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.promise">

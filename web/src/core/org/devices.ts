@@ -101,13 +101,25 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
- *  (the hub's `cpu_use` in cores), which names them (one presentation per piece of information, 06-web.md section
- *  12.3b). */
-export function capacityDetails(hub: Pick<HubDevice, 'capacity' | 'cpu_use'>): [DetailField, number][] {
+/** `[field, value]` of every reported detail (malformed values are left out), each only where no bar of the device
+ *  card names it (one presentation per piece of information, 06-web.md section 12.3b, ADR-760): the cores only while
+ *  there is no CPU bar (the hub's `cpu_use` in cores), the installed memory only while the memory bar cannot name it
+ *  (it names it beside its reserve when it is at least the RAM above the reserve), the free disk only while there is no
+ *  disk bar (`diskBar`, the measured use of the same volume). */
+export function capacityDetails(
+  hub: Pick<HubDevice, 'capacity' | 'cpu_use'> & { readonly memory_use?: HubDevice['memory_use'] },
+  diskBar = false,
+): [DetailField, number][] {
   const record = hub.capacity as unknown as Record<string, unknown>;
-  const bar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
-  const shown = bar ? DETAIL_FIELDS.filter((field) => field !== 'cpus') : DETAIL_FIELDS;
+  const cpuBar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
+  const installed = record.memory_total_mib;
+  const named = hub.memory_use !== undefined && count(installed) && installed >= hub.memory_use.budget_mib;
+  const shown = DETAIL_FIELDS.filter(
+    (field) =>
+      !(field === 'cpus' && cpuBar) &&
+      !(field === 'memory_total_mib' && named) &&
+      !(field === 'disk_free_mib' && diskBar),
+  );
   return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
 
