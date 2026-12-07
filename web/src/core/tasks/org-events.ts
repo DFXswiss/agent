@@ -26,7 +26,7 @@ import { setPage } from '../store/slices/pages';
 import type { Store, StoreState } from '../store/store';
 import { pagesKey } from './paged-list';
 import type { TasksContext } from './pull';
-import { SendError } from './send';
+import { SendError, sendErrorCode } from './send';
 
 function fail(code: string): never {
   throw new SendError(code);
@@ -101,17 +101,50 @@ export function settled(state: StoreState, scope: string, seq: number): boolean 
  * Failures are passed on; a page that leads no further back is `unavailable` (`eventsBefore`).
  */
 async function readRef(context: TasksContext, org: string, kind: string, ref: string, toStart: boolean) {
+  const track = toStart ? tracker(context.store, org, kind, ref) : null;
   let found = false;
-  for (let before: number | null = NEWEST; before !== null && (toStart || !found);) {
-    const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
-    await context.ingest(org, org, read.events);
-    const newest = found ? undefined : read.events.at(-1);
-    if (newest !== undefined) {
-      found = true;
-      if (!settled(context.store.getState(), org, newest.scope_seq)) fail(LOCKED_CODE[kind] ?? 'locked');
+  try {
+    for (let before: number | null = NEWEST; before !== null && (toStart || !found);) {
+      const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
+      // the store evicted what this read holds: the ref is not read to the start (`tracker`)
+      if (track !== null && !track.held()) break;
+      track?.claim(read.nextBefore);
+      await context.ingest(org, org, read.events);
+      const newest = found ? undefined : read.events.at(-1);
+      if (newest !== undefined) {
+        found = true;
+        if (!settled(context.store.getState(), org, newest.scope_seq)) fail(LOCKED_CODE[kind] ?? 'locked');
+      }
+      before = read.nextBefore;
     }
-    before = read.nextBefore;
+  } catch (error) {
+    track?.failed(error);
+    throw error;
   }
+  track?.ended();
+}
+
+/**
+ * The paged list of a read to the start (`readToStart`), kept in the `pages` slice while the read runs: it exists
+ * from the first page on with the boundary of what is read so far (`claim`: `next_before` of the page, before the page
+ * enters the store; null at the start), so when the store evicts one of its events the boundary rises
+ * (`slices/events.ts` `raiseBoundaries`) – the read stops before its next claim (`held` false; a raise after the last
+ * claim stays in the list as it is) and the kind or `ref` does not count as read to the start until it is read again.
+ */
+function tracker(store: Store, org: string, kind: string, ref?: string) {
+  const key = toStartKey(org, kind, ref);
+  const query = { kinds: [kind], ...(ref !== undefined && { ref }) };
+  let claimed: number | null = NEWEST;
+  setPage(store, key, { status: 'loading', code: null, before: NEWEST, list: { scope: org, query } });
+  return {
+    claim(before: number | null) {
+      claimed = before;
+      setPage(store, key, { before });
+    },
+    held: () => store.getState().pages[key]?.before === claimed,
+    ended: () => setPage(store, key, { status: 'ready' }),
+    failed: (error: unknown) => setPage(store, key, { status: 'error', code: sendErrorCode(error) }),
+  };
 }
 
 /**
@@ -133,7 +166,6 @@ export async function readRefs(
  */
 export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
   await readRef(context, org, kind, ref, true);
-  markReadToStart(context.store, org, kind, ref);
 }
 
 /** The paged list of the events of `kind` in `org` (with `ref`: of that `ref` only), in the `pages` slice. */
@@ -141,9 +173,9 @@ const toStartKey = (org: string, kind: string, ref?: string): string =>
   pagesKey({ org, scope: org, query: { kinds: [kind], ...(ref !== undefined && { ref }) } });
 
 /**
- * Records that every event of `kind` in `org` (with `ref`: of that `ref`) was read into the store, to the start: a
- * paged list without a further page (`before` null). When the store evicts one of those events, the list's boundary
- * rises (`slices/events.ts`) and the kind (or `ref`) counts as not read to the start again.
+ * Records that every event of `kind` in `org` (with `ref`: of that `ref`) is in the store, to the start: a paged list
+ * without a further page (`before` null). The reads to the start keep that list themselves (`tracker`); this is for a
+ * state built otherwise (tests).
  */
 export function markReadToStart(store: Store, org: string, kind: string, ref?: string): void {
   const query = { kinds: [kind], ...(ref !== undefined && { ref }) };
@@ -162,26 +194,52 @@ export function readToStart(state: StoreState, org: string, kind: string, ref?: 
 }
 
 /**
- * Reads every event of `kind` of the org from the hub into the store, newest first to the start: what must hold for
- * every thing of a kind (a label name is free in the organization) is never decided on the bounded pull. Failures are
- * passed on.
+ * Reads every event of `kind` of the org from the hub into the store, newest first to the start (`tracker`): what must
+ * hold for every thing of a kind (a label name is free in the organization) is never decided on the bounded pull.
+ * Returns the number of events read. Failures are passed on.
  */
-export async function readKindToStart(context: TasksContext, org: string, kind: string): Promise<void> {
-  for (let before: number | null = NEWEST; before !== null;) {
-    const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
-    await context.ingest(org, org, read.events);
-    before = read.nextBefore;
+export async function readKindToStart(context: TasksContext, org: string, kind: string): Promise<number> {
+  const track = tracker(context.store, org, kind);
+  let count = 0;
+  try {
+    for (let before: number | null = NEWEST; before !== null;) {
+      const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
+      // the store evicted what this read holds: the kind is not read to the start (`tracker`)
+      if (!track.held()) break;
+      track.claim(read.nextBefore);
+      await context.ingest(org, org, read.events);
+      count += read.events.length;
+      before = read.nextBefore;
+    }
+  } catch (error) {
+    track.failed(error);
+    throw error;
   }
-  markReadToStart(context.store, org, kind);
+  track.ended();
+  return count;
 }
 
+const loads = new WeakMap<object, Map<string, Promise<number>>>();
+
 /**
- * The pages a list of views, labels or field definitions pulls: every one, to the start. What a list shows is decided
- * by events older than any bounded pull – the owner of a view is the author of its first event, and a label or a
- * topic's definitions whose newest event lies far back must not vanish from the list – so these kinds are never read
- * on a bounded pull.
+ * The list of views, labels or field definitions of `org`: every event of `kind`, to the start (`readKindToStart`) –
+ * what a list shows is decided by events older than any bounded pull (the owner of a view is the author of its first
+ * event; a label or a topic's definitions whose newest event lies far back must not vanish from the list). Read once
+ * while it stays read to the start (`readToStart`); a boundary the store raised by evicting one of its events reads it
+ * again. Concurrent callers share one read; returns the number of events read (0 when nothing was read).
  */
-export const KIND_PAGES = Number.MAX_SAFE_INTEGER;
+export function loadKindToStart(context: TasksContext, org: string, kind: string): Promise<number> {
+  const store = context.store;
+  if (readToStart(store.getState(), org, kind)) return Promise.resolve(0);
+  const running = loads.get(store) ?? new Map<string, Promise<number>>();
+  loads.set(store, running);
+  const key = `${store.generation} ${org} ${kind}`;
+  const known = running.get(key);
+  if (known !== undefined) return known;
+  const read = readKindToStart(context, org, kind).finally(() => running.delete(key));
+  running.set(key, read);
+  return read;
+}
 
 /** The code that refuses a change of a `ref` whose newest event is locked, by kind (the agent tool's codes). */
 const LOCKED_CODE: Readonly<Record<string, string>> = {

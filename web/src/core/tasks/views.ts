@@ -23,16 +23,8 @@ import type { StoreState } from '../store/store';
 import { byCodePoints, codePoints, folded, isDate, stripped } from './fields';
 import { COARSE, OVERVIEWS } from './filters';
 import { collapsedKeys, isGroupBy } from './grouping';
-import {
-  changeOrgEvent,
-  KIND_PAGES,
-  markReadToStart,
-  readRefToStart,
-  readToStart,
-  refEntries,
-  writeOrgEvent,
-} from './org-events';
-import { pullOnce, type TasksContext } from './pull';
+import { changeOrgEvent, loadKindToStart, readRefToStart, readToStart, refEntries, writeOrgEvent } from './org-events';
+import type { TasksContext } from './pull';
 import { SendError } from './send';
 import { checkRange, type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
 import { GITHUB_ORG_RE, GITHUB_REPO_RE } from './tickets';
@@ -373,18 +365,16 @@ export const selectViews =
   };
 
 /**
- * Pulls the views of `org` once per sign-in, newest first to the start (`KIND_PAGES`): the owner of a view is the
- * author of its first event, never decided on a bounded pull (a foreign event would else pass for the first).
+ * Reads the views of `org`, newest first to the start (`loadKindToStart`): the owner of a view is the author of its
+ * first event, never decided on a bounded pull (a foreign event would else pass for the first).
  */
-export async function loadViews(context: TasksContext, org: string): Promise<number> {
-  const count = await pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: KIND_PAGES });
-  markReadToStart(context.store, org, VIEW_KIND);
-  return count;
+export function loadViews(context: TasksContext, org: string): Promise<number> {
+  return loadKindToStart(context, org, VIEW_KIND);
 }
 
 /**
  * Reads every version of the view `id` by its ref (`readRefToStart`): a view the address names is applied on its own
- * history – its author and newest version – also when the bounded pull of `loadViews` did not reach it.
+ * history – its author and newest version – also while the views of the org are not read to the start.
  */
 export function loadView(context: TasksContext, org: string, id: string): Promise<void> {
   return readRefToStart(context, org, VIEW_KIND, id);

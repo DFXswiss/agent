@@ -9,7 +9,7 @@ import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { signCert } from '../../../src/core/crypto/agent';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
-import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -539,6 +539,48 @@ describe('loading, saving and deleting', () => {
     const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.target).toContain('kinds=view.profile');
+  });
+
+  it('counts the views as read to the start only while the store holds them all, and reads them again after an eviction', async () => {
+    const t = await taskWorld();
+    const many = (from: number) =>
+      Array.from({ length: MAX_EVENTS + 1 }, (_, index) =>
+        entry(t, from + index, V2, OTHER_USER, { ...BODY, name: 'Filler' }),
+      );
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.org, [entry(t, 1, V1, t.me.id, { ...BODY, name: 'Mine' })]);
+    await loadViews(t.context, t.org);
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(true);
+    expect(selectViews(t.org, t.me.id)(t.store.getState()).map((view) => view.name)).toEqual(['Mine']);
+    // a further load reads nothing while everything is held
+    await loadViews(t.context, t.org);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(1);
+    // more view events than the store keeps: the oldest (V1's first) is evicted, the boundary rises
+    putEvents(t.store, t.org, many(2));
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(false);
+    expect(selectViews(t.org, t.me.id)(t.store.getState())).toEqual([]);
+    // the next load reads again instead of marking the views as read
+    await loadViews(t.context, t.org);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(2);
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(true);
+
+    // an eviction while the read runs: the read stops and the views are not read to the start
+    const u = await taskWorld();
+    let page = 0;
+    u.client.on(`GET /v1/scopes/${u.org}/events`, () => {
+      page += 1;
+      // the second page's events (and more) enter the store meanwhile, beyond its bound
+      if (page === 2)
+        putEvents(
+          u.store,
+          u.org,
+          many(9000).map((item) => ({ ...item, org: u.org, scopeId: u.org })),
+        );
+      return page === 1 ? { events: [], next_before: 9000 } : { events: [], next_before: page < 4 ? 100 - page : null };
+    });
+    await loadViews(u.context, u.org);
+    expect(page).toBe(2);
+    expect(readToStart(u.store.getState(), u.org, 'view.profile')).toBe(false);
   });
 
   it('reads the views, labels and field definitions to the start, beyond any bounded pull', async () => {

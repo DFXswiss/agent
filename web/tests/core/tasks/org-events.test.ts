@@ -8,14 +8,16 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import {
   changeOrgEvent,
+  loadKindToStart,
   newestByRef,
   readRefs,
   readRefToStart,
   refEntries,
+  readToStart,
   refLocked,
   writeOrgEvent,
 } from '../../../src/core/tasks/org-events';
@@ -317,8 +319,53 @@ describe('writeOrgEvent', () => {
     expect(refLocked(t.store.getState().events[t.org], 'view.profile', OTHER)).toBe(true);
   });
 
+  it('shares one read to the start, keeps a failed one as not read, and stops a ref read the store evicts', async () => {
+    const t = await taskWorld({ member: true });
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    // a failed read: passed on, the list is not read to the start and says why
+    expect(await rejects(loadKindToStart(t.context, t.org, 'label.profile'))).toBe('unavailable');
+    expect(readToStart(t.store.getState(), t.org, 'label.profile')).toBe(false);
+    // concurrent callers share one read; a kind read to the start is not read again
+    fail = false;
+    const first = loadKindToStart(t.context, t.org, 'label.profile');
+    expect(loadKindToStart(t.context, t.org, 'label.profile')).toBe(first);
+    expect(await first).toBe(0);
+    const calls = t.client.of(`GET /v1/scopes/${t.org}/events`).length;
+    await loadKindToStart(t.context, t.org, 'label.profile');
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(calls);
+    expect(readToStart(t.store.getState(), t.org, 'label.profile')).toBe(true);
+
+    // a ref read to the start whose events the store evicts while it runs: it stops and is not read to the start
+    const u = await taskWorld({ member: true });
+    let page = 0;
+    u.client.on(`GET /v1/scopes/${u.org}/events`, () => {
+      page += 1;
+      if (page === 2) {
+        putEvents(
+          u.store,
+          u.org,
+          Array.from({ length: MAX_EVENTS + 1 }, (_, index) => ({
+            ...entry(u, 9000 + index, { kind: 'view.profile', ref: REF }, {}),
+            event: { header: { id: `e${9000 + index}`, kind: 'view.profile', ref: REF } },
+          })),
+        );
+      }
+      return page === 1 ? { events: [], next_before: 9000 } : { events: [], next_before: 50 };
+    });
+    await readRefToStart(u.context, u.org, 'view.profile', REF);
+    expect(page).toBe(2);
+    expect(readToStart(u.store.getState(), u.org, 'view.profile', REF)).toBe(false);
+  });
+
   it('knows no locked ref in an unknown scope', () => {
     expect(refLocked(undefined, 'view.profile', REF)).toBe(false);
+    // an entry without any header names no ref
+    const scope = { entries: new Map([[1, { scopeSeq: 1, status: 'unverifiable', event: 'x', header: null }]]) };
+    expect(refLocked(scope as never, 'view.profile', REF)).toBe(false);
   });
 
   it('takes the newest event of a ref by scope_seq, in whatever order the store holds them', async () => {
