@@ -11,10 +11,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited once per head and start of the controller (`ci.job` `refused` under the
    repository's fixed task, result `denied`), counted, and nothing runs, no status is written. First, though, a
-   release rule of the repository (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06): a pull request from the
-   repository's own branch (equal repository IDs, no fork) with exactly a rule's head and base branch is served
-   whoever opened it, attributed to the fixed task (audited `accepted` with basis `repository_task` and reason
-   `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and is never held for Review 1.
+   release rule of the repository (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06):
+   a pull request from the repository's own branch (equal repository IDs, no fork) with exactly a rule's head and
+   base branch is served whoever opened it, attributed to the fixed task (audited `accepted` with basis
+   `repository_task` and reason `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and
+   is never held for Review 1.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
