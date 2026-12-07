@@ -146,7 +146,7 @@ end tracks them.
 | `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | `effective_placement` |
 | `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | `placement: "automatic"` on create |
 | `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | `status`, `without_state` |
-| `core/agents/hosted.ts:185` | the hosted orchestrator's next step | `/v1/me/orchestrator` | no | `next_step` |
+| `core/agents/hosted.ts:185` | the hosted orchestrator's next step | `/v1/me/orchestrator` | no | done by #649: the hub serves the orchestrator `status` (ADR-320 §1a) and the page derives nothing |
 | `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | `main` flag |
 
 ### M13 Working modes
@@ -174,17 +174,17 @@ after M1.
 | Area | Pull request | State |
 |---|---|---|
 | Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
-| M1 Agent state, situation and next step | #644 | reviewed |
-| M2 Task and session facts | #661 | reviewed; `hosted.ts` `ENDED` follows #649 |
-| M3 Usage, consumption, billing and prices | #645 | reviewed |
+| M1 Agent state, situation and next step | #644 | open |
+| M2 Task and session facts | #661 | open; the session check of `hosted.ts` was removed by #649 |
+| M3 Usage, consumption, billing and prices | #645 | open |
 | M4 Subscription status and model access | - | planned after #637 (Abos) and #641 (model choice) |
-| M5 Overview counters across organizations | #662 | reviewed; the subscriptions on "Needs a decision" follow #637 |
-| M6 Device capacity, monitoring and fleet | #646 | reviewed |
-| M7 Invitations | #648 | reviewed |
-| M8 GitHub accounts and device choice per purpose | #656 | reviewed |
-| M9 Notifications | #658 | in review |
-| M9 Community | #664 | in review |
+| M5 Overview counters across organizations | #662 | open; the subscriptions on "Needs a decision" follow #637 |
+| M6 Device capacity, monitoring and fleet | #646 | open |
+| M7 Invitations | #648 | open |
+| M8 GitHub accounts and device choice per purpose | #656 | open |
+| M9 Notifications | #658 | open |
+| M9 Community | #664 | open |
 | M10 Pull-request links | - | planned after #650 (links of a pull request) |
-| M11 Audit filters | #653 | reviewed |
-| M12 Placement, VM switch and main agent | #659 | reviewed; the hosted orchestrator's next step (M12b) follows #649 |
-| M13 Working modes | #654 | reviewed |
+| M11 Audit filters | #653 | open |
+| M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
+| M13 Working modes | #654 | open |
