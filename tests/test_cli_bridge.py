@@ -463,6 +463,33 @@ def test_stub_call_without_a_token_connects_nowhere(tmp_path: Path, monkeypatch:
 
 
 @pytest.mark.no_pg
+def test_stub_call_names_a_bridge_that_sends_no_nonce(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake, _targets = _stub_with(monkeypatch, [])
+
+    def silent(_n: int) -> bytes:
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(fake, "recv", silent)
+    with pytest.raises(SystemExit, match="restart the agent daemon"):
+        stub.call(["status"], endpoint="127.0.0.1:7846")
+    assert fake.sent == b""
+    assert fake.closed is True
+
+
+@pytest.mark.no_pg
+def test_challenge_line_is_an_answer_for_a_client_without_the_proof(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A client from before the request proof sends only argv and prints the first line as its answer.
+    line = (json.dumps(cli_bridge.challenge_line(NONCE)) + "\n").encode("utf-8")
+    _stub_with(monkeypatch, [line])
+    monkeypatch.setattr(stub, "_exchange", lambda _h, _p, _t, _a: json.loads(line))
+    assert stub.call(["status"], endpoint="127.0.0.1:7846") == 2
+    assert capsys.readouterr().err == cli_bridge.OUTDATED_CLIENT + "\n"
+    assert cli_bridge.challenge_line(NONCE)["nonce"] == NONCE
+
+
+@pytest.mark.no_pg
 def test_stub_connect_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_a: Any, **_k: Any) -> None:
         raise ConnectionRefusedError("down")
@@ -610,7 +637,7 @@ def test_serve_answers_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert listener.bound == ("127.0.0.1", 7846)
     assert listener.backlog == 16
     assert listener.options == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
-    challenge = {"nonce": NONCE}
+    challenge = {"nonce": NONCE, "exit_code": 2, "stdout": "", "stderr": cli_bridge.OUTDATED_CLIENT}
     assert good.lines() == [challenge, {"exit_code": 0, "stdout": "ok", "stderr": ""}]
     assert anonymous.lines()[1]["stderr"] == "cli-bridge: proof missing or wrong"
     assert stale.lines()[1]["stderr"] == "cli-bridge: proof missing or wrong"

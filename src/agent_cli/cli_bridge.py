@@ -31,6 +31,16 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
 _TOKEN_SHAPE = re.compile(r"[0-9a-f]{64}")
+OUTDATED_CLIENT = "cli-bridge: this client predates the request proof; update agent where the client runs"
+
+
+def challenge_line(nonce: str) -> dict[str, Any]:
+    """The first line of a connection: the nonce, and an answer that a client without the proof prints and exits on.
+
+    A client from before the request proof reads the first line as its answer; the current client reads only
+    ``nonce``.
+    """
+    return {"nonce": nonce, "exit_code": 2, "stdout": "", "stderr": OUTDATED_CLIENT}
 
 
 def load_or_create_token(agent_home: Path) -> str:
@@ -176,7 +186,7 @@ def serve(
             conn.settimeout(30)
             del addr
             nonce = secrets.token_hex(32)
-            conn.sendall((json.dumps({"nonce": nonce}) + "\n").encode("utf-8"))
+            conn.sendall((json.dumps(challenge_line(nonce)) + "\n").encode("utf-8"))
             raw = _read_request(conn)
             payload = handle_request(raw, token=token, nonce=nonce, runner=runner)
             conn.sendall((json.dumps(payload) + "\n").encode("utf-8"))

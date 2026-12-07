@@ -19,6 +19,7 @@ DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
 TOKEN_FILE_NAME = "cli-bridge.token"
 TOKEN_ENV = "AGENT_CLI_BRIDGE_TOKEN"
+NO_CHALLENGE = "cli-bridge: the bridge sent no nonce in time; restart the agent daemon so it serves the current bridge"
 
 
 def token_path() -> Path:
@@ -97,7 +98,11 @@ def _exchange(host: str, port: int, token: str, argv: list[str]) -> object:
     sock = None
     try:
         sock = socket.create_connection((host, port), timeout=30)
-        challenge = _read_line(sock)
+        try:
+            challenge = _read_line(sock)
+        except TimeoutError as exc:
+            # A bridge from before the request proof sends nothing first and waits for the request.
+            raise SystemExit(NO_CHALLENGE) from exc
         nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
         if not isinstance(nonce, str) or nonce == "":
             raise SystemExit("cli-bridge: invalid response")
