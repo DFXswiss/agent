@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.orgs import rights
 from agent_hub.subscriptions import history, shared, usage
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -182,7 +183,7 @@ def test_the_tasks_name_only_readable_ones_and_say_when_the_bound_cut_them(
     monkeypatch.setattr(usage, "MAX_SESSIONS", 1)
     [row] = _shared(writer)
     assert (len(row["tasks"]), row["tasks_truncated"]) == (1, True)
-    monkeypatch.setattr(usage.rights, "wg_access", lambda _connection, _wg, _caller: None)
+    monkeypatch.setattr(rights, "wg_access", lambda _connection, _wg, _caller: None)
     [row] = _shared(writer)
     assert (row["tasks"], row["tasks_truncated"]) == ([], True)
     assert row["mine"]["week"]["sessions"] == 2  # the use still counts
