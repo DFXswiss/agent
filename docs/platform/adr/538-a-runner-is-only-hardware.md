@@ -61,7 +61,7 @@ request, `adr/README.md`.)
   **central certificate** (`{cert: {device, seq, v: 1}, sig}` under `P‖"central-cert\0"`, `device` a device the
   verified platform log certifies at `seq`), an object outside the platform log as the platform-key certificate of
   ADR-470 §1 is, so that older verifiers do not stop at an unknown entry type. Only new code reads it: the hub routes
-  credential work only to devices named there (P1), and the platform key is wrapped only for them (P5). A runner
+  credential work only to devices named there (P1), and the central platform key is wrapped only for them (P5, section 5). A runner
   device is never named in a central certificate, and a central executor runs no VM and reports no VM capacity, so no
   session is placed on it. More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
@@ -78,7 +78,7 @@ request, `adr/README.md`.)
 | Operator subscription token files | Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more. |
 | Operator GitHub token file | A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)). |
 | `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records sealed to the platform key (the step (c) of ADR-470 §6), authored by the operator. The DFX key issuer runs in the central executor. |
-| Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive platform-key wraps (ADR-470 §2) and seal `CK` (ADR-470 §3). |
+| Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads | Executed by the central executor (section 4). |
 
@@ -141,24 +141,41 @@ request, `adr/README.md`.)
   imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
-- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices.
-  **Invariant:** the epoch number comes only from the operator's verified platform log, as ADR-470 §2 demands, so a
-  hub that hides or withholds anything can never get an epoch a runner device held issued again. **Mechanism:** the
-  epoch rule and the usable rule of ADR-470 §2 and §3 stay unchanged; P5 produces the decertifications they count.
-  The operator decertifies each runner device in the platform log (`decertify`, which ends its hub access only for
-  the moment of the step), then runs `agent-hub platform key`, which certifies the epoch the verified log calls for
-  (one more than the decertifications) and wraps it for the certified central executors, and then certifies each
-  runner device again (`device_certify`, a later `seq`). A re-certified runner device is a certified platform device,
-  so P5 changes one thing in ADR-470 §2: from P5 on, the operator CLI and every holding device wrap the platform key
-  only for certified devices named in a valid central certificate (root signature checked by the wrapper, section 1),
-  and the hub's "missing" list names only them. A hub that hides a central certificate can only withhold wraps
-  (denial); it cannot make a holder wrap for a device the root did not name. The runner devices therefore never
-  receive the new epoch, and new `CK` seals go only to it (the usable rule of ADR-470 §3, unchanged, since the epoch
-  follows the last decertification). Running sessions are not affected: model access runs through the relay since P3
-  and the operations through the central executor since P4, and the runner device keeps its VMs while it is
-  decertified for the few minutes of the step. The strip (P6) then deletes the epochs and `CK` the runner devices still
-  hold from their stores. Until then a runner device that held `CK` of persons keeps the epochs it held (ADR-470 §5); a
-  rotation of the affected users' `CK` is recommended and stays a later step of ADR-470.
+- Before the strip (step P5 of section 7) new secrets stop going to a key the runner devices hold. No device is
+  decertified for it: a decertification would need a new invitation and enrollment per runner device (04-crypto.md
+  §4.8), would mark every organization of the device `rotation_pending` (ADR-471 §6) and would make every reader drop
+  each `CK` a runner device sealed (ADR-470 §3). Instead P5 adds a second key family next to the platform key of
+  ADR-470, the **central platform key**:
+  - **Derivation and certificate.** `PKC_e = HKDF(root_seed, info = P‖"central-platform-key\0"‖ascii(e))`, its X25519
+    key `HKDF(PKC_e, info = P‖"central-platform-kem")`, published in a root-signed certificate
+    `{cert: {epoch, kem, seq, v: 1}, sig}` under `P‖"central-key-cert\0"` - like the platform-key certificate an object
+    outside the platform log. The epoch follows the rule of ADR-470 §2 unchanged (one more than the device
+    decertifications of the operator's verified platform log), so a decertified central executor never gets the next
+    epoch, and the usable rule of ADR-470 §3 applies to it unchanged.
+  - **Recipients.** The operator CLI and every central executor that holds an epoch wrap it (`P‖"central-wrap\0"`)
+    only for devices the verified platform log certifies now **and** a valid central certificate names (section 1; the
+    wrapper checks the root signature); a recipient takes such a wrap only from the root or from such a device. A hub
+    that hides a central certificate can only withhold wraps (denial); it cannot make anybody wrap for a device the
+    root did not name.
+  - **Invariant.** A runner device never holds any epoch of this family: code of earlier releases knows neither its
+    labels nor its certificate, and code that knows it wraps only for devices a central certificate names, which never
+    names a runner device. So the order of the release does not matter, and no epoch number of the platform key that
+    runner devices held is ever reused for new secrets: the families are separate keys.
+  - **`CK` for it.** A person's `CK` is sealed to the newest usable central epoch (`P‖"central-cred\0"`, bound as in
+    ADR-470 §3) by every certified platform device that holds the `CK` from its own source, exactly as ADR-470 §3
+    seals it for the platform key: the central executor itself (it joins every organization with platform access,
+    section 4a) and, until the strip, the runner devices, which hold these `CK` anyway (open deviation until P6);
+    sealing to a public key gives the sealer nothing it did not hold. The person's browser and agent tool seal it as
+    soon as ADR-470 §6 b is built. Nothing is decertified, so no reader drops a `CK`.
+  - **Use.** From P5 on every new secret sealed "for the platform key" (records of operator secrets, new subscriptions
+    and identities of section 2) is sealed for the central family; the operator CLI re-seals the operator secrets
+    imported in P3 for it and the hub drops their copies under the platform key. Runner devices stop sealing for the
+    platform key when the desired state says so (P1).
+  - The platform key of ADR-470 stays readable for the runner devices until the strip (P6), which deletes its epochs
+    and every `CK` from their stores; the central executor then drops it as well. A rotation of the affected users'
+    `CK` is recommended and stays a later step of ADR-470 (§5 there). Running sessions are not affected: model access
+    runs through the relay since P3, the operations through the central executor since P4, and no device loses its
+    certification.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -199,10 +216,9 @@ path is removed only after every running session moved over by itself.
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.
-6. **P5 platform key**: the wrap recipients of section 5: the operator decertifies each runner device, creates the
-   epoch the verified log calls for with `agent-hub platform key`, wrapped only for the central executors, and
-   certifies each runner device again; from then on the operator CLI and the holding devices wrap only for devices
-   named in a central certificate.
+6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
+   in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
+   sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
 7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
    left, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
@@ -220,8 +236,8 @@ path is removed only after every running session moved over by itself.
 - *Compromised central executor*: every credential of the platform and the session content of every organization with
   platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470
   and ADR-471, now on one host the operator hardens instead of on every device. Organization devices stay outside
-  (section 4a). Mitigation: decertification of the central executor (its certificate, a new platform-key epoch and
-  rotation of the organization keys by their holders), the hardening of its host and D-538-2.
+  (section 4a). Mitigation: decertification of the central executor (its certificate, a new epoch of the central
+  platform key and rotation of the organization keys by their holders), the hardening of its host and D-538-2.
 - *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
 - *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003). A central
   executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
@@ -268,9 +284,10 @@ path is removed only after every running session moved over by itself.
   central executor.
 - [ADR-465](465-operator-profiles.md): the platform profile no longer installs the `login` extra and Chromium;
   `GUEST_OPERATOR_ROOT` stays.
-- [ADR-470](470-platform-key.md) §2 and §3: the platform key is wrapped for certified devices named in a central
-  certificate only, and only they seal `CK` for it. The epoch rule (§2) and the usable rule (§3) are unchanged: the
-  epoch of P5 follows from decertifications in the verified platform log (section 5).
+- [ADR-470](470-platform-key.md) §2 and §3: from P5 new secrets are sealed for the central platform key (section 5),
+  a second key family whose epochs are wrapped only for certified devices named in a central certificate; the
+  platform key of ADR-470 stays for reading until the strip (P6). The epoch rule (§2), the usable rule (§3) and the
+  sealing of `CK` by holders of their own source (§3) apply to the central family unchanged.
 
 ## Consequences
 
