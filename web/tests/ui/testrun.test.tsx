@@ -13,7 +13,7 @@ import { type OperationRow, putOperations } from '../../src/core/store/slices/op
 import { chatItem as testItem } from '../../src/ui/chat-items/test.run';
 import { chatItem as runItem } from '../../src/ui/chat-items/workvm.run';
 import { chatItem as stateItem } from '../../src/ui/chat-items/workvm.state';
-import { OperationCard } from '../../src/ui/chat-items/operation/Card';
+import { CardBody, OperationCard, useOperationView } from '../../src/ui/chat-items/operation/Card';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
@@ -368,7 +368,7 @@ describe('test run cancelled by a device failure (KOR-58)', () => {
 });
 
 describe('operation card of a test run', () => {
-  it('shows the summary with the log, the state without a summary, and no log without one', async () => {
+  it('shows on the Operations tab the summary with the log, the state without a summary, and no log without one; the conversation leaves the run to its own card', async () => {
     const w = await logWorld();
     const built = await buildLog(w, ascii(100));
     const { t } = w;
@@ -399,6 +399,11 @@ describe('operation card of a test run', () => {
     putEvents(t.store, t.wg, events);
     putOperations(t.store, [operation(w.t), operation(w.t, { operation_id: ids[1]! })]);
     t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
+    // the body as the tab "Operations" draws it (with the run's line)
+    function Tab({ id }: { readonly id: string }) {
+      const view = useOperationView(t.wg, TASK, id);
+      return <CardBody view={view} org={t.org} wg={t.wg} task={TASK} />;
+    }
     mount(
       t,
       [
@@ -406,15 +411,19 @@ describe('operation card of a test run', () => {
           path: '/s',
           element: (
             <>
+              <Tab id={ids[0]!} />
+              <Tab id={ids[1]!} />
               <OperationCard org={t.org} wg={t.wg} task={TASK} operation={ids[0]!} />
-              <OperationCard org={t.org} wg={t.wg} task={TASK} operation={ids[1]!} />
             </>
           ),
         },
       ],
       '/s',
     );
-    const [red, green] = screen.getAllByTestId('operation.card');
+    const [red, green, chat] = screen.getAllByTestId('operation.card');
+    // in the conversation the run's own card shows its summary and log (ADR-642 section 3), not its operation card
+    expect(within(chat!).getByTestId('operation.subject')).toHaveTextContent('unit: npm test');
+    expect(within(chat!).queryByTestId('operation.test-run')).toBeNull();
     expect(within(red!).getByTestId('operation.type')).toHaveTextContent('Run tests');
     expect(within(red!).getByTestId('operation.subject')).toHaveTextContent('unit: npm test');
     const line = within(red!).getByTestId('operation.test-run');

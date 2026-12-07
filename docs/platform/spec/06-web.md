@@ -1121,8 +1121,9 @@ only while the detail is open.
 ### 5.4a Test runs and logs (KOR-43, ADR-080)
 
 A `test.run` event is a chat card: kind, command, state (running, passed, failed, error, timed out, cancelled), exit
-code, duration and start time of its VM, the summary ("Tests: 3 failed, 12 passed") and the tail (collapsed); the
-operation card of `test.run` shows the same summary and "Open log". `workvm.run` items whose job kept a full log offer
+code, duration and start time of its VM, the summary ("Tests: 3 failed, 12 passed"), the tail (collapsed) and "Open
+log"; the operation card of `test.run` shows the summary and "Open log" on the tab "Operations" only, the conversation
+shows them once, in the run's card (ADR-642 §3). `workvm.run` items whose job kept a full log offer
 "Open full log". The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642). The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of

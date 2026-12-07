@@ -2,7 +2,8 @@
 // `operation.result` and the Operations tab: type, live state badge (from the `operation` frames), "Triggered by
 // <name>" for the person whose instruction it followed from (`triggered_by`, ADR-083), a short subject from the
 // decrypted parameters, the result links and values (PR URL, commit SHA, comment URL, branch, subagent session, issue,
-// login), "Renamed by session" for `task.set_title`, a test run's summary with "Open log" (`test.run`, ADR-080), the
+// login), "Renamed by session" for `task.set_title`, on the Operations tab a test run's summary with "Open log"
+// (`test.run`, ADR-080; in the conversation the run's own card shows it, rule E-58, ADR-642 section 3), the
 // error code with the device's sentence of a failed operation (it names the one next step, e.g. when a rule of the
 // GitHub account refuses a commit; plain React text from the verified result), and "Duplicate of …" linking the
 // original. Listed issues and pull requests show number (linked), title,
@@ -296,11 +297,15 @@ export function CardBody({
   org,
   wg,
   task,
+  run = true,
 }: {
   readonly view: OperationView;
   readonly org: string;
   readonly wg: string;
   readonly task: string;
+  /** The line of a `test.run` operation's run: false in the conversation, where the run's own card shows it with its
+   *  log (rule E-58, ADR-642); the tab "Operations" keeps it. */
+  readonly run?: boolean;
 }) {
   const { t, error } = useI18n();
   const typeLabel = useTypeLabel();
@@ -337,7 +342,7 @@ export function CardBody({
           ))}
         </ul>
       )}
-      {view.testRun !== null && <TestRunLine run={view.testRun} wg={wg} task={task} />}
+      {run && view.testRun !== null && <TestRunLine run={view.testRun} wg={wg} task={task} />}
       {view.listing !== null && <ListingView listing={view.listing} />}
       {view.issue !== null && <IssueView issue={view.issue} />}
       {view.duplicateOf !== null && (
@@ -406,7 +411,7 @@ export function OperationCard({
   const view = useOperationView(wg, task, operation);
   return (
     <div className="flex flex-col gap-1 rounded border border-gray-200 p-3">
-      <CardBody view={view} org={org} wg={wg} task={task} />
+      <CardBody view={view} org={org} wg={wg} task={task} run={false} />
       <Link
         className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
         to={operationLink(org, task, operation)}

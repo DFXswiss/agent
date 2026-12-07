@@ -137,8 +137,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   PullLine: {
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:
-      'the state of an entry\'s pull requests with "Fix conflicts" where the situation view decides the next step, ' +
-      'each linking to the tab "Pull requests", the task\'s list of them',
+      'the state of an entry\'s pull requests with "Fix conflicts" where the situation view decides the next step ' +
+      '(at most three, "N more" leads to the tab "Pull requests", the task\'s list of them)',
   },
   SessionTree: {
     modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/home/people/AgentItem.tsx'],
@@ -151,12 +151,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'filters and drawer',
-  },
-  TestRunLine: {
-    modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/claude-items/parts/Operation.tsx'],
-    reason:
-      'the outcome of a test.run request in its operation card, in the two looks of the conversation (E-43); the ' +
-      "run's own card shows it while it runs",
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

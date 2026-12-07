@@ -972,7 +972,7 @@ describe('prompts, sessions and the frame of the tab', () => {
     await waitFor(() => expect(screen.queryByTestId('claude.spinner')).toBeNull());
   });
 
-  it('draws a prompt without text, an answer of an unknown session and a test run operation with its log line', async () => {
+  it('draws a prompt without text, an answer of an unknown session and a test run operation without its run line', async () => {
     const t = await tab();
     act(() => {
       putOperations(t.store, [opRow(t, { type: 'test.run', state: 'succeeded' })]);
@@ -1000,7 +1000,9 @@ describe('prompts, sessions and the frame of the tab', () => {
     });
     expect(protocol().getByTestId('chat.prompt.text')).toHaveTextContent('❯');
     expect(items('session.output')[0]).toHaveTextContent('●');
-    expect(await screen.findByTestId('operation.test-run')).toHaveTextContent('Tests: 3 passed');
+    // the run's summary with its log is the run's own item `test.run` (ADR-642 section 3), not a line of its operation
+    expect(await screen.findByTestId('operation.state')).toHaveAttribute('data-state', 'succeeded');
+    expect(screen.queryByTestId('operation.test-run')).toBeNull();
   });
 });
 

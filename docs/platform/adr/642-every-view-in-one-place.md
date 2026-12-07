@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
-- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; eight second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
+- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; nine second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
 
 The owner, 2026-12-04 (quoted in full in [E-58](../KONZEPT.md#e-58)): "grundsätzlich soll eine Sache immer nur einmal
 dargestellt werden … alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen … keine
@@ -86,7 +86,7 @@ Public                                  /, /login, /recover, /invite, /connect, 
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
-### 3. Second renderings removed (8)
+### 3. Second renderings removed (9)
 
 | # | View | Was shown in | Now shown in | In its former place |
 |---|---|---|---|---|
@@ -98,6 +98,7 @@ other items of the top level, the settings and the security page.
 | 6 | The forms "Add a subscription" and "Add several" | `/subscriptions` and the settings section "Claude subscriptions" | "Manage subscriptions" (`/subscriptions/manage`) | the link "Add subscription" |
 | 7 | The linked pull requests of a task | task tabs "Details" and "Pull requests" | task tab "Pull requests" (with "Paste a pull-request address") | the link "Pull requests" |
 | 8 | The runs and test runs of a session (each with state, exit code, duration, output and log) | the session's chat and the panel "Work VM" of the session page | the session's chat (`workvm.run`, `test.run` items) | removed; the panel keeps the state, size and runtime of the VM |
+| 9 | The summary of a test run with "Open log" | the run's own card in the conversation and the operation card of its `test.run` request, in both looks of the conversation | the run's own card (`test.run`) | removed from the operation card in the conversation; the tab "Operations" keeps it in its register |
 
 The settings section "My subscriptions", a link only, is gone with the settings it stood in; `/settings#subscriptions`
 leads to `/subscriptions`.
@@ -174,16 +175,15 @@ also opens that page of the chosen one.
   the place of need; the state of the connection is shown on "Connections" only.
 - The line of an entry's pull requests on Home (`PullLine`) and the tab "Pull requests" of the task: the situation
   view (HOT-53) names per entry the state of its linked pull requests and offers "Fix conflicts" where the next step
-  is decided, each line linking to the tab; the tab is the task's list of its pull requests with "Paste a
-  pull-request address". Removing the line would take the action from the place of need.
+  is decided (at most three lines, "N more" leads to the tab); the tab is the task's list of its pull requests with
+  "Paste a pull-request address". Removing the line would take the action from the place of need.
 - The session tree of an opened entry on Home and of an agent on "People" (`SessionTree`) and the tab "Sessions": the
   situation view shows who works on the entry now (handle, state, who triggered it, purpose) for the decision at
   hand; the tab "Sessions" is the task's list where a session is chosen and opened, with its tokens and cost.
-- An operation in the conversation and on the tab "Operations" (`CardBody`), and the summary of a test run in its
-  operation card (`TestRunLine`, in both looks of the conversation): the conversation shows each operation at its
-  time as an event of the session, the tab is the task's register of operations with its filters and drawer; the
-  operation card of a `test.run` names the outcome of the request with "Open log", the run's own card shows the run
-  while it runs. Removing either would take a function from the conversation or the register.
+- An operation in the conversation and on the tab "Operations" (`CardBody`): the conversation shows each operation at
+  its time as an event of the session, the tab is the task's register of operations with its filters and drawer.
+  Removing either would take a function from the conversation or the register. (The run line of a `test.run`
+  operation is in the register only, row 9 of section 3.)
 - The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section
   shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
   limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
