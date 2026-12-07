@@ -141,6 +141,7 @@ def hub_state(account: Account) -> dict[str, Any] | None:
     if (
         not isinstance(found, dict)
         or not _count(found.get("bot_id"))
+        or found["bot_id"] < 1
         or found.get("state") not in STATES
         or not (found.get("state_at") is None or isinstance(found.get("state_at"), str))
         or not _count(found.get("refused"))

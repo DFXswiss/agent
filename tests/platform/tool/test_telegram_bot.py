@@ -178,6 +178,7 @@ def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account
         {},
         {"telegram": "x"},
         {"telegram": {"bot_id": "1", "state": "ok", "state_at": None, "refused": 0, "blocked": 0}},
+        {"telegram": {"bot_id": 0, "state": "ok", "state_at": None, "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "odd", "state_at": None, "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": 5, "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": None, "refused": -1, "blocked": 0}},
