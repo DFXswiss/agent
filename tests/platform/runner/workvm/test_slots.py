@@ -584,7 +584,7 @@ def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> N
 
     error = world.run(body)
     assert error.code == "timeout"
-    assert error.message.startswith("This device is busy: no work VM could start yet")
+    assert (error.message or "").startswith("This device is busy: no work VM could start yet")
     assert "runner.workvm device_name_failed error=RuntimeError" in world.logs
 
 
