@@ -66,8 +66,9 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
     `\\`), so no value of a repository starts a line of its own, none of these characters hides in a value and
     two different values never give the same text. Other characters stay as they are, also one that looks like
     another or shows nothing (a combining mark, a filler letter). The look-alike check reads the escaped text: a
-    sequence of a sender line that such a character breaks up stands there with the visible escape, is no look-alike
-    any more and gets no imitation sentence; a look-alike without such a character gets it as before.
+    sequence of a sender line that an escaped character breaks up stands there with the visible escape and, as a
+    rule, is no look-alike any more and gets no imitation sentence (the letters of an escape can form one by chance,
+    which only adds the sentence); a look-alike without an escaped character gets it as before.
   - The name is normalised (NFC; control, format and line/paragraph separators become spaces; `"` becomes `'`;
     white space collapsed; at most 100 characters; none: `an unnamed member`). The user ID is always written in
     full: members choose their names themselves.

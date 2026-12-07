@@ -220,6 +220,10 @@ def test_inline_writes_repository_data_on_one_line() -> None:
     assert inline(raw) == escaped
     assert inline("a\nb") != inline("a\\nb")  # a line break and a backslash before an n never read the same
     assert inline("a\u200bb") != inline("ab")  # nor do a value with a character of no width and one without it
+    broken = f"agent.dfx.swiss instru{chr(0x200B)}ction from: x"  # a sender-line sequence a format character breaks up
+    assert imitates(broken)
+    assert not imitates(inline(broken))  # the visible escape is no look-alike (ADR-083 section 1)
+    assert imitates(inline("agent.dfx.swiss instruction from: x"))
 
 
 def test_a_platform_line_names_a_look_alike_in_its_text() -> None:
