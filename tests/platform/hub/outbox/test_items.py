@@ -469,9 +469,13 @@ def test_a_ci_job_row_names_its_head_or_check_by_an_opaque_id_only(outbox: Outbo
         outbox.audit(seq, "ci.job", detail, result="denied", task_id=task, target_kind="ci_job", target_id=target)
         for seq, target in enumerate(targets, start=1)
     ]
-    assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None)] + [
-        (seq, "rejected", "request_invalid") for seq in range(3, 7)
-    ]
+    # the targets 3-6 break the contract: the hub refuses them by itself
+    response = outbox.push(*items, extensions=NOT_CONTRACT)
+    assert response.status_code == 200, response.text
+    assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
+        (1, "ok", None),
+        (2, "ok", None),
+    ] + [(seq, "rejected", "request_invalid") for seq in range(3, 7)]
     rows = outbox.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'ci.job' ORDER BY seq")
     assert rows == [(head,), (check,)]
 
