@@ -17,6 +17,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -260,9 +261,38 @@ def test_a_signal_while_the_command_starts_is_kept_and_sent_to_its_group(
     monkeypatch.setattr(job.subprocess, "Popen", Starting)
     job.cmd_run("j-00000000b007")
     assert job.killed == [(Child.pid, signal.SIGTERM), (Child.pid, signal.SIGINT)]
-    assert job.handlers[signal.SIGHUP] is signal.SIG_IGN
+    keep = job.handlers[signal.SIGHUP]
+    assert keep not in (signal.SIG_IGN, signal.SIG_DFL)  # a handler: exec resets it, the command keeps SIGHUP's default
+    assert keep(signal.SIGHUP, None) is None  # the supervisor itself goes on
     final = json.loads((directory / "state.json").read_text())
     assert (final["state"], final["reason"]) == ("killed", "stopped")
+
+
+def test_a_hup_still_ends_the_command_of_a_real_job(tmp_path: Path) -> None:
+    """Review 2 of HOT-60: the supervisor ignored SIGHUP with `SIG_IGN`, which survives exec, so the command ignored
+    `workvm_kill` with `HUP` (the job stayed `running`). The supervisor runs here as a real process with real signals:
+    the command sends itself SIGHUP and ends by it."""
+    root = tmp_path / "jobs"
+    directory = root / "j-00000000c001"
+    directory.mkdir(parents=True)
+    command = "kill -HUP $$; sleep 2; echo survived"
+    (directory / "spec.json").write_text(json.dumps({"command": command, "cwd": str(tmp_path), "created_at": 1}))
+    script = (
+        "import importlib.machinery, importlib.util, sys\n"
+        "loader = importlib.machinery.SourceFileLoader('workvm_job_real', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_loader('workvm_job_real', loader)\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(module)\n"
+        "module.ROOT = sys.argv[2]\n"
+        "module.lower_own_oom = lambda: None\n"
+        "module.cmd_run(sys.argv[3])\n"
+    )
+    subprocess.run(
+        [sys.executable, "-I", "-c", script, str(HELPER), str(root), "j-00000000c001"], check=True, timeout=30
+    )
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["exit_code"], final["reason"]) == ("killed", 128 + signal.SIGHUP, "signal")
+    assert b"survived" not in (directory / "output").read_bytes()
 
 
 def test_a_signal_to_a_group_that_is_gone_is_no_error(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:

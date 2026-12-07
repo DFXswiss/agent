@@ -29,7 +29,7 @@ Source tag (HOT-60): an image carries the state of the sources it was built from
 the first `TAG_LENGTH` hex digits of SHA-256 over the sorted lines `<sha256(file)>  <path>` of the bundle files the
 work image is made of (`images/workvm.yaml`, everything below `images/workvm/`, `images/no-auto-updates-check.sh`) and
 the pins of `images/versions.json` its provisioning reads (`SOURCE_PINS`), like the golden's cache tag. `tag_of(name)`
-reads it back; a name without one (an image before HOT-60, a `--name` build) has none. `freshness(images, ready)` is
+reads it back; a name without one (an image before HOT-60, a `--name` build) has none. `freshness(tag, ready)` is
 `current` when the `ready` image carries the runner's own tag, `outdated` otherwise and `missing` without one: the
 daemon logs `runner.alert workvm_image_outdated` and sets `agent_runner_workvm_image_outdated`, `doctor` warns,
 `workvm image list` prints it and the root maintenance (`install.root.ensure_work_image`) builds a new image. Before,

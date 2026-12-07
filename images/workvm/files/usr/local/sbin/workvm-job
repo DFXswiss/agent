@@ -369,9 +369,13 @@ def cmd_run(job_id: str) -> None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(group["pid"], signum)
 
+    def keep(_signum: int, _frame: object) -> None:
+        """No terminal: a stray hangup must not cost the job its result. A handler, not `SIG_IGN`: an ignored signal
+        stays ignored through exec, so the command would ignore `kill HUP` as well; a handled one is reset there."""
+
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # no terminal: a stray hangup must not cost the job its result
+    signal.signal(signal.SIGHUP, keep)
     with open(os.path.join(directory, "output"), "ab", buffering=0) as output:
         try:
             child = subprocess.Popen(

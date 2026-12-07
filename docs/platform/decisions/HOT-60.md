@@ -74,7 +74,9 @@ every other end must say why.
      worker), `signal`, `supervisor_lost`, `not_started`. The line reaches the session, `workvm_output`, the
      `workvm.run` event and the test run's tail and log without a contract change (the answers' schemas are closed and
      older guests validate them).
-   - The supervisor ignores SIGHUP and lowers its own OOM score to -900; the command keeps the unit's 500.
+   - The supervisor survives a SIGHUP (a handler that does nothing, not `SIG_IGN`, which the command would inherit
+     through exec and then ignore `workvm_kill` with `HUP`) and lowers its own OOM score to -900; the command keeps
+     the unit's 500.
 4. **An outdated work image is noticed and rebuilt (class).** Confirmed in operation (2026-12-02, 02:20 MEZ):
    `runner.workvm_image` knew only the image of 2026-11-25; a fresh VM had the helper of that day and no
    `workvm-jobs.slice`, `workvm-control.slice` or `workvm-vnc`. Four commits had changed the image since (HOT-45 #374,
@@ -240,6 +242,9 @@ every other end must say why.
    against the existing `starting` answer and the 1 s wait of `lost()` for another reader, and ADR-074's maintenance
    steps did not name the work image (amendment HOT-60 there). Pass 2 (`ae3987a`): that amendment said `unknown`
    meant no answer of the runner; it is a failed or sourceless `workvm image list`, an unreadable answer is its code.
+   Second PR review with Claude Fable 5.2 of `570101b` (1 defect, fixed): the supervisor set SIGHUP to `SIG_IGN`,
+   which the command inherited through exec, so `workvm_kill` with `HUP` left the job running (reproduced under
+   systemd; develop: `killed` 129). Now a handler that does nothing; a test runs the supervisor as a real process.
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
    masked units. A restart of the runner still leaves
