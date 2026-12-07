@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_cli import pg
-from agent_runner import hardware, spawner
+from agent_runner import admission, hardware, spawner
 from agent_runner.mac import box, restore
 from agent_runner.metrics import probes
 from agent_runner.profiling import host as profiling_host
@@ -118,6 +118,17 @@ def test_capacity_and_self_check(bin_dir: Path, monkeypatch: pytest.MonkeyPatch,
     assert check.task_thread_limit(log, platform="darwin", command=(str(true), "x")) is None
     assert log.getvalue() == "runner.selfcheck thread_limit=unknown\n"
     assert no_fork == [str(vm_stat), str(true), str(true)]
+
+
+def test_admission_cpu_sample(bin_dir: Path, no_fork: list[str]) -> None:
+    """The work VM admission measures the host's CPU with `top` (`admission.host_cpu_sample`): through `posix_spawn`."""
+    top = bin_dir / "top"
+    bin_dir.mkdir(exist_ok=True)
+    top.write_text("#!/bin/sh\necho 'CPU usage: 10.0% user, 10.0% sys, 80.0% idle'\n", encoding="utf-8")
+    top.chmod(0o755)
+    sample = asyncio.run(admission.host_cpu_sample((str(top),), lambda: 10, lambda: (0.0, 0.0, 0.0)))
+    assert sample == admission.CpuSample(8.0, 10, "top")
+    assert no_fork == [str(top)]
 
 
 def test_a_refused_start_is_a_start_that_could_not_run(
