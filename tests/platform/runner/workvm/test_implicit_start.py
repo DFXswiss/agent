@@ -171,7 +171,9 @@ def test_calls_during_the_start_answer_starting_promptly_and_join_it(
         "queue_position": 1,
         "message": STARTING,
     }
-    assert (first["state"], first["started_at"], first["message"]) == ("starting", STARTED_AT, STARTING)
+    assert (first["state"], first["started_at"]) == ("starting", STARTED_AT)
+    # the first answer may come while the start still waits for its slot: then it names its place (`_starting_answer`)
+    assert first["message"] == STARTING or first["message"].startswith(STARTING + " It waits at place 1 ")
     assert elapsed < 5
     assert refused == [f"unavailable: {NOT_RUNNING}"] * 2
     assert gate.waiting == 1
