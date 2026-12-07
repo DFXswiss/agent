@@ -55,6 +55,7 @@ import { type PagedList, pagesKey } from './paged-list';
 import { setPage } from '../store/slices/pages';
 import { orgEntry } from '../store/slices/orgs';
 import { pullOnce, type TasksContext } from './pull';
+import { queued } from './queue';
 import { sealWg, SendError } from './send';
 import { taskTopic, TOPIC_PAGES, writerState } from './tickets';
 
@@ -497,9 +498,6 @@ const taskFieldsList = (task: FieldsTarget) => ({
   query: { kinds: [TASK_FIELDS_KIND], task: task.task_id },
 });
 
-/** The edits of `task.fields` running per store and task (one after another, `editTaskFields`). */
-const editQueues = new WeakMap<object, Map<string, Promise<unknown>>>();
-
 /**
  * Changes the set of `task`: reads the current one first (`readTaskFields`), then writes the full changed set. Edits of
  * one task run one at a time, each on a fresh read after the one before was written: two quick edits (a value and a
@@ -510,17 +508,10 @@ export function editTaskFields(
   task: TaskRow,
   change: (set: TaskFieldSet) => TaskFieldSet,
 ): Promise<number> {
-  const queues = editQueues.get(context.store) ?? new Map<string, Promise<unknown>>();
-  editQueues.set(context.store, queues);
-  const before = queues.get(task.task_id) ?? Promise.resolve();
-  const run = before
-    .catch(() => undefined)
-    .then(async () => {
-      writerState(context, task.org_id, task.wg_id);
-      return writeTaskFields(context, task, change(await readTaskFields(context, task)));
-    });
-  queues.set(task.task_id, run);
-  return run;
+  return queued(context.store, `fields ${task.task_id}`, async () => {
+    writerState(context, task.org_id, task.wg_id);
+    return writeTaskFields(context, task, change(await readTaskFields(context, task)));
+  });
 }
 
 /**

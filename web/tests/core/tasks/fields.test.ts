@@ -326,9 +326,9 @@ describe('definitions', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     await writeFieldDefs(t.context, t.org, TOPIC, [], [{ ...INT, name: ' Points ' }, BOOL]);
-    // the topic's newest definitions were read first (`kinds=topic.fields`, newest first)
+    // the topic's newest definitions were read first (`kinds=topic.fields&ref=<topic>`, newest first)
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toBe(
-      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['topic.fields'], ref: TOPIC }, { before: NEWEST }, PAGE_MAX),
     );
     const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event as {
       header: Record<string, unknown>;
@@ -391,8 +391,8 @@ describe('definitions', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
       targets.push(target);
       if (targets.length === 1) {
-        // another topic's newest definitions: read on
-        return { events: [{ scope_seq: 8, received_at: null, event: { header: { ref: TOPIC2 } } }], next_before: 8 };
+        // an empty newest page of the topic that leads further back: read on
+        return { events: [], next_before: 8 };
       }
       putEvents(t.store, t.org, [entry(t, t.org, 7, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
       return { events: [{ scope_seq: 7, received_at: null, event: { header: { ref: TOPIC } } }], next_before: 3 };
@@ -400,8 +400,8 @@ describe('definitions', () => {
     // the dialog started from INT alone and added BOOL: TEXT, added meanwhile, stays
     await writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, BOOL]);
     expect(targets).toEqual([
-      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
-      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: 8 }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['topic.fields'], ref: TOPIC }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['topic.fields'], ref: TOPIC }, { before: 8 }, PAGE_MAX),
     ]);
     expect(await writtenDefs(t, 0)).toEqual({ fields: [INT, TEXT, BOOL] });
     // a failed read refuses: nothing is written over definitions it does not know

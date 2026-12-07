@@ -37,6 +37,7 @@ import { rowStatus } from './filters';
 import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
 import { pullOnce } from './pull';
+import { queued } from './queue';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
 
 export const STATUSES = ['todo', 'inProgress', 'completed'] as const;
@@ -368,17 +369,20 @@ export function keepUnchanged(current: TicketMeta, shown: TicketMeta, input: Met
 
 /**
  * Changes the sealed fields of `task`: reads the current ones first (`readMeta`), then writes the full changed set –
- * only when it differs; returns the new `scope_seq`, or null when nothing changed.
+ * only when it differs; returns the new `scope_seq`, or null when nothing changed. Edits of one task run one at a
+ * time, each on a fresh read after the one before was written (`queued`, as `editTaskFields`).
  */
-export async function editMeta(
+export function editMeta(
   context: TasksContext,
   task: TaskRow,
   change: (current: TicketMeta) => MetaInput,
 ): Promise<number | null> {
-  writerState(context, task.org_id, task.wg_id);
-  const current = await readMeta(context, task);
-  const next = change(current);
-  return metaChanged(metaBody(next), current) ? writeMeta(context, task, next) : null;
+  return queued(context.store, `meta ${task.task_id}`, async () => {
+    writerState(context, task.org_id, task.wg_id);
+    const current = await readMeta(context, task);
+    const next = change(current);
+    return metaChanged(metaBody(next), current) ? writeMeta(context, task, next) : null;
+  });
 }
 
 /**

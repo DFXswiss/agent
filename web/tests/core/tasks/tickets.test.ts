@@ -2,6 +2,7 @@
 // from the newest `task.meta` carrying each, the form checks, capture (`POST /v1/tasks` with `task.meta` only) and its
 // answer checks, the field changes (`PUT …/fields`), a new `task.meta` with the full set, "Start agent", the people of
 // the org and the topics (`topic.profile`: read, pulled, created).
+import { queuedKeys } from '../../../src/core/tasks/queue';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
@@ -377,6 +378,16 @@ describe('edit', () => {
       })),
     ).toBeNull();
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // two quick edits of one task: the second reads after the first was written
+    const posted: number[] = [];
+    const edit = (title: string) =>
+      editMeta(t.context, task, (meta) => {
+        posted.push(t.client.of('POST /v1/events').length);
+        return { title, description: meta.description, githubOrg: meta.github_org, githubRepo: meta.github_repo };
+      });
+    await Promise.all([edit('One'), edit('Two')]);
+    expect(posted).toEqual([1, 2]);
+    expect(queuedKeys(t.store)).toBe(0);
   });
 
   it('starts from the empty fields of a task without task.meta, and writes nothing over unknown fields', async () => {
