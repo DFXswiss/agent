@@ -981,7 +981,7 @@ def register(tree: Tree) -> None:
         help="a custom field: min..max, from..to, option;option, yes|no|empty or a text; repeatable",
     )
     sub.add_argument("--mine", action="store_true", help="only tasks the user created")
-    sub.add_argument("--search", help="part of the title (the web's search, also its title column's filter)")
+    sub.add_argument("--search", help="part of the title: the view's one title filter")
     sub.add_argument(
         "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"
     )
