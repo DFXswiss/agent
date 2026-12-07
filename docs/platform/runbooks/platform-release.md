@@ -22,13 +22,13 @@ runs, to the devices of that environment.
 
 The host's timer runs these steps in this order for the head commit of the environment's branch; the running hub
 serves until step 4. A step that turns red ends the release. A commit that is at fault is marked on the host and not
-tried again - the next head of the branch is the next attempt; a failure of the host (steps 2 and 3 below) marks
-nothing, and the timer tries the same commit again on its next run.
+tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
+and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 
 | # | Step | Red means |
 |---|---|---|
 | 1 | source and hub image of the commit, built beside the running hub | nothing changed; the commit is marked |
-| 2 | `agent-hub migrate --plan --list` from the new image (owner connection, read-only): `plan <applied> <pending>` and the pending versions | exit 1 with `failed <step>`; nothing changed. `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files` (the image's migration files): the commit is at fault and is marked; the fix is a commit, never a change on the host. `failed config` and `failed owner` (a variable, the owner connection, also while the database restarts): the host is at fault; the commit is not marked and is tried again |
+| 2 | `agent-hub migrate --plan --list` from the new image (owner connection, read-only): `plan <applied> <pending>` and the pending versions | exit 1 with `failed <step>`; nothing changed. A broken connection can give `failed owner` or `failed checksum` once, so the commit is tried again on the next run and marked only when the same `failed <step>` repeats (then an alert). Where to look: `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files` (the image's migration files): the commit, fixed by a new commit, never on the host; `failed config`: a variable of the host, or the new image's libpq is too old; `failed owner`: the owner connection or role, the host or the database |
 | 3 | only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1) | nothing changed; the commit is not marked. A release with a pending migration never goes on without its restore point, in every environment |
 | 4 | stop the running hub (exactly one hub process per database) | the old hub keeps running: start nothing new |
 | 5 | `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction | `failed <step>`: rolled back, the schema is the old one. Start the previous image; no restore; the commit is marked. First read the plan again (`migrate --plan` of the new image): when nothing is pending any more, the connection broke during the commit and the migration is applied - then the way back is that of step 6 |

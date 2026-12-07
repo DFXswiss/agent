@@ -111,15 +111,17 @@ In this order, for the head commit of the environment's branch; the running hub 
 
 1. **Source and image** of the commit, built beside the running hub. Red: nothing changed; the commit is marked.
 2. **Plan**: `agent-hub migrate --plan --list` from the new image (owner connection, read-only). It prints `plan
-   <applied> <pending>` and the pending versions. Red is exit 1 with `failed <step>`; nothing changed, and the step
-   says what it means:
+   <applied> <pending>` and the pending versions. Red is exit 1 with `failed <step>`; nothing changed. A red plan
+   does not mark the commit at once: a connection that breaks gives `failed owner`, or `failed checksum` while the
+   applied versions are read, so one failure may be passing. The timer tries the same commit on its next run and
+   marks it only when the plan fails again with the same `failed <step>`; a plan that stays red is an alert. The step
+   says where to look:
    - `failed checksum` (an applied migration the image does not have, or one whose name or checksum differ) and
-     `failed files` (the image's migration files are unreadable or malformed): the commit is at fault. It is marked;
-     the fix is a new commit, never a change on the host.
-   - `failed config` (a variable is missing or wrong) and `failed owner` (no connection as the owner, or the role is
-     not the database's owner - also while the database restarts): the host is at fault, or it will pass. The commit
-     is **not** marked: the timer tries the same commit again on its next run, and a failure that stays is an alert
-     of the host.
+     `failed files` (the image's migration files are unreadable or malformed): the commit; the fix is a new commit,
+     never a change on the host.
+   - `failed config`: a variable of the host is missing or wrong, or the new image's libpq is too old (the image,
+     so a new commit).
+   - `failed owner`: no connection as the owner, or the role is not the database's owner: the host or the database.
 3. **Restore point**, only when the plan has a pending migration: a physical copy of the running database
    (ADR-618 section 1). Red: nothing changed; the commit is not marked (the host is at fault) and is tried again. A
    release with a pending migration never goes on without its restore point, in every environment: step 6 has no
@@ -176,6 +178,10 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
   `main` has it: no direct push, so that every commit of a release pull request came through a reviewed pull request
   to `develop`), `platform-release-source` as a required check of `staging` and `main`, and closing the old release
   pull request `develop` -> `main` (section 3).
-- A pull request the automation opens with the workflow token starts no workflow run by its opening. The checks of
-  a release pull request (the source check and the suites of section 3) first run with the next push to its head
-  branch; until then the push run of the same commit on the head branch is its test evidence.
+- A pull request the automation opens with the workflow token starts no workflow run by its opening. The source
+  check of a release pull request first runs when a person marks the draft ready, edits or reopens it, or with the
+  next push to its head branch; the suites of section 3 first run with that push or a reopening, and until then the
+  push run of the same commit on the head branch is their test evidence.
+- The release pull requests are merged with a merge commit, never squashed: the automation compares the branches by
+  their commits, and a squashed release would leave the base without the head's commits, so a release pull request
+  would open again after every push. That is a setting of the repository as well.
