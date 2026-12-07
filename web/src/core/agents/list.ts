@@ -2,7 +2,7 @@
 //
 // - `loadAgents`: `GET /v1/me/agents` (newest first, as the hub sends them) into the `agents` slice; each label is
 //   opened with the user's identity key (`crypto/agent.ts`), one that does not open is an unknown agent (label null).
-//   Malformed rows are left out. `replaces` names the main orchestrator a row replaced at its confirmation (or null);
+//   Malformed rows are left out. `replaces` names the agent a row replaced at its confirmation (only rows from before ADR-432, else null);
 //   `remote` marks an agent paired from another computer (ADR-067; a row without it, from a hub of before KOR-42, is
 //   not remote). `own_identity`, `held_identity`, `gen`, `revoked_reason` and `session_id` (ADR-082; the orchestrator
 //   session on DFX hardware) are false/null in a row of a hub that does not send them; `pub` and `cert` (when the hub sends them) only for the job. `fetchAgentRows` is the checked list without labels (the background job `agents`).
@@ -12,7 +12,7 @@
 //   every log with its rotations – and the credential-key rotation after it, ADR-082 section 4).
 // - `agentChanges`: how many notifications say that the user's agents changed elsewhere (`agent_paired_remote`, a
 //   remote pairing confirmed in another client; `agent_revoked`); a new one makes the shell load the list again, so
-//   the banner of a remote main orchestrator (ADR-067 section 4.4) appears in every open client, not only after the
+//   the banner of a remote orchestrator (ADR-067 section 4.4) appears in every open client, not only after the
 //   next sign-in.
 import { openLabel } from '../crypto/agent';
 import { isUuid7 } from '../encoding/ids';
