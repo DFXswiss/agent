@@ -5,12 +5,15 @@ Every series that `.agent/migrations.json` declares must load after the rules of
 valid requirements. A series that breaks one makes `agent-hub migrate` and the runner's store refuse to start
 (`failed files`) and every test that migrates a database fail; this check finds it without a database, in the cheap
 static job, also while the platform test workflow does not run. The declaration is read with the parser of the status
-`agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations.
+`agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations. Each
+declared directory must exist, be readable and hold at least one migration.
 
     python scripts/check_migrations.py [--root <repository>]
 
-It prints one line per broken series, `<series>: <rule>: <file or stem>`, and exits 1; otherwise one line `migrations:
-<n> series ok` and exit 0.
+It prints one line per broken series and exits 1: `<series>: <rule>: <file or stem>` for a rule of the loader,
+`<series>: unreadable: <dir>`, `<series>: directory <dir> is missing` or `<series>: directory <dir> holds no
+migration`, or one line for a declaration that is missing or does not fit; otherwise one line `migrations: <n> series
+ok` and exit 0.
 """
 
 from __future__ import annotations

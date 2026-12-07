@@ -150,11 +150,12 @@ _QUERIES: dict[str, str] = {
 }
 
 
-RUN_TIME_COLUMNS: dict[str, tuple[str, ...]] = {
+RUN_TIME_COLUMNS: dict[tuple[str, str], tuple[str, ...]] = {
     # `0083_prompt_steps_by_time` writes one row with `now()`: since when the time rule of prompt steps applies
-    "prompt_steps_by_time": ("since",),
+    ("hub", "prompt_steps_by_time"): ("since",),
 }
-"""Columns of migration-written rows that hold the time the migration ran; `snapshot` leaves them out of the rows."""
+"""Columns of migration-written rows that hold the time the migration ran, by `(schema, table)`; `snapshot` leaves
+them out of the rows."""
 
 
 def _normal(value: Any, roles: Mapping[str, str]) -> Any:
@@ -193,7 +194,7 @@ def snapshot(
         select = sql.SQL("SELECT (to_jsonb(t) - %(skip)s::text[])::text FROM {}.{} t ORDER BY 1").format(
             sql.Identifier(schema), sql.Identifier(table)
         )
-        skip = list(RUN_TIME_COLUMNS.get(table, ()))
+        skip = list(RUN_TIME_COLUMNS.get((schema, table), ()))
         found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select, {"skip": skip}).fetchall()]
     return found
 
