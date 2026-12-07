@@ -57,12 +57,10 @@ step of ADR-471. One session moves a device of 36 cores by about 2 points, so a 
 after about ten sessions more than the best device. Two devices further down can still sit a few points apart on either
 side of a step boundary and rank one step apart; that only orders devices that already lost to the best step.
 
-**Where.** In the hub's order only. The hub knows every candidate; the runner knows only itself. The runner keeps its
-refusal path unchanged: its admission starts no VM over the CPU bound (05-runner.md §3.8) and a full VM refuses a new
-task with `capacity_exhausted` (§3.3.1), which the hub answers with an attempt elsewhere (ADR-049). A runner refusal for
-the device's CPU alone would only delay the task when every device is over its bound (the attempt is held back
-`AGENT_HUB_REFUSAL_HOLD_SECONDS` after three refusals) and would add nothing while another device is under its bound,
-because the hub sends the session there already.
+**Where.** In the hub's order, which knows every candidate; the runner knows only itself. Since the addendum of
+2026-12-07 (below) the runner also refuses a new main session while its host is over its CPU bound or short of really
+free memory, also into a running VM, and admits the task's attempt that the hub sends back as its last resort: the
+hub's view lags a heartbeat, and a running VM's room check measures that VM only.
 
 ## Decision
 
@@ -180,6 +178,48 @@ on C, nothing waiting, the same trace on every run) and that an order without th
 - **The load alone, without the starts in flight:** fault 2 stays (B: 72 % to 140 %).
 - **A per-session figure from each device** (its load over its sessions): C's 0.17 cores per session would make it look
   cheap because it has no room for work VMs, not because its sessions are.
-- **A refusal by the runner for its CPU** (above, "Where").
 - **A weighted sum of CPU and RAM:** a weight is a number without a measured reason; the steps keep each resource
   explainable in the log.
+
+## Addendum (2026-12-07): no new session on a device over its capacity, also not into a running VM
+
+**Finding.** At 17:15 UTC a platform device of 12 cores and 32 GB reported `cpu_load_pct` 95 over its bound of 92,
+`memory_free_mib` 0, `vm_slots_free` 0 of 3 and `capacity_low` - and ran 55 sessions, while two larger devices ran 33
+and 87 sessions at 36-38 %. Tasks restarted that day landed on it three times.
+
+**Hub.** This ADR's order (section 1) already ranks such a device after every usable device that is not over its
+capacity, whatever their levels: keys 3 and 4 (`cpu_over`, `memory_short`) come before the level, so a running VM of
+the workgroup (level 1, whose room the hub counts as unbounded) does not win on a device over its capacity. The only
+devices before it are the last resort (level 4: it refused the workgroup and has no free slot) and a device catching
+up on its inbox (key 2). Every path that chooses a device for a main session uses this order (`core.choose`): a new
+task, a follow-up after a stop, the next attempt after a refusal (`sessions.retry`), re-scheduling
+(`scheduler.reschedule`, which books its starts in flight) and the device failover (`failover.sweep.target`); a
+subagent follows its parent's device and is not placed by it. `tests/platform/hub/scheduler/test_over_capacity.py`
+pins this with the finding's figures. Before this ADR the order ranked by the warning and the free RAM, where a running
+VM of the workgroup could still win on such a device.
+
+**Runner.** What the hub cannot see, the runner refuses: the hub's view lags the device's heartbeat (15 s), and a
+running VM's room check measures that VM only (05-runner.md §3.3.1), never the host. So a new
+main session (not a subagent, not a resume, not the restart of a failed start, not a test task's own VM) passes the
+host's check before any VM is chosen (`vm.lifecycle.VmManager._host_gate`, 05-runner.md §3.3): while the admission
+would refuse a session's VM for the CPU (`Admission.cpu_ok`, the verdict the heartbeat reports as `cpu_load_pct` over
+`cpu_load_max_pct`) or less than a tenth of the RAM above the reserve is really free (`Capacity.measured_short`, the
+hub's reason `memory`), it is refused `capacity_exhausted` (`host_cpu`, `host_memory`) with the hold of every refusal.
+The hub then places the next attempt as after any refusal (ADR-049): the device counts as `refused` for the workgroup,
+so it is level 4 or needs a free slot. The promise (`promised`) and the queue (`queued`) do not refuse a session into a
+running VM: they bound new VMs only, which the admission already judges. A start placed on a running VM holds a core
+like a boot (`Admission.booting`, `START_S`), so the check of the next new session counts it as a start in flight.
+
+**Every device over its capacity.** The hub still places the session (keys 3-5 rank the devices that are least over
+first), and the runner refuses the task once per device. When the hub sends the task's next attempt back to a device
+that refused it while its hold lasts (`REFUSAL_HOLD_S`, the hold of every refusal), no device without a refusal had
+room: that is the last resort, and the runner places it as without the check and logs `vm.host_last_resort`. So no
+task is refused for ever: each device refuses a task at most once per hold, the hub's refusal limit holds the attempts
+back as before, and a device back under its bound takes the task at once. A chosen device (`placement`) is the only
+candidate: a device over its capacity refuses its task once, and the next attempt, sent back at once as level 4, is
+placed there. An organization's own devices follow the same rule.
+
+**Not changed.** A running session, a follow-up prompt to a live session, the resume of a suspended session on its own
+VM and the subagents of a running parent are not refused: they are tied to their VM or device (05-runner.md §3.3
+step 1, ADR-075 addendum 9), and moving them off a device short of room is ADR-631's subject. The hub's order is
+unchanged, so this addendum works with every pending change to its keys.

@@ -564,7 +564,18 @@ point 9).
   (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
-  lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
+  lock is released, so two starts never both take the last place of a VM. **Host check** (ADR-626 addendum of
+  2026-12-07, `VmManager._host_gate`): before any VM is chosen, a new main session - not a subagent, not a resume, not
+  the restart of a failed start (HOT-42), not a test task's own VM - is refused `capacity_exhausted` (`host_cpu`,
+  `host_memory`; `runner.vm.slot_refused`, with the hold of every refusal, §3.8) while the admission would refuse a
+  session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
+  than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
+  new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
+  still fill its running VMs. The hub places the next attempt elsewhere (ADR-049). An attempt of a task this device
+  refused while that refusal's hold lasts (`REFUSAL_HOLD_S`) is the hub's last resort - no device without a refusal had
+  room, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`). A start placed on a
+  running VM holds `START_CORES` for `START_S` like a boot (§3.8), so the next check counts it. Order
+  (deterministic): (1) the VM the hub
   names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves

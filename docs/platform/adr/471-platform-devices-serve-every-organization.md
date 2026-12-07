@@ -143,6 +143,12 @@ free RAM in whole session VMs as above. Each step is measured from the best devi
 before it (last resort, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
 candidates.*
 
+*Addendum 2026-12-07 ([ADR-626](626-placement-follows-cpu-load.md), its addendum): a device over its capacity gets no
+new main session while another usable device is not, also not into a running VM of the workgroup - the hub's order
+already ranks it so, and its runner refuses a new main session while its host is over its CPU bound or short of
+really free memory (05-runner.md §3.3), so the hub places the attempt elsewhere. With every device over its capacity
+the attempt the hub sends back to a device that refused the task is admitted there (the last resort).*
+
 ### 5. Visible
 
 `GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: in how
