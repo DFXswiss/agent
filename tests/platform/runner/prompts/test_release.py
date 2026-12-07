@@ -971,6 +971,35 @@ def test_operations_of_class_read_refused_or_rejected_and_the_waiting_request_do
     go(rig, tmp_path, body)
 
 
+@pytest.mark.parametrize(("op_type", "outcome"), [("mail.find", CUTTING), ("github.push", BUSY)])
+def test_an_old_open_operation_keeps_the_turn_unless_it_is_of_class_read(
+    rig: Rig, tmp_path: Path, op_type: str, outcome: str
+) -> None:
+    """Review 1 of #671 at 0790bdfa, B1, and its decision: an operation recorded an hour before the turn began that
+    still executes keeps the turn (`operation`) - unless it is of class `read` (a `mail.find` that waits), which has no
+    effect outside the platform whatever its age (ADR-631 section 6 step 2): then the waiting turn is cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        old = await insert_operation(r, op_type, "executing")
+        await r.sql("UPDATE runner.operation SET created_at = now() - interval '1 hour' WHERE id = %s", old)
+        prompt = await r.turn()
+        request = await insert_operation(r, "workvm.request", "executing")
+        waiting = await r.waiting_request(operation=request)
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
+        assert await r.answers() == [(MAIN, outcome)]
+        assert r.why() == ([] if outcome == CUTTING else ["operation"])
+        if outcome == CUTTING:
+            with pytest.raises(OperationFailed):
+                await asyncio.wait_for(waiting, 5)
+        else:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
 @pytest.mark.parametrize(("case", "expected"), [("navigating", "operation"), ("navigated", "effect")])
 def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
     rig: Rig, tmp_path: Path, case: str, expected: str

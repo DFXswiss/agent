@@ -31,10 +31,10 @@ at}`, in the order of the desired sessions:
   answered `starting` whose implicit start waits, and a call that failed before it reached a VM, are set aside); no
   delivery row of the session is open and no queue prompt other than
   `prompt_event_id` was handed to it in the turn; no job runs in a work VM of the task or of a subagent; no
-  operation of the task is open (`received`, `accepted`, `executing`), whatever its class and also when it was
+  operation of the task of a class other than `read` (`contracts/ops/classes.json`, `READ_TYPES`: no effect outside
+  the platform, never a reason, whatever its age) is open (`received`, `accepted`, `executing`), also when it was
   recorded before the turn began (a `browser.open` of an earlier turn whose start is granted during the decision),
-  and no operation of the task's sessions recorded since the turn began is of a class other than `read`
-  (`contracts/ops/classes.json`, `READ_TYPES`) in any state but `rejected` and `denied` - in both cases the executing
+  or was recorded since the turn began in any state but `rejected` and `denied` - in both cases the executing
   `workvm.request` or `browser.open` of the main session whose own queue request still waits
   (`Waiter.operation_id`, read after the rows) aside, and those the gate refused; the navigation of a
   `browser.open` to its `url` is an effect as well (`Moves.effects`); no other session of the task works, resumes or
@@ -109,8 +109,6 @@ RELEASABLE = frozenset({"idle", "suspended"})
 ENDING = frozenset({"stopping", *records.FINAL})
 TURNING = frozenset({"working", "resuming", *records.START_CHAIN})
 """States of a subagent that has, or is about to begin, a turn."""
-OPEN_STATES = frozenset({"received", "accepted", "executing"})
-"""The states of an operation that has not ended."""
 START_TYPES = frozenset({"workvm.request", "browser.open"})
 """The operations whose start may be the one a cut turn waits for."""
 READ_TYPES = frozenset(
@@ -578,10 +576,11 @@ class Releaser:
         return any(str(row[0]) not in self.moves.refused for row in await cur.fetchall())
 
     async def _effect_operations(self, conn: Any, session: LocalSession, since: float) -> bool:
-        """An operation of the task that keeps the turn (module docstring): every open one (`received`, `accepted`,
-        `executing`) whatever its time and class - also one recorded before the turn began, such as a `browser.open`
-        of an earlier turn whose start is granted during the decision -, and every one of a class other than `read`
-        recorded since the turn began in any state but `rejected` and `denied`. Set aside are only those the gate
+        """An operation of the task of a class other than `read` that keeps the turn (module docstring): every open one
+        (`received`, `accepted`, `executing`) whatever its time - also one recorded before the turn began, such as a
+        `browser.open` of an earlier turn whose start is granted during the decision -, and every one recorded since
+        the turn began in any state but `rejected` and `denied`. An operation of class `read` (`READ_TYPES`) has no
+        effect outside the platform and never keeps it, whatever its age or state. Set aside are also those the gate
         refused and the executing `workvm.request` or `browser.open` of the main session whose own start still waits in
         the queue (`Waiter.operation_id`, read after the rows, so a start granted meanwhile counts): the cut
         withdraws it."""
@@ -598,12 +597,11 @@ class Releaser:
             else {waiter.operation_id for waiter in self.workvms.waiting(session.task_id, session.id)}
         )
         for operation_id, op_type, state in found:
-            if str(operation_id) in self.moves.refused:
+            if op_type in READ_TYPES or str(operation_id) in self.moves.refused:
                 continue
             if op_type in START_TYPES and state == "executing" and str(operation_id) in waits:
                 continue  # the main session's request whose own start waits: the cut withdraws it
-            if state in OPEN_STATES or op_type not in READ_TYPES:
-                return True
+            return True
         return False
 
     async def _leave(
