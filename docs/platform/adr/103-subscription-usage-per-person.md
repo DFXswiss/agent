@@ -75,7 +75,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   title only where the caller reads the workgroup.
 - Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): every subscription of another owner the caller's
   sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
-  not, with its measured use and the caller's own use and tasks - never its owner, nothing of other people's use.
+  not, with its measured use - never its owner, nothing of other people's use; the caller's own use of it and the
+  caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
+  per subscription as well).
 
 ### 4. Where
 

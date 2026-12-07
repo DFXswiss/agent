@@ -863,6 +863,12 @@ def build_log() -> Json:
         build(prefix)
         return _main_args(seq, entries=prefix.entries[seq:])
 
+    def appended(seq: int, build: Callable[[LogBuilder], object]) -> Json:
+        """`broken`, but as a hub append (`now` before the invitations expire)."""
+        prefix = at(seq)
+        build(prefix)
+        return {**_main_args(seq), "append": prefix.entries[seq:], "now": ts(30)}
+
     wg1 = main.entries[1]
     forged_accept = at(3)
     hub_body = forged_accept.body(
@@ -1108,6 +1114,74 @@ def build_log() -> Json:
             "L7_accept_twice", "verify_log", broken(4, lambda b: b.accept("erin", code_label="bob")), "invite_consumed"
         ),
         neg("invite_revoked", "verify_log", broken(10, lambda b: b.accept("dave")), "invite_revoked"),
+        # an invitation ends with its creator's admin right; the hub refuses its accept (carol is an admin from 7 to
+        # 18, bob from 10 to 11)
+        neg(
+            "invite_of_removed_admin",
+            "append_log",
+            appended(
+                18,
+                lambda b: (
+                    b.invite_user("carol", "erin"),
+                    b.add("remove", "alice", subject=pid("carol")),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_admin_that_left",
+            "append_log",
+            appended(
+                18,
+                lambda b: (
+                    b.invite_user("carol", "erin", role="admin"),
+                    b.add("remove", "carol", subject=pid("carol")),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "device_invite_of_removed_admin",
+            "append_log",
+            appended(
+                18,
+                lambda b: (
+                    b.invite_device("carol", "erin"),
+                    b.add("remove", "alice", subject=pid("carol")),
+                    b.accept("erin", "device"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_demoted_admin",
+            "append_log",
+            appended(
+                11,
+                lambda b: (
+                    b.invite_user("bob", "erin", role="admin"),
+                    b.add("role", "carol", subject=pid("bob"), role="member"),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_admin_promoted_again",
+            "append_log",
+            appended(
+                11,
+                lambda b: (
+                    b.invite_user("bob", "erin"),
+                    b.add("role", "carol", subject=pid("bob"), role="member"),
+                    b.add("role", "alice", subject=pid("bob"), role="admin"),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
         neg("invite_not_in_log", "verify_log", broken(4, lambda b: b.accept("erin")), "invite_not_in_log"),
         neg(
             "revoke_unknown_invite",
@@ -1454,6 +1528,11 @@ def _agent_log_part(ctx: Context, agents: LogBuilder) -> tuple[Json, list[Json]]
         build(prefix)
         return _agents_args(count, entries=prefix.entries[count:])
 
+    def appended_entries(build: Callable[[LogBuilder], object]) -> list[Json]:
+        prefix = LogBuilder(ORG, agents.entries)
+        build(prefix)
+        return prefix.entries[AGENTS_COUNT:]
+
     def first(build: Callable[[LogBuilder], Json]) -> Json:
         return build(LogBuilder())
 
@@ -1468,6 +1547,24 @@ def _agent_log_part(ctx: Context, agents: LogBuilder) -> tuple[Json, list[Json]]
     added = agents.entries[6]  # agent_add of bot3 by carol
     without_gen = {**added, "body": {key: value for key, value in added["body"].items() if key != "gen"}}
     invalid = [
+        # the invitation of an agent is its user's: it ends with the user's admin right (refused at the hub)
+        neg(
+            "invite_of_agent_of_demoted_admin",
+            "append_log",
+            {
+                **_agents_args(AGENTS_COUNT),
+                "append": appended_entries(
+                    lambda b: (
+                        b.add("role", "alice", subject=pid("carol"), role="admin"),
+                        b.invite_user("bot", "erin"),
+                        b.add("role", "carol", subject=pid("alice"), role="member"),
+                        b.accept("erin"),
+                    ),
+                ),
+                "now": ts(30),
+            },
+            "invite_revoked",
+        ),
         # agent_add by the hub, by another agent or for keys, users or generations the user did not certify
         neg(
             "agent_add_cert_by_other_key",

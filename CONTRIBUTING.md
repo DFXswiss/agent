@@ -101,6 +101,8 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines. Details go in `<details>`.
 
+After the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines (ADR-702).
+
 Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
 
 ## Work of other sessions

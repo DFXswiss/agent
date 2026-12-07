@@ -105,8 +105,7 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   notice and no new instruction; with the imitation sentence of ADR-083 when its text holds a look-alike of a sender
   line), stored with the person of the last turn (cause `branch`, runner migration `0048_branch_keeper`) like the
   continuations - with nobody when that person no longer writes in the workgroup; a suspended session is resumed for
-  it. The branch names, paths and file names it quotes stand on one line with their control characters and backslashes
-  escaped (ADR-083 section 1).
+  it. The branch names, paths and file names it quotes stand on one line, escaped as ADR-083 section 1 says.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).
