@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -52,6 +53,14 @@ NEWER = "0193000c-0000-7000-8000-0000000000a3"
 BOB_TASK = "0193000c-0000-7000-8000-0000000000b1"
 BOB_MAIN = "0193000c-0000-7000-8000-0000000000b2"
 PAIRING = "0193000c-0000-7000-8000-0000000000a4"
+
+
+def pairing_of(sid: str) -> str:
+    """The pairing that claims a session's orchestrator: `PAIRING` for `MAIN`, a distinct one for every other session
+    (`runner.orchestrator.pairing_id` is unique)."""
+    return PAIRING if sid == MAIN else str(uuid.uuid5(uuid.UUID(PAIRING), sid))
+
+
 EVENT = "0193000c-0000-7000-8000-0000000000a5"
 LINKED_AT = "2026-11-21T12:00:00.000Z"
 OUTPUT_TS = "2026-11-25T10:00:00.000Z"
@@ -252,7 +261,7 @@ class Rig:
             )
             await records.update(conn, sid, state=state, vm_id=VM)
             if claimed:
-                await orchestrator_store.register(conn, sid, PAIRING, datetime(2026, 11, 25, tzinfo=UTC))
+                await orchestrator_store.register(conn, sid, pairing_of(sid), datetime(2026, 11, 25, tzinfo=UTC))
             found = await profiles._section(conn)
             listed = dict(found["sessions"]) if found is not None else {}
             listed[sid] = profile
