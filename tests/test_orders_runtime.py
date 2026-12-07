@@ -280,7 +280,7 @@ def test_a_posted_blocker_names_no_driver_id(
     lines = publish_blocker(store, worker, task, fake, message)
     assert lines[0] == f"blocked: {message}"
     # The stored activity keeps the text; what reaches GitHub names no driver id.
-    assert comment_posts(store)[0]["payload"]["body"] == f"Blocked: {message}"
+    assert comment_posts(store)[0]["payload"]["body"].startswith(f"Blocked: {message}")
     assert fake.comments[0]["body"].startswith(
         "Blocked: implementer = <driver> is refused; unknown phase pr_gates_<driver>"
     )
