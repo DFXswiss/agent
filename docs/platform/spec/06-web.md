@@ -1376,8 +1376,8 @@ A run whose own last event still says running while its operation is `failed` wi
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
 An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
-memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, the one place of the session page that offers
-it (the work VM panel shows the same runs without it, §12.3b): a button opens it below the card and only then reads it
+memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs
+(ADR-642): a button opens it below the card and only then reads it
 (`GET /v1/monitoring/job`, rights of the session's workgroup): the hub's peak, highest pressure and most cores
 (`summary`, E-58), a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's MemAvailable,
 of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job without a

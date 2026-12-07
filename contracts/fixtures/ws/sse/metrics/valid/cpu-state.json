@@ -20,7 +20,13 @@
         "cpu_busy_ratio": 0.6,
         "cpu_psi_some_avg10": 1.0,
         "cpu_probe": "ok",
-        "cpu_job_busy_ratio": 0.8
+        "cpu_job_busy_ratio": 0.8,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.75,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       },
       "cpu_state": "tight"
     }

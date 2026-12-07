@@ -51,20 +51,17 @@ export function useSummaryText(): (summary: TestSummary | null) => string | null
   };
 }
 
-/**
- * A test run with its result; `log` is the button of its log (or null), `memory` its memory timeline (only the chat
- * item passes it: the work VM panel shows the same runs on the same page, 06-web.md section 12.3b).
- */
+/** A test run with its result; `log` is the button of its log (or null), `memory` the button of its memory timeline. */
 export function TestRunView({
   run,
   at,
   log,
-  memory = null,
+  memory,
 }: {
   readonly run: TestRun;
   readonly at: number;
   readonly log: ReactNode;
-  readonly memory?: ReactNode;
+  readonly memory: ReactNode;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();

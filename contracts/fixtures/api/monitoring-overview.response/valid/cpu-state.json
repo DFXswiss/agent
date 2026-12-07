@@ -24,8 +24,24 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
-      }
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
+      },
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null
     }
   ],
   "vms": [
@@ -47,7 +63,13 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       },
       "cpu_state": null
     }
@@ -72,7 +94,9 @@
         "context_window_tokens": 128000,
         "last_provider": "DeepSeek",
         "updated_at": "2026-11-21T12:00:05.250Z"
-      }
+      },
+      "vm_id": null,
+      "context_share": null
     }
   ],
   "workvms": [
@@ -102,10 +126,21 @@
         "cpu_psi_some_avg10": 25.31,
         "cpu_psi_some_total_usec": 123456789,
         "load1": 3.9,
-        "cpu_probe": "ok"
+        "cpu_probe": "ok",
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       },
       "stale": false,
       "cpu_state": "full"
     }
-  ]
+  ],
+  "summary": {
+    "capacity_low": 0,
+    "memory_alarms": 0,
+    "unassigned": 1
+  }
 }

@@ -77,19 +77,19 @@ export function ResourcesLine({ resources }: { readonly resources: WorkvmResourc
 }
 
 /**
- * A job with its state and output; `log` is the button of its full log (or null), `memory` its memory timeline (only
- * the chat item passes it: the work VM panel shows the same jobs on the same page, 06-web.md section 12.3b).
+ * A job with its state and output; `log` is the button of its full log (or null), `memory` the button of its memory
+ * timeline (null for a dedicated Mac's job, which records none).
  */
 export function RunView({
   run,
   at,
   log,
-  memory = null,
+  memory,
 }: {
   readonly run: WorkvmRun;
   readonly at: number;
   readonly log: ReactNode;
-  readonly memory?: ReactNode;
+  readonly memory: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const seconds = useSeconds();
