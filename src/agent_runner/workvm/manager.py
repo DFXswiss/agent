@@ -117,7 +117,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, full_suite, jobs, public_ci, records, resources, sync
+from agent_runner.workvm import firewall, full_suite, image, jobs, public_ci, records, resources, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -167,6 +167,14 @@ NO_BOUNDARY = (
 )
 """The message when the boundary check fails (HOT-57): the real reason instead of `NOT_READY`."""
 NO_VM = "No work VM: request one with request_operation type workvm.request."
+UNCLAIMED_SECONDS = 120.0
+"""How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
+MIRRORING = (
+    "The workspace is still being mirrored into the work VM (this mirror takes longer than the call may wait, for"
+    " example the first one of a large workspace); the command was not started. Call workvm_exec again with the same"
+    " command: the mirror goes on meanwhile, and the command then starts on the workspace as it was at this call (files"
+    " you change before that reach the VM with the next workvm_exec or workvm_sync)."
+)
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
@@ -371,6 +379,8 @@ class SlotState:
     """The idle cores of the admission's last CPU measurement (None before the first)."""
     waited_s: Mapping[str, float] = field(default_factory=dict)
     """The longest wait per kind with a waiting request (the alarm `agent-runner-admission-wait`)."""
+    image_outdated: int = 0
+    """1 when the `ready` work image was built from other sources than the runner's own (`image.freshness`, HOT-60)."""
     boundary_ok: bool = True
     """The boundary holds (filter and watcher, `Deps.boundary_holds`: a watcher missing only for a short time still
     counts, HOT-57; `agent_runner_workvm_boundary_ok`)."""
@@ -414,6 +424,8 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
+    image_tag: str | None = None
+    """The source tag of the runner's own `images/` tree (`image.own_tag`, HOT-60); None: the image is not compared."""
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
     """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
     what held it back)."""
@@ -505,6 +517,33 @@ class Starting:
     larger start: a call resizing it answers the cancellation and starts the scope no more (`_implicit`)."""
 
 
+@dataclass
+class ExecMirrors:
+    """The mirrors of `workvm_exec` that may outlast their call (`WorkVms._push_within`, HOT-60)."""
+
+    background: set[asyncio.Task[dict[str, int]]] = field(default_factory=set)
+    """Every mirror still running."""
+    pushing: dict[tuple[str, str], asyncio.Task[dict[str, int]]] = field(default_factory=dict)
+    """The mirror in flight per (work VM, session): a repetition joins it."""
+    answered: set[asyncio.Task[dict[str, int]]] = field(default_factory=set)
+    """Mirrors whose call answered `MIRRORING` before they ended."""
+    unclaimed: dict[tuple[str, str], tuple[dict[str, int], float, str]] = field(default_factory=dict)
+    """Per (work VM, session): the result of such a mirror once it ended, when (`time.monotonic`), and the command of
+    the call that began that mirror."""
+    commands: dict[asyncio.Task[dict[str, int]], str] = field(default_factory=dict)
+    """Per mirror still running: the command of the call that began it (a repetition is the same command)."""
+
+    def owed(self, key: tuple[str, str], command: str) -> bool:
+        """A mirror of (work VM, session) that a call of `command` answered `MIRRORING` for runs or waits for its
+        repetition: the repetition starts on it, whatever its `sync` and whatever another session did meanwhile. A
+        mirror whose call has not answered yet is not owed (a concurrent call with `sync: none` does not wait)."""
+        running = self.pushing.get(key)
+        if running is not None and running in self.answered and self.commands.get(running) == command:
+            return True
+        kept = self.unclaimed.get(key)
+        return kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS
+
+
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
 """The implicit start the current asyncio task runs (set by `WorkVms._start`), so the queue can name its ticket."""
 
@@ -554,8 +593,16 @@ async def _no_slow_start(_target: str, _seconds: int, _held_back: str) -> None:
 
 
 class WorkVms:
+    outdated: str | None = None
+    """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
     alarms: set[asyncio.Future[None]]
     """Alarms of slow starts being raised (`_slow_start`, kept until they end)."""
+
+    @cached_property
+    def mirrors(self) -> ExecMirrors:
+        """The mirrors of `workvm_exec` that may outlast their call (`_push_within`, HOT-60)."""
+        return ExecMirrors()
+
     step_failures = 0
     """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
     `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
@@ -1264,6 +1311,7 @@ class WorkVms:
             unresponsive=self.unresponsive(),
             cpu_idle_cores=None if self.deps.admission.sample is None else self.deps.admission.sample.idle_cores,
             waited_s=self.deps.admission.oldest_wait(),
+            image_outdated=int(await self.image_check() is not None),
             boundary_ok=total == 0 or await self._boundary_holds(),
         )
 
@@ -1525,6 +1573,27 @@ class WorkVms:
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
             await self.deps.sleep(0.5)
+
+    async def image_check(self) -> str | None:
+        """Compare the `ready` work image with the runner's own sources (`image.freshness`, HOT-60): an image built
+        from other `images/` lacks the VM side of the runner's fixes (HOT-45 never reached the VMs). The image is used
+        all the same; the alarm is the log line `runner.alert workvm_image_outdated` (once per image) and the gauge
+        `agent_runner_workvm_image_outdated`; the root maintenance builds a new one. Returns the outdated image's name
+        (None: current, no image yet or no own tag). Runs at the daemon's start (`reconcile`) and with every look at the
+        slots (`slot_state`)."""
+        tag = self.deps.image_tag
+        ready = None if tag is None else await records.ready_image(self.deps.db)
+        if tag is None or image.freshness(tag, ready) != image.OUTDATED:
+            self.outdated = None
+            return None
+        assert ready is not None
+        if self.outdated != ready:
+            self.deps.log(
+                f"runner.alert workvm_image_outdated image={ready} image_tag={image.tag_of(ready) or 'none'}"
+                f" source_tag={tag}: rebuild it with `agent-runner workvm image build`"
+            )
+        self.outdated = ready
+        return ready
 
     def _result(self, vm: WorkVm, *, created: bool, started: datetime, choice: Choice | None = None) -> dict[str, Any]:
         ready_ms = max(0, int((self.deps.now() - started).total_seconds() * 1000))
@@ -2332,6 +2401,8 @@ class WorkVms:
         await self._delete_orphans("reconcile")
         self.left = failed
         self.reconciled = not failed
+        # an outdated work image is named at every start of the daemon (HOT-60); never the end of the reconciliation
+        await self._step("reconcile", "image_check", self.image_check())
 
     async def _take_up(self, vm: WorkVm, statuses: dict[str, str] | None) -> None:
         """Take one leftover VM up again, or delete it: reason `restart`, or for a deletion the restart cut off the
@@ -2430,7 +2501,11 @@ class WorkVms:
         `limactl clone` wrote into). The pool entries are read before the rows: an assignment turns an entry into a row
         in one transaction, so its name is in one of the two reads. No lock is held, so starts and the admission of
         workgroup VMs never wait for the listings. When Lima fails on every slot, that failure is noted for the alarm of
-        the pass (`failplace.note`)."""
+        the pass (`failplace.note`).
+
+        In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
+        deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
+        unless a live row or pool entry still names that image (its start may clone from it right now)."""
         listed: list[tuple[int, Lima, list[Instance]]] = []
         refused: list[LimaError] = []
         for slot in range(self.deps.settings.slots):
@@ -2442,28 +2517,34 @@ class WorkVms:
                 refused.append(error)
         if refused and not listed:
             note(refused[-1])
-        known = {entry.lima_name for entry in await records.pool(self.deps.db)}
-        known |= {vm.lima_name for vm in await records.live(self.deps.db)}
+        pool = await records.pool(self.deps.db)
+        live = await records.live(self.deps.db)
+        known = {entry.lima_name for entry in pool} | {vm.lima_name for vm in live}
+        in_use = {entry.image for entry in pool} | {vm.image for vm in live}
+        bases = {image.base_suffix(name) for name in await records.retired_images(self.deps.db) if name not in in_use}
         deleted = 0
         for slot, lima, instances in listed:
             marker = lima.prefix + "wvm-"
             for instance in instances:
                 if instance.name.startswith(marker) and instance.name not in known:
                     deleted += await self._delete_orphan(step, slot, lima, instance.name)
+                elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
+                    await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         return deleted
 
-    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str) -> int:
+    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str, kind: str = "orphan") -> int:
+        """Delete one instance of the slot (`kind`: `orphan`, or `base` of a retired image); 1 when it was deleted."""
         try:
             if not await asyncio.to_thread(lima.delete, name):
                 return 0  # gone meanwhile: nothing was deleted here
         except LimaError as error:
-            self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
+            self.deps.log(f"runner.workvm {kind}_delete_failed slot={slot} {failure(error)}")
             return 0
         except Exception as error:
             self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
             return 0
-        self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        self.deps.log(f"runner.workvm {kind}_deleted slot={slot}")
         return 1
 
     # -- tool calls --------------------------------------------------------------------------------------------
@@ -2881,11 +2962,19 @@ class WorkVms:
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
         # the first job on a VM that replaced a smaller one gets the workspace even with `sync: none` (ADR-390): the
-        # new VM's /workspace is empty
-        if arguments.get("sync", "to_vm") == "to_vm" or choice.reason == resources.ENLARGED:
-            pushed = await self.push(env, vm, session, ".")
-            synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
+        # new VM's /workspace is empty; the mirror is waited for within the guest's budget (`_push_within`, HOT-60).
+        # A repetition of a call that answered `MIRRORING` starts on its mirror even when another session's job took
+        # the `enlarged` mark meanwhile (review of HOT-60): its command never runs on a half-filled /workspace.
         command = str(arguments["command"])
+        if (
+            arguments.get("sync", "to_vm") == "to_vm"
+            or choice.reason == resources.ENLARGED
+            or self.mirrors.owed((vm.id, session.id), command)
+        ):
+            pushed = await self._push_within(
+                env, vm, session, float(arguments.get("wait_seconds", 30)), begun, command=command
+            )
+            synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         body = choice.body()
         self.deps.log(
             f"runner.workvm sized workvm_id={vm.id} size={choice.size} reason={choice.reason}"
@@ -2911,6 +3000,64 @@ class WorkVms:
             result["synced"] = synced
         result["resources"] = body
         return result
+
+    async def _push_within(
+        self, env: Any, vm: WorkVm, session: LocalSession, requested: float, begun: float, *, command: str
+    ) -> dict[str, int]:
+        """The mirror of a `workvm_exec`, waited for only within the guest's budget of the call (HOT-60). Before, a
+        mirror that outlasted it (the first mirror of a large workspace, a start of the VM on the way) let the guest
+        answer `timeout` and the command started later all the same, unseen: a repetition ran it twice. Now the call
+        answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`).
+
+        A **repetition** - the same command of the same session - starts on that mirror (reviews of HOT-60): one still
+        running is waited for, and one that ended after its call answered (`unclaimed`, at most `UNCLAIMED_SECONDS`
+        old) is taken as it is - never a new full export each time, which could outlast every repetition. The command
+        then runs on the workspace as it was at the first call (said in `MIRRORING`). Any other command gets a mirror
+        of its own (after the running one, `push` holds the mirror lock), so it never runs on an outdated copy. A mirror
+        counts as a call in progress of its VM until it ends, so no idle stop tears the VM down under it."""
+        key = (vm.id, session.id)
+        mirrors = self.mirrors
+        running = mirrors.pushing.get(key)
+        if running is not None and not running.done() and mirrors.commands.get(running) == command:
+            done, _ = await asyncio.wait({running}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
+            if not done:
+                raise CallFailed("unavailable", MIRRORING)
+            mirrors.unclaimed.pop(key, None)
+            return running.result()  # a failed mirror raises here, as for a call of its own
+        kept = mirrors.unclaimed.pop(key, None)
+        if kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
+            return kept[0]
+        task = asyncio.ensure_future(self.push(env, vm, session, "."))
+        mirrors.commands[task] = command
+        mirrors.pushing[key] = task
+        mirrors.background.add(task)
+        self.calls[vm.id] += 1
+        task.add_done_callback(partial(self._background_done, key, vm.id))
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
+        if not done:
+            self.deps.log(f"runner.workvm push_continues workvm_id={vm.id} session_id={session.id}")
+            mirrors.answered.add(task)  # its call answered without it: its result waits for the repetition
+            raise CallFailed("unavailable", MIRRORING)
+        return task.result()
+
+    def _background_done(self, key: tuple[str, str], workvm_id: str, task: asyncio.Task[dict[str, int]]) -> None:
+        mirrors = self.mirrors
+        mirrors.background.discard(task)
+        latest = mirrors.pushing.get(key) is task  # no later mirror of the VM and session began meanwhile
+        if latest:
+            del mirrors.pushing[key]
+        self.calls -= Counter({workvm_id: 1})
+        unclaimed = task in mirrors.answered
+        mirrors.answered.discard(task)
+        command = mirrors.commands.pop(task, "")
+        if task.cancelled():
+            return
+        if (error := task.exception()) is not None:
+            code = error.code if isinstance(error, RunnerError) else type(error).__name__
+            self.deps.log(f"runner.workvm push_failed error={code}")
+        elif unclaimed and latest:
+            # kept for a repetition of the very command whose call began this mirror (review 2 of HOT-60)
+            mirrors.unclaimed[key] = (task.result(), time.monotonic(), command)
 
     async def _browse(
         self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any], begun: float
@@ -3098,7 +3245,9 @@ class WorkVms:
         files, size = len(plan.changed), 0
         if plan.changed or plan.deleted:
             packed = exported.with_name(exported.name + ".push")
-            files, size = await bulkio.run(sync.write_push_tar, exported, plan, packed, "" if root == "." else root)
+            # names relative to ROOT: the helper applies below /workspace/ROOT (HOT-60: with `root` as the prefix too,
+            # a `path` landed in /workspace/<path>/<path>/)
+            files, size = await bulkio.run(sync.write_push_tar, exported, plan, packed, "")
             shell = self.deps.shell_for(vm)
             applied = await shell(
                 ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096

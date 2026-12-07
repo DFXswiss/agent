@@ -23,6 +23,16 @@
         "vms_max": 0
       },
       "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": 16,
       "assigned_wgs": [
         "01930002-0000-7000-8000-000000000002"
       ],

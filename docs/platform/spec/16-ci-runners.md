@@ -1400,7 +1400,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
-   ([E-57](../KONZEPT.md#e-57), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
+   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment

@@ -63,12 +63,6 @@ async function expectEventTimes(times: Locator, minimum: number): Promise<void> 
   for (const text of await times.allTextContents()) expect(text.trim()).toMatch(EVENT_TIME);
 }
 
-/** An entry of the "More" sheet of the bottom navigation. */
-async function more(page: Page, id: string): Promise<void> {
-  await page.getByTestId('shell.bottom.more').tap();
-  await page.getByTestId(`shell.more.${id}`).tap();
-}
-
 test.describe.configure({ mode: 'serial' });
 
 test('@E2E-29 @R-6.6 @R-P.5 @needs-vm smartphone: login, first task, chat, terminal, whiteboard and notifications', async ({
@@ -133,8 +127,10 @@ test('@E2E-29 @R-6.6 @R-P.5 @needs-vm smartphone: login, first task, chat, termi
   await expect(page.getByTestId('terminal.position.time')).toHaveText(EVENT_TIME, { timeout: 30_000 });
   await expectFits(page, 'terminal history');
 
-  // Whiteboard of the org through the "More" sheet: a new entry with its absolute time.
-  await more(page, 'whiteboard');
+  // Whiteboard of the org, a page of the category "Tasks" (ADR-642): the bar's Tasks, then the category's
+  // sub-navigation; a new entry with its absolute time.
+  await page.getByTestId('shell.bottom.tasks').tap();
+  await page.getByTestId('shell.subnav.whiteboard').tap();
   await expect(page).toHaveURL(new RegExp(`/o/${onboarded.org}/whiteboard$`));
   await page.getByTestId('whiteboard.create').tap();
   await expectFits(page, 'whiteboard editor');
