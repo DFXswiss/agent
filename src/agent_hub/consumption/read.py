@@ -6,7 +6,13 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
 
 - **AI**: the counters of `usage_counter` (requests; input, output, cache-read, cache-write and thinking tokens;
   `tokens` is input + output + cache read + cache write, as the charges count them); per model from
-  `usage_model_counter`, and what no model was reported for as one row with `model_id` null.
+  `usage_model_counter`, and what no model was reported for as one row with `model_id` null. The summary also names
+  `cache_tokens` (cache read + cache write) and `context_share`: the share of its context window the current main
+  session's last request filled (the newest session of depth 0, as the task row's `main_session_id`), null without
+  its counter or a known window - the figures of the chat's usage strip (06-web.md section 5.2).
+  `agent_hub.consumption.totals.usage_totals` computes them, with the input and output tokens, the comparison value
+  and its bases, for this summary, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of the `session` frame
+  after each `usage` item, so the strip never reads this whole answer and every client shows the same numbers.
 - **Cost**, two figures kept apart: `charged_micro_usd`, the real charges of `hub.charge` (0 for work on a
   subscription or an own key), and `value_micro_usd`, the counters' `cost_micro_usd` with its `cost_basis`
   (`provider`, `list_price`, `subscription_equivalent`): a comparison value, never money spent.
@@ -25,7 +31,9 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   `agent_hub.consumption.prices`; the egress of the rollups after the fold cursor is added live, at the price of each
   bucket's start): per resource its quantity in the price's unit, the priced amount and the quantity no price was in
   force for (left out of the total, shown "without a price"). `held_ms` is the VM time the sessions bore. A comparison
-  value at market prices - never money spent, never the charges.
+  value at market prices - never money spent, never the charges. Its `vcpu` and `memory` quantities (vCPU-hours and
+  GiB-hours) are the task's one reserved-capacity figure; `sizes` names the cores, MiB and disk GiB of each work VM
+  size (the table of `agent_hub.consumption.outbox`), so a client shows a test run's size without a table of its own.
 - **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the Claude subscriptions that
   served it with their figures, the one in use now and the tokens no subscription holds
   (`agent_hub.subscriptions.sessions`).
@@ -44,6 +52,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.consumption import prices
+from agent_hub.consumption.outbox import SIZE_CAPACITY
+from agent_hub.consumption.totals import STRIP, usage_totals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
@@ -61,6 +71,10 @@ ROWS_MAX = 1000
 GIB = 2**30
 AI = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+SIZES = {
+    size: {"cpus": cpus, "memory_mib": memory, "disk_gib": disk} for size, (cpus, memory, disk) in SIZE_CAPACITY.items()
+}
+"""The capacity each work VM size reserves (`sizes` of the answer; the one table of `agent_hub.consumption.outbox`)."""
 _SUMMED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
 _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 
@@ -356,8 +370,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
     sessions: list[dict[str, Any]] = []
     reserved_total, reserved_of = reserved(connection, task)
     total_ai = dict.fromkeys(AI, 0)
-    value = charged = runtime = 0
-    bases: set[str] = set()
+    charged = runtime = 0
     accesses: dict[UUID, served.Of] = {}
     for row in connection.execute(_SESSIONS, (task,)).fetchall():
         session_id, parent, depth, state, model, created, ended, access = row[:8]
@@ -368,9 +381,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
         figures = own.get(session_id)
         for name in AI:
             total_ai[name] += ai[name]
-        value, charged, runtime = value + cost, charged + paid, runtime + max(ms, 0)
-        if basis is not None:
-            bases.add(basis)
+        charged, runtime = charged + paid, runtime + max(ms, 0)
         sessions.append(
             {
                 "session_id": str(session_id),
@@ -399,6 +410,9 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
     for _session, figures in entities.values():
         every = combine(every, figures)
     ai_total = _ai(total_ai[name] for name in AI)
+    # the usage strip's figures from the one function that also serves the task and the `session` frame
+    strip = usage_totals(connection, task)
+    value = strip["value_micro_usd"]
     body: dict[str, Any] = {
         "task_id": str(task),
         "at": format_time(now),
@@ -408,8 +422,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
             "sessions": len(sessions),
             "workvms": len(workvms),
             **ai_total,
-            "value_micro_usd": value,
-            "value_bases": sorted(bases),
+            **{name: strip[name] for name in STRIP},
             "charged_micro_usd": charged,
             "runtime_ms": runtime,
             "workvm_measured_ms": sum(int(figures["measured_seconds"]) for _id, _s, figures in workvms) * 1000,
@@ -420,6 +433,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
         "models": _models(connection, task, ai_total, value),
         "sessions": shown,
         "workvms": [_workvm_json(*item) for item in workvms[:ROWS_MAX]],
+        "sizes": SIZES,
     }
     if len(sessions) > ROWS_MAX or len(workvms) > ROWS_MAX:
         body["truncated"] = True

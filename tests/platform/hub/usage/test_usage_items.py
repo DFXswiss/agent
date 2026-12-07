@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import platform_work
 from tests.platform.hub.conftest import contracts_registry
@@ -39,6 +40,17 @@ def test_usage_adds_the_delta_and_publishes_the_counters(meter: Meter, published
     assert sent[-1]["session"]["session_id"] == session
     assert sent[-1]["usage"]["cost_micro_usd"] == 2000
     assert {str(entry.audience.id) for entry in published.items() if entry.frame == "session"} == {meter.desk.org}
+    # and the task totals of the chat's usage strip, computed once per item by the hub: no client reads them
+    assert [frame["task_usage"]["value_micro_usd"] for frame in sent] == [1500, 2000]
+    assert sent[-1]["task_usage"] == {
+        "input_tokens": 200,
+        "output_tokens": 40,
+        "cache_tokens": 16,
+        "value_micro_usd": 2000,
+        "value_bases": ["list_price"],
+        "context_share": 5000 / 200000,
+        "updated_at": format_time(now),
+    }
 
 
 def test_usage_counts_per_model(meter: Meter) -> None:

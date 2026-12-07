@@ -19,6 +19,10 @@
           "runtime_micro_usd": {
             "$ref": "../common.json#/$defs/count"
           },
+          "total_micro_usd": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "tokens_micro_usd + runtime_micro_usd"
+          },
           "tokens": {
             "$ref": "../common.json#/$defs/count"
           },
@@ -30,6 +34,7 @@
           "session_id",
           "tokens_micro_usd",
           "runtime_micro_usd",
+          "total_micro_usd",
           "tokens",
           "runtime_ms"
         ],
