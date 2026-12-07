@@ -35,7 +35,7 @@ import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { currentKey, type OwnKey, ownKeys } from './records';
+import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -572,12 +572,12 @@ async function changeOnce(
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id)) ?? refuse('not_found');
-  const keys = await ownKeys(context, userId, identity);
-  const opened = await openSubscription(context, id, answer, keys);
+  const owned = await listOwnKeys(context, userId, identity);
+  const opened = await openSubscription(context, id, answer, owned.keys);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
   const body = { ...opened.body };
   edit(body);
-  const latest = keys[0]!; // the key that opened the record is one of them
+  const latest = sealingKey(context.store, owned);
 
   const version = opened.header.version as number;
   const header = newHeader({

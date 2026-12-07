@@ -6,6 +6,7 @@ where their history ends, and which records the re-signer opens. The flows aroun
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -52,10 +53,18 @@ def hub_rows(reasons: dict[str, str | None]) -> Any:
 
 
 REPLACED = {"bot": "replaced", "bot2": "replaced", "bot3": None}
+VOUCHED = 1
+"""The one epoch the user, the actor or an active agent wrapped to the actor in these tests (`vouched_epochs`)."""
+
+
+def vouched(_logs: Sequence[VerifiedLog]) -> set[int]:
+    return {VOUCHED}
 
 
 def resigner(*logs: VerifiedLog, reasons: dict[str, str | None] = REPLACED) -> Resigner:
-    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: list(logs), call=hub_rows(reasons))
+    account: Any = SimpleNamespace(
+        user_id=ALICE, all_user_logs=lambda: list(logs), call=hub_rows(reasons), vouched_epochs=vouched
+    )
     return Resigner(account)
 
 
@@ -175,9 +184,10 @@ def test_a_revocation_before_the_replacement_wins_a_clean_up_after_it_does_not()
 
 def test_the_hint_names_the_repair_only_for_what_the_rule_re_signs() -> None:
     found = resigner(verified(chain()))
-    record = {"header": {"author": v.pid("bot"), "ts": v.ts(0)}}
+    record = {"header": {"author": v.pid("bot"), "ts": v.ts(0), "epoch": VOUCHED}}
     assert found.hint(record) == {"next": REPAIR}
-    assert found.hint({"header": {"author": v.pid("bob"), "ts": v.ts(0)}}) == {}
+    assert found.hint({"header": {"author": v.pid("bot"), "ts": v.ts(0), "epoch": VOUCHED + 1}}) == {}
+    assert found.hint({"header": {"author": v.pid("bob"), "ts": v.ts(0), "epoch": VOUCHED}}) == {}
     assert found.hint({"header": "not a header"}) == {}
     assert found.hint(None) == {}
 
@@ -197,21 +207,35 @@ def test_the_resigner_opens_only_what_a_replaced_agent_signed_within_its_history
         logs.append(1)
         return [log]
 
-    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=user_logs, call=hub_rows(REPLACED))
+    judged: list[list[VerifiedLog]] = []
+
+    def vouched_epochs(over: Sequence[VerifiedLog]) -> set[int]:
+        judged.append(list(over))
+        return {VOUCHED}
+
+    account: Any = SimpleNamespace(
+        user_id=ALICE, all_user_logs=user_logs, call=hub_rows(REPLACED), vouched_epochs=vouched_epochs
+    )
     found = Resigner(account)
     key = v.identity("bot").sig_public()
-    assert found.key(v.pid("bot"), v.ts(0)) == key
-    assert found.key(v.pid("bot"), v.ts(1)) == key  # up to the replacement itself
+    assert found.key(v.pid("bot"), v.ts(0), VOUCHED) == key
+    assert found.key(v.pid("bot"), v.ts(1), VOUCHED) == key  # up to the replacement itself
     # the two signers' clocks may differ by `SKEW`: a record signed within it still belongs to the history
-    assert found.key(v.pid("bot"), format_time(parse_time(v.ts(1)) + SKEW)) == key
-    assert found.key(v.pid("bot"), v.ts(7)) is None  # signed after it was replaced
-    assert found.key(v.pid("bot"), "yesterday") is None
-    assert found.key(v.pid("bot"), None) is None
-    assert found.key(v.pid("bot3"), v.ts(0)) is None  # the active agent: the reader's rule covers it
-    assert found.key(v.pid("bob"), v.ts(0)) is None
-    assert found.key(None, v.ts(0)) is None
+    assert found.key(v.pid("bot"), format_time(parse_time(v.ts(1)) + SKEW), VOUCHED) == key
+    assert found.key(v.pid("bot"), v.ts(7), VOUCHED) is None  # signed after it was replaced
+    assert found.key(v.pid("bot"), "yesterday", VOUCHED) is None
+    assert found.key(v.pid("bot"), None, VOUCHED) is None
+    assert found.key(v.pid("bot3"), v.ts(0), VOUCHED) is None  # the active agent: the reader's rule covers it
+    assert found.key(v.pid("bob"), v.ts(0), VOUCHED) is None
+    assert found.key(None, v.ts(0), VOUCHED) is None
+    # only under an epoch the user, the actor or an active agent wrapped to the actor (ADR-082 section 9.15)
+    assert found.key(v.pid("bot"), v.ts(0), VOUCHED + 1) is None
+    assert found.key(v.pid("bot"), v.ts(0), None) is None
+    assert found.key(v.pid("bot"), v.ts(0), True) is None  # `True == 1`, but no epoch
+    assert found.key(v.pid("bot"), v.ts(0), str(VOUCHED)) is None
     assert logs == [1]  # the logs are read once
-    assert resigner().key(v.pid("bot"), v.ts(0)) is None  # no verified log: nobody
+    assert judged == [[log]]  # the vouched epochs are judged once, over the same logs
+    assert resigner().key(v.pid("bot"), v.ts(0), VOUCHED) is None  # no verified log: nobody
 
 
 def test_the_hub_must_name_the_agent_revoked_for_being_replaced() -> None:

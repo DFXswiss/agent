@@ -12,7 +12,7 @@ import { signCert } from '../../../src/core/crypto/agent';
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
-import { listOwnKeys, ownKeys } from '../../../src/core/credentials/records';
+import { currentKey, listOwnKeys, ownKeys, putCredential, sealingKey } from '../../../src/core/credentials/records';
 import { credentialKey, formerAgentKey, selfWrapperKey } from '../../../src/core/github/connection';
 import { ownCredentialKey } from '../../../src/core/jobs/catch-up';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
@@ -38,7 +38,7 @@ import { verifyPlatformLog } from '../../../src/core/log/platform';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { Prefs } from '../../../src/core/account/prefs';
 import { createStore } from '../../../src/core/store';
-import { setSession } from '../../../src/core/store/slices/me';
+import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
 import {
@@ -666,6 +666,38 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     // with every log verified the agent is active: the rotation builds on its epoch
     t.client.on('GET /v1/me', me([{ org_id: t.org }]));
     expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 3 });
+  });
+
+  it("seals nothing under an epoch only the user's agent wrapped while a log is blocked", async () => {
+    const { t, bot } = await withAgent();
+    const key2 = Secret.of(new Uint8Array(32).fill(2));
+    t.hub.wraps.push(await agentSelfWrap(t, bot, 2, key2));
+    t.hub.epoch = 2;
+    const org = (id: string) => ({ org_id: id, default_wg: `${id} wg`, private: false, role: 'member', name: id });
+    setProfile(t.store, { orgs: [org(t.org), org('a blocked org')] });
+    // the log of another org of the user is blocked: it may revoke the agent, so no record goes under its epoch 2
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    const owned = await listOwnKeys(t.context, t.me.id, t.me.identity);
+    expect([owned.keys[0]!.epoch, owned.userEpoch]).toEqual([2, 1]);
+    const refused = async (run: () => unknown) => {
+      try {
+        await run();
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+      return 'none';
+    };
+    expect(await refused(() => sealingKey(t.store, owned))).toBe('epoch_stale');
+    expect(await refused(() => currentKey(t.context, t.me.id, t.me.identity))).toBe('epoch_stale');
+    expect(await refused(() => putCredential(t.context, 'anthropic_api_key', API_KEY))).toBe('epoch_stale');
+    expect(t.client.of('PUT /v1/me/credentials/anthropic_api_key')).toEqual([]);
+    // an epoch the user wrapped itself needs no verdict: with a blocked log the user's own newest epoch is built on
+    expect(sealingKey(t.store, { keys: owned.keys.slice(1), userEpoch: 1 }).epoch).toBe(1);
+    // with every log verified the agent is active: records go under its epoch
+    setProfile(t.store, { orgs: [org(t.org)] });
+    expect(sealingKey(t.store, owned).epoch).toBe(2);
+    expect(await putCredential(t.context, 'anthropic_api_key', API_KEY)).toBe(1);
+    expect(t.hub.records.get('anthropic_api_key')!.record.header.epoch).toBe(2);
   });
 
   it("deletes a record under an epoch a removed agent wrapped above the user's newest, never re-signs it", async () => {

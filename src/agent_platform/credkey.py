@@ -30,9 +30,10 @@ withholds a rotation the logs owe, as it can by refusing the rotation request; i
 new key reach a device the verified logs do not entitle. A loss is handled once: like the browser per sign-in, the tool
 keeps the keys of the losses a rotation handled with its pairing (`handled_losses` in `state.json`, the newest
 `HANDLED_MAX`), so the checks around every writing command (`upkeep`) do not rotate again for the same loss. `--force`
-rotates without a loss. An epoch a rotation found above the bound is kept in `state.json` (`beyond_epochs`,
-`Account.remember_beyond`): the rotation's own new epoch raises the bound, and that epoch stays above it, so neither
-the further steps nor `follow_replacements` re-sign a record under it (ADR-082 section 9.15).
+rotates without a loss. The rotation's own new epoch (or another client's) raises the bound above such an epoch, so it
+opens again for what is still sealed under it; neither the further steps nor `follow_replacements` re-sign a record
+under it, because they re-sign only under an epoch the user, the actor or an active agent wrapped to the actor
+(`Account.vouched_epochs`, ADR-082 section 9.15).
 
 The rotation: a fresh `CK_{e+1}`, wrapped for the user, the user's active agents and every device entitled now; every
 record re-encrypted by the actor under it (same ID and kind, `version + 1`; a record of an agent of the user, also of
@@ -387,9 +388,6 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             ts=ts,
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    if split.beyond:
-        # kept before the new epoch raises the bound: these epochs stay above it, so no further step re-signs under them
-        account.remember_beyond(split.beyond)
     account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
     account.refresh_wraps()
     remember_handled(account, _every(groups))

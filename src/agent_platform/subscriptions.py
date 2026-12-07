@@ -278,7 +278,7 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key

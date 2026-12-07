@@ -18,6 +18,7 @@ from agent_platform.account import Account, LogUnverifiable
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
+from agent_platform.resign import REPAIR, Replaced, Resigner
 from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -560,43 +561,50 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
         v.identity("bot6").kem, scope="cred", scope_id=ALICE, epoch=8, recipient=v.pid("bot6"), wrap=mine["wrap"]
     )
     assert parse_json(open_credential(key, record, v.identity("bot6").sig_public())) == {"key": "dummy-key"}
-    # the rotation keeps epoch 7 above the bound, also once its own epoch 8 raised the bound
-    assert account.state["beyond_epochs"] == [7]
+    # the rotation's own epoch 8 raises the bound: epoch 7 opens again for what is still sealed under it, and the
+    # pairing keeps nothing about it (ADR-082 section 9.15)
     account.call("GET", "/v1/wraps")["wraps"].append({**cred_wrap("bot6", 8), "created_at": "2026-12-04T10:00:00.000Z"})
     account.refresh_wraps()
     split = account.cred_split()
-    assert (set(split.kept), split.beyond) == ({1, 8}, {7})
-    assert set(account.cred_keys()) == {1, 8}
+    assert (set(split.kept), split.beyond) == ({1, 7, 8}, set())
+    assert "beyond_epochs" not in account.state
     # a record without a header, or with an epoch that is no number, is no record under that epoch: it blocks
     records["github"] = {"header": "not a header"}
     records["mailbox"] = {"header": {"epoch": [7]}}
     assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["github", "mailbox"]}
     assert deleted == ["personal_rules"]
     assert len(posted) == 1
-    # without that memory the rotation's own later epoch would open epoch 7 again
-    account.state["beyond_epochs"] = ["7", True]
-    assert set(account.cred_split().kept) == {1, 7, 8}
-    account.state["beyond_epochs"] = None
-    assert account.beyond_epochs() == set()
 
 
-def test_the_epochs_above_the_bound_are_kept_before_the_rotation_is_sent() -> None:
-    records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900)}
-    posted: list[Json] = []
-    deleted: list[str] = []
-    account = rotating_account(records, posted, deleted)
-    served = account.call
-
-    def unreachable(method: str, path: str, body: object | None = None) -> Json:
-        if (method, path) == ("POST", "/v1/me/credentials/rotate"):
-            raise PlatformError("hub_unreachable")
-        return served(method, path, body)
-
-    account.call = unreachable  # type: ignore[method-assign]
-    with pytest.raises(PlatformError):
-        credkey.rotate_credentials(account, force=True)
-    # whether or not the hub took the rotation, epoch 7 stays above the bound
-    assert account.state["beyond_epochs"] == [7]
+def test_no_record_is_re_signed_under_an_epoch_only_a_former_agent_wrapped() -> None:
+    """ADR-082 section 9.15: another client rotated first (the browser's epoch 8, wrapped by the user to this agent), so
+    the bound is above the epoch 7 only the former agent `bot` wrapped and epoch 7 opens again. The re-signer still
+    re-signs a record of `bot` only under an epoch the user, the actor or an active agent wrapped to the actor - on any
+    computer, without a memory of this pairing."""
+    account = rotating_account({}, [], [])
+    account.call("GET", "/v1/wraps")["wraps"].append(
+        {**cred_wrap("alice", 8), "created_at": "2026-12-04T11:00:00.000Z"}
+    )
+    account.refresh_wraps()
+    assert set(account.cred_keys()) == {1, 7, 8}
+    logs = list(account._logs.values())
+    assert account.vouched_epochs(logs) == {1, 8}
+    # an active agent's wrap vouches for its epoch, the actor's own as well
+    account.call("GET", "/v1/wraps")["wraps"].append({**cred_wrap("bot6", 9), "created_at": "2026-12-04T12:00:00.000Z"})
+    account.refresh_wraps()
+    assert account.vouched_epochs(logs) == {1, 8, 9}
+    # without any log, `bot` is revoked nowhere: its wrap would vouch - the re-signer never judges without every log
+    assert account.vouched_epochs([]) == {1, 7, 8, 9}
+    resigner = Resigner(account)
+    ended = datetime(2026, 12, 5, tzinfo=UTC)
+    resigner._found, resigner._logs = {v.pid("bot"): Replaced(v.identity("bot").sig_public(), ended)}, logs
+    signed = "2026-12-04T09:00:00.000Z"
+    assert resigner.key(v.pid("bot"), signed, 1) == v.identity("bot").sig_public()
+    assert resigner.key(v.pid("bot"), signed, 8) == v.identity("bot").sig_public()
+    assert resigner.key(v.pid("bot"), signed, 7) is None
+    record = former_record("personal_rules", {"text": "dummy rules"}, 7, 900)
+    assert resigner.hint(record) == {}
+    assert resigner.hint(former_record("personal_rules", {"text": "dummy rules"}, 1, 900)) == {"next": REPAIR}
 
 
 def test_the_rotation_waits_while_an_epoch_is_unjudged(monkeypatch: pytest.MonkeyPatch) -> None:

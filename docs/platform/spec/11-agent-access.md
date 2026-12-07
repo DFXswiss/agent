@@ -432,8 +432,9 @@ the user may send and the `CK` check; after it, catch-up wrapping of every org; 
 names what was done under `upkeep` (only when something was done or failed). In the `CK` check an org whose log does
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a
 loss a rotation handled is kept in `state.json` (`handled_losses`) and not rotated for again, like the browser's
-per-sign-in set; an epoch a rotation found above the bound of ADR-082 §9.15 is kept there too (`beyond_epochs`) and
-stays above the bound after the rotation's own new epoch, so no further step re-signs a record under it; while a log
+per-sign-in set; a further step re-signs a record of a replaced agent only under an epoch the user, the tool's agent
+or an active agent of the user wrapped to the tool's agent, never under one only a former agent wrapped (ADR-082
+§9.15, also after a later rotation of any client raised the bound above it); while a log
 of the user's orgs does not verify, an epoch above that bound makes the rotation wait (`reason: cred_epoch_unjudged`). A
 retry of `pair --wait` that finds the pairing gone after a claim was sent is `pairing_failed` with
 `reason: claim_lost` (the user disconnects that agent in the settings).

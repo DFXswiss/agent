@@ -11,6 +11,10 @@
 //   records nor as the current epoch, and only when it is not above the newest own epoch: a former agent never
 //   introduces an epoch (`beyond`, ADR-082 section 9.15). Wraps that do not verify or open, or of a stranger, are
 //   skipped.
+// - `sealingKey`/`currentKey`: the newest of those own epochs, which new and re-sealed records go under; one only an
+//   agent of the user wrapped above the user's own newest epoch only while the log of every org of the user is
+//   verified and not blocked (`logsIncomplete`: a missing or blocked log may hold that agent's revocation), else
+//   `epoch_stale` and nothing is sealed (ADR-082 section 9.15).
 // - `sealRecord`: the record of a body (`crypto/credential.ts`): header `{v, alg, id, owner, kind, version, epoch,
 //   author, ts}` + fresh salt and nonce, encrypted under `CK_epoch`, signed by the author.
 // - `openRecord`: owner = the user, kind as asked, author the user, a device the verified logs entitle to the user's
@@ -22,6 +26,7 @@
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
+import { meOrgs } from '../account/session';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
@@ -39,6 +44,8 @@ import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
+import { logsIncomplete } from '../store/slices/orgs';
+import type { Store } from '../store/store';
 
 export type CredentialKind =
   'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas';
@@ -347,9 +354,21 @@ export async function ownKeys(context: RequestsContext, userId: string, identity
   return (await listOwnKeys(context, userId, identity)).keys;
 }
 
-/** The newest own `CK`, or `epoch_stale` when none opens. */
+/** The own `CK` records are sealed under (module comment), or `epoch_stale`. */
+export function sealingKey(store: Store, owned: Pick<OwnKeys, 'keys' | 'userEpoch'>): OwnKey {
+  const latest = owned.keys[0] ?? refuse('epoch_stale');
+  if (latest.epoch > owned.userEpoch) {
+    // only an agent of the user wrapped it: whether that agent is still active is a verdict only over every log
+    const { me, orgs } = store.getState();
+    const ids = meOrgs(me.profile).map((item) => item.org_id);
+    if (logsIncomplete(orgs, ids)) refuse('epoch_stale');
+  }
+  return latest;
+}
+
+/** The own `CK` records are sealed under (`sealingKey`), or `epoch_stale` when none opens. */
 export async function currentKey(context: RequestsContext, userId: string, identity: Identity): Promise<OwnKey> {
-  return (await ownKeys(context, userId, identity))[0] ?? refuse('epoch_stale');
+  return sealingKey(context.store, await listOwnKeys(context, userId, identity));
 }
 
 // --- records ---

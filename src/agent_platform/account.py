@@ -37,7 +37,7 @@ Everything the tool uses is verified like a browser verifies it:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -490,10 +490,7 @@ class Account:
         verified log of the user's orgs revokes it. The bound is judged only while every log of the user's orgs is at
         hand, else every epoch above the bound is `unjudged`: a missing log may name an active agent the logs at hand do
         not list, whose newer epoch would raise the bound. The key of an epoch comes from its most trusted wrap: the
-        user's or the actor's, else an active agent's, else a former agent's. An epoch a rotation of this pairing found
-        above the bound (`beyond_epochs`) stays above it for a former agent's wrap, also once the rotation's own later
-        epoch raised the bound."""
-        retired = self.beyond_epochs()
+        user's or the actor's, else an active agent's, else a former agent's."""
         wraps = self._cred_wraps()
         own = (self.user_id, self.actor)
         bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
@@ -519,23 +516,19 @@ class Account:
         trust: dict[int, int] = {}
         for epoch, key, wrapper in wraps:
             rank = 2 if wrapper in own else 1 if wrapper in active else 0
-            if epoch <= bound and rank > trust.get(epoch, -1) and (rank > 0 or epoch not in retired):
+            if epoch <= bound and rank > trust.get(epoch, -1):
                 kept[epoch], trust[epoch] = (key, rank == 2), rank
-        above_bound = {epoch for epoch in foreign if epoch > bound or (epoch in retired and epoch not in kept)}
+        above_bound = {epoch for epoch in foreign if epoch > bound}
         return CredEpochs(kept, above_bound - unjudged, unjudged)
 
-    def beyond_epochs(self) -> set[int]:
-        """The `CK` epochs a rotation of this pairing found above the bound (`state.json`, `beyond_epochs`)."""
-        found = self.state.get("beyond_epochs")
-        if not isinstance(found, list):
-            return set()
-        return {epoch for epoch in found if isinstance(epoch, int) and not isinstance(epoch, bool)}
-
-    def remember_beyond(self, epochs: Iterable[int]) -> None:
-        """Keep the epochs a rotation found above the bound, every one of them (`cred_split`)."""
-        known = self.beyond_epochs()
-        self.state["beyond_epochs"] = sorted(known | set(epochs))
-        self.home.save(self.state)
+    def vouched_epochs(self, logs: Sequence[VerifiedLog]) -> set[int]:
+        """The `CK` epochs with a wrap to the actor made by the user, the actor or an agent of the user that none of
+        `logs` (every log of the user's orgs) revokes. A record of a replaced agent is re-signed only under such an
+        epoch (`resign.Resigner.key`, ADR-082 section 9.15): a wrap only a former agent made carries no signed time, so
+        it vouches for no epoch - whichever client's rotation raised the bound above it since."""
+        revoked = revoked_agents([log.state for log in logs])
+        own = (self.user_id, self.actor)
+        return {epoch for epoch, _key, wrapper in self._cred_wraps() if wrapper in own or wrapper not in revoked}
 
     def _cred_wraps(self) -> list[tuple[int, bytes, str]]:
         """(epoch, key, wrapper) of every wrap to the actor that verifies under the user, the actor or another agent of

@@ -621,7 +621,9 @@ def test_the_repair_re_seals_a_current_record_a_replaced_agent_wrote(
     try:
         assert identities.rewrap_own(opened, Resigner(opened)) == 0  # nobody replaced: nothing to re-seal
         monkeypatch.setattr(
-            Resigner, "key", lambda _self, author, _ts: account.identity.sig_public() if author == replaced else None
+            Resigner,
+            "key",
+            lambda _self, author, _ts, _epoch: account.identity.sig_public() if author == replaced else None,
         )
         assert identities.rewrap_own(opened, Resigner(opened)) == 1
         records = state_of(hub).records
