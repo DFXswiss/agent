@@ -225,15 +225,19 @@ def _target(name: str, fields: Sequence[Mapping[str, Any]]) -> str | None:
 def mapped_columns(columns: Sequence[str], fields: Sequence[Mapping[str, Any]], options: Options) -> dict[str, str]:
     """Column -> a standard name or `field:<id>` (`--map` first, then the standard names, the topic's fields by name
     and the aliases; `--ignore-column` left out); `column_unknown` (with its position), `column_duplicate` or
-    `map_invalid` otherwise."""
+    `map_invalid` otherwise - also for a `--map` or `--ignore-column` naming a column the file does not have, or a
+    column mapped twice (a typo would otherwise pass unnoticed)."""
+    present = {header(column) for column in columns}
     skipped = {header(name) for name in options.ignore}
     chosen: dict[str, str] = {}
     for item in options.mapping:
         column, sep, wanted = item.partition("=")
         mapped = _target(header(wanted), fields) if sep and column.strip() else None
-        if mapped is None:
+        if mapped is None or header(column) in chosen:
             raise invalid("map_invalid")
         chosen[header(column)] = mapped
+    if not (set(chosen) | skipped) <= present:
+        raise invalid("map_invalid")
     found: dict[str, str] = {}
     for position, column in enumerate(columns, start=1):
         name = header(column)
@@ -511,14 +515,14 @@ Held = tuple[str, dict[str, Any], customfields.Stored]
 
 def orphans(context: Known, item: Planned, key: str) -> list[Held]:
     """The tasks a run stopped at before their key was written (`write`): imported tasks of the topic in this
-    workgroup without a value of the key field whose title is the row's (values this user opens)."""
+    workgroup without a value of the key field whose title is the row's. One whose values this user cannot open is
+    found as well: the row is then refused (`fields_locked`, `compare`), never a second task of that title."""
     title = item.meta.get("title")
     return [
         (wg, row, stored)
         for wg, row, stored in context.tasks
         if title
         and wg == context.wg
-        and not stored.locked
         and key not in stored.values
         and context.meta.get(str(row.get("task_id")), {}).get("title") == title
         and context.imported(str(row.get("task_id")))

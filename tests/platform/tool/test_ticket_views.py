@@ -478,6 +478,13 @@ def test_columns_and_key() -> None:
     }
     for wrong in ("Kürzel", "Kürzel=nothing", "=title"):
         _refused("map_invalid", taskimport.mapped_columns, ["Kürzel"], FIELDS, taskimport.Options(mapping=(wrong,)))
+    # a --map or --ignore-column naming a column the file lacks, or one column mapped twice: refused, never ignored
+    for wrong_options in (
+        taskimport.Options(mapping=("Kuerzel=id",)),
+        taskimport.Options(ignore=("Notiz",)),
+        taskimport.Options(mapping=("Kürzel=id", "kürzel=title")),
+    ):
+        _refused("map_invalid", taskimport.mapped_columns, ["Kürzel", "Title"], FIELDS, wrong_options)
     # a field's exact name first; `ä`/`ae` alike only when no name is exact, and then two such fields are ambiguous
     sizes = [{"id": C, "name": "Grösse", "type": "text"}, {"id": D, "name": "Groesse", "type": "text"}]
     exact = taskimport.mapped_columns(["Groesse", "GRÖSSE"], sizes, taskimport.Options())

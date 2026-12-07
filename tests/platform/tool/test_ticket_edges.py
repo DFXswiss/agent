@@ -551,6 +551,12 @@ def test_a_stopped_import_names_its_orphan_and_the_rows_done(monkeypatch: pytest
     two = Known([(WG, {"task_id": task, "status": "todo"}, customfields.EMPTY) for task in (orphan, twin)])
     two.meta, two.from_import = {orphan: {"title": "Two"}, twin: {"title": "Two"}}, {orphan, twin}
     assert [error["reason"] for error in _plan(two, [{"ID": "K-2", "title": "Two"}])[0].errors] == ["key_ambiguous"]
+    # an orphan whose values cannot be opened is found too: the row is refused, never a second task of that title
+    locked = Known([(WG, {"task_id": orphan, "status": "todo"}, customfields.Stored({}, [], locked=True))])
+    locked.meta, locked.from_import = {orphan: {"title": "Two"}}, {orphan}
+    refused_row = _plan(locked, [{"ID": "K-2", "title": "Two"}])[0]
+    assert refused_row.task_id == orphan
+    assert "fields_locked" in [error["reason"] for error in refused_row.errors]
 
 
 def test_an_import_reads_whether_a_task_was_imported() -> None:
