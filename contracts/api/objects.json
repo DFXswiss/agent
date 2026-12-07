@@ -296,6 +296,25 @@
         "no_pr_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the \"no PR\" mark (contracts/changes/DRAFT-PR.md): the earliest first change of a repository the task's sessions reported without a known pull request, plus ten minutes; the task list shows \"No PR\" from this time on; absent while none is reported, for a closed task and while the task has a linked pull request that is open or merged"
+        },
+        "waiting_action": {
+          "type": "string",
+          "enum": [
+            "assign",
+            "automatic"
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the step a person may take while the task waits for a place to run (state scheduling): assign a device (no_device), or let the platform choose (automatic: the chosen device is full or offline, or failed while the task is pinned to it); absent for every other task and from an older hub"
+        },
+        "attention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/attention_row"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
         }
       },
       "required": [
@@ -456,6 +475,106 @@
             }
           ],
           "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota) continues by itself (null: unknown); absent for every other reason and from an older hub"
+        },
+        "agent_state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "result",
+            "question",
+            "merge",
+            "assigned",
+            "starting",
+            "failed",
+            "paused",
+            "closed",
+            "none"
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the one state word of the task (06-web.md section 4.0), derived by the hub from category and reason (agent_hub.attention.derive.AGENT_STATES); the clients show it and compute none"
+        },
+        "since_kind": {
+          "type": "string",
+          "enum": [
+            "working",
+            "done",
+            "needs_decision",
+            "starting",
+            "blocked",
+            "paused",
+            "none"
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the words of the \"since\" line of agent_state (done and none name a time, the others a duration)"
+        },
+        "overview": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "working",
+                "waiting",
+                "no_agent"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the overview of the open tasks the record counts in (ADR-108, agent_hub.attention.derive.overview_of); null for a closed task"
+        },
+        "situation": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "answer",
+                "person",
+                "merge",
+                "decision",
+                "stuck",
+                "paused",
+                "result",
+                "todo",
+                "working"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the situation of the open task the record counts in (HOT-53, agent_hub.attention.derive.situation_of); null for a closed task"
+        },
+        "next_action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "answer",
+                "approve",
+                "connect",
+                "assign",
+                "model",
+                "continue",
+                "consent",
+                "automatic",
+                "retry"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); null: none but opening the task"
+        },
+        "waits_for": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ATTENTION-STATE.md: the person the record waits for (the list filter mine): the person a task captured for another person is assigned to (needs_decision/assigned), else the task's owner"
         }
       },
       "required": [
@@ -468,7 +587,13 @@
         "seq",
         "subagents_total",
         "subagents_active",
-        "updated_at"
+        "updated_at",
+        "agent_state",
+        "since_kind",
+        "overview",
+        "situation",
+        "next_action",
+        "waits_for"
       ],
       "additionalProperties": false
     },
