@@ -1333,6 +1333,10 @@ def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path)
     assert new.run != old
     assert [(body["run"], body["head"]["sha"]) for body in link.ops("report")][-2:] == [(new.run, SHA)] * 2
     assert restarted.page_of(new) == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={new.run}"
+    # the restart draws a new key: the same head is accepted again under another opaque target
+    accepted = [audit["target_id"] for audit in link.audits if audit["detail"]["stage"] == "accepted"]
+    assert accepted == [target_of(control.audit_key, REPO, 7, SHA), target_of(restarted.audit_key, REPO, 7, SHA)]
+    assert accepted[0] != accepted[1]
 
 
 def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> None:

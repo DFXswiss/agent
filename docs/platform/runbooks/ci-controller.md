@@ -288,7 +288,10 @@ no live log. Who may read the task reads the page; nobody else.
   and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
-  head by this device, and the address of an older run says it was replaced and links to the newest.
+  head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
+  draws a new key of the audit targets: the head gets a second `accepted` row and a check that had already ended a
+  second `ended` row under new `ci:` targets; only the `ci.audit` lines of `agent-ci.log` tie the targets of before
+  and after the restart to the same pull request.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does

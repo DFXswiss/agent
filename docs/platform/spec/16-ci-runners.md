@@ -1289,10 +1289,11 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
   and workgroup by the price of the size (`agent_hub.billing.outbox.book_runtime`). Pull request job → the session that
   created the pull request → its task → its workgroup; scheduled runs and deploys → the fixed task's main session.
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
-  workgroup and organization from the task and requires that the device serves it), target `ci_job`
-  `run:<run id>:<request id>`, and the detail `stage` (`accepted`, `refused` with result `denied`, `ended`), event,
-  basis, reason, GitHub's result, size, duration and work VM. Refused jobs are written under the repository's fixed
-  task. No repository, branch, workflow or person names reach the hub.
+  workgroup and organization from the task and requires that the device serves it), target `ci_job` with an opaque
+  keyed ID (`ci:<24 hex>`, §18.1; the former form `run:<run id>:<request id>` is refused), and the detail `stage`
+  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration and
+  work VM. Refused jobs are written under the repository's fixed task. No repository, branch, workflow or person
+  names reach the hub.
 - **Monitoring:** `agent_ci.prom` in the textfile directory (offered, accepted by basis, refused by reason,
   deferred, ended by reason, start failures by stage, running, waiting, oldest waiting age, listeners up, pickup, VM
   ready and job duration sums) and the admission's `agent_runner_admission_active{kind="ci"}` /
@@ -1510,11 +1511,15 @@ for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repo
 and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
 The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
 the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log line
-`ci.audit` ties a target to its pull request number on the device. Roll-out of this form: first `agent-ci` on
-every device that runs it, updated with `install --source <release commit> --start` (a restart keeps its program
-environment and with it the old controller), at the latest together with that device's runner; then the runners;
-then the hub. An older runner and an older hub take the opaque form (their former pattern covers it); a newer runner
-and a newer hub refuse the rows of an older controller, which are then lost (`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
+`ci.audit` ties a target to its pull request number on the device. A restart of the controller draws a new key: a
+head it follows again gets a second `accepted` row, and a check that had already ended a second `ended` row, each
+under a new target that nothing at the hub ties to the earlier one (the rows share the task; only the `ci.audit` lines
+of the device's log tie both targets to the pull request). Roll-out of this form: first `agent-ci` on every device
+that runs it, updated with `install --source <release commit> --start` (a restart keeps its program environment and
+with it the old controller), before the hub and at the latest together with that device's runner; then the hub; then
+the runners (the hub before the runners, as for every contract change, §18.6). An older runner and an older hub take
+the opaque form (their former pattern covers it); a newer runner and a newer hub refuse the rows of an older
+controller, which are then lost (`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
 `refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`,
 `agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
