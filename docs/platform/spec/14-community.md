@@ -12,7 +12,8 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
 - Order: limits per user; authors delete their own messages; moderators remove any message and mute users. An
   own-identity agent (ADR-082) shares its user's limits, and a mute binds the person: a mute of its user binds it as
   well (it neither posts nor serves key requests), a mute named through the agent binds its user and every agent of
-  the user, and an unmute through any of them frees them all.
+  the user, and an unmute through any of them frees them all. A moderator is never muted: a user granted the role
+  while a mute of it or of its agent is stored is free.
 - Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
   KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
 

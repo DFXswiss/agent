@@ -372,6 +372,25 @@ def test_an_agent_shares_its_users_community_limits(community: Community) -> Non
     assert (refused.status_code, refused.json()) == (429, {"error": "rate_limited"})
 
 
+def test_a_user_granted_moderator_after_a_mute_through_its_agent_is_free(community: Community) -> None:
+    """A moderator is never muted: a mute stored on its agent's row no longer binds the user once it is granted the
+    role, nor the agent; the stored row stays and binds again when the role is revoked."""
+    founder = community.founder()
+    community.moderator(founder)
+    person = community.holder(founder)
+    _own, agent = community_agent(community, person)
+    agent.join()
+    assert founder.client.put(f"/v1/community/mutes/{agent.id}", json={}).json() == {"muted": True}
+    assert person.state()["member"]["muted"] is True
+    community.moderator(person)
+    assert person.state()["member"]["muted"] is False
+    assert agent.state()["member"]["muted"] is False
+    assert person.post().status_code == 200
+    revoked = community.hub.root.post("/v1/community/moderators", json={"user": person.id, "granted": False})
+    assert revoked.status_code == 200
+    assert person.state()["member"]["muted"] is True
+
+
 def test_only_an_active_agent_with_a_valid_certificate_has_community_keys(community: Community) -> None:
     hub = community.hub
     person = community.member()

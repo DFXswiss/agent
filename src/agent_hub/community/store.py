@@ -111,10 +111,13 @@ PERSON_ROWS = "(user_id = %(user)s OR user_id IN (SELECT id FROM hub.agent WHERE
 
 def is_muted(connection: Connection, user: UUID) -> bool:
     """The person the principal acts for is muted - on the user's row or on the row of any agent of the user: an agent
-    is never more than its user, and a mute named through the agent binds the user (ADR-082)."""
+    is never more than its user, and a mute named through the agent binds the user (ADR-082). A moderator is never
+    muted (ADR-069 section 5): a user granted the role after a mute named through it or its agent is free."""
+    person = acting_user(connection, user)
+    if is_moderator(connection, person):
+        return False
     row = connection.execute(
-        f"SELECT 1 FROM hub.community_member WHERE muted_at IS NOT NULL AND {PERSON_ROWS} LIMIT 1",
-        {"user": acting_user(connection, user)},
+        f"SELECT 1 FROM hub.community_member WHERE muted_at IS NOT NULL AND {PERSON_ROWS} LIMIT 1", {"user": person}
     ).fetchone()
     return row is not None
 
