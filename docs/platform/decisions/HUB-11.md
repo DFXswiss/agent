@@ -26,7 +26,7 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
    (`invite_consumed`). An invitation whose creator was removed or demoted is revoked by that entry (`04-crypto.md`
    §4.7); the log projection marks its row revoked and deletes its package, and a later revocation of it is refused
    (`invite_revoked`). The log projection is the only writer of `revoked_at` for both ways; hub migration
-   `0088_invite_creator_ended` marks the rows stored open before this rule the same way.
+   `0089_invite_creator_ended` marks the rows stored open before this rule the same way.
 6. **Revoke target.** An invitation that is not an invitation of this org is `404 not_found` (as the platform revoke of
    HUB-04).
 7. **Listing.** All invitations of the org, newest first, at most 1000 (the contract has no paging for this list);

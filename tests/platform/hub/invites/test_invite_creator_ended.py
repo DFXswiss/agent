@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0088_invite_creator_ended (04-crypto.md section 4.7): it applies on the previous schema with
+"""MIG-01 for migration 0089_invite_creator_ended (04-crypto.md section 4.7): it applies on the previous schema with
 data. An unused, unrevoked org invitation whose creator was removed from its org or lost the admin role there by a
 later entry gets the receipt time of the first such entry as `revoked_at` and loses its package; the invitations of
 another admin, of another org, used or already revoked ones and platform invitations are left as they were."""
