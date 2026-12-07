@@ -471,17 +471,19 @@ function FilterPopup({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const state = chosen === 0 ? t('tickets.filter.any') : t('ticketing.table.chosen', { count: chosen });
   return (
     <div className="relative">
+      {/* the accessible name starts with the visible text (WCAG 2.5.3 "Label in Name"), then names the column */}
       <button
         type="button"
         className={`${SMALL} w-full`}
         aria-expanded={open}
-        aria-label={t('ticketing.table.filter-named', { name: label })}
+        aria-label={t('ticketing.table.filter-state', { state, name: label })}
         onClick={() => setOpen(!open)}
         data-testid={testId}
       >
-        {chosen === 0 ? t('tickets.filter.any') : t('ticketing.table.chosen', { count: chosen })}
+        {state}
       </button>
       {open && (
         <div className="absolute z-10 mt-1 flex max-h-64 min-w-40 flex-col overflow-y-auto rounded border border-gray-300 bg-white p-2 shadow">

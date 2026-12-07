@@ -817,6 +817,32 @@ describe('the table view', () => {
     expect(screen.getByTestId('table.filter.created.max')).toHaveAttribute('type', 'date');
   });
 
+  it('names every filter button of the header by its visible text first, then its column (WCAG 2.5.3)', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const buttons = () =>
+      screen
+        .getAllByTestId(/^table\.filter\.[^.]+$/)
+        .filter((node): node is HTMLButtonElement => node.tagName === 'BUTTON');
+    const columns = buttons().map((node) => node.dataset.testid);
+    // the labels, the choice fields and the workgroup filter by a popup button
+    expect(columns).toEqual(
+      expect.arrayContaining(['table.filter.labels', 'table.filter.workgroup', `table.filter.${fieldColumn(F.tags)}`]),
+    );
+    for (const button of buttons()) {
+      const name = button.getAttribute('aria-label')!;
+      expect(name.startsWith(button.textContent!), `${name} / ${button.textContent}`).toBe(true);
+      expect(name).toMatch(/: filter \S/);
+    }
+    expect(screen.getByTestId('table.filter.labels')).toHaveAccessibleName('All: filter Labels');
+    // with a choice: still the visible text first
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    fireEvent.click(screen.getByTestId('table.filter.workgroup.option'));
+    expect(screen.getByTestId('table.filter.workgroup')).toHaveTextContent('1 chosen');
+    expect(screen.getByTestId('table.filter.workgroup')).toHaveAccessibleName('1 chosen: filter Workgroup');
+  });
+
   it('keeps a typed leading blank in a text filter and stores only a set filter', async () => {
     const { t } = await world();
     const seen = mount(t);

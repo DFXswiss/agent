@@ -204,6 +204,7 @@
   "table.move-left": "{name} nach links",
   "table.move-right": "{name} nach rechts",
   "table.filter-named": "{name} filtern",
+  "table.filter-state": "{state}: {name} filtern",
   "table.min-named": "{name} von",
   "table.max-named": "{name} bis",
   "table.chosen": "{count} gewählt",
