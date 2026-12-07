@@ -9,18 +9,20 @@
 // 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 // 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 // 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
-// 7. hub only: E5 again at receipt, E6 epoch (`epoch_stale`), E7 the session runs on the author device. Readers
-//    accept any epoch they hold a key for. E9 (`event_conflict`) is `checkReplay`.
+// 7. E5 again in the verified head (`author_not_writer`): the hub at receipt for every event, the runner for a
+//    `prompt` it acts on as its author (the author chooses `lh`); this reader does not act on events;
+// 8. hub only: E6 epoch (`epoch_stale`), E7 the session runs on the author device. Readers accept any epoch they
+//    hold a key for. E9 (`event_conflict`) is `checkReplay`.
 // Every function takes the clock as a parameter (`now`, `rotatedAt`, unix ms).
 // An agent author (ADR-082) is a user for E3 and has its user's rights for E5 (`OrgState.acting`); its
 // `member.profile` is its user's (`ref` = the acting user).
 // Support (ADR-096): an author that is no principal of the org but a person of the `support` roster passed in
 // (readers: `PlatformState.supportAuthors`, the hub: `supportRoster`) has the author kind `support`; E3 treats it as
 // a user for the workgroup kinds of `SUPPORT_KINDS` only (`prompt`, workgroup whiteboard; `kind_not_allowed`
-// otherwise), E5 needs a `write` release of the workgroup at `lh` (and at the hub at receipt). A member of the org
-// that is also a support person writes if either its member right or the release allows it (the org log first, then
-// the roster). `support.info` (the names a support person needs, sealed under the workgroup key) is written by a
-// principal that may release the workgroup (`wg_release`).
+// otherwise), E5 needs a `write` release of the workgroup at `lh` (and again in the verified head, step 7). A member
+// of the org that is also a support person writes if either its member right or the release allows it (the org log
+// first, then the roster). `support.info` (the names a support person needs, sealed under the workgroup key) is
+// written by a principal that may release the workgroup (`wg_release`).
 import { canonical } from '../encoding/json';
 import { equalBytes } from '../encoding/bytes';
 import { isUuid7 } from '../encoding/ids';
@@ -112,6 +114,10 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('member.name', 'org', [USER], ORG_ADMIN, { wg: 'empty', ref: 'subject' }),
   // a topic of captured tasks (ADR-107 section 3): any member writes it, `ref` = the topic ID
   rule('topic.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the custom fields of a topic, labels and saved views of the task dashboard (ADR-455 sections 2, 3 and 6)
+  rule('topic.fields', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  rule('label.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  rule('view.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   ...['whiteboard.entry', 'whiteboard.edit', 'whiteboard.delete'].flatMap((kind) => [
     rule(kind, 'org', [USER], ORG_ADMIN, ORG_ENTRY, ORG_LEVEL),
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),
@@ -138,6 +144,8 @@ export const KIND_RULES: readonly KindRule[] = [
     WG_TASK,
     'only as result of the operation task.set_title or person.request',
   ),
+  // the custom values and labels of a task (ADR-455 section 2)
+  rule('task.fields', 'wg', [USER], WG_WRITE, WG_TASK),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),

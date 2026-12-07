@@ -59,7 +59,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
-    " mode_needs",
+    " mode_needs"
+    # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
+    " conflict",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -89,6 +91,7 @@ SPEC_OPERATION_ERRORS = (
     " device_failed"  # ADR-087 section 4 (contracts/changes/KOR-58.md)
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
+    " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -109,12 +112,16 @@ SPEC_SESSION_FAILURES = (
     " local_unreachable"
     # ADR-484 (contracts/changes/ADR-484.md): a local session still live when the local session was removed
     " local_session_removed"
+    # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
+    " device_short"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
     "event session_transition vm_state operation_transition usage quota metrics audit wrap"
     " runtime"  # 12-billing.md section 4 (contracts/changes/KOR-31.md)
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
+    " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
+    " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -214,6 +221,8 @@ KOR56_AUDIT = "support.people support.write support.name"
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
+# ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
+TICKETS_AUDIT = "task.link task.unlink"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -238,6 +247,8 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
+ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
+"""ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -269,6 +280,10 @@ SPEC_EVENT_MATRIX = [
     ("member.profile", "org", "user", "org_member_self"),
     ("member.name", "org", "user", "org_admin"),
     ("topic.profile", "org", "user", "org_member"),  # ADR-107 section 3 (contracts/changes/KOR-77.md)
+    # ADR-455 sections 2, 3 and 6 (contracts/changes/TICKETS.md)
+    ("topic.fields", "org", "user", "org_member"),
+    ("label.profile", "org", "user", "org_member"),
+    ("view.profile", "org", "user", "org_member"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -283,6 +298,7 @@ SPEC_EVENT_MATRIX = [
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
+    ("task.fields", "wg", "user", "wg_write"),  # ADR-455 section 2 (contracts/changes/TICKETS.md)
     ("task.agent_name", "wg", "user", "wg_write"),
     ("prompt", "wg", "user", "wg_write"),
     ("session.input", "wg", "user", "wg_write"),  # ADR-308 (contracts/changes/E-47.md)
@@ -321,6 +337,7 @@ SPEC_EVENT_KINDS = (
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
     " rules.org rules.workgroup"  # ADR-478 section 2
+    " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
 )
 
@@ -503,7 +520,7 @@ def test_event_kind_matrix(contracts: Contracts) -> None:
         assert set(row["header"].values()) <= rules
     by_kind = {(row["kind"], row["scope"], tuple(row["authors"])): row["header"] for row in rows}
     # 03-api.md section 10: task.meta and prompt address the task (session="" and ref="").
-    for kind in ("task.meta", "task.agent_name", "prompt"):
+    for kind in ("task.meta", "task.fields", "task.agent_name", "prompt"):
         assert by_kind[(kind, "wg", ("user",))]["session"] == "empty"
         assert by_kind[(kind, "wg", ("user",))]["ref"] == "empty"
     # 04-crypto.md section 4.3: wg.profile names its target in wg; member.profile ref = author;

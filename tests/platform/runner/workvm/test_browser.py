@@ -24,7 +24,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, sync
+from agent_runner.workvm import browser, manager, sync
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe, picture
 from agent_runner.workvm.browser_helper import Answer, Image
@@ -32,7 +32,7 @@ from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
-from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, session
+from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, pack_tar, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 OP_B = "0193000a-0000-7000-8000-0000000000f2"
@@ -378,6 +378,31 @@ def test_an_implicit_open_that_fails_is_the_tool_error_unavailable(world: World)
     assert caught.value.message.startswith("No browser could be opened: The organization's credit is used up")
 
 
+def test_an_implicit_open_does_not_wait_for_the_volume(world: World) -> None:
+    """Opened inside a tool call, a browser does not wait for the volume of the slot homes (the guest waits less than
+    `VOLUME_WAIT`): the call gets the volume's sentence at once."""
+    world.volume = False
+    with pytest.raises(CallFailed) as caught:
+        call(world, "browser_snapshot", {})
+    assert (caught.value.error, caught.value.message) == (
+        "unavailable",
+        f"No browser could be opened: {manager.NO_VOLUME}",
+    )
+    assert world.sleeps == []
+
+
+def test_a_restart_inside_a_call_does_not_wait_for_the_volume(world: World) -> None:
+    async def lose(vms: WorkVms, _browsers: Browsers) -> None:
+        await vms.reconcile()
+        world.volume = False
+
+    with pytest.raises(CallFailed) as caught:
+        run_calls(world, [("browser_snapshot", {}), ("hook", {"run": lose}), ("browser_snapshot", {})])
+    assert caught.value.error == "unavailable"
+    assert caught.value.message.endswith(manager.NO_VOLUME)
+    assert world.sleeps == []
+
+
 def test_a_query_needs_the_search_switch(world: World) -> None:
     off = call(world, "browser_navigate", {"query": "agent platform"})
     assert (off["ok"], off["error"], off["url"], off["snapshot"]) == (False, browser.SEARCH_OFF, "about:blank", "")
@@ -552,6 +577,27 @@ def test_a_file_that_cannot_come_into_the_workspace_is_ok_false(world: World, ca
         }[case]
     )
     assert answer["url"] == PAGE_URL
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"r.pdf": b"%PDF", "extra.py": b"print()"},
+        {"r.pdf": b"%PDF", "sub/run.sh": b"#!/bin/sh"},
+        {"r.pdf": b"%PDF", "main.py/x": b"x"},
+        {"other.pdf": b"%PDF"},
+        {},
+    ],
+)
+def test_a_pack_with_anything_but_the_requested_file_brings_nothing(world: World, files: dict[str, bytes]) -> None:
+    world.workspace = {".browser/downloads/main.py": b"print('kept')"}
+    world.packfile = pack_tar(files)
+    world.browser.script.append(browser_answer(file=DOWNLOAD))
+    answer = call(world, "browser_download", {"target": "e3"})
+    assert (answer["ok"], answer["file"]) == (False, None)
+    assert answer["error"] == "The file could not be brought into the workspace."
+    assert world.packed == [DOWNLOAD["path"]]
+    assert world.imports == []
 
 
 # -- failure and restart ---------------------------------------------------------------------------------------

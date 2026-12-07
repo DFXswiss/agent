@@ -42,17 +42,19 @@ async function setup(options: { member?: boolean; private?: boolean } = {}): Pro
   return w;
 }
 
-/** Company record `id` written by an agent a new pairing of the user then replaced, `fine` by its successor (§9.14). */
+/** Company record `id` written by an agent the user then revoked, `fine` by its other agent (§9.14, ADR-432). */
 async function replacedAuthor(t: CredWorld, hub: IdentityHub, id: string, fine?: string): Promise<void> {
   const [bot, newer] = [await actor(`company bot ${id}`), await actor(`company bot 2 ${id}`)];
   const add = async (agent: Actor, gen: number): Promise<LogFields> => {
     const pub = agent.identity.public();
     const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
   };
   t.world.add(bot, newer);
   await t.world.batch(t.me, [await add(bot, 1)]);
-  await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+  await t.world.batch(t.me, [await add(newer, 2)]);
+  // the user revokes bot explicitly; a new pairing supersedes nobody (ADR-432 section 4)
+  await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
   act(() => setLog(t.store, t.org, t.world.log!));
   company(hub, id, { record: { header: { author: bot.id } } });
   if (fine !== undefined) company(hub, fine, { record: { header: { author: newer.id } } });
@@ -257,7 +259,9 @@ const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.o
 
 describe('company accounts', () => {
   it('is in the navigation and shows members the accounts without controls', async () => {
-    expect(nav).toEqual([{ id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav' }]);
+    expect(nav).toEqual([
+      { id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav', category: 'org' },
+    ]);
     const { t, hub } = await setup({ member: true });
     company(hub, COMPANY);
     hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
@@ -428,7 +432,7 @@ describe('company accounts', () => {
     let fail = true;
     t.client.on('GET /v1/me/github-identities', () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { identities: [], defaults: [] };
+      return { identities: [], defaults: [], choices: [] };
     });
     companyPage(t);
     expect(await screen.findByTestId('company-github.load-failed')).toBeVisible();
@@ -609,6 +613,7 @@ describe('workgroup default', () => {
     ]);
     setLog(t.store, t.org, t.world.log!);
     t.client.on(`GET /v1/scopes/${readOnly}/events`, () => ({ events: [], next_after: null }));
+    hub.workgroups.push(readOnly);
     if (chosen)
       hub.defaults = [{ scope: 'wg', scope_id: readOnly, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
     mount(t, wgRoutes as never, `/o/${t.org}/w/${readOnly}/settings`);

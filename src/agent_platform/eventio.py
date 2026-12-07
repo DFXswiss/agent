@@ -92,10 +92,18 @@ def open_all(
 
 
 def seal(
-    account: Account, org: str, scope: tuple[str, str], kind: str, body: object, **extra: str
+    account: Account,
+    org: str,
+    scope: tuple[str, str],
+    kind: str,
+    body: object,
+    *,
+    ts: str | None = None,
+    **extra: str,
 ) -> dict[str, object]:
-    """A user event of `kind` for `scope` = (scope kind, scope id) under its current epoch, `lh` the verified head;
-    `rotation_pending` while the scope's rotation is owed (`orgs.seal_epoch`), `epoch_stale` without the key."""
+    """A user event of `kind` for `scope` = (scope kind, scope id) under its current epoch, `lh` the verified head,
+    signed at `ts` (default now); `rotation_pending` while the scope's rotation is owed (`orgs.seal_epoch`),
+    `epoch_stale` without the key."""
     log = account.org_log(org)
     epoch = seal_epoch(log.state, *scope)
     key = account.keys(org).get((*scope, epoch))
@@ -109,7 +117,7 @@ def seal(
         epoch=epoch,
         author=account.actor,
         kind=kind,
-        ts=now_text(),
+        ts=now_text() if ts is None else ts,
         lh=log.head.seq,
         **extra,
     )

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/ci.handover_reported.json",
+  "title": "audit detail ci.handover_reported",
+  "description": "detail of audit rows with action ci.handover_reported: the device a CI check was handed to reported a step (ADR-631 section 8): state - running, ended or gone. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "running",
+        "ended",
+        "gone"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

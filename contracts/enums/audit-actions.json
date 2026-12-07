@@ -458,6 +458,18 @@
       "group": "runner"
     },
     {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
+      "group": "runner"
+    },
+    {
       "action": "outbox.rejected",
       "group": "outbox"
     },
@@ -1022,6 +1034,18 @@
       "group": "task"
     },
     {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1064,6 +1088,10 @@
     {
       "action": "session.recovery_exhausted",
       "group": "session"
+    },
+    {
+      "action": "task.moved",
+      "group": "task"
     },
     {
       "action": "task.model_consent",

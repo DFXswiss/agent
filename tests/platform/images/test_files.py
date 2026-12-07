@@ -83,6 +83,23 @@ def test_memfds_are_never_executable() -> None:
     assert [line for line in lines if line and not line.startswith("#")] == ["vm.memfd_noexec = 2"]
 
 
+def test_the_vm_has_compressed_swap_in_ram_and_no_swap_file() -> None:
+    """ADR-364 addendum 1: zram as a safety net against processes ended for lack of memory - a quarter of the RAM, at
+    most 4 GiB, zstd; never a swap file on the VM disk (the host's disk)."""
+    text = (FILES / "etc" / "systemd" / "zram-generator.conf").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    assert lines == [
+        "[zram0]",
+        "zram-size = min(ram / 4, 4096)",
+        "compression-algorithm = zstd",
+        "swap-priority = 100",
+    ]
+    install = (IMAGES / "provision" / "install.sh").read_text(encoding="utf-8")
+    assert "  systemd-zram-generator\n" in install
+    assert "swapfile" not in install
+    assert "mkswap" not in install
+
+
 def test_session_mount_fragment() -> None:
     lines = (FILES / "fragments/fstab").read_text(encoding="utf-8").splitlines()
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
@@ -163,6 +180,10 @@ def test_control_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     assert service["Restart"] == ["always"]
     assert service["NoNewPrivileges"] == ["yes"]
+    # a VM out of memory ends a session's process, not the control path of every session (2026-12-04)
+    assert service["OOMScoreAdjust"] == ["-900"]
+    # ... with a bound of its own, so the protection never turns its own growth into kills of sessions
+    assert service["MemoryMax"] == ["2G"]
     # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
     assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
@@ -180,6 +201,8 @@ def test_api_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     for key, value in (
         ("Restart", "always"),
+        ("OOMScoreAdjust", "-900"),
+        ("MemoryMax", "1G"),
         ("NoNewPrivileges", "yes"),
         ("ProtectSystem", "strict"),
         ("ProtectHome", "yes"),

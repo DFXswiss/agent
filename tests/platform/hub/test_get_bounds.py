@@ -100,15 +100,18 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    "/v1/me/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
+    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
+    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
+    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
+    "/v1/me/subscriptions": "capped:200",
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
     "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 200) and per granted token file one sample per step, at most 400"
-        " steps plus the newest sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB"
-        " (history.PAGE_BYTES)"
+        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions may"
+        " use (at most 100, ADR-703) and per granted token file one sample per step, at most 400 steps plus the newest"
+        " sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB (history.PAGE_BYTES)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
@@ -158,6 +161,7 @@ BOUNDS: dict[str, str] = {
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,

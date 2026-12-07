@@ -1,5 +1,5 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
-// tasks, then the composer, then the subscriptions.
+// tasks, then the composer, then the link to the user's AI subscriptions.
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -19,9 +19,8 @@
 //   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
-// - Last the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`): its provider
-//   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
-//   available · m used up" above it counted other subscriptions under the same name and is gone.
+// - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
+//   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -41,7 +40,6 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
-import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 
@@ -66,7 +64,7 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
-  // loaded once for the card "My subscriptions" and for "Needs a decision"
+  // loaded for "Needs a decision" (the subscriptions that need their owner)
   const subscriptions = useSubscriptions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
@@ -192,7 +190,13 @@ export function HomeScreen() {
           <Composer org={org} wg={wg} suggestions={empty || chips} />
         )}
       </section>
-      <SubscriptionsCard state={subscriptions} />
+      <Link
+        className="flex min-h-11 items-center self-start text-sm underline"
+        to="/subscriptions"
+        data-testid="home.subscriptions"
+      >
+        {t('shell.link.subscriptions')}
+      </Link>
     </main>
   );
 }

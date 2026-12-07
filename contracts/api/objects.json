@@ -110,6 +110,45 @@
       ],
       "additionalProperties": false
     },
+    "task_link": {
+      "type": "object",
+      "description": "a link between two tasks of one organization (ADR-455 section 4, hub.task_link): IDs, a code and a time only",
+      "properties": {
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "to_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "../common.json#/$defs/task_link_kind"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user who created the link (an agent's link is its user's, ADR-082)"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "direction": {
+          "$ref": "../common.json#/$defs/task_link_direction",
+          "description": "seen from the task of the route: out = it is from_task_id, in = it is to_task_id"
+        }
+      },
+      "required": [
+        "link_id",
+        "from_task_id",
+        "to_task_id",
+        "kind",
+        "created_by",
+        "created_at",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
     "task_row": {
       "type": "object",
       "description": "task metadata (02-data-model.md section 2.4); the title lives only in task.meta events",
@@ -836,6 +875,10 @@
           ],
           "description": "the lost session this one continues after a device failure (ADR-087 section 3). Absent from older hubs."
         },
+        "cut": {
+          "type": "boolean",
+          "description": "with failover_of (ADR-631 section 6 step 4): failover_of names a session whose turn was cut on a device short of room; this session repeats that turn after a move, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {
@@ -1134,6 +1177,67 @@
         "context_used_tokens",
         "context_window_tokens",
         "last_provider",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "task_usage": {
+      "type": "object",
+      "description": "the task totals of the chat's usage strip over every session of the task, computed by the hub once (agent_hub.consumption.totals.usage_totals; the same figures as the summary of GET /v1/tasks/{task}/consumption): input and output tokens, cache_tokens (cache read + cache write), the comparison value of the usage counters with its sorted bases, the share of its context window the current main session's last request filled (null without its counter or a known window) and updated_at, the newest counter of the task (null before the first one; a client keeps the newer figures)",
+      "properties": {
+        "input_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cache_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value_bases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "list_price",
+              "subscription_equivalent"
+            ]
+          },
+          "maxItems": 3
+        },
+        "context_share": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cache_tokens",
+        "value_micro_usd",
+        "value_bases",
+        "context_share",
         "updated_at"
       ],
       "additionalProperties": false
@@ -2107,6 +2211,28 @@
           },
           "maxItems": 3,
           "description": "why the VM needs attention, each at most once: below the reserve, memory pressure, a process ended for lack of memory"
+        },
+        "net_rx_rate": {
+          "$ref": "#/$defs/byte_rate"
+        },
+        "net_tx_rate": {
+          "$ref": "#/$defs/byte_rate"
+        },
+        "mem_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "mem_used_bytes over mem_limit_bytes"
+        },
+        "disk_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "disk_used_bytes over disk_limit_bytes"
+        },
+        "guest_mem_available_share": {
+          "$ref": "#/$defs/fit_share",
+          "description": "guest_mem_available_bytes over guest_mem_total_bytes; null on a sample without the memory fields"
+        },
+        "stale_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the moment the sample turns stale: ts plus 60 s (agent_hub.monitoring.read.stale_at); a reader that counts the age on its own clock greys the sample once its clock is past it"
         }
       },
       "required": [
@@ -2122,9 +2248,155 @@
         "reachable",
         "state",
         "free_vm_slots",
-        "free_mem_bytes"
+        "free_mem_bytes",
+        "net_rx_rate",
+        "net_tx_rate",
+        "mem_share",
+        "disk_share",
+        "guest_mem_available_share",
+        "stale_at"
       ],
       "additionalProperties": false
+    },
+    "fit_share": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a used value as a share of what is present (0 to 1), computed by the hub when it reads the sample (agent_hub.monitoring.read.share); null without both values, without a positive present value or when the used value exceeds it (values that do not fit together, 08-monitoring.md section 1)"
+    },
+    "byte_rate": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bytes per second of a network counter since the entity's sample before (computed by the hub when it reads the sample, agent_hub.monitoring.read.net_rates); null without a sample before, without the counter or after a counter reset"
+    },
+    "memory_use": {
+      "type": "object",
+      "description": "the memory of a device as its bar shows it (agent_hub.scheduler.core.Capacity.memory_use): the memory the host really uses (at most the budget) of the RAM above its reserve, the used share (0 without RAM), whether the memory is short and the free RAM under which it is short",
+      "properties": {
+        "used_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "budget_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "short": {
+          "type": "boolean"
+        },
+        "low_below_mib": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "used_mib",
+        "budget_mib",
+        "share",
+        "short",
+        "low_below_mib"
+      ],
+      "additionalProperties": false
+    },
+    "cpu_use": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "the CPU load of a device (agent_hub.scheduler.core.Capacity.cpu_use, contracts/changes/DEVICE-CPU.md): the reported load per core and the admission's bound in percent, whether the load is over the bound, the busy share of the cores (at most 1) and, with the reported cores, load and bound in cores",
+          "properties": {
+            "load_pct": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "bound_pct": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "short": {
+              "type": "boolean"
+            },
+            "share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "cores": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "load_cores": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bound_cores": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "load_pct",
+            "bound_pct",
+            "short",
+            "share",
+            "cores",
+            "load_cores",
+            "bound_cores"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null while the runner does not report both cpu_load_pct and cpu_load_max_pct"
+    },
+    "session_limit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the occupying sessions per VM an older runner reports (capacity.sessions_per_vm); null without a limit"
     },
     "device_ref": {
       "type": "object",
@@ -2144,6 +2416,18 @@
         },
         "capacity_low": {
           "type": "boolean"
+        },
+        "capacity_reasons": {
+          "$ref": "../common.json#/$defs/capacity_reasons"
+        },
+        "memory_use": {
+          "$ref": "#/$defs/memory_use"
+        },
+        "cpu_use": {
+          "$ref": "#/$defs/cpu_use"
+        },
+        "session_limit": {
+          "$ref": "#/$defs/session_limit"
         },
         "assigned_via": {
           "type": "string",
@@ -2169,7 +2453,11 @@
         "kind",
         "online",
         "capacity",
-        "capacity_low"
+        "capacity_low",
+        "capacity_reasons",
+        "memory_use",
+        "cpu_use",
+        "session_limit"
       ],
       "additionalProperties": false
     },
@@ -2671,6 +2959,75 @@
       ],
       "additionalProperties": false
     },
+    "customer_prices": {
+      "type": "object",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "input_usd_per_million": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output_usd_per_million": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "model",
+              "input_usd_per_million",
+              "output_usd_per_million"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "hourly": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "size": {
+                "type": "string",
+                "enum": [
+                  "session",
+                  "standard",
+                  "large",
+                  "xlarge",
+                  "mac"
+                ]
+              },
+              "usd_per_hour": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "size",
+              "usd_per_hour"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "tokens",
+        "hourly"
+      ],
+      "additionalProperties": false
+    },
     "community_message_row": {
       "type": "object",
       "description": "one community message or tombstone (14-community.md section 4.1)",
@@ -2911,6 +3268,39 @@
       "additionalProperties": false,
       "description": "a company GitHub account enabled for one workgroup of its organization (ADR-113)"
     },
+    "github_choice": {
+      "type": "object",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "properties": {
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "usable": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "automatic": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wg_id",
+        "usable",
+        "automatic"
+      ],
+      "additionalProperties": false
+    },
     "fallback_settings": {
       "type": "object",
       "description": "the user's fallback settings (ADR-081 section 1, KOR-50): own_to_dfx - use DFX access when the own access is used up or cannot be used (default false); operator_to_platform - move from the operator's subscriptions to DFX access over OpenRouter (default true)",
@@ -2948,6 +3338,10 @@
         "runtime_micro_usd": {
           "$ref": "../common.json#/$defs/count"
         },
+        "total_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "tokens_micro_usd + runtime_micro_usd"
+        },
         "tokens": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -2959,6 +3353,7 @@
         "user_id",
         "tokens_micro_usd",
         "runtime_micro_usd",
+        "total_micro_usd",
         "tokens",
         "runtime_ms"
       ],
@@ -3449,6 +3844,273 @@
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
     },
+    "shared_subscription_reading": {
+      "type": "object",
+      "properties": {
+        "fetched_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "unreadable": {
+          "type": "boolean"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "fetched_at",
+        "unreadable",
+        "windows"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: the newest reading of another owner's subscription as subscription_reading, without the measuring device"
+    },
+    "shared_subscription_window_use": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "used_percent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "resets_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "fetched_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "used_percent",
+                "resets_at",
+                "fetched_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "estimated_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "until",
+        "measured",
+        "requests",
+        "tokens",
+        "sessions",
+        "token_share",
+        "estimated_percent"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703, ADR-103: the caller's own use of another owner's subscription in its running window (since: the window's start by the reading's resets_at, else the last 5 hours or 7 days; measured: the window's used_percent of the whole subscription, null without one) - requests, tokens, distinct sessions, the share of all tokens on it and the estimated share of the quota (token_share x used_percent, null without measured); zero without use"
+    },
+    "shared_subscription_row": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "via": {
+          "type": "object",
+          "properties": {
+            "pool": {
+              "type": "boolean"
+            },
+            "orgs": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 50
+            }
+          },
+          "required": [
+            "pool",
+            "orgs"
+          ],
+          "additionalProperties": false
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shared_subscription_reading"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mine": {
+          "type": "object",
+          "properties": {
+            "five_hour": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            },
+            "week": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            }
+          },
+          "required": [
+            "five_hour",
+            "week"
+          ],
+          "additionalProperties": false
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "last_used_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "task_id",
+              "org_id",
+              "sessions",
+              "last_used_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "tasks_truncated": {
+          "type": "boolean",
+          "description": "true when the bound of 100 sessions (MAX_SESSIONS) left some of the caller's sessions out of tasks (ADR-086 section 2); absent from an older hub"
+        }
+      },
+      "required": [
+        "id",
+        "via",
+        "reading",
+        "state",
+        "fable_state",
+        "mine",
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). No owner, no name, no address, no device, no other person's use."
+    },
     "subscription_need": {
       "type": "object",
       "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
@@ -3657,13 +4319,25 @@
               "type": "null"
             }
           ]
+        },
+        "handle": {
+          "type": "string",
+          "description": "the agent's handle computed by the hub: #<number> for a main agent, #<number>.<agent_path> for a subagent (ADR-095 section 1, rule E-58)",
+          "pattern": "^#[1-9][0-9]{0,15}(\\.[1-9][0-9]{0,8})*$"
+        },
+        "main_handle": {
+          "type": "string",
+          "description": "the handle of the agent's main agent, #<number> (equal to handle for a main agent)",
+          "pattern": "^#[1-9][0-9]{0,15}$"
         }
       },
       "required": [
         "task_id",
         "number",
         "agent_path",
-        "parent_session_id"
+        "parent_session_id",
+        "handle",
+        "main_handle"
       ],
       "additionalProperties": false
     },

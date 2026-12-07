@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
-from agent_doubles.github.repos import CheckRun, CommitStatus, Review
+from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
 from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, rebase
 from agent_runner.github.client import GitHubClient, GitHubError
 
@@ -33,14 +33,14 @@ from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
 from .test_a38 import review_body
 from .test_app_pipeline import Kit, app_world
-from .test_app_refs import WORKFLOW, gated, with_app
+from .test_app_refs import WORKFLOW, agent_ci_green, gated, with_app, with_base_checks
 from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
 from .test_merge import REVIEW as REVIEW_PROFILE
 from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
 from .test_merge_base import world as keeper_base
 
-GRANTS = {"checks": "read", "statuses": "read", "workflows": "write"}
+GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
 """Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
 MIGRATE = "octo-org/migrate"
 DROPPED: list[str] = []
@@ -234,6 +234,38 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """`github.get_job_logs` reads the runs, jobs and logs with `actions` (for a pull request's head also
+    `pull_requests`, for a ref's commit `contents`); `github.rerun` reads the run and the task's pull request and
+    re-runs it with `actions: write` (ADR-552, ADR-681 section 2)."""
+    github = start_github(world=world_with())
+    head = repo(github).refs["refs/heads/feature"]
+    steps = [WorkflowStep("Run tests", conclusion="failure")]
+    job = WorkflowJob(7002, "tests", conclusion="failure", log="FAILED tests/test_a.py::test_a - boom\n", steps=steps)
+    run = WorkflowRun(9001, "test", head, "feature", jobs=[WorkflowJob(7001, "lint"), job])
+    repo(github).workflow_runs.append(run)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+
+        def read(found: dict[str, Any]) -> bool:
+            return [entry["id"] for entry in found["jobs"]] == [7002] and bool(found["jobs"][0].get("excerpts"))
+
+        for source in ({"run_id": 9001}, {"number": 1}, {"ref": "feature"}):
+            await exact(r, sid, company, "github.get_job_logs", {"repo": REPO, **source}, holds=read)
+        # pull request #1 (feature) exists: found, and so a pull request of the task, whose run may be re-run
+        opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
+        found = await r.run(sid, "github.create_pull_request", {**opened, "github_identity": company})
+        assert found.state == "succeeded", found.answer
+        assert needed("github.rerun", {"repo": REPO, "run_id": 9001}) == ["actions", "pull_requests"]
+        await exact(r, sid, company, "github.rerun", {"repo": REPO, "run_id": 9001})
+        assert run.run_attempt == 2
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 @pytest.mark.parametrize("changed", ["NEWS.md", WORKFLOW])
 def test_a_rebase_needs_each_permission_of_its_set(
     store_dsn: str, start_github: Any, tmp_path: Path, changed: str
@@ -306,10 +338,13 @@ def test_each_ref_move_of_a_workflow_change_needs_workflows(store_dsn: str, star
 def test_a_merge_needs_each_permission_its_gates_read(
     store_dsn: str, start_github: Any, tmp_path: Path, gate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world_with())
+    data = world_with()
+    github = start_github(world=with_base_checks(data) if gate == "agent_ci" else data)
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
     repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+    if gate == "agent_ci":
+        agent_ci_green(github, head)
     repo(github).reviews.append(Review(901, 1, "other-user", "APPROVED", head, "", 1_800_000_000))
     criteria = {
         "checks_green": {"checks_green": True},

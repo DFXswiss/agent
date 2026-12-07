@@ -36,6 +36,7 @@ import {
   providerName,
   type QuotaWindow,
   reading,
+  sharedRows,
   type SubscriptionRow,
   untilParts,
   unverifiable,
@@ -51,6 +52,7 @@ const AT = '2026-11-24T13:05:00.000Z';
 const LATER = '2026-11-24T14:05:00.000Z';
 const EARLIER = '2026-11-24T12:05:00.000Z';
 const ms = Date.parse;
+const NOW_SHARED = ms(AT);
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
 
 const id = (n: number) => `0190f000-0000-7000-8000-0000000005${String(n).padStart(2, '0')}`;
@@ -426,6 +428,112 @@ describe('loadSubscriptions', () => {
     ]);
     const context = { ...t.context, store: createStore() };
     expect((await loadSubscriptions(context)).map((row) => row.code)).toEqual(['unauthorized']);
+  });
+
+  it('lists the subscriptions of other owners the sessions may use after the own ones (ADR-703)', async () => {
+    const t = await credWorld();
+    const mineOf = (tokens: number, estimated: number | null) => ({
+      since: EARLIER,
+      until: AT,
+      measured: null,
+      requests: tokens > 0 ? 2 : 0,
+      tokens,
+      sessions: tokens > 0 ? 1 : 0,
+      token_share: tokens > 0 ? 0.25 : 0,
+      estimated_percent: estimated,
+    });
+    const task = { task_id: id(80), org_id: t.org, sessions: [id(81), 7], last_used_at: AT };
+    const shared = {
+      id: id(70),
+      via: { pool: true, orgs: [] },
+      reading: { fetched_at: AT, unreadable: false, windows: [win('five_hour', 40), win('seven_day', 20)] },
+      state: { usable: true, binding: 'five_hour', release: null },
+      fable_state: { usable: true, binding: 'five_hour', release: null },
+      mine: { five_hour: mineOf(4000, 10), week: mineOf(0, null) },
+      tasks: [
+        task,
+        { ...task, org_id: 1 },
+        { ...task, task_id: 2 },
+        { ...task, sessions: null },
+        { task_id: id(82) },
+        'x',
+      ],
+    };
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [item(1)],
+      shared: [
+        shared,
+        shared, // a repeated ID: once
+        { ...shared, id: id(71), via: null }, // malformed: left out
+        { ...shared, id: id(72), mine: null },
+        { id: 5 },
+        'noise',
+        { ...shared, id: id(73), reading: null, state: null, fable_state: null, tasks: null, mine: { week: 'x' } },
+      ],
+    }));
+    await serveRecord(t, 1, SUBSCRIPTION);
+    const rows = await loadSubscriptions(t.context);
+    expect(rows.map((row) => [row.key, row.source])).toEqual([
+      [id(1), 'record'],
+      [id(70), 'shared'],
+      [id(73), 'shared'],
+    ]);
+    const [, row, unread] = rows;
+    expect(row).toMatchObject({
+      name: null,
+      email: null,
+      primary: false,
+      status: 'measured',
+      use: { pool: true, orgs: [] },
+      usage: { state: 'usable', binding: 'five_hour', release: null },
+    });
+    expect(row!.reading!.deviceId).toBeNull();
+    expect(row!.shared).toEqual({
+      windows: [
+        {
+          window: 'five_hour',
+          since: ms(EARLIER),
+          requests: 2,
+          tokens: 4000,
+          sessions: 1,
+          tokenShare: 0.25,
+          estimatedPercent: 10,
+        },
+        {
+          window: 'week',
+          since: ms(EARLIER),
+          requests: 0,
+          tokens: 0,
+          sessions: 0,
+          tokenShare: 0,
+          estimatedPercent: null,
+        },
+      ],
+      tasks: [{ taskId: id(80), orgId: t.org, sessions: [id(81)], lastUsedAt: ms(AT) }],
+      tasksTruncated: false,
+      truncated: false,
+    });
+    // the hub's bound left some out: every shared row says so
+    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared!.truncated).toBe(true);
+    // the hub's bound of sessions cut the tasks of one row (ADR-086 section 2)
+    expect(sharedRows({ shared: [{ ...shared, tasks_truncated: true }] })[0]!.shared!.tasksTruncated).toBe(true);
+    expect(categoryOf(row!)).toBe('workspace');
+    expect(unread).toMatchObject({ reading: null, usage: null, shared: { windows: [], tasks: [] } });
+    // the headline counts them with the own ones
+    const [workspace] = sections(rows, NOW_SHARED);
+    expect(workspace!.rows.map((found) => found.key)).toContain(id(70));
+    // an older hub sends none; a malformed window of `mine` is left out
+    for (const [body, windows] of [
+      [{ subscriptions: [] }, null],
+      [{ subscriptions: [], shared: 'x' }, null],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), since: 'x' } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 'x' as never) } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), tokens: -1 } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), token_share: '1' } } }] }, []],
+    ] as const) {
+      const found = sharedRows(body);
+      expect(windows === null ? found : found[0]!.shared!.windows).toEqual(windows ?? []);
+    }
   });
 
   it('reads no operator subscriptions without the platform log or the role', async () => {

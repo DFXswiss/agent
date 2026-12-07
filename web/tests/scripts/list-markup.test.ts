@@ -18,7 +18,12 @@ interface Allowed {
 const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
+  'src/ui/responsive/ToggleGroup.tsx': {
+    count: 1,
+    reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
+  },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
@@ -163,8 +168,56 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
   },
   'src/ui/screens/tasks/CaptureForm.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog) and the ' +
+      'custom fields of the chosen topic (at most 50 per topic, ADR-455 section 2)',
+  },
+  // Jira-like tickets (ADR-455)
+  'src/ui/screens/tasks/fieldkit.tsx': {
+    count: 2,
+    reason:
+      'the options of one single choice field (at most 50 per field; a multiple choice is a searchable Picker) and ' +
+      'the labels of one task (at most 20)',
+  },
+  'src/ui/screens/tasks/FieldsDialog.tsx': {
+    count: 5,
+    reason:
+      'the fields of one topic (at most 50) with their options (at most 50 per field), the six field types (closed ' +
+      'list, twice) and the two bounds of a number',
+  },
+  'src/ui/screens/tasks/LabelsDialog.tsx': {
     count: 1,
-    reason: 'native <option>s of the workgroups the user may write (administrative grants, as the analysis dialog)',
+    reason: 'the eight label colors (closed list); the labels themselves are a searchable Picker',
+  },
+  'src/ui/screens/tasks/TableView.tsx': {
+    count: 13,
+    reason:
+      'a real table of every loaded row, a sliding window of TABLE_ROWS (200) of them rendered at a time ' +
+      '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
+      'columns to choose (the twelve built-ins and the fields of one ' +
+      'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
+      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 50 ' +
+      'options of a field), the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
+      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
+  },
+  'src/ui/screens/tasks/Grouping.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the groupings: five built-ins and the single-choice fields of one topic (at most 50, ADR-455 ' +
+      'section 5a)',
+  },
+  'src/ui/screens/task/TaskCustomFields.tsx': {
+    count: 3,
+    reason:
+      'the fields of the task topic (at most 50), the values of fields of an earlier topic of the task and the hints ' +
+      'of one value (at most three)',
+  },
+  'src/ui/screens/task/TaskLinks.tsx': {
+    count: 2,
+    reason:
+      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are a ' +
+      'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {
@@ -191,7 +244,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
-  'src/ui/settings/sections/quotas/index.tsx': { count: 1, reason: 'quota windows of one provider (closed list)' },
   'src/ui/settings/sections/billing/index.tsx': {
     count: 5,
     reason:
@@ -232,13 +284,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
-  'src/ui/screens/session/WorkvmPanel.tsx': {
-    count: 1,
-    reason: 'the newest PANEL_TESTS (50) test runs of one session, collapsed until opened',
-  },
   'src/ui/settings/sections/model-quotas/index.tsx': {
-    count: 2,
-    reason: 'the quota windows of one own subscription and the operator subscriptions configured for the platform',
+    count: 1,
+    reason: 'the operator subscriptions configured for the platform',
   },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
@@ -307,10 +355,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the three tiles of the open tasks (closed list), the two groupings "By situation | By person" (ADR-095 ' +
-      'section 5) and the other organisations of the user with tasks in the shown tile (a handful)',
+      'the three tiles of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
+      'shown tile (a handful); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
@@ -341,16 +389,25 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the three orders',
+      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the two modes ' +
+      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: the twelve ' +
+      'built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
     reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
   },
-  'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
+  'src/ui/screens/tasks/TaskTable.tsx': {
+    count: 3,
+    reason:
+      'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
+      'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
+      '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
+      'does',
+  },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
     reason:
@@ -367,8 +424,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -409,11 +468,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 5,
+    count: 6,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) on the " +
-      'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
-      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
+      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
+      'MAX_SHARED of the hub; ADR-703) by provider (a closed set) within a category of the page, the two categories ' +
+      'of the page (DFX Workspace, View only), the counted windows of one subscription (5 hours and week, or the ' +
+      "week of Fable: at most 3), and on a shared one the user's use per running window (5 hours and week) and the " +
+      "user's tasks on it (at most 100 sessions per answer, ADR-703)",
   },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,

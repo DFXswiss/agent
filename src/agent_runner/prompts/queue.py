@@ -2,9 +2,10 @@
 0003; 05-runner.md sections 2.2 step 6, 2.3 and 6.2; 03-api.md section 6.1 `pending_prompts`,
 `delivered_prompt_event_ids`).
 
-- `runner.prompt_event`: every prompt event the inbox verified (E1-E5, author `wg:write` at `lh`), kept exactly as
-  received with the author's verified signing key and user ID (`author_id`: the acting user of the turn the prompt
-  starts, `credentials.acting`). The text is opened only into memory (`verify.open_text`).
+- `runner.prompt_event`: every prompt event the inbox verified (E1-E5, author `wg:write` at `lh` and in the verified
+  head at receipt), kept exactly as received with the author's verified signing key and user ID (`author_id`: the
+  acting user of the turn the prompt starts, `credentials.acting`). The text is opened only into memory
+  (`verify.open_text`).
 - `runner.prompt_delivery`: one row per prompt event the hub routed to a session of this device (`event_id`,
   `session_id`, `task_id`, `scope_seq`, `channel`, `attempts`), with the delivery state:
 
@@ -35,6 +36,9 @@
 - `adopt_delivered`: the hub's `delivered_prompt_event_ids` (after a store wipe the only memory of what was delivered)
   make those rows `accepted` - inserted when unknown - so they are never delivered again; a row still `pending` was
   never handed to a guest and stays (the hub took a turn of a platform notice for a delivered instruction before).
+  An adopted row gets the task and place of its event (`_place`), also when the consumer does not keep that event for
+  delivery because its author lost the right since (`place`, or the read projection's copy): the stale check
+  (`handed_after`) needs them.
 - `withdraw` (ADR-083 section 3, `prompt_queue.withdrawn` of the device state): a row still `pending` becomes
   `withdrawn`; a prompt without a row yet is remembered in `runner.prompt_withdrawal`, and its routing records the row
   `withdrawn` at once; a row `registered` or later may already be at the guest and is delivered. Each withdrawal is
@@ -124,10 +128,25 @@ async def keep(
 
 async def _place(conn: AsyncConnection[Any]) -> None:
     """Rows adopted from the hub's delivered list before their event was stored get the event's task and place, so
-    the stale check sees them (an older prompt left out of the list is never delivered again after a wipe)."""
+    the stale check sees them (an older prompt left out of the list is never delivered again after a wipe). A prompt
+    the consumer did not keep for delivery (its author lost the right in the verified head since it was delivered,
+    `consumers`) is no stored event: its row takes them from the read projection, which keeps it as history."""
     await conn.execute(
         "UPDATE runner.prompt_delivery d SET task_id = e.task_id, scope_seq = e.scope_seq FROM runner.prompt_event e"
         " WHERE d.event_id = e.event_id AND d.task_id IS NULL"
+    )
+    await conn.execute(
+        "UPDATE runner.prompt_delivery d SET task_id = r.task_id, scope_seq = r.scope_seq FROM runner.read_event r"
+        " WHERE d.event_id = r.event_id AND r.kind = 'prompt' AND r.task_id IS NOT NULL AND d.task_id IS NULL"
+    )
+
+
+async def place(conn: AsyncConnection[Any], header: Mapping[str, object], scope_seq: int) -> None:
+    """The task and place of a prompt that is not kept for delivery, for its row adopted from the hub's delivered
+    list before the event was pulled (`_place` covers the adoption after the pull)."""
+    await conn.execute(
+        "UPDATE runner.prompt_delivery SET task_id = %s, scope_seq = %s WHERE event_id = %s AND task_id IS NULL",
+        (header["task"], scope_seq, header["id"]),
     )
 
 

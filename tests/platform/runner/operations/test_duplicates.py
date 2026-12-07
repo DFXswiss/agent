@@ -8,15 +8,36 @@ from __future__ import annotations
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.operations.dedupe import dedupe_slot
 from agent_runner.operations.extensions import OperationContext
 
-from ..reconcile.rig import Rig, seal
-from ..sessions.kit import ORG, TASK, WG
+from ..reconcile.rig import Rig, scope_key, seal
+from ..sessions.kit import ORG, OWNER, TASK, WG
 from .kit import OKit, ok, run, setup
 
 REPO = "example-org/example-repo"
 RESULT = {"comment_id": 11, "url": "https://github.com/example-org/example-repo/pull/7#c11"}
 PARAMS = {"repo": REPO, "number": 7, "body": "Looks good."}
+OTHER_TASK = "01930077-0000-7000-8000-0000000000b1"
+
+
+def tag_of(params: dict[str, Any]) -> str:
+    """The dedupe tag every device of the workgroup computes for a `github.comment` with `params` (epoch 1)."""
+    slot = dedupe_slot(
+        "github.comment",
+        params,
+        session_id="",
+        task_id=TASK,
+        idempotency_key=None,
+        extra={},
+        workgroup_key=scope_key("wg", WG, 1),
+        epoch=1,
+    )
+    assert slot is not None
+    return str(slot["tag"])
+
+
+TAG = tag_of(PARAMS)
 
 
 async def comment_kit(env: Any) -> tuple[OKit, list[str]]:
@@ -36,11 +57,13 @@ def duplicate_of(original: str, state: str = "succeeded") -> dict[str, Any]:
     return {"state": "duplicate", "duplicate_of": original, "original": {"state": state}}
 
 
-def remote_result(kit_: OKit, original: str, body: dict[str, Any], *, label: str, ref: str | None = None) -> None:
+def remote_result(
+    kit_: OKit, original: str, body: dict[str, Any], *, label: str, ref: str | None = None, task: str = TASK
+) -> None:
     """An `operation.result` event of the original, written by the device, served by the hub at the next seq."""
     kit_.scope_seq += 1
     org = kit_.env.world.orgs[ORG]
-    sealed = seal(org, "rdev", "operation.result", label=label, body=body, ref=ref or original, task=TASK)
+    sealed = seal(org, "rdev", "operation.result", label=label, body=body, ref=ref or original, task=task)
     kit_.env.world.add_event(WG, kit_.scope_seq, sealed)
 
 
@@ -54,11 +77,21 @@ def test_the_same_comment_twice_returns_the_original_result_and_posts_once(rig: 
         assert posted == [first.id]
         assert kit_.hub.requests[0]["dedupe"] == kit_.hub.requests[1]["dedupe"]
         assert (second.state, second.duplicate_of) == ("duplicate", first.id)
+        assert first.dedupe_tag == second.dedupe_tag == TAG
         expected = {"operation_id": second.id, "status": "duplicate", "duplicate_of": first.id, "result": RESULT}
         assert second.answer == expected
         assert kit_.answers()[-1] == expected
         # a duplicate writes no event and no transition (the hub stored the decision)
         assert [b["operation_id"] for k, b in await kit_.outbox() if k == "operation_transition"] == [first.id] * 2
+        # the original's result event carries its tag for duplicates on other devices
+        (event,) = [b for k, b in await kit_.outbox() if k == "event" and b["header"]["kind"] == "operation.result"]
+        assert event["body"] == {
+            "operation_id": first.id,
+            "status": "succeeded",
+            "connection_of": OWNER,
+            "dedupe_tag": TAG,
+            "result": RESULT,
+        }
         assert kit_.refreshed == []  # the original is local: no pull needed
 
     run(rig, body)
@@ -69,12 +102,37 @@ def test_a_duplicate_of_another_device_reads_the_pulled_result_event(rig: Rig) -
         kit_, posted = await comment_kit(env)
         sid = await kit_.session()
         original = uuid7()
-        remote_result(kit_, original, {"operation_id": original, "status": "succeeded", "result": RESULT}, label="r1")
+        body_ = {"operation_id": original, "status": "succeeded", "dedupe_tag": TAG, "result": RESULT}
+        remote_result(kit_, original, body_, label="r1")
         kit_.hub.decisions.append(duplicate_of(original))
         op = await kit_.run(sid, "github.comment", PARAMS)
         assert op.answer == {"operation_id": op.id, "status": "duplicate", "duplicate_of": original, "result": RESULT}
         assert posted == []
         assert kit_.refreshed == [1]
+
+    run(rig, body)
+
+
+def test_a_remote_original_without_the_requests_tag_is_never_answered(rig: Rig) -> None:
+    """The hub names a genuine result of another request of the workgroup (another task, another comment, or a
+    result without a tag) as the original: the session gets no result of it, only `pending` with `duplicate_of`."""
+
+    async def body(env: Any) -> None:
+        kit_, posted = await comment_kit(env)
+        sid = await kit_.session()
+        other = {"mails": [{"subject": "dummy mail of another task"}]}
+        for label, extra in (("t-other", {"dedupe_tag": tag_of({**PARAMS, "number": 8})}), ("t-none", {})):
+            original = uuid7()
+            body_ = {"operation_id": original, "status": "succeeded", **extra, "result": other}
+            remote_result(kit_, original, body_, label=label, task=OTHER_TASK)
+            kit_.hub.decisions.append(duplicate_of(original))
+            op = await kit_.run(sid, "github.comment", PARAMS)
+            pending = {"operation_id": op.id, "status": "pending", "duplicate_of": original}
+            assert (op.state, op.answer) == ("duplicate", pending)
+            assert await kit_.pipeline.answer(op.id) == pending  # get_operation
+        assert posted == []
+        # both results were kept as valid events of the workgroup: only the binding refused them
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 2
 
     run(rig, body)
 
@@ -85,7 +143,8 @@ def test_an_original_that_failed_gives_its_error(rig: Rig) -> None:
         sid = await kit_.session()
         original = uuid7()
         error = {"code": "upstream_error", "retryable": True, "message": "GitHub answered 502."}
-        remote_result(kit_, original, {"operation_id": original, "status": "failed", "error": error}, label="r2")
+        body_ = {"operation_id": original, "status": "failed", "dedupe_tag": TAG, "error": error}
+        remote_result(kit_, original, body_, label="r2")
         kit_.hub.decisions.append(duplicate_of(original, "executing"))
         op = await kit_.run(sid, "github.comment", PARAMS)
         assert op.answer == {"operation_id": op.id, "status": "failed", "error": error}
@@ -125,7 +184,8 @@ def test_nothing_final_within_the_mcp_wait_answers_pending_with_duplicate_of(rig
         assert op.answered_at is not None
         # get_operation on the duplicate: still pending, then the original's result once it arrived
         assert await kit_.pipeline.answer(op.id) == op.answer
-        remote_result(kit_, original, {"operation_id": original, "status": "succeeded", "result": RESULT}, label="r3")
+        body_ = {"operation_id": original, "status": "succeeded", "dedupe_tag": TAG, "result": RESULT}
+        remote_result(kit_, original, body_, label="r3")
         await kit_.env.sync.pusher.drain()
         from .kit import pull  # noqa: PLC0415
 
@@ -160,7 +220,10 @@ def test_a_local_original_still_running_is_waited_for_without_pulls(rig: Rig) ->
         sid = await kit_.session()
         first_id = await kit_.request(sid, "github.comment", PARAMS)
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (first_id,))
+            # an original that runs went through its registration, which recorded its dedupe tag (#592)
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', dedupe_tag = %s WHERE id = %s", (TAG, first_id)
+            )
         kit_.hub.decisions.append(duplicate_of(first_id, "executing"))
         dup_id = await kit_.request(sid, "github.comment", PARAMS)
         await kit_.pipeline.process(dup_id)

@@ -28,14 +28,13 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
 from agent_hub.orgs import logs, rights
-from agent_hub.orgs.append import Appender, AppendResult, append_batch
+from agent_hub.orgs.append import Appender, AppendResult, append_batch, browser_refuses, require_alongside
 from agent_hub.orgs.genesis import Created, create_org
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 
 router = HubRouter()
 LOG_PAGE_DEFAULT = 200
 LOG_PAGE_MAX = 1000
-INVITE_TYPES = frozenset({"invite", "invite_revoke"})
 
 
 class CreateOrgRequest(BaseModel):
@@ -120,6 +119,7 @@ def _publish_after_rows(result: AppendResult) -> None:
 
 
 def _create(context: HubContext, appender: Appender, body: CreateOrgRequest) -> Created:
+    require_alongside([body.genesis])  # ADR-432: an agent member never supersedes the user's other agents
     with context.pool.connection() as connection, connection.transaction():
         return create_org(
             connection,
@@ -247,15 +247,8 @@ async def get_log(
     return await asyncio.to_thread(log_page, context, org_id, user_id(principal), after_seq, size)
 
 
-def browser_refuses(body: object) -> bool:
-    """Entries a browser never appends here: `invite`/`invite_revoke` (only with their invitation row, HUB-11) and a
-    device `accept` (only through the enrollment of the device, HUB-08)."""
-    if not isinstance(body, dict):
-        return False
-    return body.get("type") in INVITE_TYPES or (body.get("type") == "accept" and body.get("kind") != "user")
-
-
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:
+    require_alongside(body.entries)  # ADR-432
     with context.pool.connection() as connection, connection.transaction():
         return append_batch(
             connection,

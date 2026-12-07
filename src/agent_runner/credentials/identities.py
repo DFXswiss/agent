@@ -12,8 +12,10 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
   record is verified before it is cached: the answer's form, the header (form, `id` = the asked ID, `owner` = the
   answer's owner, `kind` = `github`), the author signature with the author rule of the owner's kind - a user's record
   is authored by the user or a device eligible for the user's `CK` (`cache.author_key`), an organization's record by
-  an **active admin** of that organization in the verified membership log, or the active agent of one that is not
-  revoked in any verified log (ADR-082 section 9.1; decertified devices are no authors) - and
+  an **active admin** of that organization in the verified membership log, or any active agent of one that is not
+  revoked in any verified log (ADR-082 section 9.1, ADR-432: an admin may have any number of agents; decertified
+  devices are no authors). An author that a verified log revokes is `author_revoked` (the record stays unusable until
+  an admin connects the account again), any other author `wrap_unauthorized` - and
   no rollback (a version older than the cached one is `version_conflict`). A hub that names another owner kind cannot
   pass: a record named `user` whose owner is an organization the device knows is `header_invalid` (its member devices
   read the organization's `cred` scope but never author its records), and no user ID has an organization log. `404`
@@ -75,6 +77,15 @@ KIND = "github"
 USER = "user"
 ORG = "org"
 OWNER_KINDS = frozenset({USER, ORG})
+AUTHOR_REVOKED = "author_revoked"
+
+
+class AuthorRevoked(RecordRefused):
+    """A company record of `owner` whose author a verified log revokes (`author_revoked`, ADR-432 section 5)."""
+
+    def __init__(self, owner: str) -> None:
+        super().__init__(AUTHOR_REVOKED)
+        self.owner = owner
 
 
 @dataclass(frozen=True)
@@ -168,13 +179,10 @@ def _author_key(context: Any, book: OrgBook, owner: str, owner_kind: str, author
         return cache.author_key(context, book, owner, author)
     log = book.log(owner)
     states = [found.state for org in book.acting_orgs() if (found := book.log(org)) is not None]
-    # an active admin, or the active agent of one that no verified log revokes (ADR-082 section 9.1)
-    if (
-        log is None
-        or author in book.excluded(owner)
-        or not log.state.is_admin(author)
-        or author in revoked_agents(states)
-    ):
+    # an active admin, or any active agent of one that no verified log revokes (ADR-082 section 9.1, ADR-432)
+    if log is not None and author in revoked_agents(states):
+        raise AuthorRevoked(owner)
+    if log is None or author in book.excluded(owner) or not log.state.is_admin(author):
         raise RecordRefused("wrap_unauthorized")
     return b64u_decode(log.state.principals[author].sig)
 
@@ -322,8 +330,8 @@ async def opened(context: Any, found: Identity) -> AsyncIterator[dict[str, Any]]
     """The decrypted body of an identity record for the duration of the block (`CredentialUnavailable`)."""
     try:
         _version, author = await verify(context, found.id, found.owner, found.owner_kind, found.record)
-    except RecordRefused:
-        raise CredentialUnavailable("invalid") from None
+    except RecordRefused as refused:
+        raise CredentialUnavailable("invalid", refused.code) from None
     header = cast(dict[str, Any], found.record["header"])
     key = await cache._key(context, found.owner, int(header["epoch"]))
     try:

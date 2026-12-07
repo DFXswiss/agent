@@ -322,7 +322,7 @@ describe('GitHub section', () => {
           kind: 'platform',
           org_id: t.org,
           wg_ids: [t.wg],
-          online: true,
+          online: false,
           last_seen_at: null,
         },
       ],

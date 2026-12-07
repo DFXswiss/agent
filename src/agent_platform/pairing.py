@@ -25,6 +25,10 @@ state and answers `303` to
 `pairing_failed`). The origin comes from the tool's own state, never from the request. The wait ends after
 `PAIRING_TIMEOUT_S` (`pairing_timeout`).
 
+A pairing adds one agent next to the user's other agents, on this or any other computer and on the platform (ADR-432):
+it never revokes or replaces another agent at the hub. A state directory holds one agent, so a pairing in a directory
+that holds one replaces only the earlier agent's local state; that agent stays connected until the user revokes it.
+
 No silent replacement (ADR-082 section 9.14): `pair` and `register` (also `--remote`) on a computer whose state
 directory holds a pairing (`state.json`, also a damaged one) refuse with `already_paired` before anything reaches the
 hub, unless `--replace` comes with `--reason <text>` (`guard_existing`). The reason opens the request message the
@@ -62,7 +66,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from agent_platform.errors import PlatformError
-from agent_platform.hub import AgentClient, anon_request, refused
+from agent_platform.hub import AgentClient, anon_request, lookup_body, refused
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
@@ -403,7 +407,8 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
-        # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first
+        # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first; only
+        # the local state goes, the agent itself stays connected until the user revokes it (ADR-432)
         self.home.replace_state(self.pairing_id, self.reason, self.replacing)
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(
@@ -554,8 +559,7 @@ def register(
     member = display_name.strip(JS_TRIM)
     if not 1 <= len(member) <= DISPLAY_NAME_MAX:
         raise PlatformError("invalid_argument")
-    invite_id = invite_format.invite_secrets(code).invite_id
-    lookup = anon_request(origin, "POST", "/v1/invites/lookup", {"invite_id": invite_id})
+    lookup = anon_request(origin, "POST", "/v1/invites/lookup", lookup_body(invite_format.invite_secrets(code)))
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
     pairing = Pairing(home, origin, name, host, message=message, reason=reason)
