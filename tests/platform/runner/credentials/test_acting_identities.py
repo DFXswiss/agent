@@ -37,7 +37,7 @@ def operator_file(tmp_path: Path) -> Path:
     return found
 
 
-def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_copy(
+def test_identity_records_open_only_for_the_task_owner_and_never_as_a_foreign_copy(
     store_dsn: str, tmp_path: Path
 ) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:

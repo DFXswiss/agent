@@ -378,8 +378,8 @@ async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
     """`{name, email, signing, data, account, operator}` of the identity `identity_id` (None: the acting identity);
-    `operator`: the record is used as the operator's account of E-06 - the acting user may use it only as `operator`
-    (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
+    `operator`: the record is used as the operator's account of E-06 - the task owner (`acting.identity_user`) may use
+    it only as `operator` (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
     data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
         try:
@@ -599,9 +599,10 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
 
 
 async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
-    """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
-    write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
-    its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
+    """The identity to commit with instead (FIX-03): one the task owner (`acting.identity_user`) may act with that holds
+    a signing key and may write the repository (`identity.keyed_writer`) - one that writes it itself first, else one
+    that writes through its fork (HOT-33, the session names it explicitly) - or what a person can do when there is
+    none."""
     repo = str(request.params["repo"])
     context, operation, session = request.context, request.operation, request.session
     skip = str(committer["data"]["github_identity"])

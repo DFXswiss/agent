@@ -4,9 +4,9 @@ workgroups the session cannot read (names are organization metadata every member
 one (`ReadScope.readable`: a session reads only its own workgroup, ADR-636, KONZEPT E-58 point 2C; no new field, so
 older guests keep validating the result).
 
-Organization level: the owner must be an active member. Archived workgroups are left out (they take no tasks; one is
-still readable by its ID). The default workgroup comes first, the others by name. Names come from the verified
-`wg.profile` events.
+Organization level: the owner must be an active member. Archived workgroups are left out (they take no tasks; the
+session's own one is still readable by its ID, ADR-636). The default workgroup comes first, the others by name. Names
+come from the verified `wg.profile` events.
 """
 
 from __future__ import annotations
