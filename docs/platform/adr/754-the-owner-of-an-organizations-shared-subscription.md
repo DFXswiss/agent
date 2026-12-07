@@ -4,10 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
-- Summary: `shared` of `GET /v1/me/subscriptions` names, as `owner_id`, the owner of a subscription another member
-  released for an organization the caller and the owner are both active members of; "My subscriptions" and
-  `agent-platform subscriptions list` show the owner's member name of that organization and group the shared
-  subscriptions by organization, the operator's pool last and without owner; amends ADR-703 §2, §4 and §5
+- Summary: `shared` of `GET /v1/me/subscriptions` names the owner (`owner_id`) of a subscription released for an organization the caller and the owner are both active members of; page and tool show the owner's member name and group the shared subscriptions by organization, the operator's pool last and without owner
 
 Amends [ADR-703](703-subscriptions-my-tasks-may-use.md) (the subscriptions my tasks may use) and, through it,
 [ADR-091](091-subscriptions-at-a-glance.md) §5 and [ADR-090](090-every-subscription-logged-in-centrally.md) §3.
