@@ -23,6 +23,11 @@ user makes by hand; what is new here:
   computes from these rows - the page and the agent tool show it as it is and derive nothing themselves, so a
   suspended session is never shown as starting (2026-12-04: the page said "Orchestrator wird gestartet" for two days
   while the session was paused for model quota).
+- **`newest_main_device`**: the device of that newest main session, where the Telegram channel of the user runs
+  (`agent_hub.telegram`, the device request `telegram.link`).
+
+The rule "exactly one per user" belongs to the hosted offer only and lives only in `check_new` and its table: an
+ordinary task of the same user and a pairing of another of its sessions by hand (ADR-082) never meet it.
 """
 
 from __future__ import annotations
@@ -73,6 +78,22 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
         " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
         (user, task_id, now),
     )
+
+
+NEWEST_MAIN = " AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+"""The newest main session of a task (`view` and `newest_main_device` name the same session)."""
+
+
+def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
+    """The device of the newest main session of the user's hosted orchestrator (the session `view` names), None
+    without a hosted orchestrator, without a main session or before the session has a device. The Telegram channel
+    runs there (its status, `agent_hub.telegram`, and the link request `telegram.link`, `agent_hub.requests.store`)."""
+    row = connection.execute(
+        "SELECT s.device_id FROM hub.hosted_orchestrator h JOIN hub.session s ON s.task_id = h.task_id"
+        f" WHERE h.user_id = %s{NEWEST_MAIN}",
+        (user,),
+    ).fetchone()
+    return None if row is None else cast(UUID | None, row[0])
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:
@@ -238,8 +259,7 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
 
     session = connection.execute(
         f"SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until, COALESCE({SINCE_SQL}, s.created_at),"
-        f" {INTERRUPTED_SQL} FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
-        " ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
+        f" {INTERRUPTED_SQL} FROM hub.session s WHERE s.task_id = %s{NEWEST_MAIN}",
         (task_id,),
     ).fetchone()
     held = prompts.holders(prompts.routing(connection, [task_id]))

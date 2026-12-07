@@ -6,8 +6,8 @@ the envelope form and the sender's signature (`agent_hub.crypto.request`), the a
 
 States (`device_request.state`): `pending` (stored) → `delivered` (the device fetched it) → `answered` (a response
 with `final:true` arrived; success or error is inside the ciphertext); `expired` 15 min after creation without a final
-response (12 hours for `terminal.attach`, `TTL_BY_KIND`); `failed` when a newer request of the same kind replaced it
-or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
+response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `TTL_BY_KIND`); `failed` when a newer request
+of the same kind replaced it or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
 
 A **chain** is a request with `follows = ""` (its root) and the follow-up requests that name it in `follows` (e.g. the
 authorization code typed during `claude.login`). Rules:
@@ -22,6 +22,11 @@ authorization code typed during `claude.login`). Rules:
 - a `github.connect` for a company identity names the organization (`org_id`, ADR-078 section 1): only an active
   admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
+- a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent only by the user's
+  own browser (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the user's
+  hosted orchestrator (`agent_hub.agents.hosted.newest_main_device`; any other device is `403 device_not_assigned`);
+  its slot is the user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device
+  write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -46,6 +51,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
+from agent_hub.agents import hosted
 from agent_hub.agents.store import agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
@@ -62,9 +68,11 @@ Connection = psycopg.Connection[Any]
 PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answered", "failed", "expired"
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
-TTL_BY_KIND = {"terminal.attach": timedelta(hours=12)}
-"""A kind that lives longer than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56, ADR-544;
-the runner keeps the same time, `agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+TELEGRAM_LINK = "telegram.link"
+TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(minutes=10)}
+"""A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
+ADR-544); the code of a Telegram link is valid for 10 minutes. The runner keeps the same times
+(`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
 REQUEST_KINDS = frozenset(
     {
@@ -77,13 +85,18 @@ REQUEST_KINDS = frozenset(
         "mac.restore",
         "process.profile",
         "terminal.attach",
+        TELEGRAM_LINK,
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
 """At most this many responses per request (`contracts/api/requests-get.response.json`)."""
-CREDENTIAL_KINDS = {"github.connect": frozenset({"github"}), "claude.login": frozenset({"claude_subscription"})}
+CREDENTIAL_KINDS = {
+    "github.connect": frozenset({"github"}),
+    "claude.login": frozenset({"claude_subscription"}),
+    TELEGRAM_LINK: frozenset({"telegram_bot"}),
+}
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
 
 _COLUMNS = "id, user_id, device_id, kind, state, envelope, created_at, expires_at"
@@ -292,6 +305,18 @@ def _checked_header(
     return header
 
 
+def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID, *, browser: bool) -> UUID:
+    """The slot of a `telegram.link` (the user: one open link per user) after its rules: only the user's own browser
+    sends it (`403 forbidden` for any agent of the user) and only to the device of the newest main session of the user's
+    hosted orchestrator, where its Telegram channel runs (`403 device_not_assigned` for any other device, as for a
+    device that cannot serve the user)."""
+    if not browser:
+        raise HubError("forbidden")
+    if hosted.newest_main_device(connection, user_id) != device_id:
+        raise HubError("device_not_assigned")
+    return user_id
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -301,10 +326,11 @@ def create_request(
     org_id: UUID | None = None,
     sender: UUID | None = None,
     slot: UUID | None = None,
+    browser: bool = True,
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
-    a root)."""
+    a root; a `telegram.link` always takes the user); `browser` False for a request of an agent of the user."""
     header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
     text = canonical(envelope).decode("ascii")
     _lock_user(connection, user_id)
@@ -318,6 +344,8 @@ def create_request(
     device_id = UUID(cast(str, header["device"]))
     if device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
+    if header["kind"] == TELEGRAM_LINK:
+        slot = _telegram_slot(connection, user_id, device_id, browser=browser)
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:

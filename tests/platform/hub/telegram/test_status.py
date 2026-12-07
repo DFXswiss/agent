@@ -1,0 +1,136 @@
+"""U-HUB-telegram (I5): the status of the owner's bot, metadata only. `PUT /v1/device/telegram/{owner}` by the device of
+the newest main session of the owner's hosted orchestrator writes state, counters, `state_at` and the device (audit
+`telegram.status` on a change, nothing on an unchanged report); an unknown, malformed or foreign owner is `404`, another
+device `403`, an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the
+metadata, with the read audit `read.me.telegram`."""
+
+from __future__ import annotations
+
+import uuid
+from typing import get_args
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.telegram import routes, store
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.test_orchestrator import execute, insert_session, refused
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.telegram.support import BOT_ID, NO_CONTRACT, Bot
+
+
+def audits(bot: Bot) -> list[tuple[object, ...]]:
+    return bot.rows(
+        "SELECT actor_kind, actor_id::text, device_id::text, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action = 'telegram.status' ORDER BY seq"
+    )
+
+
+def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
+    assert bot.me() == {"telegram": None}
+    record = bot.created()
+    assert bot.me() == {
+        "telegram": {"bot_id": BOT_ID, "state": "unchecked", "state_at": None, "refused": 0, "blocked": 0}
+    }
+    first = bot.hub.clock()
+    response = bot.status("ok", 0, 0)
+    assert (response.status_code, response.json()) == (200, {})
+    assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, first, bot.device.id)]
+    detail = {"state": "ok", "refused": 0, "blocked": 0}
+    assert audits(bot) == [("device", bot.device.id, bot.device.id, "user", bot.user.id, detail)]
+    # an unchanged report writes nothing
+    bot.hub.clock.advance(5)
+    assert bot.status("ok", 0, 0).status_code == 200
+    assert len(audits(bot)) == 1
+    assert bot.stored()[0][5] == first
+    # new counters keep the time of the state; a new state moves it
+    assert bot.status("ok", 4, 1).status_code == 200
+    assert bot.stored()[0][2:6] == ("ok", 4, 1, first)
+    bot.hub.clock.advance(5)
+    later = bot.hub.clock()
+    assert bot.status("token_revoked", 4, 1).status_code == 200
+    assert bot.me() == {
+        "telegram": {
+            "bot_id": BOT_ID,
+            "state": "token_revoked",
+            "state_at": format_time(later),
+            "refused": 4,
+            "blocked": 1,
+        }
+    }
+    assert [row[5] for row in audits(bot)] == [
+        detail,
+        {"state": "ok", "refused": 4, "blocked": 1},
+        {"state": "token_revoked", "refused": 4, "blocked": 1},
+    ]
+    assert bot.rows("SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.telegram'") == [(True,)]
+
+
+def test_every_state_of_the_contract_is_accepted(bot: Bot) -> None:
+    bot.created()
+    assert get_args(routes.StatusBody.model_fields["state"].annotation) == store.STATES
+    for state in store.STATES:
+        assert bot.status(state, 1, 2).status_code == 200, state
+    assert bot.stored()[0][2] == store.STATES[-1]
+    for body in ({"state": "unknown", "refused": 0, "blocked": 0}, {"state": "ok", "refused": -1, "blocked": 0}):
+        response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=body, extensions=NO_CONTRACT)
+        assert response.status_code == 400, response.text
+    extra = {"state": "ok", "refused": 0, "blocked": 0, "token": "x"}
+    response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=extra, extensions=NO_CONTRACT)
+    assert response.status_code == 400, response.text
+
+
+def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet: Fleet, bot: Bot) -> None:
+    bot.created()
+    # another device, also one eligible for the owner, is refused
+    refused(bot.status(device=bot.other_device()), 403, "forbidden")
+    refused(bot.status(device=bot.other_device(assigned=False)), 403, "forbidden")
+    # unknown and malformed owners, and an owner whose hosted orchestrator runs elsewhere
+    refused(bot.status(owner=uuid7()), 404, "not_found")
+    refused(bot.status(owner="x", extensions=NO_CONTRACT), 404, "not_found")
+    other = Bot.build(world, fleet)
+    other.created()
+    refused(bot.status(owner=other.user.id), 403, "forbidden")
+    assert other.stored()[0][2] == "unchecked"
+    # a newer main session moves the right to its device
+    moved = bot.other_device()
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
+    refused(bot.status(), 403, "forbidden")
+    assert bot.status(device=moved).status_code == 200
+    # a session without a device yet, and no hosted orchestrator at all, serve nobody
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state="requested")
+    refused(bot.status(device=moved), 404, "not_found")
+    execute(bot.hub, "DELETE FROM hub.hosted_orchestrator WHERE user_id = %s", bot.user.id)
+    refused(bot.status(device=moved), 404, "not_found")
+    assert audits(bot) == [
+        ("device", moved.id, moved.id, "user", bot.user.id, {"state": "ok", "refused": 0, "blocked": 0})
+    ]
+
+
+def test_an_owner_without_a_record_has_no_status(bot: Bot) -> None:
+    refused(bot.status(), 404, "not_found")
+    assert bot.me() == {"telegram": None}
+    with bot.hub.pool.connection() as connection:
+        found = store.report(
+            connection, uuid.UUID(bot.user.id), uuid.UUID(bot.device.id), store.Report("ok", 0, 0), bot.hub.clock()
+        )
+    assert found is None
+    assert audits(bot) == []
+
+
+def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet, bot: Bot) -> None:
+    bot.created()
+    assert bot.status("ok", 1, 1).status_code == 200
+    other = Bot.build(world, fleet)
+    assert other.me() == {"telegram": None}
+    # a device has no browser route
+    response = bot.client().get("/v1/me/telegram", extensions=NO_CONTRACT)
+    assert response.status_code in (401, 403), response.text
+    # every agent of the owner reads it as the owner does (reads stay open, ADR-320 section 3); none writes the status
+    agent = stored_agent(bot.hub, uuid.UUID(bot.user.id)).client(bot.hub)
+    assert bot.me(agent) == bot.me()
+    sent = {"state": "ok", "refused": 0, "blocked": 0}
+    denied = agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT)
+    assert denied.status_code in (401, 403), denied.text

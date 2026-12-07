@@ -1,0 +1,186 @@
+"""U-HUB-telegram (I2): the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
+`hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind
+(`400 request_invalid`, pointer `/bot_id`), inserted on create, unchanged on an update with the same `bot_id`, replaced
+(status reset) by another one; another user's bot is `409 id_conflict` with reason `bot_in_use`, decided by the unique
+constraint (also for two concurrent writes); a device answering `telegram.link` names the stored `bot_id` unchanged;
+`DELETE` removes the row by cascade; a `CK` rotation keeps it."""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from typing import Any
+
+import httpx
+import psycopg
+import psycopg.errors
+import pytest
+
+from agent_hub.credentials import records
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.telegram import store
+from tests.platform.hub.agents.test_orchestrator import execute, refused
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.telegram.support import BOT_ID, KIND, NO_CONTRACT, Bot, Json, body
+
+POINTER = {"pointers": ["/bot_id"]}
+
+
+def invalid(response: httpx.Response) -> None:
+    assert response.status_code == 400, response.text
+    assert (response.json()["error"], response.json()["detail"]) == ("request_invalid", POINTER)
+
+
+def test_the_bot_id_is_mirrored_with_the_record(bot: Bot) -> None:
+    record = bot.record()
+    response = bot.put(record, 0)
+    assert (response.status_code, response.json()) == (200, {"version": 1})
+    record_id = record["header"]["id"]
+    assert bot.stored() == [(record_id, BOT_ID, "unchecked", 0, 0, None, None)]
+    # an update with the same bot keeps the row and its status
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET state = 'ok', refused = 3 WHERE owner_id = %s", bot.user.id)
+    second = bot.record(version=2, record_id=record_id)
+    assert bot.put(second, 1).json() == {"version": 2}
+    assert bot.stored() == [(record_id, BOT_ID, "ok", 3, 0, None, None)]
+    # the same bytes again are a repeat; under another bot they are refused and change nothing
+    assert bot.put(second, 1).json() == {"version": 2}
+    invalid(bot.put(second, 1, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
+    # another bot replaces the row, and the status of the old bot does not apply to it
+    third = bot.record(version=3, record_id=record_id, sealed=body(987654321, token="987654321:" + "F" * 35))
+    assert bot.put(third, 2, bot_id=987654321).json() == {"version": 3}
+    assert bot.stored() == [(record_id, 987654321, "unchecked", 0, 0, None, None)]
+    [detail] = bot.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'credential.put' AND target_id = %s ORDER BY seq DESC LIMIT 1",
+        record_id,
+    )
+    assert detail == ({"kind": KIND, "version": 3, "owner_kind": "user"},)
+
+
+def test_the_bot_id_only_and_always_for_the_telegram_bot(bot: Bot) -> None:
+    invalid(bot.put(bot.record(), 0, bot_id=None, extensions=NO_CONTRACT))
+    assert bot.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", bot.user.id) == [(0,)]
+    sent = {"record": bot.record(), "expected_version": 0, "bot_id": BOT_ID}
+    invalid(bot.user.browser.put("/v1/me/credentials/github", json=sent, extensions=NO_CONTRACT))
+    for wrong in (0, -1, "123", 2**53):
+        response = bot.put(bot.record(), 0, bot_id=wrong, extensions=NO_CONTRACT)  # type: ignore[arg-type]
+        assert response.status_code == 400, (wrong, response.text)
+    assert bot.stored() == []
+    # the function itself refuses either way before it touches anything
+    with bot.hub.pool.connection() as connection:
+        for kind, bot_id in ((KIND, None), ("github", BOT_ID)):
+            with pytest.raises(HubError) as raised:
+                records.put_record(
+                    connection,
+                    owner=uuid.UUID(bot.user.id),
+                    kind=kind,
+                    record={},
+                    expected_version=0,
+                    author=records.Author(uuid.UUID(bot.user.id), "user", b""),
+                    now=bot.hub.clock(),
+                    root_key=bot.hub.config.platform_root_key,
+                    bot_id=bot_id,
+                )
+            assert (raised.value.code, raised.value.detail) == ("request_invalid", POINTER)
+
+
+def test_two_users_never_share_a_bot(world: World, fleet: Fleet, bot: Bot) -> None:
+    bot.created()
+    other = Bot.build(world, fleet)
+    taken = other.put(other.record(), 0)
+    refused(taken, 409, "id_conflict", "bot_in_use")
+    assert other.stored() == []
+    assert other.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", other.user.id) == [(0,)]
+    # another bot is fine, and moving to a bot in use is refused as well
+    first = other.record(sealed=body(555000111))
+    assert other.put(first, 0, bot_id=555000111).status_code == 200
+    moved = other.record(version=2, record_id=first["header"]["id"])
+    refused(other.put(moved, 1), 409, "id_conflict", "bot_in_use")
+    assert [row[1] for row in other.stored()] == [555000111]
+    # after the first user deleted its record, the bot is free again
+    assert bot.user.browser.delete(f"/v1/me/credentials/{KIND}").json() == {}
+    assert other.put(moved, 1).json() == {"version": 2}
+
+
+def test_concurrent_writes_of_one_bot_store_exactly_one(world: World, fleet: Fleet, bot: Bot) -> None:
+    """The unique constraint decides (no racy pre-check): exactly one of two concurrent writes wins."""
+    other = Bot.build(world, fleet)
+    barrier = threading.Barrier(2, timeout=30)
+    outcomes: list[tuple[int, Any]] = []
+
+    def write(owner: Bot) -> None:
+        record = owner.record()
+        barrier.wait()
+        response = owner.put(record, 0)
+        outcomes.append((response.status_code, response.json()))
+
+    threads = [threading.Thread(target=write, args=(owner,)) for owner in (bot, other)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+        assert not thread.is_alive()
+    assert sorted(status for status, _ in outcomes) == [200, 409]
+    assert [answer["detail"] for status, answer in outcomes if status == 409] == [{"reason": "bot_in_use"}]
+    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use WHERE bot_id = %s", BOT_ID) == [(1,)]
+
+
+def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
+    """Only the `bot_id` constraint answers `bot_in_use`; any other violation is no content error of the write."""
+    record = bot.created()
+    with bot.hub.pool.connection() as connection, connection.transaction():
+        stray = uuid7()
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
+            (stray, bot.user.id, KIND, bot.hub.clock(), bot.hub.clock()),
+        )
+        # a second row of the same owner breaks `owner_id UNIQUE`, not the bot's constraint
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            store.mirror(connection, uuid.UUID(stray), uuid.UUID(bot.user.id), 42)
+        raise psycopg.Rollback
+    assert [row[0] for row in bot.stored()] == [record["header"]["id"]]
+
+
+def test_the_device_answering_the_link_names_the_stored_bot(bot: Bot) -> None:
+    record = bot.created()
+    record_id = record["header"]["id"]
+    request_id = bot.linked()
+    linked = body(accounts=[{"user_id": 1001, "chat_id": 1001, "linked_at": "2026-11-21T12:00:00.000Z"}])
+    written = bot.record(version=2, record_id=record_id, author=bot.device, sealed=linked)
+    invalid(bot.device_put(written, 1, request_id, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
+    invalid(bot.device_put(written, 1, request_id, bot_id=None, extensions=NO_CONTRACT))
+    response = bot.device_put(written, 1, request_id)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+    assert [(row[0], row[1]) for row in bot.stored()] == [(record_id, BOT_ID)]
+    (author,) = bot.rows("SELECT header_text::jsonb ->> 'author' FROM hub.credential WHERE id = %s", record_id)
+    assert author == (bot.device.id,)
+    # an answered link never writes again
+    assert bot.answer(request_id).status_code == 200
+    again = bot.record(version=3, record_id=record_id, author=bot.device)
+    refused(bot.device_put(again, 2, request_id), 403, "forbidden")
+
+
+def test_a_device_never_creates_the_record_and_never_writes_another_kind_with_a_bot(bot: Bot) -> None:
+    request_id = bot.linked()
+    created = bot.record(author=bot.device)
+    invalid(bot.device_put(created, 0, request_id, extensions=NO_CONTRACT))
+    assert bot.stored() == []
+    # a link lets the device write no other kind
+    sent: Json = {"record": created, "expected_version": 0, "request_id": request_id, "bot_id": BOT_ID}
+    other = bot.client().put(f"/v1/device/credentials/{bot.user.id}/github", json=sent, extensions=NO_CONTRACT)
+    refused(other, 403, "forbidden")
+
+
+def test_a_rotation_keeps_the_row_and_delete_removes_it(bot: Bot) -> None:
+    record = bot.created()
+    record_id = record["header"]["id"]
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET state = 'ok', blocked = 2 WHERE owner_id = %s", bot.user.id)
+    response = bot.rotate(record)
+    assert response.status_code == 200, response.text
+    assert bot.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id) == [(2, 2)]
+    assert bot.stored() == [(record_id, BOT_ID, "ok", 0, 2, None, None)]
+    assert bot.user.browser.delete(f"/v1/me/credentials/{KIND}").json() == {}
+    assert bot.stored() == []
+    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use") == [(0,)]
