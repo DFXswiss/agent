@@ -10,8 +10,8 @@ Status: Accepted (2026-12-03)
 
 - The owner reviews pull requests in batches and decided on 2026-12-03 that every pull request text shows two
   sections without unfolding anything: `Production impact` (what changes in production when it is merged) and
-  `Depends on` (what must be merged or applied first). The rule is written in the team's toolbox (DFXswiss/tools#155,
-  carried on by a replacement pull request), whose PR template heads them `## Production impact` and
+  `Depends on` (what must be merged or applied first). The rule is written in the team's toolbox, whose PR template
+  heads them `## Production impact` and
   `## Depends on / conflicts with`, with five and three bullets, and lets a pull request that changes only Markdown
   show the single line `Production impact: none - docs only` instead.
 - The comment gate (ADR-382) lets a pull request text show only its summary; everything else must be inside
@@ -72,5 +72,7 @@ shape).
   the section after the summary.
 - Remaining risk: a line that is no heading but looks like one (`**Notes**`) after a section is counted into that
   section, within its bound, rather than refused as `section_unknown`; a paragraph line that is only inline code,
-  underlined, is read as code and counted the same way. A section heading written as an HTML heading over several
-  lines (`<h2>`, the name, `</h2>`) is not recognised as a section; its text then counts as summary text.
+  underlined, is read as code and counted the same way, and so is a heading that does not start its line (`text
+  <h2>Notes</h2>`, `- ## Notes`, `> ## Notes`). A section heading written as an HTML heading over several lines
+  (`<h2>`, the name, `</h2>`) starts the section at its name line: the `<h2>` line before it counts as a summary line
+  (after another section it is `section_unknown`), and the `</h2>` line counts into the section.

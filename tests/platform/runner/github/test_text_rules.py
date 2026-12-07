@@ -562,7 +562,7 @@ IMPACT = (
     "- Data changes: none.\n- Deploy concerns: the runner restarts.\n- Who has to act after the merge: nobody.\n\n"
 )
 DEPENDS = (
-    "## Depends on / conflicts with\n\n- Companion PRs: DFXswiss/tools#155.\n"
+    "## Depends on / conflicts with\n\n- Companion PRs: example-org/example-repo#155.\n"
     "- PRs touching the same files or functions: none.\n- Merge order: any.\n\n"
 )
 DETAILS = "<details>\n<summary>Details</summary>\n\nThe full explanation. It has sentences. Many.\n\n</details>\n"
@@ -635,6 +635,9 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     assert html.text.startswith("The heading Testing is visible after a section")
     (split,) = summary(one + "<h2>\nTesting\n</h2>\n", TEAM, pull=True)
     assert split.text.startswith("The heading <hN> is visible after a section")
+    # as the first section a split heading starts at its name line: `<h2>` is summary, `</h2>` section text
+    assert pulled("EN:\nOne.\n<h2>\nProduction impact\n</h2>\n- A.\n") == []
+    assert pulled("EN:\nOne.\n<h2>\nProduction impact\n</h2>\n- A.\n", TEAM) == ["summary_too_long"]
     # below code or a block quote a line of dashes is a thematic break, as GitHub renders it
     assert pulled(one + "```\nx\n```\n---\n", TEAM) == []
     assert pulled(one + "> A quote.\n---\n", TEAM) == []
