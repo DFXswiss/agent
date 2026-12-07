@@ -360,7 +360,8 @@ key that differs decides): a device that would take the session only as the last
 others; a device whose inbox is catching up (below) after one that is not; a device whose **CPU load with its starts
 in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus 75 %
 of one core per session the hub placed there that does not work yet (states `requested` … `prompt_delivering` and
-`resuming`, every workgroup), divided by `cpus`; a device short of memory (the memory half of the capacity warning
+`resuming`, every workgroup; not a main session that started without a first prompt and waits in
+`prompt_delivering` for the person until a prompt waits for its delivery), divided by `cpus`; a device short of memory (the memory half of the capacity warning
 below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
 the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on

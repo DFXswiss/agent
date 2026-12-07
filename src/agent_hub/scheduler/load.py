@@ -36,7 +36,9 @@ pull, with the hub's answer telling whether events were left behind. A compariso
 would not do, because the pull leaves out watched kinds and the epochs the device never held.
 
 Starts in flight (ADR-626): the sessions of every workgroup placed on a device in a state of `STARTING` count as
-`Candidate.starting`, whose CPU the device's reported load does not hold yet.
+`Candidate.starting`, whose CPU the device's reported load does not hold yet - except a main session that started
+without a first prompt and waits in its terminal for the person (`agent_hub.failover.watchdog.at_terminal`): its start
+is done, however long the person takes to type (`starting`).
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
@@ -91,7 +93,33 @@ STARTING = (
     "resuming",
 )
 """Session states of a start in flight (ADR-626): placed on the device, not working yet, so the CPU load the device
-reports does not hold the session yet (`Candidate.starting`)."""
+reports does not hold the session yet (`Candidate.starting`; a main session waiting at its terminal is left out,
+`starting`)."""
+
+
+def starting(connection: Connection, device_ids: list[str]) -> dict[str, int]:
+    """The starts in flight per device (module docstring): its sessions of every workgroup in a state of `STARTING`,
+    less the main sessions that wait in their terminal for the person - `prompt_delivering` without a routed prompt to
+    deliver, the watchdog's `at_terminal`."""
+    # the watchdog and the prompt routing import this module
+    from agent_hub.failover.watchdog import at_terminal  # noqa: PLC0415
+    from agent_hub.sessions import prompts  # noqa: PLC0415
+
+    found = connection.execute(
+        "SELECT s.id, s.task_id, s.device_id, s.state, s.depth FROM hub.session s"
+        " WHERE s.device_id = ANY(%s::uuid[]) AND s.state = ANY(%s)",
+        (device_ids, list(STARTING)),
+    ).fetchall()
+    # only a main session in `prompt_delivering` can wait at its terminal: route the prompts of those tasks
+    tasks = sorted({str(row[1]) for row in found if at_terminal(row[3], row[4], None)})
+    routed = prompts.routing(connection, tasks) if tasks else {}
+    counts: dict[str, int] = {}
+    for session_id, _task_id, device_id, state, depth in found:
+        item = routed.get(str(session_id))
+        waited = item.pending[0].received_at if item is not None and item.pending else None
+        if not at_terminal(state, depth, waited):
+            counts[str(device_id)] = counts.get(str(device_id), 0) + 1
+    return counts
 
 
 @dataclass(frozen=True)
@@ -155,8 +183,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false),"
-        " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%s))"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -167,7 +194,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
         " ORDER BY d.id",
-        (online_after(now, online_seconds), online_seconds, list(OCCUPYING), list(STARTING), wg_id),
+        (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()
 
 
@@ -176,6 +203,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
+    starts = starting(connection, [str(row[0]) for row in found])
     return [
         Candidate(
             device_id=str(row[0]),
@@ -188,7 +216,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             catching_up=not row[10],
-            starting=int(row[11]),
+            starting=starts.get(str(row[0]), 0),
         )
         for row in found
     ]

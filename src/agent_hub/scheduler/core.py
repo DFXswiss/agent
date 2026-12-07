@@ -384,8 +384,9 @@ class Candidate:
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
     device with room goes first."""
     starting: int = 0
-    """Sessions of every workgroup placed on this device that do not work yet (`agent_hub.scheduler.load.STARTING`):
-    starts in flight whose CPU the reported load does not hold yet."""
+    """Sessions of every workgroup placed on this device that do not work yet (`agent_hub.scheduler.load.STARTING`,
+    without a main session waiting at its terminal for the person, `agent_hub.scheduler.load.starting`): starts in
+    flight whose CPU the reported load does not hold yet."""
 
     def cpu_load_pct(self) -> int | None:
         """The CPU load per core in whole percent with the starts in flight (each `SESSION_LOAD_PCT` of one core, over

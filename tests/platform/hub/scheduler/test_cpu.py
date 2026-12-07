@@ -9,7 +9,7 @@ import pytest
 
 from agent_hub.scheduler import load
 from tests.platform.hub.device.support import org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
 
@@ -45,3 +45,27 @@ def test_a_device_over_its_cpu_bound_is_passed_over(world: World, caplog: pytest
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == device.id
     assert starting(desk) == {device.id: 1, other.id: 1}
+
+
+def test_a_session_waiting_at_its_terminal_is_no_start_in_flight(world: World) -> None:
+    """A main session started without a first prompt (KONZEPT E-56, `start`) counts while it starts, not while it waits
+    in `prompt_delivering` for the person (the watchdog's `at_terminal`), and again once a prompt waits for delivery."""
+    desk = Desk(org_device_scene(world))
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.online(device, cpu(50))
+    desk.online(other, {**cpu(90), "vm_slots_free": 1, "pool_ready": 0})
+    writer = desk.scene.writer
+    task = new_id()
+    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    session = response.json()["session"]["session_id"]
+    assert desk.session(session)["device_id"] == device.id
+    assert starting(desk) == {device.id: 1, other.id: 0}
+    desk.walk(
+        session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
+    )
+    assert starting(desk) == {device.id: 0, other.id: 0}  # its start is done: it waits for the person
+    assert desk.prompt(writer, task).json()["session_id"] == session
+    assert starting(desk) == {device.id: 1, other.id: 0}  # a prompt waits for delivery: a start in flight again
