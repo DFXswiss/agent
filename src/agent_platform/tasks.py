@@ -583,9 +583,9 @@ class ListQuery:
         return self
 
 
-def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list[dict[str, Any]], bool]:
+def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
     """The task rows of one workgroup for `query` (at most `LIST_LIMIT`, in its order) with their titles, main agents
-    and ticket fields, and whether rows were cut off or pages left unread."""
+    and ticket fields, whether rows were cut off or pages left unread, and what "not unique" could check."""
     wanted = query.filters or tickets.Filters()
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
@@ -626,17 +626,20 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         for row in rows
         if isinstance(row, dict)
     ]
-    return tasks, truncated
+    # "not unique" answers how far it could check (`RowFilter.checked`), never a failure
+    checked = custom.checked() if custom is not None and wanted.not_unique else {}
+    return tasks, truncated, checked
 
 
 def task_list(account: Account, wg: str, query: ListQuery | None = None) -> dict[str, Any]:
     """The tasks of a workgroup with their verified titles, their main agents (`<name> #<number>`, ADR-095) and their
     ticket fields (ADR-107), filtered by the query (status, urgency, person and topic at the hub, GitHub organisation,
-    repository and the title search here on the opened events), in its order."""
+    repository and the title search here on the opened events), in its order; with "not unique" also `complete` and
+    `unchecked` (`tickets.RowFilter`)."""
     wanted = (query or ListQuery()).checked()
     org = find_org(account, _id(wg))
-    tasks, truncated = _listed(account, org, wg, wanted)
-    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated}
+    tasks, truncated, checked = _listed(account, org, wg, wanted)
+    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked}
 
 
 def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str, Any]:

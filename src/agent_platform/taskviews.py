@@ -744,13 +744,20 @@ def projected(
     return [item for _value, item in present] + empty
 
 
-def not_unique(account: Account, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows whose unique text another task of their topic holds too (per organization, each topic read once)."""
+def not_unique(account: Account, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The rows whose unique text another task of their topic holds too (per organization, each topic read once), and
+    how far that could be checked: `complete` and `unchecked` (`tickets.RowFilter.checked`), never a failure."""
     doubled: set[str] = set()
+    unchecked: set[str] = set()
+    complete = True
     for org in dict.fromkeys(str(row.get("org_id")) for row in rows):
         topics = {str(row["topic_id"]) for row in rows if row.get("topic_id") and str(row.get("org_id")) == org}
-        doubled |= tickets.RowFilter(None, {}, True).doubled_tasks(account, org, topics)
-    return [row for row in rows if row.get("task_id") in doubled]
+        scan = tickets.RowFilter(None, {}, True)
+        doubled |= scan.doubled_tasks(account, org, topics)
+        unchecked |= scan.unchecked
+        complete = complete and scan.complete
+    kept = [row for row in rows if row.get("task_id") in doubled]
+    return kept, {"complete": complete and not unchecked, "unchecked": len(unchecked)}
 
 
 def applied_here(view: Mapping[str, Any]) -> list[str]:
@@ -779,8 +786,9 @@ def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
     query, ignored = dashboard(org, chosen)
     result = task_overview(account, query)
     rows = [row for row in result["tasks"] if row_matches(row, chosen["filters"])]
+    checked: dict[str, Any] = {}
     if chosen["filters"].get("not_unique") is True:
-        rows = not_unique(account, rows)
+        rows, checked = not_unique(account, rows)
     names = org_names(account, [org, *(str(row.get("org_id")) for row in rows)])
     shown = projected(rows, chosen, names)
     answer: dict[str, Any] = {
@@ -789,7 +797,9 @@ def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
         "columns": chosen["columns"],
         "counts": result["counts"],
         "rows": shown,
-        "complete": result["complete"],
+        # "not unique" that could not check every task of a topic makes the answer incomplete too (`unchecked`)
+        "complete": result["complete"] and checked.get("complete", True),
+        **({"unchecked": checked["unchecked"]} if checked else {}),
         "read": result["read"],
         "ignored_filters": ignored,
         "collapsed": chosen["collapsed"],

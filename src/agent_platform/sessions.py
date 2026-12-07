@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -207,10 +207,14 @@ def search_text(text: str) -> str:
 @dataclass
 class Reading:
     """How far the lists were read: `complete` false when a list was cut after `OVERVIEW_PAGES` pages while the hub
-    named a further one, `read` the rows the hub listed (before the filters applied here)."""
+    named a further one, `read` the rows the hub listed (before the filters applied here); `checked` false when the
+    "not unique" scan could not read a workgroup of a topic, `unchecked` the tasks whose values it could not open
+    (`tickets.RowFilter`)."""
 
     complete: bool = True
     read: int = 0
+    checked: bool = True
+    unchecked: set[str] = field(default_factory=set)
 
 
 def wg_tasks(
@@ -354,6 +358,9 @@ def _org_rows(
                 held = stored[task]
                 found.update({"values": held.values, "labels": held.labels, "fields_locked": held.locked})
             rows.append(found)
+    if custom is not None and reading is not None:
+        reading.checked = reading.checked and custom.complete
+        reading.unchecked |= custom.unchecked
     return rows
 
 
@@ -428,8 +435,10 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "workgroups": [wg for _org, wgs in places for wg in wgs],
         "counts": _summed([_counts(account, org, query) for org, _wgs in places]),
         "tasks": rows,
-        "complete": reading.complete,
+        # with "not unique" also false when a task of a topic could not be checked (`unchecked` counts those tasks)
+        "complete": reading.complete and reading.checked and not reading.unchecked,
         "read": reading.read,
+        **({"unchecked": len(reading.unchecked)} if query.filters is not None and query.filters.not_unique else {}),
     }
 
 

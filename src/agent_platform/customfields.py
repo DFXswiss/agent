@@ -752,19 +752,35 @@ def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[
     `topic`, paged to the end (no cut-off: a uniqueness check that stopped early would be wrong), the values read only
     for these tasks (`Values`; a task whose newest values are locked is kept with `locked`, so a uniqueness check
     refuses with `unique_unchecked` instead of passing over it)."""
+    return [item for wg in _readable(account, org) for item in _topic_wg(account, org, wg, topic)]
+
+
+def topic_scan(account: Account, org: str, topic: str) -> tuple[list[tuple[str, dict[str, Any], Stored]], bool]:
+    """`topic_tasks` for "not unique" of the lists and views, which never fails on a read (as the web's scan): a
+    workgroup whose list or values cannot be read is left out and makes the scan incomplete (the bool, false)."""
+    found: list[tuple[str, dict[str, Any], Stored]] = []
+    complete = True
+    for wg in _readable(account, org):
+        try:
+            found += _topic_wg(account, org, wg, topic)
+        except PlatformError:
+            complete = False
+    return found, complete
+
+
+def _readable(account: Account, org: str) -> list[str]:
+    state = account.org_log(org).state
+    return [wg for wg in sorted(state.workgroups) if state.can_read(account.user_id, WG, wg)]
+
+
+def _topic_wg(account: Account, org: str, wg: str, topic: str) -> list[tuple[str, dict[str, Any], Stored]]:
     from agent_platform.sessions import wg_tasks  # noqa: PLC0415 - sessions imports tickets, which imports this
 
-    state = account.org_log(org).state
-    found = []
-    for wg in sorted(state.workgroups):
-        if not state.can_read(account.user_id, WG, wg):
-            continue
-        rows = wg_tasks(account, wg, None, {"topic": topic}, pages=None)
-        if not rows:
-            continue
-        stored = task_values(account, org, wg, [str(row.get("task_id")) for row in rows], bulk=True)
-        found += [(wg, row, stored[str(row.get("task_id"))]) for row in rows]
-    return found
+    rows = wg_tasks(account, wg, None, {"topic": topic}, pages=None)
+    if not rows:
+        return []
+    stored = task_values(account, org, wg, [str(row.get("task_id")) for row in rows], bulk=True)
+    return [(wg, row, stored[str(row.get("task_id"))]) for row in rows]
 
 
 def taken(

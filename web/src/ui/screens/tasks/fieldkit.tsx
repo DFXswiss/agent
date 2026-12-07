@@ -93,7 +93,8 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
  * rows' organizations and scans each topic with a unique text field once per input; otherwise it scans nothing and
  * finds nothing (the screen compares the loaded rows only, `duplicateTasks`). A scan stops when the screen is gone or
  * its input changes. `complete` is false once a scan of the current input ended without reading every task and set
- * (a failed page or `task.fields` read: "not unique" is then unknown for some tasks), null while it runs.
+ * (a failed page or `task.fields` read, or a locked set – `unchecked`: "not unique" is then unknown for some tasks),
+ * null while it runs.
  */
 export function useNotUnique(
   rows: readonly TaskRow[],
@@ -126,11 +127,12 @@ export function useNotUnique(
     });
     return () => stop.abort();
   }, [app, scanKey]);
-  const found = useStore(
+  const { found, unchecked } = useStore(
     useMemo(() => selectNotUnique(scopes), [scopes]),
     app.store,
   );
-  return { found, complete: scanned?.key === scanKey ? scanned.complete : null };
+  // a locked set is unknown, never "no value": the scan is incomplete while one is left (`unchecked`)
+  return { found, complete: scanned?.key === scanKey ? scanned.complete && unchecked === 0 : null };
 }
 
 /** What the task page knows of a task's values and labels. */

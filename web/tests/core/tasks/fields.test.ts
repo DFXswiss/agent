@@ -1281,7 +1281,7 @@ describe('findHolders', () => {
     expect(readableOf(t.store.getState(), 'unknown-org')).toEqual([]);
     const select = selectNotUnique(scopes);
     // without the topic's definitions: no unique field, nothing to scan
-    expect(select(t.store.getState()).size).toBe(0);
+    expect(select(t.store.getState())).toEqual({ found: new Map(), unchecked: 0 });
     expect(selectScanKey(scopes)(t.store.getState())).toBe('');
     expect(await scanScopes(t.context, '')).toBe(true);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
@@ -1289,21 +1289,35 @@ describe('findHolders', () => {
     const scanKey = selectScanKey(scopes)(t.store.getState());
     expect(scanKey).toBe(`${t.org}|${TOPIC}|${readableOf(t.store.getState(), t.org).join(',')}`);
     // nothing read yet: no task of the topic is known
-    expect([...select(t.store.getState()).get(id('ref'))!]).toEqual([]);
+    expect([...select(t.store.getState()).found.get(id('ref'))!]).toEqual([]);
     // every task of the topic and every set of them read: complete
     expect(await scanScopes(t.context, scanKey)).toBe(true);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target).toContain(`topic=${TOPIC}`);
-    const found = select(t.store.getState());
+    const answer = select(t.store.getState());
+    const found = answer.found;
     expect([...found.keys()]).toEqual([id('ref')]);
     expect([...found.get(id('ref'))!].sort()).toEqual(['t1', 't2']);
     expect([...notUniqueTasks(found)].sort()).toEqual(['t1', 't2']);
-    // the same map while the found tasks are the same
+    expect(answer.unchecked).toBe(0);
+    // the same answer while the found tasks are the same
     putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't4' }, { values: {}, labels: [] })]);
-    expect(select(t.store.getState())).toBe(found);
+    expect(select(t.store.getState())).toBe(answer);
     putEvents(t.store, t.wg, [
       entry(t, t.wg, 5, { kind: 'task.fields', task: 't3' }, { values: { [id('ref')]: 'A-1' }, labels: [] }),
     ]);
-    expect([...select(t.store.getState()).get(id('ref'))!].sort()).toEqual(['t1', 't2', 't3']);
+    expect([...select(t.store.getState()).found.get(id('ref'))!].sort()).toEqual(['t1', 't2', 't3']);
+    // a locked newest set is unknown, never "no value": it holds nothing here and is counted
+    putEvents(t.store, t.wg, [
+      {
+        ...entry(t, t.wg, 6, {}, null),
+        status: 'locked',
+        code: 'key_missing',
+        header: { id: `${t.wg}-6`, author: t.me.id, kind: 'task.fields', task: 't1' },
+      },
+    ]);
+    const locked = select(t.store.getState());
+    expect([...locked.found.get(id('ref'))!].sort()).toEqual(['t2', 't3']);
+    expect(locked.unchecked).toBe(1);
     // a scan key without workgroups scans nothing
     const before = t.client.calls.length;
     expect(await scanScopes(t.context, `${t.org}|${TOPIC}|`)).toBe(true);

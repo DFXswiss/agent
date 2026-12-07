@@ -104,7 +104,7 @@ function useDuplicate(row: TaskRow, topic: string, def: FieldDef, value: FieldVa
     }
   };
   return {
-    duplicate: text !== null && (found === 'duplicate' || loaded.get(def.id)?.has(row.task_id) === true),
+    duplicate: text !== null && (found === 'duplicate' || loaded.found.get(def.id)?.has(row.task_id) === true),
     /** The check can run: a unique value and readable workgroups. */
     checkable: text !== null && wgs.length > 0,
     checking,

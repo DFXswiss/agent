@@ -14,6 +14,7 @@ import pytest
 from agent_hub.errors import HubError
 from agent_hub.tasks import fields as hub_fields
 from agent_platform import customfields, sessions
+from agent_platform.errors import PlatformError
 
 from ..test_mcp import INIT, call, stdio
 from .support import Person, RealHub, pair, person, run_ok
@@ -537,6 +538,7 @@ def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
     assert run_ok(ada.tool, "task", "view", "save", "--org", org, *doubled)["filters"]["not_unique"] is True
     applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Doubled")
     assert sorted(row["title"] for row in applied["rows"]) == ["Bob's", "Hidden"]
+    assert applied["unchecked"] == 0
     for argv, reason in (
         (("--column-title", "nope=X"), "column_invalid"),
         (("--column-title", "title"), "column_title_invalid"),
@@ -961,6 +963,27 @@ def test_list_filters_on_fields_and_not_unique(real: RealHub, monkeypatch: pytes
 
     assert ids("task", "list", "--wg", wg, "--not-unique") == {first, twin}
     assert ids("task", "overview", "--not-unique") == {first, twin}
+    checked = run_ok(ada.tool, "task", "list", "--wg", wg, "--not-unique")
+    assert (checked["complete"], checked["unchecked"]) == (True, 0)
+    # values that cannot be opened are unknown, never "no value": the twin is not counted as holding nothing, the
+    # answers say so (`complete` false, `unchecked`); a workgroup that cannot be read is no failure either
+    read = customfields.task_values
+
+    def locked_twin(*args: Any, **kwargs: Any) -> dict[str, customfields.Stored]:
+        return {**read(*args, **kwargs), twin: customfields.Stored({}, [], locked=True)}
+
+    monkeypatch.setattr(customfields, "task_values", locked_twin)
+    for argv in (("task", "list", "--wg", wg, "--not-unique"), ("task", "overview", "--not-unique")):
+        unknown = run_ok(ada.tool, *argv)
+        assert (unknown["tasks"], unknown["complete"], unknown["unchecked"]) == ([], False, 1)
+
+    def unreadable(*_args: Any, **_kwargs: Any) -> dict[str, customfields.Stored]:
+        raise PlatformError("hub_refused", reason="unavailable")
+
+    monkeypatch.setattr(customfields, "task_values", unreadable)
+    failed = run_ok(ada.tool, "task", "overview", "--not-unique")
+    assert (failed["tasks"], failed["complete"], failed["unchecked"]) == ([], False, 0)
+    monkeypatch.undo()
     assert ids("task", "list", "--wg", wg, "--field", "Dringlichkeit>=5") == {second}
     assert ids("task", "list", "--wg", wg, "--field", "Dringlichkeit<=5", "--field", "Aktiv=ja") == {first}
     assert ids("task", "list", "--wg", wg, "--topic", topic, "--field", "Dringlichkeit=") == {twin}

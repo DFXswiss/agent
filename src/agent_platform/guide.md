@@ -378,7 +378,9 @@ agent-platform task history --task <task_id>    # who changed which field when, 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
 task of the topic holds is refused (`unique_taken`); while another task of the topic has values this tool cannot open,
-a unique value cannot be checked and is refused (`unique_unchecked`).
+a unique value cannot be checked and is refused (`unique_unchecked`). `--not-unique` of `task list`, `task overview`
+and a view never fails on that: such a task is unknown, never "no value"; the answer has `complete: false` and
+`unchecked`, the number of tasks of the topics whose values could not be opened.
 
 A list kept elsewhere (a Markdown table, a spreadsheet) comes in with `task import`: export it as CSV with a header
 row, one column per field. It checks every row and changes nothing until `--apply`; re-running the same file changes

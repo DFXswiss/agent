@@ -861,27 +861,39 @@ export async function scanScopes(context: TasksContext, key: string, signal?: Ab
  * A selector of the tasks "not unique" as the agent tool computes them: for each topic of `scopes`, independent of
  * any shown column, per unique text field of the topic, the tasks of the topic in every workgroup of its organization
  * the user reads (the topic's lists in the store, read by `scanScopes`) whose value another task of the topic holds
- * too (trimmed, any case). Field ID → tasks; the same map while the found tasks are the same. Create it once per input.
+ * too (trimmed, any case). Field ID → tasks (`found`). A task whose set is unknown – locked, or not read – holds no
+ * value here and is counted in `unchecked` (unknown, never "no value"; the tool's `unchecked`). The same answer while
+ * the found tasks and the count are the same. Create it once per input.
  */
-export function selectNotUnique(
-  scopes: readonly TopicScope[],
-): (state: StoreState) => ReadonlyMap<string, ReadonlySet<string>> {
-  let last: { readonly signature: string; readonly found: ReadonlyMap<string, ReadonlySet<string>> } | null = null;
+export function selectNotUnique(scopes: readonly TopicScope[]): (state: StoreState) => NotUnique {
+  let last: { readonly signature: string; readonly answer: NotUnique } | null = null;
   return (state) => {
     const found = new Map<string, ReadonlySet<string>>();
+    const unknown = new Set<string>();
     for (const scope of scopes) {
+      const fields = uniqueFields(state, scope);
+      if (fields.length === 0) continue;
       const key = filterKey({ topic: scope.topic });
-      const ids = readableOf(state, scope.org).flatMap((wg) =>
-        taskList(state.tasks, wg, key).ids.map((id): [string, string] => [wg, id]),
+      const sets = readableOf(state, scope.org).flatMap((wg) =>
+        taskList(state.tasks, wg, key).ids.map((id): [string, TaskFieldSet | null] => {
+          const set = knownTaskFields(state, { org_id: scope.org, wg_id: wg, task_id: id });
+          if (set === null) unknown.add(id);
+          return [id, set];
+        }),
       );
-      for (const field of uniqueFields(state, scope)) {
-        found.set(field, duplicateTasks(ids.map(([wg, id]) => [id, selectTaskFields(wg, id)(state)?.values[field]])));
-      }
+      for (const field of fields) found.set(field, duplicateTasks(sets.map(([id, set]) => [id, set?.values[field]])));
     }
-    const signature = [...found].map(([field, tasks]) => `${field}:${[...tasks].sort().join(',')}`).join(';');
-    if (last === null || last.signature !== signature) last = { signature, found };
-    return last.found;
+    const signature =
+      [...found].map(([field, tasks]) => `${field}:${[...tasks].sort().join(',')}`).join(';') + `#${unknown.size}`;
+    if (last === null || last.signature !== signature) last = { signature, answer: { found, unchecked: unknown.size } };
+    return last.answer;
   };
+}
+
+/** What `selectNotUnique` finds: field ID → tasks "not unique", and the tasks whose set is unknown (`unchecked`). */
+export interface NotUnique {
+  readonly found: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly unchecked: number;
 }
 
 /** Every task of a `selectNotUnique` map (any field). */

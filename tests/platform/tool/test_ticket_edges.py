@@ -600,10 +600,64 @@ def test_row_filters_of_the_lists(monkeypatch: pytest.MonkeyPatch) -> None:
 
     held = [("w", {"task_id": "x"}, stored({F1: "a"}, [])), ("w", {"task_id": "y"}, stored({F1: " A"}, []))]
     monkeypatch.setattr(customfields, "definitions", definitions)
-    monkeypatch.setattr(customfields, "topic_tasks", lambda _a, _o, topic: held if topic == TOPIC else [])
+    monkeypatch.setattr(customfields, "topic_scan", lambda _a, _o, topic: (held if topic == TOPIC else [], True))
     assert rule.doubled_tasks(None, ORG, [TOPIC, T2]) == {"x", "y"}  # type: ignore[arg-type]
     assert rule.doubled_tasks(None, ORG, [TOPIC]) == {"x", "y"}  # type: ignore[arg-type]
     assert asked == [TOPIC, T2]  # each topic read once
+    assert rule.checked() == {"complete": True, "unchecked": 0}
+    # a task whose values are locked is unknown, never "no value": it holds no value here, and is counted; a
+    # workgroup that could not be read leaves the scan incomplete - neither fails
+    locked = [*held, ("w", {"task_id": "z"}, stored({}, [], locked=True))]
+    monkeypatch.setattr(customfields, "topic_scan", lambda *_args: (locked, False))
+    other = tickets.RowFilter(None, {}, True)
+    assert other.doubled_tasks(None, ORG, [TOPIC]) == {"x", "y"}  # type: ignore[arg-type]
+    assert other.checked() == {"complete": False, "unchecked": 1}
+    monkeypatch.setattr(customfields, "topic_scan", lambda *_args: (locked, True))
+    only_locked = tickets.RowFilter(None, {}, True)
+    only_locked.doubled_tasks(None, ORG, [TOPIC])  # type: ignore[arg-type]
+    assert only_locked.checked() == {"complete": False, "unchecked": 1}
+
+
+def test_the_not_unique_scan_never_fails_on_a_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`topic_scan` (lists and views) leaves a workgroup it cannot read out and says so; `topic_tasks` (the check
+    before a write) fails instead, so nothing is written unchecked."""
+    monkeypatch.setattr(customfields, "_readable", lambda _account, _org: ["w1", "w2"])
+
+    def per_wg(_account: Any, _org: str, wg: str, _topic: str) -> list[Any]:
+        if wg == "w1":
+            raise PlatformError("hub_refused", reason="unavailable")
+        return [(wg, {"task_id": "b"}, customfields.EMPTY)]
+
+    monkeypatch.setattr(customfields, "_topic_wg", per_wg)
+    found = [("w2", {"task_id": "b"}, customfields.EMPTY)]
+    assert customfields.topic_scan(None, ORG, TOPIC) == (found, False)  # type: ignore[arg-type]
+    with pytest.raises(PlatformError):
+        customfields.topic_tasks(None, ORG, TOPIC)  # type: ignore[arg-type]
+    monkeypatch.setattr(customfields, "_readable", lambda _account, _org: ["w2"])
+    assert customfields.topic_scan(None, ORG, TOPIC) == (found, True)  # type: ignore[arg-type]
+
+
+def test_not_unique_of_a_view_says_how_far_it_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task view apply` with "not unique": the rows found, `complete` and `unchecked` over every organization."""
+    unique = [{"id": F1, "name": "ID", "type": "text", "unique": True}]
+    monkeypatch.setattr(customfields, "definitions", lambda _a, _o, topic=None: {str(topic): unique})
+    stored = customfields.Stored
+    scans = {
+        ORG: ([("w", {"task_id": "x"}, stored({F1: "a"}, [])), ("w", {"task_id": "y"}, stored({F1: "A"}, []))], True),
+        T2: ([("w", {"task_id": "z"}, stored({}, [], locked=True))], False),
+    }
+    monkeypatch.setattr(customfields, "topic_scan", lambda _a, org, _topic: scans[org])
+    rows = [
+        {"task_id": "x", "org_id": ORG, "topic_id": TOPIC},
+        {"task_id": "y", "org_id": ORG, "topic_id": TOPIC},
+        {"task_id": "z", "org_id": T2, "topic_id": TOPIC},
+        {"task_id": "n", "org_id": ORG, "topic_id": None},
+    ]
+    kept, checked = taskviews.not_unique(None, rows)  # type: ignore[arg-type]
+    assert [row["task_id"] for row in kept] == ["x", "y"]
+    assert checked == {"complete": False, "unchecked": 1}
+    kept, checked = taskviews.not_unique(None, rows[:2])  # type: ignore[arg-type]
+    assert checked == {"complete": True, "unchecked": 0}
 
 
 def test_the_topic_scan_pages_to_the_end() -> None:

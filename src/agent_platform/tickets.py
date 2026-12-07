@@ -436,11 +436,17 @@ def custom_view(account: Account, org: str, wg: str, task: str, topic: str | Non
 
 class RowFilter:
     """The filters of the lists applied here to the opened `task.fields` of the rows (ADR-455): a label, custom field
-    values (`customfields.matches_rule`; a row whose values are locked passes none) and "not unique"."""
+    values (`customfields.matches_rule`; a row whose values are locked passes none) and "not unique".
+
+    "Not unique" never fails on a read (as the web's scan, ADR-455 section 2): a task of a topic with a unique field
+    whose values are locked is unknown, never "no value" (`unchecked`, its ID), and a workgroup that cannot be read
+    leaves the scan incomplete (`complete` false); the lists answer both (`complete`, `unchecked`)."""
 
     def __init__(self, label: str | None, rules: Mapping[str, Mapping[str, Any]], not_unique: bool) -> None:
         self.label, self.rules, self.not_unique = label, rules, not_unique
         self.doubled: dict[str, set[str]] = {}
+        self.unchecked: set[str] = set()
+        self.complete = True
 
     def doubled_tasks(self, account: Account, org: str, topics: Iterable[str]) -> set[str]:
         """The tasks of these topics whose unique text another task of the topic holds (each topic read once)."""
@@ -448,9 +454,16 @@ class RowFilter:
             if topic not in self.doubled:
                 fields = customfields.definitions(account, org, topic).get(topic, [])
                 unique = any(field.get("unique") for field in fields)
-                tasks = customfields.topic_tasks(account, org, topic) if unique else []
+                tasks, complete = customfields.topic_scan(account, org, topic) if unique else ([], True)
                 self.doubled[topic] = customfields.duplicated(tasks, fields)
+                self.unchecked |= {str(row.get("task_id")) for _wg, row, stored in tasks if stored.locked}
+                self.complete = self.complete and complete
         return {task for topic in topics for task in self.doubled[topic]}
+
+    def checked(self) -> dict[str, Any]:
+        """What the lists answer of "not unique": `complete` (every task of the topics read and opened) and the
+        count of tasks whose values are unknown (`unchecked`)."""
+        return {"complete": self.complete and not self.unchecked, "unchecked": len(self.unchecked)}
 
     def matches(self, stored: customfields.Stored, doubled: bool) -> bool:
         if self.label is not None and self.label not in stored.labels:
