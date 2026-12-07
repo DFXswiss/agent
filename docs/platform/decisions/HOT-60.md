@@ -235,6 +235,10 @@ every other end must say why.
    Second PR review with Claude Fable 5.2 of `3faff05`: the help of `workvm image build --name` still named
    `<yyyymmdd>-<6 hex>` (now `<source tag>`), and the PR text's Added list lacked the helper's windows
    `START_GRACE_MS` and the self-test's deadline for the probe's end.
+   First PR review with Claude Opus 5.5 of `4e979ec` (develop merged, the release guard left to #604; 4 defects,
+   fixed): two texts still said a mirror keeps the VM from a release, the PR text lacked the Deviation of `MIRRORING`
+   against the existing `starting` answer and the 1 s wait of `lost()` for another reader, and ADR-074's maintenance
+   steps did not name the work image (amendment HOT-60 there).
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
    masked units. A restart of the runner still leaves

@@ -2847,7 +2847,7 @@ class WorkVms:
         old) is taken as it is - never a new full export each time, which could outlast every repetition. The command
         then runs on the workspace as it was at the first call (said in `MIRRORING`). Any other command gets a mirror
         of its own (after the running one, `push` holds the mirror lock), so it never runs on an outdated copy. A mirror
-        counts as a call in progress of its VM until it ends, so no idle stop or release tears the VM down under it."""
+        counts as a call in progress of its VM until it ends, so no idle stop tears the VM down under it."""
         key = (vm.id, session.id)
         mirrors = self.mirrors
         running = mirrors.pushing.get(key)

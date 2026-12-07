@@ -1028,7 +1028,7 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         waiting = len(vms.mirrors.background)
-        in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop or a release
+        in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop
         with pytest.raises(CallFailed):  # a repetition during the mirror joins it, nothing is queued again
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         started_mirrors = len(began)
