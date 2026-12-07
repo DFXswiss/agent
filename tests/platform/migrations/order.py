@@ -149,6 +149,13 @@ _QUERIES: dict[str, str] = {
 }
 
 
+RUN_TIME_COLUMNS: dict[str, tuple[str, ...]] = {
+    # `0083_prompt_steps_by_time` writes one row with `now()`: since when the time rule of prompt steps applies
+    "prompt_steps_by_time": ("since",),
+}
+"""Columns of migration-written rows that hold the time the migration ran; `snapshot` leaves them out of the rows."""
+
+
 def _normal(value: Any, roles: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         for name, placeholder in roles.items():
@@ -179,11 +186,13 @@ def snapshot(
         {"schema": schema},
     ).fetchall()
     for table in sorted(str(row[0]) for row in tables):
-        # by name (jsonb sorts its keys), not `t::text`, which lists the values in column order
-        select = sql.SQL("SELECT to_jsonb(t)::text FROM {}.{} t ORDER BY 1").format(
+        # by name (jsonb sorts its keys), not `t::text`, which lists the values in column order; without the columns a
+        # migration fills with the time it ran (RUN_TIME_COLUMNS), which differ between any two databases
+        select = sql.SQL("SELECT (to_jsonb(t) - %(skip)s::text[])::text FROM {}.{} t ORDER BY 1").format(
             sql.Identifier(schema), sql.Identifier(table)
         )
-        found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select).fetchall()]
+        skip = list(RUN_TIME_COLUMNS.get(table, ()))
+        found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select, {"skip": skip}).fetchall()]
     return found
 
 
