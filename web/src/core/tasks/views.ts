@@ -396,7 +396,29 @@ function namedBody(view: ViewBody) {
     filter.kind === 'range' ? [filter] : [],
   );
   if (ranges.some((filter) => checkRange(filter).problem !== null)) throw new SendError('range_invalid');
+  if (textFilterProblem(view.filters)) throw new SendError('request_invalid');
   return checkedBody(viewBody({ ...view, name }));
+}
+
+/**
+ * Whether a set text filter does not fit the contract (`filtersBody` would drop it): a field's text over more than one
+ * line, a search or title over `SEARCH_MAX` code points or more than one line, a GitHub organization or repository not
+ * of its form. Such a filter is refused (`request_invalid`), never saved emptied.
+ */
+function textFilterProblem(filters: ViewFilters): boolean {
+  const badText = (value: string) => {
+    const text = stripped(value);
+    return text !== '' && (codePoints(text) > SEARCH_MAX || /[\r\n]/.test(text));
+  };
+  return (
+    filters.fields.some(
+      (filter) => filter.kind === 'text' && stripped(filter.text) !== '' && /[\r\n]/.test(filter.text),
+    ) ||
+    badText(filters.search) ||
+    badText(filters.title) ||
+    (filters.github_org !== '' && !GITHUB_ORG_RE.test(filters.github_org)) ||
+    (filters.github_repo !== '' && !GITHUB_REPO_RE.test(filters.github_repo))
+  );
 }
 
 /** Saves the dashboard as a new view (a new ID); returns it. */

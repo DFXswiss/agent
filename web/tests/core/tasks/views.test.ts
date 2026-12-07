@@ -561,6 +561,12 @@ describe('loading, saving and deleting', () => {
       { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(201))] } },
       { ...BODY, filters: { ...filters, fields: ids(21).map((id) => text(id, 'x')) } },
       { ...BODY, columns: ids(101).map((id) => `field:${id}`) },
+      // a malformed text filter is refused, never dropped on save
+      { ...BODY, filters: { ...filters, fields: [text(V1, 'two\nlines')] } },
+      { ...BODY, filters: { ...filters, search: 'x'.repeat(201) } },
+      { ...BODY, filters: { ...filters, title: 'a\nb' } },
+      { ...BODY, filters: { ...filters, github_org: 'not an org' } },
+      { ...BODY, filters: { ...filters, github_repo: 'no-slash' } },
     ]) {
       expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('request_invalid');
     }
