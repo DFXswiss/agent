@@ -609,9 +609,7 @@ class VmManager:
                 fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
                 self.env.log("vm.host_last_resort", fields)
                 return admission.booting()
-            await admission.refused(
-                SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=reason
-            )
+            await admission.refused(SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=reason)
             self._refuse(wg_id, f"host_{reason}", **numbers)
 
     async def _dedicated(

@@ -237,7 +237,9 @@ def test_a_host_short_of_really_free_memory_refuses_a_new_session(harness: Harne
 
 def test_a_start_on_a_running_vm_is_a_start_in_flight_for_the_next_check(harness: Harness) -> None:
     """1.5 idle cores of 16 (no reserve with the bound 1.0) admit one start (`START_CORES`); the start placed on the
-    running VM holds its core like a boot, so the next new session finds 0.5 and is refused."""
+    running VM holds its core like a boot, so the next new session finds 0.5 and is refused. The check's booking is
+    replaced, not doubled: while the placement still awaits the store (`Admission.placed`), a check of another
+    workgroup would count one core for it, not two."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     first, task = attempt(harness)
@@ -247,23 +249,30 @@ def test_a_start_on_a_running_vm_is_a_start_in_flight_for_the_next_check(harness
 
     async def body(manager: VmManager) -> Any:
         admission = manager.env.admission
+        placed = admission.placed
+        during: list[int] = []
 
         async def sample() -> CpuSample:
             return CpuSample(idle[0], 16, "top")
+
+        async def placing(kind: str) -> None:
+            during.append(len(admission.starts))
+            await placed(kind)
 
         admission.cpu_sample = sample
         measured(manager, {})
         vm = await start(manager, first, task)  # a new VM: its boot holds a core (`_slot`)
         admission.starts.clear()
         idle[0], admission.sample = 1.5, None
+        admission.placed = placing  # type: ignore[method-assign]
         joined = await start(manager, second, two)
         booked = len(admission.starts)
         with pytest.raises(RunnerError) as caught:
             await start(manager, third, three)
-        return vm.id, joined.id, booked, caught.value.name
+        return vm.id, joined.id, booked, caught.value.name, during
 
-    vm, joined, booked, name = harness.run(body)
-    assert (joined, booked, name) == (vm, 1, "host_cpu")
+    vm, joined, booked, name, during = harness.run(body)
+    assert (joined, booked, name, during) == (vm, 1, "host_cpu", [1])
     slot = logged(harness, "vm.slot_refused")[-1]
     assert (slot["idle_cores"], slot["starting_cores"], slot["source"]) == ("1.5", "1", "top")
 

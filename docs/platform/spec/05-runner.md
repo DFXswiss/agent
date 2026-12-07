@@ -577,8 +577,8 @@ point 9).
   attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
   boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
   arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
-  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt right after such a refusal is the hub's last resort - it found no better
-  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt
+  right after such a refusal is the hub's last resort - it found no better device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
   refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
