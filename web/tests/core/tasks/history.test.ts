@@ -422,12 +422,15 @@ describe('the sealed events', () => {
       event(10, 'task.meta', { title: 'Old', description: 'Text' }),
       event(11, 'task.meta', null, { status: 'locked' }),
       event(12, 'task.meta', { title: 'New', description: '' }),
+      // the empty text is still the field's text: a change back to the text before the lock is one
+      event(13, 'task.meta', { title: 'New', description: 'Text' }),
     ];
     expect(brief(historyEntries([], events, people))).toEqual([
       ['title', NONE, { type: 'text', text: 'Old' }],
       ['description', NONE, { type: 'text', text: 'Text' }],
       ['sealed', NONE, { type: 'locked' }],
       ['title', { type: 'locked' }, { type: 'text', text: 'New' }],
+      ['description', NONE, { type: 'text', text: 'Text' }],
     ]);
   });
 

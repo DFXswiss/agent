@@ -250,8 +250,11 @@ function eventEntries(
         const value = isRecord(entry.body) ? entry.body[field] : undefined;
         if (typeof value !== 'string' || (!afterLock && value === (meta.get(field) ?? ''))) continue;
         // after a locked event an empty field names no change ("locked → none" says nothing), as the custom fields
-        // and the tool
-        if (afterLock && value === '') continue;
+        // and the tool; it is still the field's text, so a later change back to an earlier text is one
+        if (afterLock && value === '') {
+          meta.set(field, value);
+          continue;
+        }
         add(field, afterLock ? LOCKED : text(meta.get(field) ?? ''), text(value));
         meta.set(field, value);
       }
