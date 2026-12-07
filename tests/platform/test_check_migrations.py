@@ -1,7 +1,8 @@
 """`scripts/check_migrations.py`: the static check of the migration series, run by `make platform-lint`.
 
-The check runs on small repositories in `tmp_path`, on a copy of this repository's series with a duplicate put back
-(the hub pair `0079_pr_link_session` / `0079_github_app` that reached develop with #681), and on this repository.
+The check runs on small repositories in `tmp_path`, on copies of this repository's hub and runner series with a
+duplicate put back (among them the hub pair `0079_pr_link_session` / `0079_github_app` that reached develop with
+#681), and on this repository.
 """
 
 from __future__ import annotations
@@ -89,23 +90,45 @@ def test_a_missing_or_malformed_declaration_fails(
     assert capsys.readouterr().err == ".agent/migrations.json is missing or malformed\n"
 
 
+def _copy_of_this_repository(root: Path) -> dict[str, Path]:
+    """The declaration and every series of this repository under `root`: series name -> its copied directory."""
+    shutil.copytree(REPO_ROOT / ".agent", root / ".agent")
+    document = json.loads((REPO_ROOT / ".agent" / "migrations.json").read_text(encoding="utf-8"))
+    copied = {}
+    for item in document["series"]:
+        shutil.copytree(REPO_ROOT / item["dir"], root / item["dir"])
+        copied[item["name"]] = root / item["dir"]
+    return copied
+
+
+def test_this_repository_declares_the_hub_and_the_runner_series() -> None:
+    document = json.loads((REPO_ROOT / ".agent" / "migrations.json").read_text(encoding="utf-8"))
+    assert {item["name"]: item["dir"] for item in document["series"]} == {
+        "hub": "src/agent_hub/db/migrations",
+        "runner": "src/agent_runner/store/migrations",
+    }
+
+
 def test_the_duplicate_of_develop_is_found(tmp_path: Path) -> None:
     """The series of this repository with the hub duplicate 0079 put back, as develop held it after #681."""
-    shutil.copytree(REPO_ROOT / ".agent", tmp_path / ".agent")
-    document = json.loads((REPO_ROOT / ".agent" / "migrations.json").read_text(encoding="utf-8"))
-    for item in document["series"]:
-        shutil.copytree(REPO_ROOT / item["dir"], tmp_path / item["dir"])
-    hub = tmp_path / "src" / "agent_hub" / "db" / "migrations"
+    hub = _copy_of_this_repository(tmp_path)["hub"]
     assert (hub / "0079_pr_link_session.sql").is_file()
     (hub / "0079_github_app.sql").write_bytes((hub / "0080_github_app.sql").read_bytes())
-    count, found = TOOL.problems(tmp_path)
-    assert (count, found) == (len(document["series"]), ["hub: duplicate: 0079_pr_link_session"])
+    assert TOOL.problems(tmp_path) == (2, ["hub: duplicate: 0079_pr_link_session"])
+
+
+@pytest.mark.parametrize("series", ["hub", "runner"])
+def test_a_duplicate_of_the_newest_number_is_found_in_each_series(tmp_path: Path, series: str) -> None:
+    """A second migration with the newest number of the series, as two pull requests merged one after the other."""
+    directory = _copy_of_this_repository(tmp_path)[series]
+    newest = max(path.name for path in directory.glob("[0-9][0-9][0-9][0-9]_*.sql"))
+    number = newest[:4]
+    (directory / f"{number}_zz_parallel_branch.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {number}_zz_parallel_branch"])
 
 
 def test_this_repository_passes() -> None:
-    count, found = TOOL.problems(REPO_ROOT)
-    assert found == []
-    assert count >= 2
+    assert TOOL.problems(REPO_ROOT) == (2, [])
 
 
 def test_the_script_runs_as_make_runs_it(tmp_path: Path) -> None:
