@@ -61,7 +61,7 @@ from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
-from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
 
 __all__ = ["JWT_AHEAD_S", "JWT_BACK_S", "TOKEN_MARGIN_S", "AppGitHub", "GitHubUnavailable", "Pull", "app_jwt"]
 
@@ -72,6 +72,10 @@ DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment."""
+
+
+VENDOR_NAMES = "vendor_names"
+"""The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
 
 
 class GitHubUnavailable(Exception):
@@ -222,6 +226,10 @@ class AppGitHub:
             token = await self.token(repository.installation_id)
             async with self._client(token) as client:
                 return await act(client)
+        except TextRefused:
+            # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
+            # log line names that reason for the operator (`ci.github_failed ... error=vendor_names`)
+            raise GitHubUnavailable(VENDOR_NAMES) from None
         except GitHubError as error:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)

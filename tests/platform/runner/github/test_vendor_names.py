@@ -281,7 +281,7 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
     assert unjudged == []
 
 
-def _client(seen: list[httpx.Request]) -> GitHubClient:
+def _client(seen: list[httpx.Request], api_url: str = "https://api.mock") -> GitHubClient:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if request.method == "GET":
@@ -289,7 +289,7 @@ def _client(seen: list[httpx.Request]) -> GitHubClient:
         return httpx.Response(201, json={"id": 1})
 
     return GitHubClient(
-        api_url="https://api.mock",
+        api_url=api_url,
         web_url="https://github.mock",
         token="ghu_test",
         wall=time.time,
@@ -313,6 +313,21 @@ def test_the_client_refuses_the_request_before_it_is_sent(method: str, path: str
             assert failed.code == "params_invalid"
             assert failed.message is not None
             assert failed.message.startswith("vendor_names=")
+
+    asyncio.run(main())
+    assert seen == []
+
+
+@pytest.mark.parametrize("api_url", ["https://api.mock", "https://ghe.mock/api/v3"])
+def test_a_graphql_mutation_is_judged_as_the_platform_sends_it(api_url: str) -> None:
+    """`GitHubClient.graphql` posts to GraphQL's absolute URL (`/graphql`, or `/api/graphql` of an enterprise
+    server): the rule judges its variables by that URL's path."""
+    seen: list[httpx.Request] = []
+
+    async def main() -> None:
+        async with _client(seen, api_url) as client:
+            with pytest.raises(TextRefused):
+                await client.graphql("mutation($body: String!) { x(body: $body) }", {"body": f"By {C}"})
 
     asyncio.run(main())
     assert seen == []

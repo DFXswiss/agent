@@ -269,6 +269,84 @@ def test_findings_that_went_away_and_came_back_are_told_again(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_told_findings_are_forgotten_by_other_findings_and_a_late_fixed_notice(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the merged #510: a round with other findings forgets the told ones, a late round that finds the
+    waiting ones fixed drops them without a word, and the same finding that comes back later is told again instead of
+    being turned quiet (the late forget of a note an older daemon kept: the next test)."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told: mine.sql
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"db/other.sql": "CREATE TABLE other ();\n"})  # another finding
+        advance(github, "main", {"docs/later.md": "later\n"})
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)  # its notice cannot be handed over now
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
+        monkeypatch.setattr(keeper, "notify", notify)
+        assert await told_notes(r) == [None, None]  # other findings: the told ones are forgotten
+        renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
+        advance(github, "feature", renamed)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the late notice finds them fixed: dropped
+        assert len(files.prompts) == 1
+        assert await told_notes(r) == [None, None]
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
+        assert len(files.prompts) == 2
+        assert "mine.sql" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_late_fixed_findings_notice_forgets_a_told_note_an_older_daemon_kept(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #694: a daemon from before this change forgot a told note only on a round without findings, so it
+    kept it while a notice with other findings waited. The late round that finds the findings fixed forgets it, so the
+    same finding that comes back is told again instead of being turned quiet."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told: mine.sql
+        [told] = await told_notes(r)
+        assert told
+        advance(github, "feature", {"db/other.sql": "CREATE TABLE other ();\n"})  # another finding
+        advance(github, "main", {"docs/later.md": "later\n"})
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending
+        monkeypatch.setattr(keeper, "notify", notify)
+        async with r.ok.env.pool.connection() as conn:  # the state an older daemon left: the told note still stored
+            await conn.execute("UPDATE runner.branch_keeper SET findings = %s WHERE notified_at IS NOT NULL", (told,))
+        assert await told_notes(r) == [told, None]
+        renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
+        advance(github, "feature", renamed)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the late notice finds them fixed: dropped
+        assert await told_notes(r) == [None, None]  # and the told note is forgotten
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_base(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,7 +363,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         held = repo(github)
         objects = held.objects
@@ -298,7 +376,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         who = Signature("Octo", "octo@example.com", 1_800_000_000)
         merged = objects.put_commit(Commit(objects.build(both), (head_sha, base_sha), who, who, "Merge main.\n"))
         held.refs["refs/heads/feature"] = merged
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "mine.sql" in text
         async with r.ok.env.pool.connection() as conn:
@@ -326,7 +404,7 @@ def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         assert files.prompts == []  # a prompt of a person came first, say
         assert await told_notes(r) == [None]
         advance(github, "main", {"docs/later.md": "later\n"})  # the base moves before the notice is retried
@@ -356,7 +434,7 @@ def test_a_findings_notice_the_branch_fixed_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         advance(github, "feature", {"db/mine.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
         assert await keeper.keep(deliverer, item(sid)) is None
@@ -461,12 +539,12 @@ def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_git
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
         # suspended: never merged over (the workspace may be gone), and the notice waits while it cannot be resumed
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending: nothing acted on yet
         assert files.prompts == []
         assert await keeper.keep(deliverer, item(sid)) is None
         assert deliverer.resumed == [sid, sid]
         deliverer.answer = RESUMED  # the resumer turns it idle again in production; here it stays as it is
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         assert len(files.prompts) == 1
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper")
@@ -493,9 +571,9 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
+async def fork_pull(r: R10, *, draft: bool = False) -> tuple[str, Deliverer, keeper.Candidate]:
     """An idle main session whose pull request comes from the identity's fork (HOT-33), opened through the real
-    operations: branch, commit and push in the fork, the pull request in the repository."""
+    operations: branch, commit and push in the fork, the pull request in the repository (a draft with `draft`)."""
     sid = await r.session()
     assert (await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})).state == (
         "succeeded"
@@ -507,7 +585,14 @@ async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
     assert committed.result is not None
     sha = str(committed.result["commit_sha"])
     assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
-    params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": FORK_SUMMARY}
+    params: dict[str, Any] = {
+        "repo": REPO,
+        "head": "work",
+        "base": "main",
+        "title": "Change from the fork",
+        "body": FORK_SUMMARY,
+        "draft": draft,
+    }
     made = await r.run(sid, "github.create_pull_request", params)
     assert made.state == "succeeded", made.answer
     assert made.result is not None
@@ -538,8 +623,10 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         deliverer.answer = RESUMED
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)  # a prompt of a person came first, say
-        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert await keeper.keep(deliverer, watched) is None  # not handed over: no outcome, the next round tries
         assert files.prompts == []
+        assert any(f"keeper pending session_id={sid} outcome=conflict fork=yes" in line for line in r.ok.lines)
+        assert not any(f"keeper acted session_id={sid}" in line for line in r.ok.lines)
         monkeypatch.setattr(keeper, "notify", notify)
         assert await keeper.keep(deliverer, watched) == keeper.CONFLICT  # retried in the next round
         [(to, _id, text, line)] = files.prompts
@@ -783,7 +870,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # never renamed over a suspended session
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: never renamed over a suspended session
         assert files.prompts == []
         recall, deferred = keeper.recall, credit.deferred
         monkeypatch.setattr(keeper, "recall", no_recall)
@@ -794,7 +881,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         monkeypatch.setattr(keeper, "recall", recall)
         monkeypatch.setattr(credit, "deferred", deferred)
         deliverer.answer = RESUMED
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "did not merge" in text
         assert "rename it to 0003_mine.sql" in text
@@ -995,7 +1082,7 @@ def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending
         repo(github).refs["refs/heads/feature"] = repo(github).refs["refs/heads/main"]  # merged by the session
         deliverer.answer = RESUMED
         assert await keeper.keep(deliverer, item(sid)) is None

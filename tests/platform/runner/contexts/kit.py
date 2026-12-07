@@ -142,6 +142,9 @@ class HubContexts:
     """The links as the hub keeps them, by epoch and tag (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`)."""
     before_ci_02: bool = False
     """A hub from before CI-02: a replay keeps the stored body, and the device read route does not exist (404)."""
+    involved: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """`POST /v1/device/pr-involvement` (ADR-650) by operation: the first body is kept, a repeat with the same tag and
+    role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -186,10 +189,22 @@ class HubContexts:
         self.hub.check("api/device-pr-link.response.json", answer)
         return 200, answer
 
+    def _involve(self, body: Any) -> tuple[int, dict[str, Any]]:
+        self.hub.check("api/device-pr-involvement-post.request.json", body)
+        refused = self._refused("involve")
+        if refused is not None:
+            return refused
+        stored = self.involved.setdefault(body["operation_id"], body)
+        if stored is not body and (stored["tag"], stored["role"]) != (body["tag"], body["role"]):
+            return 409, {"error": "id_conflict"}
+        answer = {"replayed": stored is not body}
+        self.hub.check("api/device-pr-involvement-post.response.json", answer)
+        return 200, answer
+
     def route(self, method: str, path: str, body: Any) -> tuple[int, dict[str, Any]] | None:  # noqa: PLR0911
         parts = path.split("/")
-        if path == "/v1/device/pr-links" and method == "POST":
-            return self._link(body)
+        if method == "POST" and path in {"/v1/device/pr-links", "/v1/device/pr-involvement"}:
+            return self._link(body) if path.endswith("pr-links") else self._involve(body)
         if parts[:4] == ["", "v1", "device", "pr-links"] and len(parts) == 7 and method == "GET":
             return self._stored(parts)
         if parts[:4] != ["", "v1", "device", "contexts"] or len(parts) < 5:

@@ -46,7 +46,9 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    change. The keeper names a pull request by its number in its merge
    message, never by its freely chosen branch name, and skips a round whose message the rule refuses (a base or
    migration name that holds such a word) before it uploads anything; its log line names `reason=vendor_names` for
-   the operator.
+   the operator. The CI controller's statuses and release pull requests go through the same client; a refused one
+   is logged as `ci.github_failed call=<call> error=vendor_names` (`agent_runner/ci/github.py`), never as GitHub's own
+   refusal.
 4. **Not judged**: the content of files in a commit (blobs and trees), names of branches and refs, and everything read
    from GitHub. There is no exception list and nothing is rewritten: a text that cannot leave out such a word (a path,
    a branch name) is refused, and the owner decides about the case.
