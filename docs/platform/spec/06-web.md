@@ -142,7 +142,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
-| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, without its owner (§4.0 "My subscriptions", ADR-091, ADR-703) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
@@ -454,7 +454,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
-  stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
+  stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
+  (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
+  subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
+  the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
+  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
+  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  100 most recently changed; when the hub's bound left some out, a note under them says
+  so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
   place of its forms (ADR-642). The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
@@ -532,7 +539,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
   usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the
+  heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
+  "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
+  own one as "Subscription of <name>"), the
+  span, the
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
   of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
@@ -973,11 +983,43 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
-| `failover_of` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
+
+**A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
+No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
+newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
+`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
+the released session; the note is shown while that session is the task's current main session (right after its end,
+also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
+the main session right before the current one - then only while the current one runs on the row's `to_device`
+(`movedHere`) -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+both devices named as the page names devices (`useDeviceNames`, the header's placement):
+
+| Row | Shown (en / de) |
+|---|---|
+| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verschoben, weil {from} keinen Platz hatte" |
+| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
+| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – …" |
+| none readable, current main session with `failover_of` and `cut: true` on the device the session named by `failover_of` ran on | no move (`data-testid="task.cut-here"`): a cut turn may be repeated on the short device again (ADR-631 §6 step 4) and the hub writes no `task.moved` for the source device - "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move" / "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen" (as the runner's restore note, 05-runner.md §6.6) |
+
+Nothing is shown without a move or a cut. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
+when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
+none, with the stored target (none without one) - so the note shows right after that end, while the ended session is
+still the task's main session. A follow-up within `MOVE_COOLDOWN` (30 min) of that end (`ended_at > now -
+MOVE_COOLDOWN`) still belongs to the move: it is placed on the stored target first, else on the next device with room,
+else by the scheduler, and writes `task.moved` with the device it chose unless that is the source or the end already
+wrote that row (without a stored target its row is the first) - the newest row then names the follow-up's device and
+the note shows with it. A follow-up 30 minutes or more after the end is placed by the scheduler as before and writes
+no `task.moved`; the end's row to the stored target stays. The note therefore stays with the new main session only
+while it runs on the newest row's `to_device`; on another device, also back on the source, it is not shown, since the
+task did not move there. The error catalog has `device_short` ("Ended for a move to a device with room"; session end reason, operation
+error code); it does not claim that a move happened, since a release may end without one.
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 
@@ -1217,8 +1259,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
   tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
   (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), another person's "Subscription of <person>",
-  never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
+  records are opened once, only when an own record served a session), a further one of another owner as "My
+  subscriptions" names the shared ones, "Shared subscription (ID: …)" (ADR-703 §6, by its `primary` flag, no list
+  read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
   last use and "(in use now)" for the current one;
   "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
   subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per

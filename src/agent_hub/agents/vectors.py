@@ -86,7 +86,13 @@ def _open_user(a: Json) -> object:
 
 OPS["open_user"] = _open_user
 OPS["verify_cert"] = lambda a: agent.verify_cert(
-    _b(a["signer"]), a["cert"], agent_id=a["agent_id"], pub=a["pub"], user_id=a["user_id"], gen=a["gen"]
+    _b(a["signer"]),
+    a["cert"],
+    agent_id=a["agent_id"],
+    pub=a["pub"],
+    user_id=a["user_id"],
+    gen=a["gen"],
+    versions=tuple(a.get("versions", agent.CERT_VERSIONS)),
 )
 OPS["verify_account"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _account_text(a))
 OPS["verify_recover"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _recover_text(a))
@@ -246,6 +252,9 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
     gen = 1
     text = agent.cert_text(AGENT_ID, bot.public(), user, gen)
     cert = agent.sign_cert(alice.sig, AGENT_ID, bot.public(), user, gen)
+    replacing = agent.CERT_VERSION_REPLACING
+    old_text = agent.cert_text(AGENT_ID, bot.public(), user, gen, replacing)
+    old_cert = agent.sign_cert(alice.sig, AGENT_ID, bot.public(), user, gen, version=replacing)
     nonce, ephemeral = fixed("agent-user-nonce", 12), fixed("agent-user-eph")
     sealed = agent.seal_user(
         bot.kem_public(),
@@ -279,7 +288,9 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
     other = identity("bob").public()
     section = {
         "cert": {"agent_id": AGENT_ID, "user_id": user, "gen": gen, "pub": bot.public(), "text": b64u_encode(text)}
-        | {"cert": cert},
+        | {"cert": cert, "v": agent.CERT_VERSION},
+        # ADR-432: the form of ADR-082, still verified (in a log only where its entry permits it)
+        "cert_replacing": {"text": b64u_encode(old_text), "cert": old_cert, "v": replacing},
         "user_anchor": {
             "info": b64u_encode(info),
             "plaintext": agent.user_plaintext(pub, cert).decode(),
@@ -296,6 +307,16 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
         negative("cert_by_agent_key", "verify_cert", {**certified, "signer": bot.public()["sig"]}, "signature_invalid"),
         negative("cert_gen_zero", "verify_cert", {**certified, "gen": 0}, "header_invalid"),
         negative("cert_pub_extra_key", "verify_cert", {**certified, "pub": {**other, "x": "y"}}, "header_invalid"),
+        negative(
+            "cert_replacing_as_current",
+            "verify_cert",
+            {**certified, "cert": old_cert, "versions": [agent.CERT_VERSION]},
+            "signature_invalid",
+        ),
+        negative(
+            "cert_current_as_replacing", "verify_cert", {**certified, "versions": [replacing]}, "signature_invalid"
+        ),
+        negative("cert_unknown_version", "verify_cert", {**certified, "versions": [3]}, "header_invalid"),
         negative(
             "user_anchor_without_secret",
             "open_user",

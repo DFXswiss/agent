@@ -42,6 +42,7 @@ class BoxState:
     accounts: list[str] = field(default_factory=lambda: [CONTROL_USER])
     workspace: bool = False
     helper: bool = True
+    screen_local: bool = True
     reachable: bool = True
 
     def erased(self) -> None:
@@ -50,6 +51,7 @@ class BoxState:
         self.generation = secrets.token_hex(16)
         self.accounts = [CONTROL_USER]
         self.workspace = False
+        self.screen_local = True
 
 
 class FakeControl:
@@ -68,7 +70,7 @@ class FakeControl:
     async def probe(self, box: Box, host_key: str) -> Probe:
         state = self._box(box)
         self.world.pinned[box.name] = host_key
-        return Probe(state.generation, tuple(sorted(state.accounts)), state.workspace, state.helper)
+        return Probe(state.generation, tuple(sorted(state.accounts)), state.workspace, state.helper, state.screen_local)
 
     async def add_account(self, box: Box, account: str) -> None:
         state = self._box(box)
@@ -81,7 +83,8 @@ class FakeControl:
 
 class FakeEraser:
     """An erase double: `start` begins it, `status` answers from `script` per box (default `done`, which also
-    erases the box double); `fail_start` makes `start` answer failed, `crash` raise."""
+    erases the box double); `fail_start` makes `start` answer failed, `crash` raise. `done`, and `setup` of the
+    restore, come `confirmed` (`erase.Status`)."""
 
     def __init__(self, world: MacWorld, method: str) -> None:
         self.world = world
@@ -106,7 +109,9 @@ class FakeEraser:
         if state == "done" and self.world.erase_really:
             self.world.boxes[box.name].erased()
         detail = "" if state != "failed" else "MDM refused"
-        return Status(state, detail)
+        # like the real erasers: `done` is confirmed by its source; `setup` only after a restore (an MDM erase that
+        # waits on a pane has not seen the box enroll again)
+        return Status(state, detail, confirmed=state == "done" or (state == "setup" and self.method == "restore"))
 
 
 @dataclass
@@ -133,6 +138,7 @@ class MacWorld:
     offer_error: Exception | None = None
     # the work VM kit's doubles read these
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
+    on_shell: Callable[[MacWorld], None] | None = None
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
     started: list[dict[str, Any]] = field(default_factory=list)
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
