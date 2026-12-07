@@ -71,6 +71,11 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
     assert own in {row["id"] for row in _shared(reader)}
     # somebody who is no member of the organization sees none of them
     assert _shared(meter.scene.stranger) == []
+    # nor does an outsider's record count for the organization its mirror names: the owner must be a member too
+    outsider = _record(meter, meter.scene.stranger, primary=False)
+    _use(meter, outsider, meter.scene.stranger, orgs=[org])
+    _later(meter, outsider)
+    assert outsider not in {row["id"] for row in _shared(writer)}
     # the pool of the operator counts once the log grants it; the pool flag of somebody who is no operator never
     _platform(meter, operator=admin)
     assert {row["id"]: row["via"] for row in _shared(writer)} == {
