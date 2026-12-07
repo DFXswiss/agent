@@ -961,7 +961,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
   `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for `VM_MEMORY_MIB`
-  (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries, then stops idle work
+  (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
+  the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then stops idle work
   VMs (no job and no call in progress, and either not used for `WORKVM_IDLE_SECONDS` or without a working session
   that may use it - its own session for a session VM, any session of the task for a task VM, `suspended` and final
   ones do not count; `workvm.state` `stopped`, reason `idle`, disk kept), least recently used first (`runner.workvm
@@ -983,7 +984,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
   task or session VM with no tool call for `WORKVM_IDLE_SECONDS`, no running job (`workvm-job list`) and no call in
   progress. Idle is the runner's activity record (the start and the end of every call), never CPU. Run and browser VMs
-  belong to their owner (13 §12, §13) and are not stopped here.
+  belong to their owner (13 §12, §13) and are not stopped here. The idle pass, the browser idle pass, the slot pass,
+  the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
+  away (13 §6.1, HOT-25). A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
+  place and no look found it away since the list was asked for, and only when the job list asked again after that look
+  names no running job - a list that fails again counts as none only when one more fresh look after it finds the
+  volume in place and no look found it away since it was asked (`deletion_held step=idle_pass ...
+  cause=volume_not_in_place|volume_was_away|look_failed`, 13 §6.1; a look that raised holds that VM).
 - **Stopped VMs**: the next tool call or `workvm.request` of the session starts it again with its disk (`created`
   again, `created:false`). It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
   only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
@@ -1008,18 +1015,36 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
-- **Reconciliation at start** (task `workvm`, before the first pass): the work VMs of the sessions left over from
+- **Reconciliation at start** (task `workvm`, before the first pass, and only after the test runs' reconciliation
+  `TestRuns.reconcile`, 13 §12.2; both wait while the volume of the slot homes is away, 13 §6.1, HOT-25): the work VMs of the sessions left over from
   before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays
   `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
   device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
   kept as it is for the slot pass. Deleted (`restart`) are only run, browser and login VMs (their owner went with the
   old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
   without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
-  count=`).
-- **Slot pass** (task `workvm`, every minute after the idle pass): per slot `limactl list` (a slot whose listing fails
+  count=`). The slots of all leftovers are listed first; a deletion follows one fresh look at the volume per pass
+  and only when no look found it away since the listing began, and a VM deleted because its instance is gone only
+  when its slot listed again after that look lacks it too and one more fresh look after those second listings - all
+  of them taken at once right after the look, whichever leftover's deletion asks for it first (also an older run or
+  browser VM's), so no deletion of any kind stands between the look and the second listings - finds the volume stayed
+  in place (a look that raised holds every leftover), else the VM stays a leftover for the next round
+  (`deletion_held step=reconcile ...
+  cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`, 13 §6.1); left
+  open is an unmount and a mount back by something else both between the beginning of the second listings and the
+  look after them; the orphans follow
+  a look of their own.
+- **Slot pass** (task `workvm`, every minute after the idle pass; held while the volume of the slot homes is away,
+  `slot_pass_held`, 13 §6.1): per slot `limactl list` (a slot whose listing fails
   is skipped this time, `runner.workvm slot_check_failed slot= code=`), then for every row that is not `deleting` (the
   sweep's) and not being started, stopped or deleted right now:
-  - instance missing → deleted (`failed`; its open runs `lost`);
+  - instance missing → deleted (`failed`; its open runs `lost`) - only after one fresh look at the volume per pass,
+    taken once every slot is listed, finds it in place, no look found it away since the listing began and the slot
+    listed again after that look lacks the instance too and one more fresh look after those second listings - every
+    such slot listed at once right after the look, before any deletion of the pass - finds the volume stayed in place;
+    else nothing is deleted this round (`deletion_held step=slot_pass ...
+    cause=volume_not_in_place|volume_was_away|instance_present|relist_failed|not_relisted|look_failed`, 13 §6.1; a
+    look that raised holds every VM of the pass, logged once);
   - `starting` without a request that starts it → deleted (`failed`);
   - `running`/`stopping` but the instance does not run → `stopped` (`workvm.state` `stopped`, reason `failed`; disk
     kept); a run or browser VM is deleted instead (its owner obtains a new one);
@@ -1028,6 +1053,12 @@ counts only while its VM is needed, and **the free resources, not a fixed number
     final or unknown → deleted (`session_ended`; the end was missed).
   Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
   and `slot_settled`.
+- **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
+  left `deleting` are deleted again, and own `wvm-` instances without a row or pool entry go as orphans. The rows go
+  after one fresh look at the volume per pass, taken before the first row and outside its lock; once a look found the
+  volume away since the pass began, the row and the rest of the pass are held (`deletion_held step=sweep ...
+  cause=volume_not_in_place|volume_was_away|look_failed`, 13 §6.1; a look that raised holds the rest of the pass).
+  The orphans follow a look of their own after their listing (`deletion_held step=sweep orphans=<n> cause=...`).
 - **Visible**: the chat shows `stopped` with reason `idle` as one quiet line ("Arbeits-VM angehalten, ungenutzt –
   startet bei Bedarf neu"); the metrics `agent_runner_workvm_slots{state}` (`held`, `free`),
   `agent_runner_workvm_requests_waiting` and `agent_runner_workvm_stopped` (08 §3); `workvm_status` reports a stopped
@@ -1075,7 +1106,8 @@ use it up to 100 %.
   of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
   (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
-- **Running work is never ended** to make room. What gives way: warm pool entries, then idle work VMs (§3.7: no job
+- **Running work is never ended** to make room. What gives way: warm pool entries (they stay while the volume of the
+  slot homes is away, 13 §6.1, HOT-25), then idle work VMs (§3.7: no job
   or call in progress, and unused for `WORKVM_IDLE_SECONDS` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
