@@ -170,9 +170,10 @@ def plan(
     decisions: Mapping[str, str],
     *,
     kept: bool = False,
+    fmt: str = gitobj.SHA1,
 ) -> MergePlan:
     """The merge commit's tree, verified (module docstring); `CheckFailed` otherwise. `kept`: the directory holds
-    git's modes."""
+    git's modes; `fmt`: the repository's object format (`gitobj`)."""
     new = commit.new_tree(head, snap, None, kept=kept)
     _apply(new, head, prep, decisions, kept=kept)
     bad = unresolved(new, (head, theirs), prep, decisions)
@@ -184,7 +185,7 @@ def plan(
     counted = frozenset(path for path in upload if not _same(new[path], _tuple(prep.changed.get(path))))
     sizes = {path: snap.files[path].size for path in counted}
     try:
-        found = commit.finish(head, new, sizes, counted)
+        found = commit.finish(head, new, sizes, counted, fmt=fmt)
     except ValueError:
         raise CheckFailed(
             "conflicts_unresolved", message="A path of the merge commit is a file and a directory at once."

@@ -151,7 +151,7 @@ async def _paired(socket: WsSocket) -> bool:
         return False
 
 
-async def _first(*futures: asyncio.Future[Any], timeout: float) -> set[asyncio.Future[Any]]:
+async def first_done(*futures: asyncio.Future[Any], timeout: float) -> set[asyncio.Future[Any]]:
     done, _ = await asyncio.wait(futures, timeout=max(timeout, 0.0), return_when=asyncio.FIRST_COMPLETED)
     return done
 
@@ -167,7 +167,7 @@ async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
             socket = WsSocket(raw)
             paired = asyncio.ensure_future(_paired(socket))
             try:
-                done = await _first(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+                done = await first_done(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
             finally:
                 paired.cancel()
             if ended in done:
@@ -193,7 +193,7 @@ async def _join(
     _line(flow, "vnc_connected")
     spliced = asyncio.ensure_future(splice(local.reader, local.writer, socket, tunnel, idle=idle))
     try:
-        done = await _first(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
+        done = await first_done(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
         if spliced in done:
             return CLOSED.get(spliced.result(), "closed")
         return "ended" if ended in done else "timeout"

@@ -10,6 +10,7 @@ import pytest
 
 from agent_cli import workflow_approval as wa
 from agent_cli.a38_guard import (
+    REVIEW1_MISSING,
     Assessment,
     GuardError,
     assess_pull,
@@ -437,7 +438,9 @@ def test_local_report_without_review_does_not_approve_waiting_ci() -> None:
     fake = FakeApproval()
     fake.satisfy_review = False
     result = reconcile_pull(fake.api(), REPO, 1)
-    assert result.report_gate_ok is True
+    # ADR-655: without the Review 1 comment of the head the local report is no evidence either
+    assert result.report_gate_ok is False
+    assert REVIEW1_MISSING in result.reasons
     assert result.review_ok is False
     assert result.ok is False
     assert result.workflow_approvals == []

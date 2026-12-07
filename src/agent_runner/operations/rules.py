@@ -7,7 +7,10 @@ Pure functions on plaintext, deterministic, no network and no `git`:
 - `branch_name` / `branch_valid`: `git check-ref-format --branch` without git (no `..`, `@{`, `//`, `/.`, control
   characters, space or `~^:?*[\\`; no leading `-`, `/`, `.`; no trailing `/`, `.`, `.lock`; no component ending in
   `.lock`; not `@` or `HEAD`; at most 200 characters), after removing a leading `refs/heads/`;
-- `ref_valid`: a branch or tag name by the branch rules, or a commit SHA of 7-40 lower-case hex digits;
+- `ref_valid`: a branch or tag name by the branch rules, or a commit SHA of 7-64 lower-case hex digits (an
+  abbreviation of 7 or more digits, or a full object ID of a SHA-1 (40) or a SHA-256 (64) repository; `FULL_SHA_RE`
+  accepts only those two full forms, and a SHA of 40 or 64 digits is taken as a full ID as given: a 40-digit
+  abbreviation of a SHA-256 ID is not resolved);
 - `path_valid`: repository-relative paths (no empty, `.`, `..` or `.git` segment - the latter case-insensitively -,
   no control character or backslash, at most 4096 characters);
 - `protected`: fnmatch-style match of a normalised branch against the workgroup's patterns (`*` matches any
@@ -28,8 +31,8 @@ import re
 from collections.abc import Iterable
 
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
-SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
-FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+FULL_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HEADS = "refs/heads/"
 BRANCH_MAX = 200
 BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x1f\x7f ~^:?*\[\\]")

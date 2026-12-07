@@ -39,7 +39,7 @@ Every key below is required except the optional `readme_only` and
 |---|---|
 | `schema` | Exactly `dfx-local-ci/v1` |
 | `repo` | `owner/name` |
-| `head` | 40-character lowercase hex SHA of the pull-request head |
+| `head` | 40- or 64-character lowercase hex SHA of the pull-request head (SHA-1 or SHA-256 repository) |
 | `private` | JSON boolean. `true` for the private-repo local-CI gate |
 | `recorded_at` | UTC `YYYY-MM-DDTHH:MM:SSZ` |
 | `required` | Unique kebab-case ids. This is the full `ci:full` job set. Empty only when the repository has no pull-request CI jobs |
