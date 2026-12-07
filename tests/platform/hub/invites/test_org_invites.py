@@ -9,7 +9,8 @@ package is deleted on revocation. Every response is validated against `contracts
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -18,16 +19,18 @@ import pytest
 from agent_core.signing import b64url_decode
 from agent_hub.config import LIMITS
 from agent_hub.crypto import invite as invite_format
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.auth.authenticator import FakeBrowser
 from tests.platform.hub.invites.support import (
     HOUR,
     create_invitation,
     expires_in,
     package_of,
     random_invite_id,
+    registered_actor,
     revoke_invitation,
 )
 from tests.platform.hub.orgs.support import World
@@ -293,6 +296,12 @@ def test_list_shows_every_state_newest_first(world: World, browser_accept: Any) 
         (expired.invite_id, "expired", "user"),
     ]
     by_id = {item["invite_id"]: item for item in listed}
+    assert [(item["status"], item["accepted_by"]) for item in listed] == [
+        ("open", None),
+        ("accepted", user.id),
+        ("revoked", None),
+        ("expired", None),
+    ]
     assert by_id[used.invite_id]["used_by"] == user.id
     assert by_id[used.invite_id]["registered"] is True
     assert by_id[used.invite_id]["registered_user"] == user.id
@@ -302,6 +311,8 @@ def test_list_shows_every_state_newest_first(world: World, browser_accept: Any) 
         "invite_id": device.invite_id,
         "kind": "device",
         "state": "open",
+        "status": "open",
+        "accepted_by": None,
         "log_seq": 6,
         "created_by": draft.founder.id,
         "created_at": format_time(world.hub.clock() - timedelta(seconds=HOUR)),
@@ -336,6 +347,71 @@ def test_list_shows_the_first_lookup_of_each_invitation(world: World) -> None:
     assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": first.invite_id}).status_code == 200
     assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": foreign.invite_id}).status_code == 200
     assert opened() == {first.invite_id: looked, second.invite_id: None}
+
+
+def test_list_serves_the_inviters_status_of_each_invitation(
+    world: World, browser: FakeBrowser, browser_accept: Any
+) -> None:
+    """KOR-36, ADR-073: the hub computes where each invitation stands (`status_of`) and who joined with it; the web
+    client and the agent tool show it."""
+    draft = world.public_org()
+    untouched = create_invitation(draft)
+    opened = create_invitation(draft)
+    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": opened.invite_id}).status_code == 200
+    registered = create_invitation(draft)
+    registered_actor(browser, registered.invite_id)
+    settled = create_invitation(draft)
+    person, _account = registered_actor(browser, settled.invite_id)
+    world.join(draft, person)  # admitted directly: the invitation it registered with is no longer needed
+    used, user = browser_accept(draft)
+
+    def statuses() -> dict[str, tuple[str, str | None]]:
+        listed = draft.founder.browser.get(f"/v1/orgs/{draft.id}/invites").json()["invites"]
+        return {item["invite_id"]: (item["status"], item["accepted_by"]) for item in listed}
+
+    assert statuses() == {
+        untouched.invite_id: ("open", None),
+        opened.invite_id: ("opened", None),
+        registered.invite_id: ("registered", None),
+        settled.invite_id: ("settled", person.id),
+        used.invite_id: ("accepted", user.id),
+    }
+    # an accepted invitation past its expiry is `expired` (the inviter's list ends with it): the shared fixture below
+
+
+FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/org-invites-list.response/valid/statuses.json"
+FIXTURE_NOW = parse_time("2026-11-22T12:00:00.000Z")
+
+
+def _when(text: str | None) -> datetime | None:
+    return None if text is None else parse_time(text)
+
+
+def test_the_shared_fixture_holds_the_status_the_hub_computes() -> None:
+    """The hub answer the web test renders and the agent tool test prints (one fixture for all three): every row's
+    `status` and `accepted_by` are what `status_of` computes from the row's own facts at the fixture's time."""
+    rows = json.loads(FIXTURE.read_text())["invites"]
+    assert {row["status"] for row in rows} == {
+        "open",
+        "opened",
+        "registered",
+        "settled",
+        "accepted",
+        "revoked",
+        "expired",
+    }
+    for row in rows:
+        computed = invite_orgs.status_of(
+            used_at=_when(row["used_at"]),
+            used_by=row["used_by"],
+            revoked_at=_when(row["revoked_at"]),
+            expires_at=parse_time(row["expires_at"]),
+            registered=row["registered"],
+            member=row["registered_user"],
+            opened_at=_when(row["opened_at"]),
+            now=FIXTURE_NOW,
+        )
+        assert computed == (row["status"], row["accepted_by"]), row["invite_id"]
 
 
 def test_list_pages_with_a_stable_order(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

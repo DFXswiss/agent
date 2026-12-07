@@ -1,5 +1,6 @@
-// The notification bell (06-web.md section 6.2): a link to the center with the unread badge (`unread_notifications`
-// of `GET /v1/me`, updated by live `notification` frames; the installed app's badge shows the same count), and the
+// The notification bell (06-web.md section 6.2): a link to the center with the unread badge (the hub's count:
+// `unread_notifications` of `GET /v1/me`, then the `unread` of live `notification` frames and of read answers; the
+// installed app's badge shows the same count), and the
 // toasts of live notifications – a polite live region (06-web.md section 12.3), each toast closes by itself after
 // `TOAST_MS` (paused while hovered or focused, WCAG 2.2.1) or with its button; a click on the text marks it read and
 // navigates like the center.

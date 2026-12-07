@@ -598,8 +598,9 @@ machine-id at first boot (cloud-init new instance-id).
   boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
-  refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so
-  the hub places new sessions on another device while this one has a queue.
+  refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
+  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
+  queue; its warning then names the queue (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).
@@ -717,7 +718,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
   by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
   repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
-- Full suite before Review 1 (E-57, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
+- Full suite before Review 1 (E-59, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
   `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
   no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);

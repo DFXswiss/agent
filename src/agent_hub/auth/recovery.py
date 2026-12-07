@@ -28,9 +28,10 @@ the new agent) and answers `{user_id, agent_id}`. The agent then replaces the re
 (`PUT /v1/me/bundles/recovery`). An account with an active passkey is `403 forbidden` for this form before anything
 is consumed: its main orchestrator changes only with the person's passkey approval (concept idea 34).
 
-The used registration ceremony is what then allows the browser to replace the recovery slot with a new recovery code
-once (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`, `agent_hub.me.routes`). Proof ceremonies are never
-marked used, so a refused proof never allows that replacement.
+The used registration ceremony is what then allows the browser session signed in with the passkey it registered to
+replace the recovery slot with a new recovery code once (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`,
+`agent_hub.me.routes`); other sessions of the user need a passkey assertion. Proof ceremonies are never marked used, so
+a refused proof never allows that replacement.
 """
 
 from __future__ import annotations
@@ -254,7 +255,7 @@ def finish(context: HubContext, body: RecoveryFinish) -> dict[str, Any]:
     if not valid:
         raise HubError("signature_invalid")
     if agent is not None:
-        publish_rows(notices)
+        publish_rows(notices, context.pool)
         close_keys(user_id, [key_id_of(old) for old in replaced])
         return {"user_id": body.user_id, "agent_id": str(agent.agent_id)}
     ceremony = create_ceremony(context.pool, kind="recovery", now=now, user_id=user_id)
