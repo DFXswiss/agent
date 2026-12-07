@@ -3,7 +3,7 @@
 // (home, orchestrator, tasks, notifications) and the "More" sheet `shell.more.<id>` for every other item. The main
 // navigation shows each category once (`shell.nav.<category>`, `shell.more.<category>`; the category "Tasks" is the
 // bottom bar's Tasks); its pages are the sub-navigation `shell.subnav.<id>` of every page of it. The pages of the
-// account are reached through the header's settings link (`shell.settings`, on a phone `shell.more.settings`). Specs
+// account are reached through the header's account entry (`shell.settings`, on every width, ADR-765). Specs
 // name the page; the viewport of the project decides which control is used (the only difference between the desktop
 // and the mobile project).
 import { expect, type Page } from '@playwright/test';
@@ -34,15 +34,11 @@ const CATEGORY: Readonly<Record<string, string>> = {
 
 /** Opens the item of the main navigation that leads to `id` (its category, or the item itself). */
 async function openItem(page: Page, id: string, category: string | undefined): Promise<void> {
-  const desktop = page.viewportSize()!.width >= MD;
   if (category === 'account') {
-    if (desktop) await page.getByTestId('shell.settings').click();
-    else {
-      await page.getByTestId('shell.bottom.more').click();
-      await page.getByTestId('shell.more.settings').click();
-    }
+    await page.getByTestId('shell.settings').click();
     return;
   }
+  const desktop = page.viewportSize()!.width >= MD;
   const item = category ?? id;
   // on a phone the category "Tasks" is the bottom bar's Tasks
   const bar = category === 'work' ? 'tasks' : id;
