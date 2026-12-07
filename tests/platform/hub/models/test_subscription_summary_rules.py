@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import history, summary
@@ -110,7 +111,7 @@ def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
     [
         ({"skip": "not-an-id"}, "/skip"),
         ({"unloaded": ID.upper()}, "/unloaded"),
-        ({"skip": ",".join([ID] * (summary.MAX_SUBSCRIPTIONS + 1))}, "/skip"),
+        ({"skip": ",".join([ID] * (MAX_SUBSCRIPTIONS + 1))}, "/skip"),
         ({"names": ID}, "/names"),
         ({"names": f"{ID}:{'A' * 16}"}, "/names"),
         ({"names": f"x:{'a' * 16}"}, "/names"),
