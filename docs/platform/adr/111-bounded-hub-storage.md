@@ -61,7 +61,7 @@ the database.**
   successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**; **7** since the addendum of 2026-12-07) days after closing (job `storage.context_retention`, hourly, one
   object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
   them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
   days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
@@ -155,7 +155,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
-  and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
+  and give the checkpoints of closed tasks back after 30 days (7 since the addendum of 2026-12-07). Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
   cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting

@@ -90,7 +90,15 @@ def test_git_bundles_are_left_out_with_or_without_a_base(tmp_path: Path, bases: 
     work = {"bundles/example-org/example-repo/git.bundle": bundle, "notes.txt": b"mine", "bundles.txt": b"kept"}
     if bases:
         work.update(workspace())
-    source = write(tmp_path, "full.tar", work)
+    folder = tarfile.TarInfo(f"{gitpart.BUNDLES}/example-org")
+    folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+
+    def with_folder(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, None]] | None:
+        # a directory member below `bundles/` goes as well, uncounted (real archives carry one)
+        return [(folder, None)] if member.name == "work/notes.txt" else None
+
+    source = rewrite(tmp_path, "full.tar", context_archive(work=work), with_folder)
+    assert f"{gitpart.BUNDLES}/example-org" in members(source)
     target = tmp_path / "reduced.tar"
     measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
     found = members(target)
