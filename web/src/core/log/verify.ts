@@ -179,7 +179,9 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
     consented: true,
     parent: agent.user,
     gen: agent.gen,
-    alongside: agent.alongside,
+    // an agent that comes back keeps the mark of its first entry: one added in the older form superseded the agents
+    // below it, and its return `alongside` does not take that back (ADR-432 section 1, `revokedAgents`)
+    alongside: agent.alongside && (former === undefined || former.alongside),
   });
   const after = state.with({ principals });
   const owed = new Set(replaced.flatMap((found) => [...requiredSet(state, after, found.id)]));

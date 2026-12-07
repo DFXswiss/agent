@@ -12,7 +12,8 @@ ADR-563 supersedes its distinction between accounts of persons and accounts of a
 agent alone" (§1, §5.5) becomes an ordinary account whose sign-in method is an access key; every check on whether an
 account has a passkey goes; a pairing is confirmed by a fresh proof of any sign-in method of the account (a passkey
 gesture, a password login or an access-key signature), never by the delegated agent key alone. Delegated agents, their
-keys, their scope (§6) and the one main orchestrator stay. The changes per section are in §13.
+keys and their scope (§6) stay, and so do the user's orchestrators (any number since ADR-432). The changes per section
+are in §13.
 
 ## 1. Terms
 
@@ -264,8 +265,9 @@ never falls back from loopback to remote.
    state to `/connect`, which confirms with the identity the registration unlocked, sends `handover_ct` and shows the
    return code.
 
-Banner: while the user's main orchestrator (`confirmed` or `active`) is a remote one, every web client shows in the
-shell "Your main orchestrator runs on another computer (<host>), connected <time>" with "Disconnect"; it comes from
+Banner: while one of the user's orchestrators (`confirmed` or `active`) is a remote one, every web client shows in the
+shell "One of your orchestrators runs on another computer (<host>), connected <time>" with "Disconnect" (the newest
+remote one; the settings list shows every one, ADR-432); it comes from
 the row (`remote` of `GET /v1/me/agents`), so no read state of a notification hides it; a client that is open while
 the pairing is confirmed elsewhere loads the list again when the notification `agent_paired_remote` (or
 `agent_revoked`) arrives, so the banner appears there at once. Both notification and banner

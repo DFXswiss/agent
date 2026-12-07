@@ -152,8 +152,11 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
     replaced = [] if alongside else state.agents_of(user)
     for found in replaced:
         principals[found.id] = replace(found, removed_seq=seq)
+    # an agent that comes back keeps the mark of its first entry: one added in the older form superseded the agents
+    # below it, and its return `alongside` does not take that back (ADR-432 section 1, `wraps.revoked_agents`)
+    marked = alongside and (former is None or former.alongside)
     principals[agent_id] = Principal(
-        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=alongside
+        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=marked
     )
     after = replace(state, principals=principals)
     owed = frozenset(scope for found in replaced for scope in rotation.required_set(state, after, found.id))
