@@ -31,7 +31,8 @@ Who sees what (ADR-103 section 3): every subscription the caller **owns** is lis
 person and the `total`; a subscription of another owner is listed when the caller used it in the span, with the
 caller's own row only and `total` null. Numbers only: no content, no name, no address (the owner's client opens its
 own records for names; another person's subscription is named by its owner, one of `shared` of `GET
-/v1/me/subscriptions` by its ID instead - ADR-703 -, which the clients decide from that list).
+/v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of another owner, which the clients
+tell by its `primary` flag alone, also one that list does not hold).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first), then the
 others by owner and ID; people by tokens (descending), then user ID.
