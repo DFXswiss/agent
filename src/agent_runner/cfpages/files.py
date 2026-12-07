@@ -20,12 +20,13 @@ extracted on the device; contents are read from the archive by offset.
   `metadata` part), `functions-filepath-routing-config.json` and `_routes.json`.
 
 As wrangler (`pages/validate.ts`), `_headers`, `_redirects` and `_routes.json` at the top of `dir` are sent as fields of
-the deployment and not uploaded as assets, and `.DS_Store`, `node_modules` and a top-level `functions` (in exactly
-that spelling) are not deployed. Every asset gets its key (`key`: BLAKE3 of its base64 text and its extension, the
-first 32 hex digits, as wrangler's `hashFile`) and its content type (`content_type`: the table of the npm package
-`mime` 3 that wrangler uses, else Python's built-in table, else `application/octet-stream`). `digest` is the SHA-256
-of the sorted lines `<dir|functions>:<path> NUL <sha256>` of every file of both packs: it names exactly what was
-deployed (result, audit), and a session that passes `digest` deploys only that content.
+the deployment and not uploaded as assets, and `.DS_Store`, `node_modules` (anywhere) and a top-level `functions`
+(each as a file or a directory, in exactly that spelling) are not deployed. Every asset gets its key (`key`: BLAKE3
+of its base64 text and its extension, the first 32 hex digits, as wrangler's `hashFile`) and its content type
+(`content_type`: the table of the npm package `mime` 3 that wrangler uses, else Python's built-in table, else
+`application/octet-stream`). `digest` is the SHA-256 of the sorted lines `<dir|functions>:<path> NUL <sha256>` of
+every file of both packs: it names exactly what was deployed (result, audit), and a session that passes `digest`
+deploys only that content.
 """
 
 from __future__ import annotations
@@ -49,8 +50,11 @@ WORKER_BUNDLE = "_worker.bundle"
 ROUTING_CONFIG = "functions-filepath-routing-config.json"
 FUNCTION_FILES = frozenset({WORKER_BUNDLE, ROUTING_CONFIG, "_routes.json"})
 WRANGLER_FILES = frozenset({"wrangler.toml", "wrangler.json", "wrangler.jsonc"})
-SKIPPED_NAMES = frozenset({".DS_Store"})
-SKIPPED_DIRS = frozenset({"node_modules"})
+SKIPPED_ANYWHERE = frozenset({".DS_Store", "node_modules"})
+"""wrangler's `**/.DS_Store` and `**/node_modules` (`pages/validate.ts`, `IGNORE_LIST`): a file or a directory of that
+name at any depth."""
+SKIPPED_TOP = "functions"
+"""wrangler's `functions`: the file or directory of that name at the top of `dir`."""
 SHOWN = 5
 MIME = {
     "html": "text/html", "htm": "text/html", "css": "text/css", "js": "application/javascript",
@@ -160,14 +164,12 @@ def _check_wrangler(paths: list[str], name: str) -> None:
 
 
 def _skipped(path: str) -> bool:
-    """Whether wrangler leaves the file out: the names compared exactly, as wrangler and the VM's file system do (a
-    `Functions/` directory is deployed); only the refusal of a wrangler configuration ignores case."""
+    """Whether wrangler leaves the file out: its patterns match every entry, files and directories alike, so a file or
+    a directory on the path named as in `SKIPPED_ANYWHERE`, or `functions` at the top, leaves it out. The names are
+    compared exactly, as wrangler and the VM's file system do (a `Functions/` directory is deployed); only the refusal
+    of a wrangler configuration ignores case."""
     segments = path.split("/")
-    return (
-        segments[-1] in SKIPPED_NAMES
-        or any(segment in SKIPPED_DIRS for segment in segments[:-1])
-        or (len(segments) > 1 and segments[0] == "functions")
-    )
+    return segments[0] == SKIPPED_TOP or any(segment in SKIPPED_ANYWHERE for segment in segments)
 
 
 def _assets(packed: sync.Packed, archive: Path) -> Iterator[Asset]:

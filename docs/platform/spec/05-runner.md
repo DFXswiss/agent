@@ -2684,8 +2684,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   one above 25 MiB, a `_headers`/`_redirects`/`_routes.json` above 1 MiB, a `_routes.json` that is no JSON object,
   any file in `functions` but `_worker.bundle` (required; a multipart body with a `metadata` part),
   `functions-filepath-routing-config.json` and `_routes.json`, and a `digest` that differs. As wrangler, `_headers`,
-  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` and a top-level `functions` (in exactly that
-  spelling) are not deployed.
+  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` (anywhere) and a top-level `functions` (each as a
+  file or a directory, in exactly that spelling) are not deployed.
   Asset keys are BLAKE3 of base64 and extension (`cfpages.blake3`, plain Python), content types wrangler's table.
 - **Requests** (`cfpages.client`, `https://api.cloudflare.com/client/v4`, 60 s each, no redirects): the project, the
   upload token (JWT), `check-missing`, `upload` (buckets of ≤ 1000 files and ≤ 25 MiB), `upsert-hashes`, the

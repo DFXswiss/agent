@@ -63,6 +63,11 @@ def test_the_names_wrangler_leaves_out_are_compared_exactly(tmp_path: Path) -> N
     left_out = {"functions/api.js": b"x", "a/node_modules/b.js": b"y", "a/.DS_Store": b"z"}
     plan = _plan(tmp_path, {"index.html": b"i", **kept, **left_out})
     assert [asset.path for asset in plan.assets] == sorted(["index.html", *kept])
+    # wrangler's patterns match files and directories alike: a file `functions` at the top, a file `node_modules` and
+    # a directory `.DS_Store` stay out as well
+    alike = {"functions": b"f", "b/node_modules": b"n", "c/.DS_Store/e.txt": b"e"}
+    plan = _plan(tmp_path, {"index.html": b"i", **alike})
+    assert [asset.path for asset in plan.assets] == ["index.html"]
 
 
 def test_an_asset_that_changed_on_the_device_is_refused(tmp_path: Path) -> None:

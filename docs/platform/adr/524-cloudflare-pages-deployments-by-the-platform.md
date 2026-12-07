@@ -8,8 +8,8 @@ Status: Proposed (2026-12-03)
 
 ## Context
 - The owner (2026-12-03, CFP-01), on the release of the DFX app: "wir deployen immer von develop aktuell, wir machen
-  das aktuell manuell", and when a local session was about to deploy itself: "mach das nicht selber, auch agent!". His
-  rule E-50: every credential is stored on agent.dfx.swiss; a credential missing on a device is a defect of the
+  das aktuell manuell", and when a local session was about to deploy itself: "mach das nicht selber, auch agent!". The
+  owner's rule E-50: every credential is stored on agent.dfx.swiss; a credential missing on a device is a defect of the
   platform.
 - Until now local sessions ran `npx wrangler@4 pages deploy build --project-name=<project> --branch=main` in the root of
   the app checkout (so that `functions/` went with it), with a token on that computer.
