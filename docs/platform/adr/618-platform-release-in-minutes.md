@@ -70,7 +70,9 @@ release commit):
    release builds again. Then the host parts that used to be steps by hand, each only when it differs: `workvm
    install` (work-vms.md §3) on a device with work VMs when its own code (`workvm_host`, §4) changed since the release
    it last ran with (and once on a device's first release through the command), and Claude Code on the host at the
-   golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as.
+   golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as. The
+   release only moves an installed Claude Code to the pin: a host without it gets none (rule
+   [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](538-a-runner-is-only-hardware.md) has none).
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes

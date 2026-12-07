@@ -54,8 +54,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   `images` only on those): `workvm install` as root with the
   daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
   release it last ran with, and Claude Code
-  on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin; a
-  failure is exit 4.
+  on the host (`npm install -g` as the administrator `sudo` names) when one is installed and its version is not the
+  release's pin (a host without it gets none: rule E-62, a device stripped per ADR-538 has none); a failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -1042,8 +1042,8 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
-    release. A failure is exit 4: the runner runs."""
+    `current`, and Claude Code on the host (runner-installation.md §1) when one is installed and its version is not
+    the golden's pin of the release (`claude_code`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1073,12 +1073,15 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     """Whether `host` has something to do for this release (part of `plan`): the work VM installation's own code
-    changed (`workvm_host`, only on a device with work VMs), or the host's Claude Code is not the release's pin (an
-    unreadable pin counts: `host` reports it)."""
+    changed (`workvm_host`, only on a device with work VMs), or the host has a Claude Code that is not the release's
+    pin (an unreadable pin counts: `host` reports it; a host without Claude Code needs none, `claude_code`)."""
     if workvm_host:
         return True
+    found = host_claude(device)
+    if not found:
+        return False
     try:
-        return host_claude(device) != claude_pin(device, sha)
+        return found != claude_pin(device, sha)
     except Red:
         return True
 
@@ -1098,11 +1101,16 @@ def claude_pin(device: Device, sha: str) -> str:
 
 
 def claude_code(device: Device, sha: str) -> str:
-    """Claude Code on the host at the pin of the release (`claude_pin`): `current` when the daemon's `claude` already
-    is that version, else `npm install -g` as the administrator (`System.admin`) into the daemon's `PATH`, checked
+    """Claude Code on the host at the pin of the release (`claude_pin`): `absent` when the daemon's `PATH` finds no
+    `claude` - the release moves an installed one to the pin and never puts one on a host that has none (rule E-62: a
+    runner device is only hardware, a device stripped per ADR-538 has no Claude Code) -, `current` when it already is
+    that version, else `npm install -g` as the administrator (`System.admin`) into the daemon's `PATH`, checked
     afterwards."""
+    found = host_claude(device)
+    if not found:
+        return "absent"
     pin = claude_pin(device, sha)
-    if host_claude(device) == pin:
+    if found == pin:
         return "current"
     admin = device.system.admin()
     if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):

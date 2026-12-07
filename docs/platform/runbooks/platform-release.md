@@ -21,7 +21,7 @@ a change. Each phase below runs only for what the plan names.
 | prepare | only when the hub changes: source and image of the commit, built beside the running hub (a stack change alone reuses the running image) | `releases/<commit>/` with its `.venv`, beside the running runner, only when the runner or an image changes |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
 | runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
-| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when its version is not the golden's pin |
+| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when one is installed there and its version is not the golden's pin (a host without Claude Code gets none: rule [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none) |
 | cleanup | - | devices that change, after their images: release directories other than `current`, `previous` and the release go |
 
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
@@ -76,7 +76,7 @@ builds it again). A release builds from the release's own `images/golden.yaml` a
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
 the record wrong - remove its entry, and the next release builds it. After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists

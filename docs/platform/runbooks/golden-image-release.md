@@ -38,7 +38,8 @@ build by hand on a platform device makes that device's record wrong: remove the 
    [E-62](../KONZEPT.md#e-62) until the strip of [ADR-538](../adr/538-a-runner-is-only-hardware.md), a stripped device
    has no Claude Code on the host: the subscription login runs it there;
    doctor's `login_cli` line then reads `result=ok detail=version` instead of `result=warn detail=version_mismatch`.
-   A release on a platform device does this step as well, after the golden (`release.host … claude=…`).
+   A release on a platform device does this step as well, after the golden, on a host that has Claude Code
+   (`release.host … claude=…`; a host without it gets none, `claude=absent`).
 
 ## Operational test
 

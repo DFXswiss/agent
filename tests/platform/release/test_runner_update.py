@@ -645,6 +645,19 @@ def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
 
 
+def test_a_host_without_claude_code_gets_none(device: FakeDevice) -> None:
+    """Rule E-62: a stripped device has no Claude Code on its host, and a release never puts one there - not even
+    with an unreadable pin."""
+    with_workvms(device, "")  # no work VMs either: nothing else for the host
+    device.claude = None
+    device.pin_text = ""
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.claude is None
+    assert not any("npm" in call for call in device.calls)
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
+    assert "release.host workvm=not_installed claude=absent" in stripped(device)
+
+
 def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) -> None:
     with_workvms(device, "")  # no work VMs on this device: no work image either (its build needs their installation)
     assert main(device, "all", "--commit", NEW) == 0
@@ -675,7 +688,7 @@ def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) 
 )
 def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, trouble: str, reason: str) -> None:
     with_workvms(device)
-    device.claude = None  # not installed yet: installed like any other version
+    device.claude = "2.0.9"  # an installed older version: the release moves it to the pin
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     if trouble == "workvm":
