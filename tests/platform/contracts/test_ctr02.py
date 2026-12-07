@@ -100,7 +100,8 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
-    ("GET", "/v1/metrics"): ("", "vm sessions"),
+    # services: the memory of the two guest services, optional (HOT-55, #394)
+    ("GET", "/v1/metrics"): ("", "vm sessions services"),
     ("POST", "/v1/profile"): (
         "process mode seconds rate threads gil idle native subprocesses",
         "process mode pid format bytes sha256 data",
@@ -126,6 +127,9 @@ SPEC_GUEST_NESTED = {
     " tasks_current io_read_bytes io_write_bytes workspace_bytes state oom_kills hook_denies hook_errors"
     " sandbox_denials egress_denied"
     " model_input_tokens model_output_tokens model_request_bytes model_response_bytes",
+    # the guest services of GET /v1/metrics (HOT-55)
+    ("guest/objects.json", "/$defs/metrics/properties/services"): "control api",
+    ("guest/objects.json", "/$defs/service_memory"): "rss_bytes threads",
 }
 
 
