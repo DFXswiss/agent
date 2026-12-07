@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no

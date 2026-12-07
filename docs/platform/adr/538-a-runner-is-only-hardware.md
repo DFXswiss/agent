@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-098 (`subscription_login`, §3, §4 and §7), ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`, §3, §4 and §7), ADR-085 §4, ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -241,7 +241,8 @@ sentence names devices of an organization itself, that sentence holds.
       The check of the quote of `task.mode` against the person's verified prompt (ADR-098 §3, "The quote is checked on
       the device", `modes/quote.py`) opens that prompt with the workgroup key: it is one more function of the list
       above and moves to the party D-538-3 names for checking a prompt's author signature (B2), which holds the
-      verified prompt; the runner gets only the outcome (accepted, or `mode_not_instructed`).
+      verified prompt; the runner gets only the outcome (accepted, or `mode_not_instructed`). The same check of the
+      quote of `rules.set` ([ADR-478](478-harness-rules-on-four-levels.md), `rules_not_instructed`) moves with it.
     - `mac.*`: a dedicated Mac is a box of its own, which the runner reaches over SSH as `agentctl`
       ([17-dedicated-mac.md](../spec/17-dedicated-mac.md)); it is no VM, runs no guest and gets no boot key in P7.
       The commands a session runs there, their output and the mirrored workspace pass the runner process in
@@ -690,7 +691,11 @@ path is removed only after every running session moved over by itself.
   runner uses no credential and reads no external state with one - it requests operations, which the central executor
   runs with the credential (section 4) -, and an access of a mode is a record sealed to the central executor, never a
   sealed credential on the platform devices that serve the mode. ADR-098 §3: the quote of `task.mode` is checked by
-  the party D-538-3 names for verifying a prompt, not on the device, with the last steps of P7 (section 4a).
+  the party D-538-3 names for verifying a prompt, not on the device, with the last steps of P7 (section 4a); so is
+  the quote of `rules.set` of [ADR-478](478-harness-rules-on-four-levels.md).
+- [ADR-085](085-browser-as-platform-operation.md) §4: with the last steps of P7 the browser VM's guest builds the
+  `browser.action` record and masks the text of a password field, and the party D-538-3 names for the session's
+  events writes the event; its author is no longer the runner device (section 4a).
 - [ADR-390](390-work-vm-size-from-the-script.md), [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md),
   [ADR-655](655-full-suite-after-review-1.md) §3: with the last steps of P7 the session's guest reads the size
   declaration and makes the refusals and the hold, and hands the runner the outcome; the runner no longer reads the
