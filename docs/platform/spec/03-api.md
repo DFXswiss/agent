@@ -553,12 +553,27 @@ For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claud
 | (write) `POST /v1/events` with `whiteboard.*` | see `04-crypto.md` §4.3 | `notify:true` allowed only on `whiteboard.entry` |
 | `GET /v1/whiteboards` | org:member (org level) / wg:read | `?org=&wg=&task=&level=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first |
 | `GET /v1/whiteboards/{entry}/history` | same | → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before}` |
-| `GET /v1/notifications` | user | `?before=` → newest first |
-| `POST /v1/notifications/read` | user | `{ids:[…]}` or `{all:true}` → `{}` |
+| `GET /v1/notifications` | user | `?before=&limit=&account=1&unread=1` → newest first; `unread=1`: only the unread rows; each row with the hub's `detail` and `target` (below) |
+| `POST /v1/notifications/read` | user | `{ids:[…]}` or `{all:true}` → `{unread}`: the caller's unread count after the marking (as `unread_notifications` of `GET /v1/me`) |
 | `GET /v1/push/key` | user | → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push) |
 | `GET /v1/me/push-subscriptions` | user | → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint |
 | `POST /v1/me/push-subscriptions` | user | `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way |
 | `DELETE /v1/me/push-subscriptions/{id}` | user | → `{}`; an unknown or foreign ID is `404 not_found` |
+
+Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
+notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
+kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
+`model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
+`support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
+`task.reply` `{completed,entry?}`, a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
+`{}` without a reference; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
+task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
+`settings`, `subscriptions`). Clients split no `ref` and decide no target themselves; only the web client's own check
+that a support person who is no member of the organization opens the support area stays with the client (it verifies
+membership from the signed log). The unread count is the hub's as well: `unread_notifications` of `GET /v1/me`, `unread`
+of the answer of `POST /v1/notifications/read` and of every `notification` frame (the recipient's count read after the
+commit of the row, once per recipient, and the same number as the row's push payload); clients show the latest and
+count nothing themselves.
 
 Notification fan-out on `whiteboard.entry` with `notify:true`: recipients = all users with read right on the
 level (org level: org members; wg/task level: wg readers) except the author; each gets a `notification` row and
@@ -714,7 +729,7 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 
 | Method and path | Auth, right | Answer |
 |---|---|---|
-| `GET /v1/modes` | browser, `user` | `{modes: [entry of contracts/modes/mode.json]}` in catalogue order; an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (read resource `modes`) |
+| `GET /v1/modes` | browser, `user` | `{modes: [entry of contracts/modes/mode.json#/$defs/listed]}` in catalogue order: each entry with `needs_all`, every mode it needs directly or through another, each once in dependency order (depth first, the direct needs in their order, each mode after the modes it needs, so switching them on in this order and then the entry meets every need; computed by the hub, E-58 – the web and the agent tool show it); an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (read resource `modes`) |
 | `PUT /v1/tasks/{task}/modes/{mode}` | browser, `wg:write` (`task:write`) | body `{}` → `{mode: task_mode}`; way `web` (browser) or `tool` (a person's agent); an agent paired in a session `403 mode_needs_instruction` unless it passes on a mode of its own task with `passes_on` to a task it created (way `inherited`); unknown mode `404`; needs off `409 mode_needs` with `detail.modes`; a repetition answers the record unchanged; audit `task.mode_on`; the `task` frame and `reconcile {}` to the task's devices |
 | `DELETE /v1/tasks/{task}/modes/{mode}` | browser, `wg:write` | `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off` |
 
@@ -758,7 +773,7 @@ active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<ses
 | `operation` | operation row after a change |
 | `log` | `{org_id,head}` |
 | `wraps` | `{}` (new wraps for me; pull `GET /v1/wraps`) |
-| `notification` | notification row |
+| `notification` | notification row (with `detail` and `target`, §4.9) and `unread`, the recipient's unread count |
 | `device_response` | `{request_id,seq}` |
 | `metrics` | latest samples of visible entities (every 15 s, only while `monitoring=1` query flag is set) |
 | `attention` | `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup |

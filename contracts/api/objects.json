@@ -1419,26 +1419,7 @@
           "$ref": "../common.json#/$defs/uuid"
         },
         "kind": {
-          "type": "string",
-          "enum": [
-            "whiteboard.entry",
-            "task.idle",
-            "task.failed",
-            "task.attention",
-            "invite.accepted",
-            "rotation.required",
-            "agent.account_change",
-            "org.admitted",
-            "operator.request",
-            "device.needed",
-            "model.switched",
-            "prompt.waiting_for_device",
-            "support.release",
-            "support.access",
-            "support.people",
-            "subscription.attention",
-            "task.reply"
-          ]
+          "$ref": "#/$defs/notification_kind"
         },
         "org_id": {
           "anyOf": [
@@ -1472,34 +1453,13 @@
           ]
         },
         "ref": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            {
-              "type": "string",
-              "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
-              "maxLength": 200,
-              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
-            },
-            {
-              "type": "string",
-              "pattern": "^(needs_decision|blocked):[a-z][a-z0-9_]{0,63}:([1-9][0-9]{0,15}|wg)$",
-              "description": "task.attention (KOR-39): <category>:<reason>:<seq of the attention record>, or <category>:<reason>:wg for a workgroup-wide cause (03-api.md section 4.9)"
-            },
-            {
-              "type": "string",
-              "pattern": "^(subscription|api_key|platform|operator):(subscription|api_key|platform|operator):([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z)?$",
-              "description": "model.switched (KOR-50, ADR-081 section 5): <from access>:<to access>:<until or empty>, the session's model access changed because its access was used up, unusable or released (task_id: the session's task)"
-            },
-            {
-              "const": "completed",
-              "description": "task.reply (ADR-351): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/notification_ref"
+        },
+        "detail": {
+          "$ref": "#/$defs/notification_detail"
+        },
+        "target": {
+          "$ref": "#/$defs/notification_target"
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
@@ -1522,8 +1482,438 @@
         "wg_id",
         "task_id",
         "ref",
+        "detail",
+        "target",
         "created_at",
         "read_at"
+      ],
+      "additionalProperties": false
+    },
+    "notification_kind": {
+      "type": "string",
+      "enum": [
+        "whiteboard.entry",
+        "task.idle",
+        "task.failed",
+        "task.attention",
+        "invite.accepted",
+        "rotation.required",
+        "agent.account_change",
+        "org.admitted",
+        "operator.request",
+        "device.needed",
+        "model.switched",
+        "prompt.waiting_for_device",
+        "support.release",
+        "support.access",
+        "support.people",
+        "subscription.attention",
+        "task.reply"
+      ]
+    },
+    "notification_ref": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
+          "maxLength": 200,
+          "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
+        },
+        {
+          "type": "string",
+          "pattern": "^(needs_decision|blocked):[a-z][a-z0-9_]{0,63}:([1-9][0-9]{0,15}|wg)$",
+          "description": "task.attention (KOR-39): <category>:<reason>:<seq of the attention record>, or <category>:<reason>:wg for a workgroup-wide cause (03-api.md section 4.9)"
+        },
+        {
+          "type": "string",
+          "pattern": "^(subscription|api_key|platform|operator):(subscription|api_key|platform|operator):([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z)?$",
+          "description": "model.switched (KOR-50, ADR-081 section 5): <from access>:<to access>:<until or empty>, the session's model access changed because its access was used up, unusable or released (task_id: the session's task)"
+        },
+        {
+          "const": "completed",
+          "description": "task.reply (ADR-351): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
+        },
+        {
+          "type": "string",
+          "pattern": "^(credit_exhausted|platform_access_required):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "operator.request (ADR-079): <reason>:<org id>"
+        },
+        {
+          "type": "string",
+          "pattern": "^(grant:(read|write)|revoke)$",
+          "description": "support.release (ADR-096): grant:<access> or revoke"
+        },
+        {
+          "type": "string",
+          "pattern": "^(joined|left):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "support.people (ADR-096): joined:<user> or left:<user>"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "kept for clients of before E-58; clients read detail instead"
+    },
+    "notification_detail": {
+      "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "task.idle, task.failed, rotation.required: no reference",
+          "properties": {},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "whiteboard.entry",
+          "properties": {
+            "entry": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "entry"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "prompt.waiting_for_device",
+          "properties": {
+            "prompt": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "invite.accepted: the user or device that accepted",
+          "properties": {
+            "subject": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "subject"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "org.admitted: the admitting admin",
+          "properties": {
+            "admin": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "admin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "device.needed",
+          "properties": {
+            "wg": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "wg"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "support.access: the support person",
+          "properties": {
+            "person": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "person"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "task.attention (KOR-39): occasion is the seq of the attention record or wg for a workgroup-wide cause",
+          "properties": {
+            "category": {
+              "type": "string",
+              "enum": [
+                "needs_decision",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "occasion": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "const": "wg"
+                }
+              ]
+            }
+          },
+          "required": [
+            "category",
+            "reason",
+            "occasion"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "task.reply (ADR-351): completed, or the new whiteboard entry",
+          "properties": {
+            "completed": {
+              "const": true
+            }
+          },
+          "required": [
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "completed": {
+              "const": false
+            },
+            "entry": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "completed",
+            "entry"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "model.switched (KOR-50): until null without a release",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/notification_access"
+            },
+            "to": {
+              "$ref": "#/$defs/notification_access"
+            },
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "until"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "agent.account_change (11-agent-access.md section 8): agent null for none",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "passkey_removed",
+                "recovery_replaced",
+                "recovery_finished",
+                "agent_revoked",
+                "role_changed",
+                "credential_changed",
+                "bundle_replaced",
+                "invite_created",
+                "device_request",
+                "agent_paired_remote"
+              ]
+            },
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_:-]{0,128}$"
+            }
+          },
+          "required": [
+            "action",
+            "agent",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "operator.request (ADR-079)",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "credit_exhausted",
+                "platform_access_required"
+              ]
+            },
+            "org": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "reason",
+            "org"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "support.release (ADR-096)",
+          "properties": {
+            "change": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write",
+                "revoke"
+              ]
+            }
+          },
+          "required": [
+            "change"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "support.people (ADR-096)",
+          "properties": {
+            "change": {
+              "type": "string",
+              "enum": [
+                "joined",
+                "left"
+              ]
+            },
+            "user": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "change",
+            "user"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "subscription.attention (SUB-NEED)",
+          "properties": {
+            "blocker": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "subscription": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "cause": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "blocker",
+            "subscription",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notification_access": {
+      "type": "string",
+      "enum": [
+        "subscription",
+        "api_key",
+        "platform",
+        "operator"
+      ]
+    },
+    "notification_target": {
+      "type": "object",
+      "description": "where opening the row leads (03-api.md section 4.9); the client maps it to its route",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "subscriptions",
+            "settings",
+            "board",
+            "task",
+            "org",
+            "members",
+            "devices",
+            "workgroups",
+            "workgroup_settings"
+          ]
+        },
+        "org": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "org",
+            "workgroup",
+            "task"
+          ]
+        },
+        "subscription": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "additionalProperties": false
     },

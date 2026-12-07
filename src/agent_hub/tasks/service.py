@@ -100,6 +100,9 @@ class Outcome:
     body: dict[str, Any]
     stored: list[StoredEvent] = field(default_factory=list)
     effects: Effects = field(default_factory=Effects)
+    notices: list[rules.Notification] = field(default_factory=list)
+    """The notification rows the write stored, published by the route after the commit with their recipients' unread
+    counts (`agent_hub.notifications.rules.publish_rows`)."""
 
     def announce(self) -> None:
         """Send the event announcement and the effects (after the commit)."""
@@ -455,11 +458,11 @@ def waits_for_device(decision: Decision) -> bool:
     return isinstance(decision, NoPlacement) and CATEGORIES.get(decision.reason) == WAITING_FOR_DEVICE
 
 
-def notify_waiting(connection: Connection, event_id: str, now: datetime, effects: Effects) -> None:
-    """`prompt.waiting_for_device` for a prompt routed to a session without an online device; the `notification`
-    frame after the commit."""
-    for notification in rules.waiting_rule(connection, [event_id], now):
-        effects.user_frame(notification.recipient_id, "notification", notification.to_json())
+def notify_waiting(connection: Connection, event_id: str, now: datetime) -> list[rules.Notification]:
+    """`prompt.waiting_for_device` for a prompt routed to a session without an online device: the stored rows, whose
+    `notification` frames the route publishes after the commit with the recipients' unread counts (`Outcome.notices`,
+    `agent_hub.notifications.rules.publish_rows`)."""
+    return rules.waiting_rule(connection, [event_id], now)
 
 
 def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
@@ -576,7 +579,7 @@ def add_prompt(
                 outcome.effects.hint(main.device_id, PROMPT_HINT, hint)
             refresh_task(connection, task, now, actor, outcome.effects)
         if waiting:
-            notify_waiting(connection, item.id, now, outcome.effects)
+            outcome.notices.extend(notify_waiting(connection, item.id, now))
         outcome.body = {"scope_seq": item.scope_seq, "session_id": session_id}
     return outcome
 
