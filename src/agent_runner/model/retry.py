@@ -16,7 +16,7 @@ idle until a person wrote again, although the person's instruction was not done.
   is still idle (or suspended by the idle timer: it is resumed first) gets the continuation `CONTINUATION` with the
   platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure (`prompt_id`), recorded first with
   the person of the interrupted turn and its typed flag (`credentials.acting.continue_turn` with the cause `retry`),
-  so the audit names that person after the continuation too; its connections follow the task (KONZEPT E-63,
+  so the audit names that person after the continuation too; its connections follow the task (KONZEPT E-65,
   ADR-636). Under the deliverer's lock of the session, like every other prompt. A row is dropped when the
   session ended, when a person's prompt waits for it (it starts the next turn anyway) or while a credit or model pause
   holds the session (`billing.pause.deferred`: that pause continues the turn itself). A guest that cannot be reached

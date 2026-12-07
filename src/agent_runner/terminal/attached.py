@@ -1,5 +1,5 @@
 """The sessions a person's terminal is attached to right now, in this daemon (KONZEPT E-56, ADR-544), and the people
-attached to write (KONZEPT E-63, ADR-636).
+attached to write (KONZEPT E-65, ADR-636).
 
 `agent_runner.terminal.requests` counts each connection while it is joined; the idle suspension of the prompt delivery
 (`prompts.deliver.Deliverer.suspend_idle`, `pause`) leaves such a session alone: a person who reads or thinks in front
@@ -13,7 +13,7 @@ of the writers of the session. `writer(session_id)` names the one person who is 
 `GRACE_SECONDS` (the guest's journal reaches the runner a moment after the keys: a person who presses Enter and closes
 the window at once still typed that turn); None when nobody or more than one person is: then nobody can be named, and
 the audit names nobody for the typed turn (`credentials.acting`), as for prompts of two people in one turn. The name
-is attribution only: what the turn may do follows from the task (KONZEPT E-63). The counts live in the daemon like the
+is attribution only: what the turn may do follows from the task (KONZEPT E-65). The counts live in the daemon like the
 connections themselves: a restart of the daemon ends every connection.
 """
 

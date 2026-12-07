@@ -62,7 +62,7 @@ def test_the_keeper_acts_for_nobody_once_the_person_no_longer_writes_in_the_work
         await verify_world(env)
         async with env.pool.connection() as conn:
             assert await acting.turn_actor(conn, sid) == ALICE  # remembered from her last turn
-        with pytest.raises(keeper.Skip, match="no_owner"):
+        with pytest.raises(keeper.Skip, match="owner_gone"):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head  # the branch did not move
         async with env.pool.connection() as conn:

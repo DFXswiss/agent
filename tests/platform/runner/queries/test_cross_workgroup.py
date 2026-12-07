@@ -1,4 +1,4 @@
-"""U-RUN-queries across workgroups (ADR-089 as amended by ADR-636, KONZEPT E-63 point 2C; 03-api.md section 8.1 "Read
+"""U-RUN-queries across workgroups (ADR-089 as amended by ADR-636, KONZEPT E-65 point 2C; 03-api.md section 8.1 "Read
 scope").
 
 A session reads only its own workgroup and the organization level, whoever instructs it - a process analysis too.
@@ -95,7 +95,7 @@ def decision_state() -> OrgState:
 DECISIONS: tuple[tuple[str, str, str, str, str | ReadRefused], ...] = (
     ("own workgroup: the owner's explicit access", OWNER, OWN, OWN, "write"),
     ("own workgroup read by an admin by inheritance only", ADMIN_USER, OTHER, OTHER, NO_ACCESS),
-    ("another workgroup the owner reads: never (E-63 2C)", OWNER, OTHER, OWN, OWN_ONLY),
+    ("another workgroup the owner reads: never (E-65 2C)", OWNER, OTHER, OWN, OWN_ONLY),
     ("the default workgroup: never either", OWNER, DEFAULT, OWN, OWN_ONLY),
     ("an admin owner's inherited read: never either", ADMIN_USER, OTHER, OWN, OWN_ONLY),
     ("an archived workgroup: the same answer", OWNER, ARCHIVED, OWN, OWN_ONLY),
@@ -177,7 +177,7 @@ async def only_own(k: RKit, sid: str, person: str | None) -> None:
 
 
 def test_a_session_reads_only_its_own_workgroup_whoever_instructs_it(rig: Rig) -> None:
-    """KONZEPT E-63 point 2C: the owner alice and bob both read workgroup one, carol owns its task; a session of
+    """KONZEPT E-65 point 2C: the owner alice and bob both read workgroup one, carol owns its task; a session of
     alice's task reads none of it - instructed by alice, by bob or by nobody known (a typed turn without one writer)."""
 
     async def body(k: RKit) -> None:

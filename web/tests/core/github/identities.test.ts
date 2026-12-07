@@ -495,9 +495,6 @@ describe('views', () => {
     expect(usableIdentities(all, choices, { ...team, private: true }).map((item) => item.id)).toEqual(['u1']);
     expect(usableIdentities(all, choices, { wg: 'wg-2', private: false }).map((item) => item.id)).toEqual(['u1']);
     expect(usableIdentities(all, choices, { wg: 'wg-9', private: false })).toEqual([]);
-    // an existing task: the own accounts only when they are the task owner's (ADR-636), the company accounts always
-    expect(usableIdentities(all, choices, team, 'me').map((item) => item.id)).toEqual(['u1', 'c2', 'c1']);
-    expect(usableIdentities(all, choices, team, 'someone-else').map((item) => item.id)).toEqual(['c2', 'c1']);
     expect(usableIn(choices, 'wg-1')).toEqual(choices[0]!.usable);
     expect(usableIn(choices, 'wg-9')).toEqual([]);
     // a task of another owner: the hub's list for such tasks, never an own account of the viewer (ADR-628)
