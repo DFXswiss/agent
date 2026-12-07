@@ -1,6 +1,7 @@
 // Who started whom (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization, read from the
-// hub in one request (`GET /v1/orgs/{org}/session-starts`, optional `task` for the view of one task) and kept up to
-// date by the live channel. No React here; the screen is `ui/screens/starts/StartsScreen.tsx`.
+// hub in one request (`GET /v1/orgs/{org}/session-starts`; its `task` parameter serves the agent tool, the tree of one
+// task in the web client is the task's tab "Sessions") and kept up to date by the live channel. No React here; the
+// screen is `ui/screens/starts/StartsScreen.tsx`.
 //
 // - `loadStarts`: the one read; the task rows enter the `tasks` slice like the rows of a task list (their titles come
 //   from the event reader), an answer that does not fit the contract is `unavailable`. `setPin` pins a task to the top
@@ -95,18 +96,12 @@ const isStartTask = (value: unknown): value is StartTask =>
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-/** The request target of the read (`task`: the view of one task). */
-export function startsTarget(org: string, task: string | null): string {
-  const base = `/v1/orgs/${encodeURIComponent(org)}/session-starts`;
-  return task === null ? base : `${base}?${new URLSearchParams({ task }).toString()}`;
-}
-
 /**
- * The start tree of `org` (or of one task); the task rows enter the store. A hub must not slip in another org's task
- * or a session of a task it did not list: such rows are left out.
+ * The start tree of `org`; the task rows enter the store. A hub must not slip in another org's task or a session of a
+ * task it did not list: such rows are left out.
  */
-export async function loadStarts(context: TasksContext, org: string, task: string | null): Promise<Starts> {
-  const body = await context.client.request('GET', startsTarget(org, task));
+export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
+  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
   const valid =
     isRecord(body) &&
     isTime(body.generated_at) &&
@@ -117,9 +112,7 @@ export async function loadStarts(context: TasksContext, org: string, task: strin
     body.sessions.every(isStartSession) &&
     typeof body.sessions_cut === 'boolean';
   if (!valid) throw new HubError('unavailable', 200);
-  const tasks = (body.tasks as StartTask[]).filter(
-    (item) => item.task.org_id === org && (task === null || item.task.task_id === task),
-  );
+  const tasks = (body.tasks as StartTask[]).filter((item) => item.task.org_id === org);
   const listed = new Set(tasks.map((item) => item.task.task_id));
   putTasks(
     context.store,

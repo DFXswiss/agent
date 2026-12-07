@@ -1,8 +1,9 @@
 // U-WEB-ui-starts (ADR-715, 06-web.md section 5.3a): "Who started whom" in jsdom against the core test world and a
 // fake hub - the tree over several levels from one request (no request per session), the header with the time of the
 // data and the sessions per model, the creators, a pin stored at the hub that orders the tasks also in another
-// browser, the live update when a session starts (in a listed task at once, in a new task by one new read), the view
-// of one task, the notes of a cut answer, failures, and the link from the tab "Sessions" of a task.
+// browser, the live update when a session starts (in a listed task at once, in a new task by one new read, at most
+// once every 30 seconds), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
+// of a task as the tree of that one task with its link to the organization's.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';

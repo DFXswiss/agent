@@ -38,7 +38,7 @@ export const LIST_IDS = [
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
-  // who started whom (ADR-715): the start tree of the sessions of an organization or of one task
+  // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
 ] as const;
 

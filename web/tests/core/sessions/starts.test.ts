@@ -17,7 +17,6 @@ import {
   type StartNode,
   type StartSession,
   type Starts,
-  startsTarget,
   startTotals,
   startTree,
   unknownTask,
@@ -266,8 +265,8 @@ describe('the read', () => {
       sessions_cut: true,
     };
     t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
-    const read = await loadStarts(t.context, t.org, null);
-    expect(t.client.calls).toHaveLength(1);
+    const read = await loadStarts(t.context, t.org);
+    expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/session-starts`]);
     expect(read).toEqual({
       generatedAt: at(100),
       tasks: [body.tasks[0]],
@@ -277,10 +276,6 @@ describe('the read', () => {
     });
     expect(t.store.getState().tasks.tasks[T1]).toBeDefined();
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();
-    // the view of one task asks for it and keeps only it
-    const one = await loadStarts(t.context, t.org, T2);
-    expect(t.client.calls[1]!.target).toBe(`/v1/orgs/${t.org}/session-starts?task=${T2}`);
-    expect(one.tasks).toEqual([]);
   });
 
   it('refuses an answer outside the contract', async () => {
@@ -310,7 +305,7 @@ describe('the read', () => {
     ];
     for (const body of broken) {
       t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
-      await expect(loadStarts(t.context, t.org, null), JSON.stringify(body)).rejects.toEqual(
+      await expect(loadStarts(t.context, t.org), JSON.stringify(body)).rejects.toEqual(
         new HubError('unavailable', 200),
       );
     }
@@ -328,6 +323,5 @@ describe('the read', () => {
       ['PUT', `/v1/tasks/${T1}/pin`, {}],
       ['DELETE', `/v1/tasks/${T1}/pin`, undefined],
     ]);
-    expect(startsTarget('a b', null)).toBe('/v1/orgs/a%20b/session-starts');
   });
 });

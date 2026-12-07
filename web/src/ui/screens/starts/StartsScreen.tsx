@@ -239,7 +239,7 @@ function useStarts(org: string) {
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
-    loadStarts(app.tasks, org, null).then(
+    loadStarts(app.tasks, org).then(
       (starts) => live && setState({ status: { kind: 'ready' }, starts }),
       (failure: unknown) =>
         live && setState((previous) => ({ ...previous, status: { kind: 'error', code: sendErrorCode(failure) } })),
