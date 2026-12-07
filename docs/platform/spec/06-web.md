@@ -918,8 +918,8 @@ saved with the latest activity first, and a line under "Save view" says so (`vie
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
 and repository, labels – every one of them –, the filters of custom fields, "only mine", the search `search` (the field
-above the list, or the table's title column; the web writes no `title` and reads a view's `title` – of the agent tool's
-`--title-filter` or an earlier web – as the search when the view has no `search`), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+above the list, or the table's title column; no client writes `title` any more, and the web reads a view's `title` – of
+an earlier version – as the search when the view has no `search` and ignores it beside one), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
 unique" `not_unique: true`), the column keys of `view_column`, their display names
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;

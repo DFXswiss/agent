@@ -5,9 +5,10 @@ A view is a sealed org-scope `view.profile` event (`body_view_profile` of `contr
 ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?, titles?,
 deleted?}`: `mode` `list` or `table`; `filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`,
 `overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -,
-`fields` - field ID -> `{min, max, from, to, options, bool, text}` -, `mine`, `search`, `title` - the title column's
-filter -, `not_unique`, and the ranges `number` `{min, max}` - task numbers -, `created` and `activity` `{from, to}` -
-days in the local time zone -, both bounds included; a filter this tool does not know is named in `ignored_filters`
+`fields` - field ID -> `{min, max, from, to, options, bool, text}` -, `mine`, `search` - the view's one title filter -,
+`title` - an older view's title filter, read as the search when the view has none, never written -, `not_unique`,
+and the ranges `number` `{min, max}` - task numbers -, `created` and `activity` `{from, to}` - days in the local time
+zone -, both bounds included; a filter this tool does not know is named in `ignored_filters`
 when applied); `columns` the
 ordered column keys (`COLUMNS` and `field:<field id>`, default the web's `DEFAULT_COLUMNS`); `sort` `{column,
 direction}`; `widths` column key -> 20-2000 pixels; `titles` column key -> display name.
