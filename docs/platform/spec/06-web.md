@@ -2003,7 +2003,8 @@ there).
   spend is in monitoring (§9).
 - Credentials list with version and "Delete". A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
-  (an expired one highlighted).
+  (an expired one highlighted). A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
+  instead of "Delete".
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).** Settings section
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
@@ -2095,27 +2096,36 @@ One settings section "Telegram" on the page Connections (`/settings/connections`
 Telegram bot of the hosted orchestrator. It is registered like every section by its `settings/sections/telegram/index.tsx`
 and loaded lazily inside the page's `ChunkBoundary`:
 
-- **Notice first.** Before a bot is connected the section shows, in English and German, that Telegram bot chats are
-  not end-to-end encrypted (Telegram sees every text of the conversation with the orchestrator) and connects only after
-  the user confirms it; the time is kept in the record (`notice_confirmed_at`).
-- **Token.** A password-type field for the token BotFather gave; the browser takes `bot_id` from its numeric prefix,
-  seals the record `telegram_bot` under the user's `CK` and stores it with `PUT /v1/me/credentials/telegram_bot`
-  (`bot_id` in plaintext beside it). The hub's `409 id_conflict` with `detail.reason` `bot_in_use` (a reason, not an
-  error code of its own) means the bot is connected to another account; the section shows it in the shared failure
-  line "could not be connected: {reason}" with its own reason sentence. The token
-  is never shown again; "Remove bot" deletes the record.
-- **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters), sends `telegram.link` with
-  its hash to the device of the newest main session of the user's newest hosted orchestrator (`03-api.md` §4.10) and shows the code and
-  the deep link `https://t.me/<bot>?start=<code>` with its expiry (10 minutes). The answer of the request says whether
-  the account was linked.
+- **Notice first.** Before a bot is connected the section shows, in English and German whatever the language of the
+  interface, that Telegram bot chats are not end-to-end encrypted (Telegram sees every text of the conversation with
+  the orchestrator), with the confirmation in both languages; the token form appears only after the user confirms it,
+  and the time is kept in the record (`notice_confirmed_at`).
+- **Token.** A password-type field for the token BotFather gave and an optional bot username for the deep link; the
+  browser takes `bot_id` from the token's numeric prefix, seals the record `telegram_bot` under the user's `CK` and
+  stores it with `PUT /v1/me/credentials/telegram_bot` (`bot_id` in plaintext beside it). The hub's `409 id_conflict`
+  with `detail.reason` `bot_in_use` (a reason, not an error code of its own) means the bot is connected to another
+  account; the section shows it in the shared failure line "could not be connected: {reason}" with its own reason
+  sentence. The field is cleared after every attempt and the token is never shown again.
+- **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" asks one
+  confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
+  does not open is shown as not verifiable with its code, next to the form to connect the bot again and "Disconnect
+  the bot".
+- **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
+  with its hash to the device of the user's newest hosted orchestrator (the first entry of `GET /v1/me/orchestrator`)
+  while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
+  orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
+  (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
+  request, once read). The answer of the request says whether the account was linked, the code expired or wrong codes
+  ended it.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
-  the record's next version without it.
+  the record's next version without it. At most 10 accounts; then "Link a Telegram account" is not offered.
 - **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
-  `unreachable`, `mismatch`) with its time and the counters of refused messages and blocked chats, each state in words
-  of both languages; the client derives nothing.
+  `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
+  account blocked the bot, each state in the words of the catalogs (English and German); the client derives nothing.
 
-The chat marks prompts that came over Telegram (§5.2). Nothing else of the app shows the bot. The user's agent does
-the same with `agent-platform telegram status|connect|link|unlink|disconnect` (11-agent-access.md §8.4).
+The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
+this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
+`agent-platform telegram status|connect|link|unlink|disconnect` (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 
