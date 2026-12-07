@@ -114,7 +114,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-078 section 3**: a writer who is not the owner chooses the task's identity among the owner's (`PUT
   /v1/tasks/{task}/github-identity` checks the task owner), because the task acts with them. The web offers the
   owner their own accounts and the enabled company accounts; another writer, whose browser lists only the writer's
-  own records, is offered "Automatic" and the enabled company accounts, and no "Change" when there is none.
+  own records, is offered "Automatic" and the enabled company accounts. "Change" is shown while there is an identity
+  to choose or a chosen one to replace by "Automatic"; a chosen identity the task may no longer use stays shown,
+  disabled, next to "Automatic".
 - **ADR-095 section 4**: a `triggered_by` outside the organization is no refusal any more; every audit step and a
   child session name nobody for it (`agent_hub.operations.steps.on_behalf_of`), the audit detail keeps the report.
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
