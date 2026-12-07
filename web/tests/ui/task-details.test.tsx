@@ -87,6 +87,8 @@ async function detailsPage(options: Options = {}) {
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // a hub with the link routes (an older one answers 404, and the panel reads the task to tell: ADR-455 section 9)
+  t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   t.client.on(
     `GET /v1/tasks/${TASK}/charges`,
     options.charges ?? (() => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null })),
@@ -403,6 +405,26 @@ describe('the tab Details', () => {
       ),
     );
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
+  });
+
+  it('starts the panel of another task afresh: nothing of the task before is kept (a link followed)', async () => {
+    const { t, router } = await detailsPage();
+    const OTHER_TASK = '0190f000-0000-7000-8000-0000000000b7';
+    const other = taskRow(t, { task_id: OTHER_TASK, number: 43, state: 'working' }) as TaskRow;
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}`, () => ({ task: other, sessions: [], transitions: [] }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/links`, () => ({ links: [] }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/charges`, () => ({ sessions: [], total_micro_usd: 0, next_before: null }));
+    t.client.on(`GET /v1/tasks/${OTHER_TASK}/consumption`, () => consumptionBody(OTHER_TASK));
+    putTasks(t.store, [other]);
+    // "Add link" open on this task
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'invoices' } });
+    expect(screen.getByTestId('task.links.add')).toBeInTheDocument();
+    await act(async () => router.navigate(`/o/${t.org}/t/${OTHER_TASK}?tab=details`));
+    // the other task's panel: its own links read, no form of the task before
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${OTHER_TASK}/links`)).toHaveLength(1));
+    expect(await screen.findByTestId('task.links.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.links.add')).toBeNull();
   });
 
   it('names no state while the hub has no record of the task, and ignores another task’s or a malformed one', async () => {

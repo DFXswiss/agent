@@ -2,26 +2,32 @@
 // from the newest `task.meta` carrying each, the form checks, capture (`POST /v1/tasks` with `task.meta` only) and its
 // answer checks, the field changes (`PUT …/fields`), a new `task.meta` with the full set, "Start agent", the people of
 // the org and the topics (`topic.profile`: read, pulled, created).
+import { queuedKeys } from '../../../src/core/tasks/queue';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG, type OrgState, WG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
-import { SendError, sendErrorCode } from '../../../src/core/tasks/send';
+import { sendErrorCode } from '../../../src/core/tasks/send';
 import {
   assignablePeople,
   changedFields,
   createTopic,
+  editMeta,
   EMPTY_META,
+  keepUnchanged,
   loadTopics,
   metaBody,
   metaChanged,
   prepareCapture,
   putFields,
+  readMeta,
   selectMeta,
+  selectMetaLocked,
   selectTopics,
   sendCapture,
   startAgent,
@@ -145,7 +151,24 @@ describe('the sealed fields', () => {
       { githubRepo: 'no-slash' },
       { githubRepo: 'other/agent' },
     ];
-    for (const change of invalid) expect(() => metaBody({ ...INPUT, ...change })).toThrow(SendError);
+    for (const change of invalid) expect(() => metaBody({ ...INPUT, ...change })).toThrow('request_invalid');
+  });
+
+  it('trims and counts as the agent tool: strip() and code points', () => {
+    // U+0085 is white space to strip(), U+FEFF is not (JavaScript's trim() does the opposite)
+    expect(metaBody({ ...INPUT, title: '\u0085Title\u0085', description: '\uFEFFText\u0085' })).toMatchObject({
+      title: 'Title',
+      description: '\uFEFFText',
+    });
+    expect(metaBody({ ...INPUT, title: '\uFEFF' }).title).toBe('\uFEFF');
+    expect(() => metaBody({ ...INPUT, title: '\u0085' })).toThrow('request_invalid');
+    // a title of 120 characters beyond U+FFFF (240 UTF-16 code units) is valid, 121 are not
+    expect(metaBody({ ...INPUT, title: '😀'.repeat(120) }).title).toBe('😀'.repeat(120));
+    expect(() => metaBody({ ...INPUT, title: '😀'.repeat(121) })).toThrow('request_invalid');
+    expect(metaBody({ ...INPUT, description: '😀'.repeat(4096) }).description).toHaveLength(8192);
+    expect(() => metaBody({ ...INPUT, description: '😀'.repeat(4097) })).toThrow('request_invalid');
+    expect(startPrompt({ title: 'Title', description: '\u0085' })).toBe('Title');
+    expect(startPrompt({ title: 'Title', description: '\uFEFF' })).toBe('Title\n\n\uFEFF');
   });
 
   it('compares sealed fields and builds the start prompt', () => {
@@ -292,6 +315,148 @@ describe('edit', () => {
     expect(await rejects(writeMeta(t.context, row(t, { wg_id: 'unknown' }), INPUT))).toBe('forbidden');
   });
 
+  it("reads the task's own task.meta until every field is named, then writes over the fields it read", async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    const targets: string[] = [];
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        targets.push(target);
+        return { events: [], next_before: targets.length < 3 ? 10 - targets.length : null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }))
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
+    // a capture without the repository, then a device's title: the repository is never named, so the read goes to the
+    // start (three pages); a broken body names nothing
+    putEvents(t.store, t.wg, [
+      entry(
+        t,
+        t.wg,
+        1,
+        { kind: 'task.meta', task: TASK },
+        { title: 'Old', description: 'Keep me', github_org: 'acme' },
+      ),
+      entry(t, t.wg, 2, { kind: 'task.meta', task: TASK }, { title: 'Newer' }),
+      entry(t, t.wg, 3, { kind: 'task.meta', task: TASK }, 'broken'),
+    ]);
+    expect(await readMeta(t.context, task)).toEqual({
+      title: 'Newer',
+      description: 'Keep me',
+      github_org: 'acme',
+      github_repo: '',
+    });
+    expect(targets).toHaveLength(3);
+    expect(targets[0]).toContain(`task=${TASK}`);
+    expect(targets[0]).toContain('kinds=task.meta');
+    // every field named: one page is enough; the edit keeps the description it read
+    putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.meta', task: TASK }, { github_repo: 'acme/web' })]);
+    targets.length = 0;
+    expect(
+      await editMeta(t.context, task, (meta) => ({
+        title: 'Renamed',
+        description: meta.description,
+        githubOrg: meta.github_org,
+        githubRepo: meta.github_repo,
+      })),
+    ).toBe(12);
+    expect(targets).toHaveLength(1);
+    const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    expect(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))))).toEqual({
+      title: 'Renamed',
+      description: 'Keep me',
+      github_org: 'acme',
+      github_repo: 'acme/web',
+    });
+    // nothing changed: nothing written
+    expect(
+      await editMeta(t.context, task, (meta) => ({
+        title: meta.title,
+        description: meta.description,
+        githubOrg: meta.github_org,
+        githubRepo: meta.github_repo,
+      })),
+    ).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // two quick edits of one task: the second reads after the first was written
+    const posted: number[] = [];
+    const edit = (title: string) =>
+      editMeta(t.context, task, (meta) => {
+        posted.push(t.client.of('POST /v1/events').length);
+        return { title, description: meta.description, githubOrg: meta.github_org, githubRepo: meta.github_repo };
+      });
+    await Promise.all([edit('One'), edit('Two')]);
+    expect(posted).toEqual([1, 2]);
+    expect(queuedKeys(t.store)).toBe(0);
+  });
+
+  it('starts from the empty fields of a task without task.meta, and writes nothing over unknown fields', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const rename = (meta: { title: string; description: string; github_org: string; github_repo: string }) => ({
+      title: 'Renamed',
+      description: meta.description,
+      githubOrg: meta.github_org,
+      githubRepo: meta.github_repo,
+    });
+    // the read fails: nothing is written
+    expect(await rejects(editMeta(t.context, task, rename))).toBe('unavailable');
+    // no task.meta at all: the empty fields
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await readMeta(t.context, task)).toBe(EMPTY_META);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(false);
+    // the newest task.meta is locked: its fields are unknown
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.meta', task: TASK }, { title: 'Old', description: 'D' }),
+      { ...entry(t, t.wg, 2, {}, null, 'locked'), header: { id: 'e2', kind: 'task.meta', task: TASK } },
+    ]);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(true);
+    expect(await rejects(editMeta(t.context, task, rename))).toBe('meta_locked');
+    expect(await rejects(editMeta(t.context, row(t, { wg_id: 'unknown' }), rename))).toBe('forbidden');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(selectMetaLocked(row(t, { wg_id: 'unknown' }))(t.store.getState())).toBe(false);
+  });
+
+  it('refuses to build on a newest task.meta that did not verify (meta_locked)', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({
+        events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+        next_before: 3,
+      }))
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    // an older verified task.meta names every field, the newest one read from the hub failed its verification
+    putEvents(t.store, t.wg, [
+      entry(
+        t,
+        t.wg,
+        2,
+        { kind: 'task.meta', task: TASK },
+        { title: 'Old', description: 'D', github_org: '', github_repo: '' },
+      ),
+      entry(t, t.wg, 8, { kind: 'task.meta', task: TASK }, null, 'unverifiable'),
+    ]);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(false);
+    expect(await rejects(readMeta(t.context, task))).toBe('meta_locked');
+    expect(await rejects(editMeta(t.context, task, () => ({ ...INPUT, title: 'Renamed' })))).toBe('meta_locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // once it verified, the edit reads it
+    putEvents(t.store, t.wg, [entry(t, t.wg, 8, { kind: 'task.meta', task: TASK }, { title: 'New' })]);
+    expect((await readMeta(t.context, task)).title).toBe('New');
+  });
+
+  it('keeps the current value of each field the form left as it showed it', () => {
+    const shown = { title: 'T', description: '', github_org: '', github_repo: '' };
+    const current = { title: 'T', description: 'Read later', github_org: 'acme', github_repo: 'acme/web' };
+    expect(
+      keepUnchanged(current, shown, { title: 'New', description: '', githubOrg: '', githubRepo: 'acme/app' }),
+    ).toEqual({ title: 'New', description: 'Read later', githubOrg: 'acme', githubRepo: 'acme/app' });
+  });
+
   it('starts the agent with the first prompt and reloads the row', async () => {
     const t = await taskWorld();
     const task = row(t);
@@ -353,11 +518,33 @@ describe('topics', () => {
     ]);
   });
 
+  it('sorts topics by the raw name in code-point order, as the agent tool', async () => {
+    const t = await taskWorld();
+    const ids = ['c4', 'c5', 'c6', 'c7', 'c8'].map((end) => `0190f000-0000-7000-8000-0000000000${end}`);
+    // the locale puts "b" before "C" and "é" before "f"; the code points put upper case first, U+FFFD before an astral
+    // character (UTF-16 order would put it after)
+    const names = ['b', 'C', '😀', '�', 'é'];
+    putEvents(
+      t.store,
+      t.org,
+      names.map((name, index) => entry(t, t.org, index + 1, { kind: 'topic.profile', ref: ids[index] }, { name })),
+    );
+    expect(selectTopics(t.org)(t.store.getState()).map((topic) => topic.name)).toEqual(['C', 'b', 'é', '�', '😀']);
+  });
+
   it('checks topic names', () => {
     expect(topicName('  Billing ')).toBe('Billing');
     expect(topicName(' ')).toBeNull();
     expect(topicName('x'.repeat(101))).toBeNull();
     expect(topicName('a\nb')).toBeNull();
+    // trimmed as the agent tool's strip(): U+0085 is white space, U+FEFF is not
+    expect(topicName('\u0085Billing\u0085')).toBe('Billing');
+    expect(topicName('\uFEFFBilling')).toBe('\uFEFFBilling');
+    expect(topicName(' \uFEFF ')).toBe('\uFEFF');
+    expect(topicName('\u0085 ')).toBeNull();
+    // 100 characters beyond U+FFFF are 200 UTF-16 code units, and still a name
+    expect(topicName('😀'.repeat(100))).toBe('😀'.repeat(100));
+    expect(topicName('😀'.repeat(101))).toBeNull();
   });
 
   it('pulls the topics of the org once', async () => {
@@ -391,7 +578,10 @@ describe('topics', () => {
       name: 'Invoices',
     });
     expect(t.ingested.at(-1)!.items[0]!.scope_seq).toBe(9);
+    // a rename reads the topic's newest profile first
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     expect(await createTopic(t.context, t.org, 'Renamed', TOPIC)).toBe(TOPIC);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=topic.profile');
   });
 
   it('refuses invalid names, missing rights or keys and malformed answers', async () => {

@@ -783,12 +783,13 @@ further" button that starts the next request of at most 10 pages. While a search
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
 starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
-and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
-progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
-of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
+and never reads like a working agent in English: `todo` "To do", `inProgress` "Begun" (not "In progress": a begun task
+may have no agent working on it), `completed` "Completed"; in German the words of the owner's lists (ADR-455 §5):
+"Offen", "In Arbeit", "Erledigt". The cards of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
-organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
+organisation and repository as a new sealed `task.meta` over the task's own newest one, read first; a field left as
+the form showed it keeps its current value), the status as a choice (completed closes the task), and for a
 task without a main session "Start agent" (its first prompt: title, blank line, description; editable).
 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
@@ -807,7 +808,139 @@ highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equiva
 keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
 memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
-route's organization.
+route's organization; once a topic is chosen it shows the topic's custom fields and the organization's labels, which
+follow the capture as the task's first `task.fields` (a unique text another task of the topic holds is refused first).
+The form keeps every value until that `task.fields` is written: when it fails the form stays open with the reason, the
+submit button reads "Save fields and labels" and writes the values again without capturing the task a second time;
+"Cancel" then leaves the task captured and empties the form. A unique text is never captured unchecked: while the
+workgroups to check are unknown (no usable log of the organization) the capture is refused ("could not be checked for
+uniqueness").
+
+**Labels, table view and saved views ([ADR-455](../adr/455-jira-like-tickets.md) §3, §5, §6).** A filter "Label" (the
+organization's labels, sealed `label.profile`; `LabelFilter`, the label picker of the task page – `LabelPicker`, the
+shared searchable picker – in a popup: every label not archived and every chosen one – an archived one as "…
+(archived)", so it can be cleared –, "Every label of the organization is archived" when none is left to offer, the
+button reads "All" or "N chosen", and a task matches when it carries every chosen label) filters the opened
+`task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
+them. A view switch "List | Table" (`tasks.mode`; the list is the default and unchanged; the same segmented control,
+`ToggleGroup`, as Home's "By situation | By person") shows the table (`TableView`, a component of its own that another mode of the
+switch – a board – can sit beside):
+
+- Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
+  loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
+  them is rendered at a time (`RowWindow.tsx`: "Rows 1–200 of 650", "Previous 200" and "Next N" move it by a whole
+  window; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
+  more again, it never jumps forward); columns are chosen and ordered by the user
+  ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
+  empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
+  topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
+  filter once one is set. A row whose `task.fields` are not read yet shows its labels and custom values as "Loading …";
+  a row whose newest `task.fields` is locked (no key, or not readable completely; `selectFieldsLocked`) shows them as
+  "locked" (the panel's sentence `ticketing.custom.locked` as its title) – never "Loading …" for good; either offers no
+  edit of them and matches no filter of them (an unknown value is no empty one); a task without any `task.fields`
+  counts as empty once its workgroup's `task.fields` or its own (`task=`) were read to the start (`knownTaskFields`:
+  the one rule of the table, the grouping and the bounded pull). A row still unknown after the bounded pages (10 per
+  workgroup) is read on its own (`task=`, newest first until its newest set or the start; 8 at a time), so it never
+  stays "Loading …".
+- In the table the filters of status, urgency, person, topic and labels sit in the header of their column; while that
+  column is shown, the same control above the table (the ticket filters, "Label") is left out – a filter is never
+  offered twice. The list shows them all.
+- Sort by every column (a click on the header: ascending, descending, none). Activity, creation and urgency descending
+  are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086);
+  while grouped the same button reads "Load all to count the groups", also in a hub order. Texts sort as the agent tool
+  sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
+- Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
+  the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
+  hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
+  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
+  fields yes, no or empty – in the browser over the opened values with the bounded search. A range compares only a
+  value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
+  rule of the agent tool (NFKC, lower case, stripped: `searchText`).
+- Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
+  and repository (a new `task.meta` with the full set, over the task's own newest sealed fields), labels and custom
+  fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
+  until every field is named or the start is reached), and nothing is written while the read fails or the newest event
+  is locked (`meta_locked`, `fields_locked`); a unique text is checked first. A task moved to another topic (here and
+  in the task page's form) keeps its values, so each unique text field of the target topic it holds a text of is
+  checked against that topic's tasks before anything is written (`checkMove`: "already taken", or "could not be
+  checked" while its own values are locked and the target topic has a unique field), as by the agent tool. The edits of one task run one at a time,
+  each on a fresh read after the one before was written; a label edit applies only the labels the user added and
+  removed, so a label set meanwhile stays. The person editor offers only the people of the row's organization.
+- "Not unique" (two writers at the same moment): a unique text column marks the loaded rows whose value another loaded
+  row holds too. Only while "Only not unique" (`table.filter.duplicates`, in the header of the column) is on or a
+  unique field is being edited, every task of the topic in the readable workgroups is scanned (hub filter `topic`,
+  every page, and their `task.fields`) and the marks and "Only not unique" follow the agent tool's count over all of
+  them; otherwise nothing is scanned. A load of the same list that runs already (the table's, another scan's next
+  page) is waited for, never counted as a list that could not be read.
+- The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
+  fields are "ID" (unique text), "Dringlichkeit" (integer 1–10) and "Aktiv" (yes/no), and the display names "Repo",
+  "Name" and "Zuständig" given to repository, title and person – in every language; German column words of the
+  built-ins are "Name" (title), "Repo", "Zuständig" (person), "Status", "Prio" (urgency).
+- Phone: the table scrolls sideways inside its frame (`table.frame`); the page never does.
+
+**Grouping ([ADR-455](../adr/455-jira-like-tickets.md) §5a).** Beside the view switch, "Group by" (`tasks.group.by`)
+groups the list and the table by topic, label, status, urgency, person or a single-choice custom field of the topic
+filter, and the one-click "Group by topic" (`tasks.group.topic`, a second click ends the grouping) puts the tasks of
+each topic – for example the security holes of the organization – into a group of their own. Each group has a header
+with its name and count (`tasks.group.header`, `aria-expanded`); a click collapses or expands it. Tasks without a value
+form "No topic", "No label", "No person" or "No value", shown last, followed only by "Locked" (key `locked`) for tasks
+whose labels or custom values are locked and then "Loading …" (key `unknown`) for those not read yet – neither key is
+ever stored in a view's `collapsed`; status and urgency groups follow their code order (to do, begun, completed; urgent,
+high, normal, low), every other grouping is sorted by name; a task with several labels stands in the group of each of
+them. The groups are formed in the browser over every loaded row and count all of them (the names are sealed; "Load
+more" and the table's "Load all" complete them); a sliding window of 200 rows is rendered at a time ("Rows 201–400 of
+650" with "Previous 200" and "Next N", `tasks.groups.*` and `table.*`; a task in two groups is two rows of the window,
+a collapsed group renders none, the window moves back when the rows become fewer); inside a group the rows keep the list's order or the table's sort; the list renders one section per
+group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group. A field grouping applies only by a
+single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
+
+"Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
+`view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters (every organization
+and workgroup it names; with several the choices read "N chosen"), mode, columns, column names, order and widths; for
+the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
+and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
+someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
+agent of the owner writes for the owner). The views are the shared searchable picker (`views.option`, "No saved view" first; at
+most 20 at a time, a search narrows them, ADR-086). Whenever a view is applied, one line above the picker names it
+("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
+its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on; a form
+opened for one view ("Rename", "Save as …") closes when another view or none is applied. The
+applied view stands in the address (`?view=<id>`): going back, forward or reloading applies it again once the views
+are read – the view the address names is read by its ref to the start (`&ref=<id>`), also beyond the bounded pull of
+the views; an address that names no view read applies nothing ("No saved view" is pressed). "No saved view" and "Save
+as …" change the address in the router's transition: until the address shows the new choice the old one applies
+nothing again, so the dashboard stays as it is (the view just saved is the applied one at once). While an own view is
+applied, its newest `view.profile` is read from the hub
+(`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
+the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
+on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be
+read: …", `views.load-error`). Its owner is the author of the first event of its `ref`, so a change first reads every
+event of that `ref` to the start (`&ref=<id>`); "Rename" and "Share" change only the name or the flag of the stored
+body and a new version starts from the stored body as well, so keys a newer client wrote stay. Before a name is
+checked against the user's other own views (`view_name_taken`), saving, renaming and changing a view read the views of
+the organization to the start; when that read stops early a new name is refused unchecked (`names_unchecked`) – a
+change that keeps the name, or changes only its case, checks none. An order by consumption
+(tokens, value, core time, memory, runtime, equivalent) is no column of the hub: a view keeps no such order – it is
+saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
+`contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
+workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
+and repository, labels – every one of them –, the filters of custom fields, "only mine", the search `search` (the field
+above the list, or the table's title column; no client writes `title` any more, and the web reads a view's `title` – of
+an earlier version – as the search when the view has no `search` and ignores it beside one), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+unique" `not_unique: true`), the column keys of `view_column`, their display names
+(`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
+when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;
+`collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
+left out). The list applies every
+browser filter of a view as the table does (custom fields, number, created and activity) and names each active one
+above the rows with a button to clear it (`tasks.active-filters`); the table names there the browser filters of the
+columns it does not show (hidden, or a field of another topic), which apply all the same – a filter in the header of a
+shown column is named only there. In the table the GitHub organisation and repository filters stand in their column
+headers and are the view's `github_org` and `github_repo` (the inputs above the table are hidden while those columns
+are shown, so each filter has one control); the title column's header is the search, the view's `search`, and the search
+field above is hidden meanwhile. A view's grouping is saved again as it is stored, also while it does not
+apply (a field grouping before the topic's field definitions are read).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -963,6 +1096,70 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
+- **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
+  fields panel): the fields of the task's topic (sealed `topic.fields`), each with its value and "Edit" for writers – a
+  new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
+  multiple choice, text, date, yes/no. An archived field shows only where the task holds a value; a value whose field
+  or option is archived or that no longer fits the definition shows with a hint ("archived field", "archived option",
+  "does not match the field's definition") and is kept; an option the definition does not name is shown as "Unknown
+  option" in the editor, where it can be removed and is never chosen anew. The panel, its editors and dialogs belong
+  to one task and topic: another task (a link followed) or a new topic starts them afresh. An archived field takes no new value; "Clear"
+  (`task.custom.clear`) removes the one it holds. Every edit reads the task's own newest `task.fields` first
+  (`GET /v1/scopes/{wg}/events?kinds=task.fields&task=`, newest first until one is found) and writes the full set over
+  it, never over values it does not know. The panel itself shows that same read, never the bounded pull of the
+  workgroup: "Loading …" (`task.custom.loading`) until it is done, the reason when it fails (`task.custom.failed`), and
+  no edit of values or labels until the set is known ("Edit labels" starts from the labels read); when the newest one
+  is locked (no key) the panel says "locked", shows no values, offers no edit and refuses a write. A unique text is
+  checked before it is written: every task of
+  the topic in the readable workgroups is listed (hub filter `topic`, every page to the end) and their `task.fields`
+  opened; a value another task holds (trimmed, any case) is refused, and when the scan cannot read every task of the
+  topic – a list or a `task.fields` page fails, or another task's newest set is locked – nothing is written ("could not
+  be checked for uniqueness", also in "Capture task" and the table; a task "Capture task" captured already, whose values
+  are saved again, is no holder of its own value). Opening the page scans nothing: a value two tasks
+  hold already shows "not unique" from the tasks of the topic the browser holds (`selectNotUnique`); "Check
+  uniqueness" (`task.custom.check`) scans the whole topic on request and says "not unique", "No other task of the topic
+  holds this value." or that not every task could be read (`task.custom.checked`). Values of
+  fields the current topic does not define stay under "Fields of another topic". "Fields of this topic" opens the
+  definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
+  archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
+  stored field is fixed (only a new, unsaved field offers the
+  choice), no stored field and no stored option is left out (an option is archived, never removed); "Save fields"
+  writes the full set: the dialog's change from the definitions it started from, applied by field and option ID to the
+  newest ones read on save (`mergeDefs`) – a field, option or property someone else saved meanwhile stays. Labels of
+  the organization (sealed `label.profile`) as chips, "Edit labels" for writers (at most 20; only the labels added and
+  removed are applied to the task's fresh set; a refusal names its cause: more than 20 labels, a stored text value of
+  several lines or over 500 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
+  a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
+  label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
+  when the read of every label of the organization stopped before the start: `names_unchecked`);
+  the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" are the
+  modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
+  being saved). Newest definitions or a newest set of a task this client cannot read completely (a field of a type it
+  does not know, a malformed option, value or label) are treated as locked and never written over. They first
+  read the newest `topic.fields` / `label.profile` of what they change from the hub (newest first until each `ref` is
+  met or the start is reached; "Reading the newest version …" and no change meanwhile; a failed read is "The newest version could not be
+  read: …", never a failed save), and
+  every write reads it again and builds on it. A change of a topic's fields, a label or a view whose newest event this
+  browser cannot open is refused, as by the agent tool (`definitions_locked`, `label_locked`, `view_locked`: "Its
+  newest version is sealed with a key this browser does not hold …"). A hub that refuses one of the kinds
+  `topic.fields`, `task.fields`, `label.profile`, `view.profile` with `kind_not_allowed` does not support it yet: the
+  screens say "The hub does not support this yet." (`ticketing_unsupported`).
+- **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
+  "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task) in the windowed
+  list `task.links` (100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
+  linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
+  for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
+  links are read again after it, also after a refusal – the link may be gone already);
+  "Add link": the kind and a
+  task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
+  bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
+  `SCAN_PAGES` pages per request, with "Searched the N most recent tasks." and "Search further") –,
+  `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is blocked by" and "is duplicated by" with
+  `direction: in`). A hub without the routes (404) shows "The hub does not support links between tasks yet." The hub's
+  `409 conflict` (the pair is linked so already; a "relates to" link counts in both directions, so its reverse pair is
+  the same link) is not retried: the links are read again so the existing one shows (the link's own text); `409
+  id_conflict` (the link ID is another link's) makes the next attempt a new link with a new ID; `413 quota_exceeded`
+  with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
@@ -1016,6 +1213,31 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
 
 The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
+
+### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
+
+Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
+Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
+most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events
+(`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages). When a source has more pages than
+are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only
+the newest N sealed field events of this task were read …". The entries are a windowed list (list `task.history`,
+ADR-086). A refused audit read (for example `403`) is the reason with "Try again". Entries: created, captured or imported
+(`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and
+topic of a newer hub; an older task shows them as "not recorded"),
+status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the
+status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
+organisation and repository, every custom value (named by the topic's definitions) and the labels. Each entry names
+who (a person from the member directory – for an agent account the person behind it, marked "by agent" –, for an agent
+session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An
+agent", a device, the platform) and when; entries of the same moment keep the order of their sources, the initial
+values of a creation first. An event the browser holds no key for, or whose body does not fit the contract whole,
+shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it
+holds. A live change of the task reads the audit again without throwing away the reading that runs: each one answers,
+and the newest started one wins. The hub's own status changes
+(a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change. A link names the other task by its number; the other task
+of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and
+one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
@@ -1196,8 +1418,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   task and origin (`device:<session_id>` / `user:<linked_by>`), and recomputes the tag (04-crypto.md §4.11a). A
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
-- **State.** Repository, number and state are read by a device: device request `github.pull_status` to the task's
-  device, else an (online) device of the workgroup, with every pull request of the view batched into one request
+- **State.** Repository, number and state are read by a device: device request `github.pull_status` to the device the
+  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
+  the workgroup, online ones first; one whose keys the verified logs do not confirm is not used), with every pull
+  request of the view batched into one request
   (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`). Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -1417,12 +1641,19 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
-  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
-  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
-  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold
-  (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
+  VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
+  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; a hub that names no reasons:
+  `capacity_low`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
+  ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
+  and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
+  short (one "Capacity low: …" for the host - "CPU", "memory", "CPU and memory", "VM places" -, then "All VM places
+  promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
+  and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
+  and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
+  memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
+  not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
+  warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
+  badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
@@ -1531,14 +1762,16 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 
 - `/settings` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
-  (`03-api.md` §4.6.1 step 1) for the default workgroup; then pick an eligible online device (preselect a device of
-  the default workgroup)
+  (`03-api.md` §4.6.1 step 1) for the default workgroup; then the device the hub prefers for the way is preselected
+  (`GET /v1/me/devices?purpose=github_sign_in|github_oauth_app|request&wg=<default workgroup>`, `preferred`: online,
+  of the default workgroup first; rule E-58: the browser chooses no device itself and only drops a device whose keys
+  the verified logs do not confirm, also from the preselection)
   → device request `github.connect` (`POST /v1/device-requests`) → response 1 shows `user_code` large with copy
   and the verification link (opens in a new tab) and a countdown until code expiry → response 2 shows success with
   the GitHub login, or the error. Hint to allow the organisations or repositories the agents need. "Connect GitHub"
-  is offered only while an eligible device announces a sign-in (`features` of `GET /v1/me/devices`: `github.device_flow`
-  or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists only such devices;
-  otherwise the section says the sign-in is not set up and offers the token alone.
+  is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
+  `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
+  only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
   the device checks and stores it (`05-runner.md` §11.4). Afterwards "Connected as `<login>`" with the origin (device
@@ -1583,7 +1816,11 @@ composer's "GitHub account" offer only company accounts enabled for the workgrou
 where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
 else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
-and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Each row of the pull-request list says which
+and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Which
+accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
+`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
+account a revoked agent wrote and, while the verified log does not name a team organization, every company account.
+Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
 
@@ -1637,8 +1874,9 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
 (`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
-address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on an online device that
-announced `subscriptions` – no device choice – and continue as the relay of the credentials section (link in a new
+address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
+for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
+`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
@@ -1659,7 +1897,8 @@ sealed to the device) and "Remove" (one confirmation). Sessions of a released wo
 of their own loaded when the settings show the section, so the first load keeps its budget.
 
 **Subscriptions side by side (KOR-73, [ADR-100](../adr/100-parallel-subscription-logins.md)).** When the preselected
-device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; otherwise everything above stays):
+device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
+`subscriptionDevices().parallel`; otherwise everything above stays):
 - "Add a subscription" also takes the subscription's **own mailbox** (IMAP host, port 993, user, password, address –
   `MailboxFields`), the address to sign in with, the **organizations** that may use it (`use.orgs`, E-31) and, with a
   mailbox, the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
