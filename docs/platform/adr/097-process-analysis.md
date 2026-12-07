@@ -7,7 +7,7 @@ workgroups in §7 are gone, and scope `org` analyses the organization level from
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Process analysis: the button "Prozesse optimieren" starts a task of the kind analysis with the read-only built-in profile `analysis` (never widened, no orchestrator); every session reads usage, audit, operations and metrics of one readable workgroup per call (`get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`, owner ∩ instructing human, bounded and read-logged); a report in six sections with evidence, other workgroups only as totals; a person adopts it onto a whiteboard
+- Summary: Process analysis: the button "Prozesse optimieren" starts a task of the kind analysis with the read-only built-in profile `analysis` (never widened, no orchestrator); every session reads usage, audit, operations and metrics of one readable workgroup per call (`get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`, since ADR-636 the session's own workgroup and the organization level only, bounded and read-logged); a report in six sections with evidence, other workgroups only as totals; a person adopts it onto a whiteboard
 
 Implements [Idee 33](../KONZEPT.md#k-idee-33) ("Ein Dashboard-Button „Prozesse optimieren“ startet eine separate
 Analyse-Session mit Zugriff auf autorisierte Logs und Metriken … Keine automatischen Systemänderungen"),
@@ -169,8 +169,9 @@ matched by its current workgroup.
 - A session reads only what both the person who pressed the button (the task owner) and the instructing person may
   read, on a device assigned to that workgroup (ADR-089). A workgroup without that right is absent from every answer;
   one the device does not serve answers `unavailable` with the remedy (E-05).
-- (Superseded by ADR-636: a process analysis reads no other workgroup, not even figures; the next two points and the
-  dialog text name the state before it.)
+- (Superseded by ADR-636, decision 2C: a session - a process analysis too - reads only its own workgroup and the
+  organization level, whoever instructs it, and no other workgroup, not even figures; the point above and the next two
+  points and the dialog text name the state before it.)
 - The tools return metadata only (IDs, numbers, states, times, audit codes). **Outside its own workgroup a session
   with the profile `analysis` reads only figures**: `get_usage`, `list_workgroup_operations`, `get_metrics`,
   `list_workgroups` and `list_audit` with `group_by`; titles, chat, whiteboards, member lists and audit rows of other
