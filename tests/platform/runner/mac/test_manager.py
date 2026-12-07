@@ -378,7 +378,7 @@ def test_a_host_key_is_pinned_only_from_the_fingerprint_the_operator_confirmed(w
         known = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("UserKnownHostsFile="))
         spawned.append(Path(known).read_text())
         probe = {"generation": "0000bbbb-0000-0000-0000-000000000002", "accounts": [CONTROL_USER]}
-        return FakeProcess(json.dumps({**probe, "workspace": False, "helper": True}).encode())
+        return FakeProcess(json.dumps({**probe, "workspace": False, "helper": True, "screen_local": True}).encode())
 
     control = SshControl(tmp_path / "mac", run, spawn)
     known_hosts = control.known_hosts(box)
