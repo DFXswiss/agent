@@ -308,7 +308,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `session.<state>`, `session.control`,
 `operation.<state>`, `credential.put`, `credential.delete`, `device_request.<state>`, `device.enroll`,
 `device.certify`, `device.connect`, `device.disconnect`, `whiteboard.notify`, `ping.delivered`,
-`hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job; `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested}` written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
+`hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job; `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-724: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`; counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested}` written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner). `detail` schemas per action list only metadata fields.
 
 ## 3. Event log format
@@ -396,7 +396,10 @@ reason (the ID of its last assistant message), whether that check is final, the 
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
-the build artefacts the remembered tree tracks) and added columns are listed in
+the build artefacts the remembered tree tracks; ADR-724 (migration `0074_task_wipe`): `task_wipe` – one row per task
+the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
+`waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`), deleted in the transaction that deletes every row
+of the schema naming the task's IDs (`05-runner.md` §6.7)) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)
