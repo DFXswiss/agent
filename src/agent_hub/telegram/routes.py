@@ -44,7 +44,7 @@ class StatusBody(BaseModel):
     """Body of `PUT /v1/device/telegram/{owner}`."""
 
     model_config = ConfigDict(extra="forbid")
-    state: store.State
+    state: store.Reported
     refused: Counter
     blocked: Counter
 

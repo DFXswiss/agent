@@ -35,8 +35,12 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 State = Literal["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"]
-"""The states of `hub.telegram_bot_use.state` (its check constraint)."""
+"""The states of `hub.telegram_bot_use.state` (its check constraint); `unchecked` is the hub's own state until a device
+reports."""
 STATES: tuple[str, ...] = get_args(State)
+Reported = Literal["ok", "token_revoked", "conflict", "unreachable", "mismatch"]
+"""The states a device reports (`contracts/api/device-telegram-put.request.json`): every state but `unchecked`."""
+REPORTED: tuple[str, ...] = get_args(Reported)
 BOT_CONSTRAINT = "telegram_bot_use_bot_id_key"
 """The unique constraint of `bot_id` (PostgreSQL's name of the column's `UNIQUE`)."""
 

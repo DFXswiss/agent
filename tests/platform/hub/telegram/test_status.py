@@ -66,13 +66,19 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     assert bot.rows("SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.telegram'") == [(True,)]
 
 
-def test_every_state_of_the_contract_is_accepted(bot: Bot) -> None:
+def test_every_reported_state_is_accepted(bot: Bot) -> None:
     bot.created()
-    assert get_args(routes.StatusBody.model_fields["state"].annotation) == store.STATES
-    for state in store.STATES:
+    assert set(store.STATES) == {"unchecked", *store.REPORTED}
+    assert get_args(routes.StatusBody.model_fields["state"].annotation) == store.REPORTED
+    for state in store.REPORTED:
         assert bot.status(state, 1, 2).status_code == 200, state
-    assert bot.stored()[0][2] == store.STATES[-1]
-    for body in ({"state": "unknown", "refused": 0, "blocked": 0}, {"state": "ok", "refused": -1, "blocked": 0}):
+    assert bot.stored()[0][2] == store.REPORTED[-1]
+    # `unchecked` is the hub's own state until a device reports: the hub refuses it, not only the contract
+    for body in (
+        {"state": "unchecked", "refused": 0, "blocked": 0},
+        {"state": "unknown", "refused": 0, "blocked": 0},
+        {"state": "ok", "refused": -1, "blocked": 0},
+    ):
         response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=body, extensions=NO_CONTRACT)
         assert response.status_code == 400, response.text
     extra = {"state": "ok", "refused": 0, "blocked": 0, "token": "x"}
@@ -89,7 +95,8 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     refused(bot.status(owner=uuid7()), 404, "not_found")
     refused(bot.status(owner="x", extensions=NO_CONTRACT), 404, "not_found")
     other = Bot.build(world, fleet)
-    other.created()
+    # one bot serves one user: the other owner has a bot of its own
+    assert other.put(other.record(), 0, bot_id=BOT_ID + 1).status_code == 200
     refused(bot.status(owner=other.user.id), 403, "forbidden")
     assert other.stored()[0][2] == "unchecked"
     # a newer main session moves the right to its device
