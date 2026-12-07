@@ -240,7 +240,8 @@ def subscription_usage(
     details: bool = True,
 ) -> dict[str, Any]:
     """One entry of the answer (module docstring). Without `details` (`_window_use`, which needs the figures only) no
-    per-session breakdown is read and the people carry no `by_session`."""
+    per-session breakdown is read: the entry is only `since`, `until`, `measured` and `people` (each `user_id` and
+    `SHARED_FIGURES`), with no total."""
     bounds = (record, slot_of(span.since), span.until)
     rows = connection.execute(PEOPLE, bounds).fetchall()
     people: list[dict[str, Any]] = [{"user_id": str(row[0]), **_figures(tuple(row[1:6]), int(row[6]))} for row in rows]

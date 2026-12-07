@@ -101,7 +101,11 @@ def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: 
         both: {"pool": True, "orgs": [org]},
     }
     # the owner left the organization: its name in the mirror counts no more
-    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE principal_id = %s AND org_id = %s", reader.id, org)
+    meter.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
+        reader.id,
+        org,
+    )
     assert {row["id"]: row["via"] for row in _shared(writer)} == {both: {"pool": True, "orgs": []}}
 
 
