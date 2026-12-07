@@ -168,7 +168,8 @@ bot is never counted as that human.
 ### 7. What changes for ADR-027, ADR-078, ADR-082, ADR-084, ADR-113, ADR-352 and ADR-370
 - ADR-027 section 1 (commits): a commit of a GitHub App record carries no SSH signature of its own; GitHub signs it.
 - ADR-084 section 4 (identity and attribution of the merge commit): with a GitHub App record the merge commit carries no
-  author, committer or own signature; GitHub signs it as `<slug>[bot]` with the task owner as `Co-authored-by`.
+  author, committer or own signature; GitHub signs it as `<slug>[bot]` with the person of the turn as
+  `Co-authored-by` (the task owner for a typed turn or a turn without one known person, ADR-636).
 - ADR-352 amendment "Signed": the keeper's merge commit of a GitHub App record carries no author, committer or
   signature (GitHub signs it as `<slug>[bot]`, the task owner is `Co-authored-by`) and needs no signing key; a merge
   that brings a change below `.github/workflows/` the installation lacks `workflows` for writes nothing and ends
