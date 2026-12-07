@@ -178,6 +178,34 @@ def test_the_offset_is_confirmed_only_after_acceptance(store_dsn: str, monkeypat
     run(store_dsn, monkeypatch, body)
 
 
+def test_not_orchestrator_gets_the_not_running_text_at_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`409 state_conflict` with the cause `not_orchestrator` (the hub names no running hosted orchestrator for the
+    session) settles the update with the fixed "not running" text at once and the batch goes on; a `state_conflict`
+    with another cause is still kept."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [
+            GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator"),
+            GuestRefused("orchestrator", 409, "state_conflict", cause="other_cause"),
+        ]
+        rig.bot.updates = [message(1, "first"), message(2, "second")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        found = await updates(rig)
+        assert found[1][0] == store.ANSWERED
+        assert found[2] == (store.HELD, 1, None)
+        assert (await row(rig)).update_offset == 2
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "first"), (MAIN, "second"), (MAIN, "second")]
+        assert (await updates(rig))[2] == (store.ACCEPTED, 1, EVENT)
+        assert (await row(rig)).update_offset == 3
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_an_uncertain_outcome_is_never_sent_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A timeout, an unreachable guest, `unavailable` or any error nobody can tell: stored `uncertain`, the fixed "may
     not have arrived" text, the offset confirmed; the text is not handed over a second time. `request_invalid`: nothing

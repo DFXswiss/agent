@@ -16,12 +16,13 @@ when it must wait (the poller stops the batch there and offers it again):
   "not running" text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running: the update is
   stored `delivering`, then the guest's agent tool signs the text as a prompt of its own task
-  (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's `event_id`; `state_conflict` or
-  `not_found` keeps it; `request_invalid` (nothing was sent, and this text never will be) gets the fixed "not
-  delivered" text; anything else - a timeout, an unreachable guest, `unavailable` - stores `uncertain` and sends the
-  fixed "may not have arrived" text, and the text is never sent again by itself. An update found `delivering` (the
-  daemon stopped after the hand-over) is `uncertain` the same way. A kept update gets `MAX_HOLDS` passes, then the fixed
-  "not delivered" text.
+  (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's `event_id`; `state_conflict`
+  with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
+  "not running" text at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent,
+  and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest,
+  `unavailable` - stores `uncertain` and sends the fixed "may not have arrived" text, and the text is never sent again
+  by itself. An update found `delivering` (the daemon stopped after the hand-over) is `uncertain` the same way. A kept
+  update gets `MAX_HOLDS` passes, then the fixed "not delivered" text.
 - the fixed texts are sent once, best effort; a `403` counts a blocked chat, a `401` raises `Revoked` (the poller stops
   until the record changes).
 
@@ -55,6 +56,9 @@ MAX_HOLDS = 60
 delivered" text; the poller offers a kept update again every `bridge.HOLD_S` seconds."""
 KEEP = frozenset({"state_conflict", "not_found"})
 """Refusals of the guest route that leave the update for a later pass (the session is not the claimed running one)."""
+NOT_ORCHESTRATOR = "not_orchestrator"
+"""`detail.cause` of the guest's `409 state_conflict` when the hub does not name this session as the user's running
+hosted orchestrator: answered with the fixed "not running" text at once, never held."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
 
@@ -256,6 +260,8 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
 
 
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
+    if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
+        return await _answer(item, texts.NOT_RUNNING)
     if refused.error in KEEP:
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent, and this text never will be
