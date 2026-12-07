@@ -8,8 +8,10 @@ import {
   type FieldDef,
   type FieldOption,
   type FieldType,
+  integerBound,
   newField,
   newOption,
+  stripped,
   TOPIC_FIELDS_KIND,
   writeFieldDefs,
 } from '../../../core/tasks/fields';
@@ -23,9 +25,6 @@ import '../../../core/i18n/lazy/ticketing';
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
-
-/** An integer bound of the form ("" = none). */
-const bound = (text: string): number | undefined => (text.trim() === '' ? undefined : Number(text));
 
 function OptionRow({
   option,
@@ -169,8 +168,10 @@ function FieldEditor({
                 value={field[side] ?? ''}
                 disabled={disabled}
                 onChange={(event) => {
+                  const value = integerBound(event.target.value);
+                  // a text that is no integer (`1e3`, `0x10`, ` 12 `) is refused: the bound stays as it was
+                  if (value === null) return;
                   const { [side]: _old, ...rest } = field;
-                  const value = bound(event.target.value);
                   onChange(value === undefined ? rest : { ...rest, [side]: value });
                 }}
                 data-testid={`fields.field.${side}`}
@@ -226,9 +227,9 @@ function FieldEditor({
             <button
               type="button"
               className={BUTTON}
-              disabled={disabled || label.trim() === ''}
+              disabled={disabled || stripped(label) === ''}
               onClick={() => {
-                onChange({ ...field, options: [...field.options!, newOption(app.tasks.now(), label.trim())] });
+                onChange({ ...field, options: [...field.options!, newOption(app.tasks.now(), stripped(label))] });
                 setLabel('');
               }}
               data-testid="fields.option.add"
@@ -349,9 +350,9 @@ export function FieldsDialog({
         <button
           type="button"
           className={BUTTON}
-          disabled={busy || name.trim() === ''}
+          disabled={busy || stripped(name) === ''}
           onClick={() => {
-            change([...fields, newField(app.tasks.now(), name.trim(), type)]);
+            change([...fields, newField(app.tasks.now(), stripped(name), type)]);
             setName('');
           }}
           data-testid="fields.new.add"

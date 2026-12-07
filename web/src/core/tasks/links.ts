@@ -14,6 +14,7 @@
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { byCodePoints } from './fields';
 import type { TasksContext } from './pull';
 import { SendError } from './send';
 
@@ -74,7 +75,7 @@ async function taskReads(context: TasksContext, task: string): Promise<boolean> 
 
 /** Newest first: the later `created_at`, then the later `link_id` (a UUIDv7). */
 const newestFirst = (a: TaskLink, b: TaskLink): number =>
-  b.created_at.localeCompare(a.created_at) || b.link_id.localeCompare(a.link_id);
+  byCodePoints(b.created_at, a.created_at) || byCodePoints(b.link_id, a.link_id);
 
 /**
  * The links of `task` newest first (malformed ones left out; the hub answers in that order, an older hub's other order

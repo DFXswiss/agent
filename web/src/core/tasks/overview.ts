@@ -20,6 +20,7 @@ import { orgEntry } from '../store/slices/orgs';
 import { type TaskList, taskList, type TaskRow, type TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectOwner, selectTitle } from './directory';
+import { stripped } from './fields';
 import { comesAfter, orderOf } from './filters';
 import { selectMeta } from './tickets';
 import { loadTasks, PAGE_SIZE } from './list';
@@ -54,9 +55,9 @@ export const clientFiltered = (
   query: Pick<OverviewQuery, 'mine' | 'search' | 'githubOrg' | 'githubRepo' | 'columns'>,
 ): boolean =>
   query.mine !== null ||
-  query.search.trim() !== '' ||
-  (query.githubOrg ?? '').trim() !== '' ||
-  (query.githubRepo ?? '').trim() !== '' ||
+  stripped(query.search) !== '' ||
+  stripped(query.githubOrg ?? '') !== '' ||
+  stripped(query.githubRepo ?? '') !== '' ||
   (query.columns ?? []).length > 0;
 
 export interface Overview {
@@ -114,8 +115,8 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
   const sorted = all.sort((a, b) => (after(a, b) ? 1 : -1));
   const merged = binding === null ? sorted : cut === null ? [] : sorted.filter((row) => !after(row, cut));
   const needle = searchText(query.search);
-  const org = (query.githubOrg ?? '').trim().toLowerCase();
-  const repo = (query.githubRepo ?? '').trim().toLowerCase();
+  const org = stripped(query.githubOrg ?? '').toLowerCase();
+  const repo = stripped(query.githubRepo ?? '').toLowerCase();
   const rows = merged.filter((row) => {
     if (query.mine !== null && mineOf(state, row) !== query.mine) return false;
     if (org !== '' || repo !== '') {

@@ -739,6 +739,20 @@ export function byCodePoints(a: string, b: string): number {
   return Math.sign(left.length - right.length);
 }
 
+/** The one form of an integer bound (the agent tool's `INTEGER_TEXT`): ASCII digits with an optional sign. */
+export const INTEGER_TEXT = /^[+-]?[0-9]+$/;
+
+/**
+ * An integer bound of the fields form: undefined for an empty text (no bound), null for a text that is no integer
+ * in the form `INTEGER_TEXT` (`1e3`, `0x10`, ` 12 `, `1.5`) or beyond the safe integers, else its number.
+ */
+export function integerBound(text: string): number | null | undefined {
+  if (text === '') return undefined;
+  if (!INTEGER_TEXT.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 /** A text compared for uniqueness (`folded`). */
 export const uniqueText = folded;
 
