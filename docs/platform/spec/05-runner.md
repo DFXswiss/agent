@@ -317,7 +317,7 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
-9. Telegram (ADR-706, §17.8): on the device of a hosted orchestrator's newest main session, start, keep or stop the
+9. Telegram (ADR-706, §17.8): on the device of the newest main session of a user's newest hosted orchestrator, start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 
 ### 2.3 Outbox, pull, WebSocket
@@ -3282,7 +3282,7 @@ Session mode is the environment `AGENT_PLATFORM_RELAY` (the absolute path of `or
 |---|---|
 | `agent-platform pair --session` | `{session_id, hub_url, hub_key:{id,public_key}, platform_root_key}` → `{ok:true, state:"waiting", pairing_id, pub:{kem,sig}, pop, fp}`; fresh keys in the state directory (a pending session pairing is replaced); nothing secret is printed |
 | `agent-platform pair --session --handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{ok:true, state:"connected", agent_id, user_id}`; opens `ct` with the pending keys, claims through the relay, requires the anchor's keys to equal `user_pub` and `GET /v1/me`, stores the state; a failure (`pairing_failed` with `reason`) deletes the pending pairing |
-| `agent-platform telegram-prompt --session` | `{session_id, task_id, text}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as the user's hosted orchestrator, this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`, nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` (`task_prompt`, through the relay; ADR-706). Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
+| `agent-platform telegram-prompt --session` | `{session_id, task_id, text}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's newest hosted orchestrator), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`, nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` (`task_prompt`, through the relay; ADR-706). Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
 | `agent-platform mcp --socket <path>` | serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM` |
 
 Every signed request of the tool goes through the relay: one JSON line `{"id":<int>,"op":"relay","args":{method,
@@ -3341,7 +3341,7 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 
-The runner of the device that runs the hosted orchestrator's newest main session carries the orchestrator's
+The runner of the device that runs the newest main session of the user's newest hosted orchestrator carries the orchestrator's
 conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
 (`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
 
@@ -3360,9 +3360,11 @@ answer form.
 reconcile step 9 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
-1. Which owners: an owner is served on the device that runs the owner's hosted orchestrator's newest main session (a
+1. Which owners: an owner is served on the device that runs the newest main session of the owner's newest hosted orchestrator (a
    main session whose effective profile is the built-in `orchestrator` in the owner's private organization). The
-   session stays in `telegram_poll` after it ended, so the fixed "not running" text can answer, until a newer one
+   runner holds no order of the owner's hosted orchestrators: of several on this device it serves the one with the
+   newest main session, and the agent tool refuses a prompt of a session that is not the one `orchestrator` names
+   (`not_orchestrator`, the fixed "not running" text). The session stays in `telegram_poll` after it ended, so the fixed "not running" text can answer, until a newer one
    replaces it. When the hub refuses the device's status with `403` (another device runs the newest session), the
    owner is retired on this device until a newer session or a new record version comes. An owner without a
    `telegram_bot` record is not polled.
@@ -3396,7 +3398,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      under the delivery's lock) and the update `held`; starting or resuming, or no running VM → `held`; running → the
      update is stored `delivering` and handed to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`, §17.3),
      whose agent tool signs it as a `prompt` of its own task with `channel: "telegram"` once the hub names this task
-     as the user's hosted orchestrator, this session as its newest main session and its `status.phase` as `running`,
+     as `orchestrator` (the user's newest hosted orchestrator), this session as its newest main session and its `status.phase` as `running`,
      `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with
      `detail.cause` `not_orchestrator`, and the runner answers the chat with the fixed "not running" text. A device
      never authors a prompt (`E3_prompt_by_device`).

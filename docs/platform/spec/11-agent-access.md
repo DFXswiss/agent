@@ -694,13 +694,14 @@ agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST 
 is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
 instructions.
 
-**Telegram** (ADR-706). The orchestrator's conversation has a second channel: its user's own Telegram bot
+**Telegram** (ADR-706). The conversation of the user's newest hosted orchestrator whose task is not closed
+(`orchestrator` of `GET /v1/me/orchestrator`; ADR-706 §10) has a second channel: its user's own Telegram bot
 (`telegram_bot` record) and the Telegram accounts the user linked explicitly with a one-time code (`telegram.link`).
-The runner of the device that runs the orchestrator's newest main session polls the bot (`05-runner.md` §17.8); a
+The runner of the device that runs that orchestrator's newest main session polls the bot (`05-runner.md` §17.8); a
 text of a linked account's private chat goes to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), whose
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
-"telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the task is its
-own hosted orchestrator's, this session its newest main session and the phase `running`, `connecting` or `paused`
+"telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the
+task as `orchestrator`, this session its newest main session and the phase `running`, `connecting` or `paused`
 (else `not_orchestrator`, nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
 runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
 a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram.

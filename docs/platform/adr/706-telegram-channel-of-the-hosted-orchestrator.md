@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07; step 1, text only. Step 2 – voice messages and f
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the orchestrator's newest main session polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
+- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's newest hosted orchestrator polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
 
 ## Context
 
@@ -12,7 +12,9 @@ The owner's concept (German, summarized faithfully; the quotes are verbatim):
 
 - One central hosted orchestrator per user on agent.dfx.swiss, a product rule of the hosted offer only: „Die Anzahl der
   Orchestratoren darf technisch nicht begrenzt werden" – users may run any number of their own orchestrators locally
-  or on their own servers – while the platform offers „pro Nutzer genau einen zentralen Hosted Orchestrator".
+  or on their own servers – while the platform offers „pro Nutzer genau einen zentralen Hosted Orchestrator". Since
+  [ADR-432](432-any-number-of-orchestrators.md) §7 a user may hold any number of hosted orchestrators as well; the bot
+  serves the newest one (§10).
 - „Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können", over
   the official Telegram Bot API. Incoming messages belong to the user's existing hosted orchestrator session;
   „Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
@@ -71,7 +73,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 - The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
   code; the browser draws a code of 8 Crockford base-32 characters (the helpers of the agent pairing) and sends the
   device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user) to
-  the device of the hosted orchestrator's newest main session, sealed to that device (`04-crypto.md` §4.5) with
+  the device of the newest main session of the user's newest hosted orchestrator (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser except in the deep
   link the user opens.
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
@@ -86,7 +88,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   answering that account.
 
 ### 4. Inbound: the user's agent signs the prompt
-- The runner of the device that runs the hosted orchestrator's newest main session talks to Telegram by long polling
+- The runner of the device that runs the newest main session of the user's newest hosted orchestrator (§10) talks to
+  Telegram by long polling
   (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
   text at the hub). It takes only `message` updates with text from a private chat whose sender is a linked account
   and not a bot.
@@ -95,8 +98,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   claimed, running orchestrator session). An ended orchestrator gets the fixed "not running" text instead: the bridge
   never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
   `agent-orch` with `{session_id, task_id, text}` on stdin (the task as the guest recorded it). The tool checks with
-  `GET /v1/me/orchestrator` that the hub names this task as the user's hosted orchestrator, this session as its newest
-  main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`,
+  `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's newest hosted orchestrator,
+  §10), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`,
   nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new
   session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task
   with `channel: "telegram"` (through the relay) – signed by the user's agent like every prompt of the user's agent, so the hub marks it `via_agent` and the sender line names the user. The answer
@@ -149,7 +152,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
-  device of the hosted orchestrator's newest main session; states `ok`, `token_revoked`, `conflict`, `unreachable`,
+  device of the newest main session of the user's newest hosted orchestrator (§10); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
@@ -170,11 +173,13 @@ the user's steps in the web (or with the user's own agent, §7); the orchestrato
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
 counters only. Telegram keeps its own copy of the chat under its own terms (§5).
 
-### 10. One hosted orchestrator per user stays a product rule
-The rule of one hosted orchestrator per user is the product rule of ADR-320 §1 and lives only in `hosted.check_new` and
-`hub.hosted_orchestrator`; the general orchestrator architecture is not limited by it, and the bot belongs to that one
-hosted orchestrator. The rule of one active agent per user (`agent_one_per_user`) is a separate rule and not changed
-here.
+### 10. The bot serves the user's newest hosted orchestrator
+A user may hold any number of hosted orchestrators ([ADR-432](432-any-number-of-orchestrators.md) §7). The bot is one
+per user and serves the user's newest hosted orchestrator whose task is not closed: the one `GET /v1/me/orchestrator`
+names as `orchestrator` (the first entry of `orchestrators`), whose newest main session's device runs the bot
+(`agents.hosted.newest_main_device`, which reads the same rows as that list). A newer hosted orchestrator takes the
+channel over; closing it hands the channel back to the newest one still open. This ADR adds no limit of hosted
+orchestrators or of orchestrators in general, and changes no rule of agents.
 
 ## Security
 

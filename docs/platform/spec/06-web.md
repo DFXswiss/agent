@@ -2093,7 +2093,7 @@ and loaded lazily inside the page's `ChunkBoundary`:
   line "could not be connected: {reason}" with its own reason sentence. The token
   is never shown again; "Remove bot" deletes the record.
 - **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters), sends `telegram.link` with
-  its hash to the device of the hosted orchestrator's newest main session (`03-api.md` §4.10) and shows the code and
+  its hash to the device of the newest main session of the user's newest hosted orchestrator (`03-api.md` §4.10) and shows the code and
   the deep link `https://t.me/<bot>?start=<code>` with its expiry (10 minutes). The answer of the request says whether
   the account was linked.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
