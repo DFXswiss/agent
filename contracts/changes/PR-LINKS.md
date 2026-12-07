@@ -30,7 +30,10 @@ view read every link of a workgroup to filter out the links of each task.
   prints it) check. `api/task-get.response/valid/pr-links.json` carries the task row of that task with its counts.
 - The old form is refused: `api/workgroup-pr-links.response/invalid/without-outcome.json` (a row without `outcome` and
   `outcome_at`), `invalid/outcome-without-time.json`, `invalid/time-without-outcome.json`,
-  `invalid/outcome-unknown.json`, `api/workgroup-pr-link.response/invalid/without-outcome.json`, and for the task row
+  `invalid/outcome-unknown.json`, `api/workgroup-pr-link.response/invalid/without-outcome.json`,
+  `api/device-pr-link.response/invalid/without-outcome.json`,
+  `api/workgroup-pr-involvement.response/invalid/without-outcome.json` (a `link` without the two fields), and for the
+  task row
   `api/task-get.response/invalid/without-pr-counts.json` (the old form), `invalid/without-pr-open.json` and
   `invalid/pr-links-negative.json`. Every other fixture that holds a link or a task row carries the new fields (a link
   without an outcome, a task row with `pr_links: 0, pr_open: 0`).

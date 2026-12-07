@@ -1462,7 +1462,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
   for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
-  `pr_open`): the entry loads only its task's own links (`?task=`, again when the number changes) and never reads the
+  `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
+  ended shows its outcome at once) and never reads the
   links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A

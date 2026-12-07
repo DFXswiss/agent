@@ -2,7 +2,8 @@
 // whose task has linked pull requests names each with its state and conflict state, and offers "Fix conflicts" right
 // there for a conflict (users who may write in the task's workgroup). Whether the task has links, and how many, the hub
 // says on its row (`pr_links`, contracts/changes/PR-LINKS.md): only then the task's own links are loaded
-// (`GET .../pr-links?task=`, again when the number changes) - never the links of the whole workgroup. The states are
+// (`GET .../pr-links?task=`, again when `pr_links` or `pr_open` changes - a new, removed or ended link) - never the
+// links of the whole workgroup. The states are
 // read lazily – only for the entries on the screen (the window of a group), batched into one device request, and never
 // for a link the hub knows as merged or closed. At most `LINE_MAX` links are named (ADR-086 section 1), the rest of the
 // hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
@@ -111,9 +112,10 @@ export function PullLine({
   const select = useMemo(() => selectTaskLinks(task.wg_id, task.task_id), [task.wg_id, task.task_id]);
   const links = useStore(select, app.store);
   const count = task.pr_links ?? 0;
+  const open = task.pr_open ?? 0;
   useEffect(() => {
     if (count > 0) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
-  }, [app, org, task.wg_id, task.task_id, count]);
+  }, [app, org, task.wg_id, task.task_id, count, open]);
   if (count === 0 || links.length === 0) return null;
   const more = count - LINE_MAX;
   return (

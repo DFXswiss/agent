@@ -20,6 +20,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { type PullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
@@ -344,9 +345,10 @@ describe('row variants', () => {
     expect(item(B)).toHaveAttribute('data-state', 'closed');
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
     fireEvent.click(within(merged).getByTestId('pulls.recheck'));
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
-    expect(within(item(A)).getByTestId('pulls.state')).not.toHaveAttribute('data-at');
-    expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
+    // the device is asked; its failed read does not hide what the hub knows
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
@@ -759,6 +761,37 @@ describe('situation view line', () => {
     line(u, false);
     expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-conflict', 'conflict');
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+
+  it('reads the links again when the hub reports an outcome, so the ended link shows it at once', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
+    const open = await sealedRow(t, { task: TASK, ref: A });
+    const ended = await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' });
+    let answer = open;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [answer], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    function Live() {
+      const row = useStore((state) => state.tasks.tasks[TASK]!, t.store);
+      return <PullLine org={t.org} task={row} writer={false} />;
+    }
+    const router = createMemoryRouter([{ path: '*', element: <Live /> }], { initialEntries: ['/'] });
+    render(
+      <AppEnvProvider
+        value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
+      >
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-state', 'open');
+    // the task frame of the outcome: the same number of links, one open less
+    answer = ended;
+    act(() => putTasks(t.store, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]));
+    await waitFor(() => expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-state', 'merged'));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(2);
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });
 
   it('shows a link the hub knows as merged without a device read', async () => {

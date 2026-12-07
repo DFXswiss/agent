@@ -2,8 +2,9 @@
 // read (`status.ts`):
 //
 // - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md) shows that state with the
-//   hub's time and the pull request's address as long as no device read was asked for it (`ended`; "Check again"
-//   still reads it): the browser never asks a device about a pull request whose end the hub already knows;
+//   hub's time and the pull request's address (`ended`): the browser never asks a device about it by itself. A device
+//   read shows instead only while it runs ("Check again") or when it found the pull request merged or closed as
+//   well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
@@ -51,9 +52,14 @@ export type PullDisplay =
       readonly migrations: MigrationCheck | null;
     };
 
-/** The display of a pull request from its status, or from the hub's outcome while nothing was read (module comment). */
+/** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
+const readsEnd = (status: PullStatus | null): boolean =>
+  status?.status === 'checking' ||
+  (status?.status === 'ready' && status.state.found && (status.state.merged || status.state.state === 'closed'));
+
+/** The display of a pull request from its status, or from the hub's outcome (module comment). */
 export function displayOf(ref: PullRef, status: PullStatus | null, ended: Ended | null = null): PullDisplay {
-  if (status === null && ended !== null)
+  if (ended !== null && !readsEnd(status))
     return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };
