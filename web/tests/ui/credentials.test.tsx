@@ -178,10 +178,12 @@ describe('credentials list', () => {
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
     await seed(t, 'telegram_bot', botBody());
+    // the credential world routes the record reads of the four kinds above; the Telegram bot's read is added here
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.github.detail')).toHaveTextContent('Account octo-cat');
     // the Telegram bot is named only: its one place is the section "Telegram"
-    expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
+    expect(await screen.findByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
     expect(screen.queryByTestId('credentials.item.telegram_bot.detail')).toBeNull();
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
