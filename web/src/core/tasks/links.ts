@@ -23,6 +23,8 @@ export type LinkKind = (typeof LINK_KINDS)[number];
 /** What a person chooses: the kinds and the inverse sides. */
 export const LINK_CHOICES = ['relates', 'blocks', 'blocked-by', 'duplicates', 'duplicated-by'] as const;
 export type LinkChoice = (typeof LINK_CHOICES)[number];
+/** The links a task can have at most (the hub's bound per task; a further one is `link_quota`). */
+export const LINKS_PER_TASK = 1000;
 
 export interface TaskLink {
   readonly link_id: string;

@@ -91,7 +91,7 @@
   "table.rename": "Name of the column {name}",
   "labels.duplicate": "Another label of the organization has this name already.",
   "links.conflict": "These two tasks are already linked this way, or the other way round: a \"relates to\" link counts in both directions, and a task cannot block or duplicate a task that blocks or duplicates it.",
-  "links.quota": "A task can have at most 1,000 links. Remove a link before adding another.",
+  "links.quota": "A task can have at most {max} links. Remove a link before adding another.",
   "value.invalid": "The value does not fit the field.",
   "value.too-many": "Nothing was saved: a task can hold at most {max} custom values (also of fields of other topics).",
   "hint.archived-field": "archived field",

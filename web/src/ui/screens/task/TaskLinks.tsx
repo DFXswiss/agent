@@ -15,6 +15,7 @@ import {
   linkRequest,
   linkSide,
   type Links,
+  LINKS_PER_TASK,
   loadLinks,
   otherTask,
   removeLink,
@@ -24,6 +25,7 @@ import type { StoreState } from '../../../core/store/store';
 import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { formatNumber } from '../../../core/i18n';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -74,7 +76,7 @@ function AddLink({
   readonly onCancel: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const id = useId();
   const { state, userId } = useOrgView(row.org_id);
   const [choice, setChoice] = useState<LinkChoice>('relates');
@@ -207,9 +209,11 @@ function AddLink({
       {text.trim() !== '' && <ScanStatus scan={scan} />}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.links.error" data-code={code}>
-          {code === 'conflict' || code === 'link_quota'
-            ? t(`ticketing.links.${code === 'conflict' ? 'conflict' : 'quota'}`)
-            : t('ticketing.links.failed', { reason: error(code).title })}
+          {code === 'conflict'
+            ? t('ticketing.links.conflict')
+            : code === 'link_quota'
+              ? t('ticketing.links.quota', { max: formatNumber(LINKS_PER_TASK, locale) })
+              : t('ticketing.links.failed', { reason: error(code).title })}
         </p>
       )}
     </div>

@@ -91,7 +91,7 @@
   "table.rename": "Name der Spalte {name}",
   "labels.duplicate": "Ein anderes Label der Organisation hat diesen Namen bereits.",
   "links.conflict": "Diese beiden Aufgaben sind bereits so verknüpft, in dieser oder der anderen Richtung: Eine Verknüpfung „hängt zusammen mit“ gilt in beide Richtungen, und eine Aufgabe kann keine Aufgabe blockieren oder duplizieren, die sie blockiert oder dupliziert.",
-  "links.quota": "Eine Aufgabe kann höchstens 1.000 Verknüpfungen haben. Entferne zuerst eine Verknüpfung.",
+  "links.quota": "Eine Aufgabe kann höchstens {max} Verknüpfungen haben. Entferne zuerst eine Verknüpfung.",
   "value.invalid": "Der Wert passt nicht zum Feld.",
   "value.too-many": "Nichts gespeichert: Eine Aufgabe kann höchstens {max} eigene Werte haben (auch von Feldern anderer Themen).",
   "hint.archived-field": "archiviertes Feld",
