@@ -91,8 +91,7 @@ def failed_devices(
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org, d.offline_since FROM hub.device d WHERE d.offline_since <= %s"
         " AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = d.id AND p.disconnected_at IS NULL"
-        " AND p.last_heartbeat_at > %s)"
-        + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        " AND p.last_heartbeat_at > %s)" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
         (now - timedelta(seconds=failover_seconds), load.online_after(now, online_seconds)),
     ).fetchall()
     return {str(row[0]): Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), row[3]) for row in found}

@@ -1,4 +1,4 @@
--- 0090_device_presence_kept: the hub keeps a device's last contact time (02-data-model.md section 2.1
+-- 0091_device_presence_kept: the hub keeps a device's last contact time (02-data-model.md section 2.1
 -- `device_presence`, 03-api.md sections 6.2 and 12).
 --
 -- A `device_presence` row is no longer deleted when its connection ends: `disconnect` and the expiry job set

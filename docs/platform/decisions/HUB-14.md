@@ -70,7 +70,7 @@
 11. **Polling device.** Owners = users with a stored `claude_subscription` credential. Candidates = the owner's eligible
     devices (`agent_hub.credentials.eligibility`, the devices that can decrypt the owner's `CK`) that are online
     (presence heartbeat within `DEVICE_ONLINE_SECONDS` of a connection that has not ended, HUB-07 as amended by
-    migration 0090_device_presence_kept). The candidate with the smallest ID (canonical UUID text = byte
+    migration 0091_device_presence_kept). The candidate with the smallest ID (canonical UUID text = byte
     order) polls. A device that is not online itself polls for nobody, so at most one device polls per owner. The
     rule is one SQL query mirroring the eligibility join (a test compares it with the eligibility and presence
     functions). The duty moves at the next reconcile of the next device (runners reconcile at least every 30 s); the

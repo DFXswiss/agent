@@ -1145,7 +1145,7 @@ jitter, reset after 30 s of stable connection (legacy `cmd_sync` rule). Hub-side
 heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them). The hub keeps the time
 of a device's last heartbeat when its connection ends (disconnect, expiry of the online window, a hub restart, a newer
 connection that replaces it): every device row that carries `last_seen_at` returns it with `online: false` while the
-device is away, and `null` only for a device that never connected since hub migration `0090_device_presence_kept` (a
+device is away, and `null` only for a device that never connected since hub migration `0091_device_presence_kept` (a
 device that was offline when it ran has no stored time until it connects again; `device_presence.disconnected_at`,
 02-data-model.md §2.1).
 

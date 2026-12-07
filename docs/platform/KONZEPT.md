@@ -1938,7 +1938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und Aufräumjobs), sind mit dieser Regel nicht abgeglichen: das entscheidet der Auftraggeber
   ([Offene Abweichungen](#d-offen)).
 - **Umsetzung:** teils – die letzte Kontaktzeit eines Geräts bleibt erhalten (`device_presence.disconnected_at`,
-  Migration `0090_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
+  Migration `0091_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
   [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet

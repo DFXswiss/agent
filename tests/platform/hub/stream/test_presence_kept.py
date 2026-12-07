@@ -1,5 +1,5 @@
 """U-HUB-stream (presence kept): the hub keeps a device's last contact time (02-data-model.md section 2.1
-`device_presence`, 03-api.md sections 6.2 and 12, migration 0090_device_presence_kept).
+`device_presence`, 03-api.md sections 6.2 and 12, migration 0091_device_presence_kept).
 
 A disconnect, the expiry job and a newer connection end a presence row without deleting it: every device list returns
 the last heartbeat as `last_seen_at` with `online` false, `null` only for a device without a stored contact, and every
