@@ -4893,6 +4893,112 @@ class A38MergeBaseApprovalTests(unittest.TestCase):
             msg=urls,
         )
 
+    def test_second_changed_workflow_reuses_the_merge_base_tree(self) -> None:
+        fake = FakeAPI()
+        fake.merge_base = MERGE_BASE
+        first = ".github/workflows/extra.yml"
+        second = ".github/workflows/test.yml"
+        wf = _workflow_yaml(["pytest"])
+        for path in (first, second):
+            fake.files[(MERGE_BASE, path)] = wf
+            fake.files[(BASE, path)] = wf
+            fake.files[(HEAD, path)] = wf + b"\n# pull request change\n"
+        for sha in (HEAD, BASE, MERGE_BASE):
+            fake.tree_paths[sha] = [first, second]
+        fake.files[(BASE, ".github/a38.json")] = json.dumps(
+            _policy(
+                exclusions=[
+                    {"workflow": first, "job": "pytest", "reason": "second copy of the suite"}
+                ]
+            )
+        ).encode()
+        urls: list[str] = []
+        orig = fake.request_fn
+
+        def request_fn(
+            method: str, url: str, body: bytes | None = None
+        ) -> tuple[int, Any, dict[str, str]]:
+            urls.append(url)
+            return orig(method, url, body)
+
+        fake.request_fn = request_fn  # type: ignore[method-assign]
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        for path in (first, second):
+            self.assertIn(
+                f"{path} bytes changed vs base; a maintainer must approve the current head",
+                result.reasons,
+            )
+        self.assertEqual(
+            len([url for url in urls if f"/git/trees/{MERGE_BASE}" in url]),
+            1,
+            msg=urls,
+        )
+
+    def test_invalid_head_workflow_is_a_problem_beside_its_bytes_change(self) -> None:
+        fake = FakeAPI()
+        path = ".github/workflows/test.yml"
+        fake.files[(HEAD, path)] = b"name: test\non: [push]\njobs: []\n"
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(result.ok)
+        self.assertIn(f"{path} jobs must be a mapping", result.reasons)
+        self.assertIn(
+            f"{path} bytes changed vs base; a maintainer must approve the current head",
+            result.reasons,
+        )
+        self.assertIn(
+            "policy classifies workflow jobs absent from the current head",
+            result.reasons,
+        )
+
+    def test_invalid_base_policy_still_compares_pr_guard_config_with_the_merge_base(self) -> None:
+        fake = FakeAPI()
+        fake.merge_base = MERGE_BASE
+        path = ".github/pr-guard.json"
+        base_config = json.dumps(_pr_guard_config()).encode()
+        fake.files[(BASE, ".github/a38.json")] = b'{"schema":"nope"}'
+        fake.files[(HEAD, path)] = json.dumps(
+            _pr_guard_config(enforce=["integration"])
+        ).encode()
+        fake.files[(MERGE_BASE, path)] = base_config
+        fake.files[(BASE, path)] = base_config
+        urls: list[str] = []
+        orig = fake.request_fn
+
+        def request_fn(
+            method: str, url: str, body: bytes | None = None
+        ) -> tuple[int, Any, dict[str, str]]:
+            urls.append(url)
+            return orig(method, url, body)
+
+        fake.request_fn = request_fn  # type: ignore[method-assign]
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(result.ok)
+        self.assertTrue(
+            any("maintainer config error" in r for r in result.reasons),
+            msg=result.reasons,
+        )
+        # Without a readable policy no workflow is compared, so the merge base
+        # serves only the pr-guard.json comparison.
+        self.assertTrue(
+            any(MERGE_BASE in url and "pr-guard.json" in url for url in urls),
+            msg=urls,
+        )
+        self.assertFalse(
+            any(f"/git/trees/{MERGE_BASE}" in url for url in urls),
+            msg=urls,
+        )
+
+    def test_open_snapshot_without_default_branch_fails_closed(self) -> None:
+        from dataclasses import replace
+
+        fake = FakeAPI()
+        api = fake.api()
+        snapshot = replace(a38_guard.fetch_pull(api, REPO, 1), default_branch="")
+        with self.assertRaisesRegex(
+            GuardError, "pull repository default_branch missing or invalid"
+        ):
+            assess_pull(api, REPO, 1, pull=snapshot)
+
 
 class A38WorkflowInventoryTests(unittest.TestCase):
     def _blob_fixture(
