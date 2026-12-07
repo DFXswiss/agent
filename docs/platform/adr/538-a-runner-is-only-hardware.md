@@ -216,6 +216,19 @@ sentence names devices of an organization itself, that sentence holds.
       the parameters and results are sealed between the session's guest and the guest of the VM that executes them,
       once the work, test and browser VMs have a boot key (a step of P7, as for the workspace mirror), and the runner
       keeps what it needs to act on the VM (kind, size, scope, IDs, times, exit state).
+    - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
+      guest, which reads the parameters and the workspace anyway and whose rules the hub and the runner already rely on
+      (ADR-094): the size of the VM from the `agent-resources` declaration of the script in the workspace
+      ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the refusal of `agent a38 run` for a public
+      repository ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`) and the
+      hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
+      ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`). The guest hands the runner the outcome as
+      metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
+      acts on that; it no longer reads the script or the command. The facts these checks need from GitHub (whether a
+      repository is public, whether the Review 1 comment of the head exists) come from the central executor, which
+      runs the GitHub reads from P4. Residual: a compromised guest can skip these checks for its own sessions; they
+      save cost and order work, they protect no secret, and the size stays bounded by the runner's own limits per
+      task and device.
     - The `browser.action` event of every browser step (action, target, typed text - masked for a password field -,
       URL, title and the picture of the page; `workvm/browser.py` `_action_event`) is built by the runner and sealed
       under the workgroup key today. It is one more function that needs the workgroup key on the runner (the list
@@ -224,6 +237,10 @@ sentence names devices of an organization itself, that sentence holds.
     - Task operations (`human.question`, `human.approval`, `person.request`, `task.complete`, `task.set_title`,
       `task.mode`) act on no VM. Their text is session content and takes the path of the session's events: sealed
       under the session key by the guest, written by the party D-538-3 names; the runner sees the type and the IDs.
+      The check of the quote of `task.mode` against the person's verified prompt (ADR-098 §3, "The quote is checked on
+      the device", `modes/quote.py`) opens that prompt with the workgroup key: it is one more function of the list
+      above and moves to the party D-538-3 names for checking a prompt's author signature (B2), which holds the
+      verified prompt; the runner gets only the outcome (accepted, or `mode_not_instructed`).
     - `mac.*`: a dedicated Mac is a box of its own, which the runner reaches over SSH as `agentctl`
       ([17-dedicated-mac.md](../spec/17-dedicated-mac.md)); it is no VM, runs no guest and gets no boot key in P7.
       The commands a session runs there, their output and the mirrored workspace pass the runner process in
@@ -467,7 +484,10 @@ path is removed only after every running session moved over by itself.
    platform read tools answered by the central executor under the session key; a boot key for the guests of the work,
    test and browser VMs; with it the sealed workspace mirror, the sealed logs of test runs and work VM jobs, the
    sealed parameters and results of `workvm.*`, `test.run`, `browser.*` and `subagent.*`, and the `browser.action`
-   record built by the browser VM's guest; and the text of the task operations on the path of the session's events.
+   record built by the browser VM's guest; the checks of that content in the session's guest instead of the runner
+   (the size declaration of ADR-390 and the holds of ADR-552 and ADR-655, their outcome handed to the runner as
+   metadata); and the text of the task operations on the path of the session's events, with the quote check of
+   `task.mode` at the party that verifies the prompt.
    P7 is done only with these steps. The content of `mac.*` on a dedicated Mac is not part of P7 (section 4a).
 
 ### 8. Threat model
@@ -587,7 +607,9 @@ path is removed only after every running session moved over by itself.
   session's guest and the executing VM's guest once those VMs have a boot key; the `browser.action` record, built by
   the browser VM's guest and written as an event by the party that writes the session's events (with (a) the central
   executor, with (b) the guest with its per-boot signing key); and the text of the task operations, on the same
-  path as the session's events. Until then the runner reads them, the same residual of section 8. The content of
+  path as the session's events, with the quote check of `task.mode` (ADR-098 §3) at the party that checks the
+  prompt's author signature (with (a) the central executor; with (b) this decision names that party as well). The checks the runner makes on the sealed
+  content today (ADR-390, ADR-552, ADR-655) move into the session's guest (section 4a). Until then the runner reads them, the same residual of section 8. The content of
   `mac.*` on a dedicated Mac is not placed by this decision: it is the named residual of section 4a with a step of
   its own. Recommendation: (a), because it
   needs no new key in the guest beyond the session key and keeps every reader's verification rules as they are apart
