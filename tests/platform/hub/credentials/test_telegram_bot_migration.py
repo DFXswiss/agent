@@ -1,4 +1,4 @@
-"""Migration `0087_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
+"""Migration `0088_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
 fresh database; the change notices know the kind `telegram_bot`, the device requests the kind `telegram.link`; a user
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
 bot per user and one user per bot - a second user with the same `bot_id` is refused by the database - with the
@@ -20,7 +20,7 @@ from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEM = "0087_telegram_bot"
+STEM = "0088_telegram_bot"
 ALICE = "0190f0f0-0000-7000-8000-0000000000a1"
 BOB = "0190f0f0-0000-7000-8000-0000000000b1"
 DEVICE = "0190f0f0-0000-7000-8000-0000000000d1"
@@ -50,7 +50,7 @@ def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: in
 
 def test_the_migration_follows_the_last_one_on_develop() -> None:
     stems = [item.stem for item in load_migrations()]
-    assert stems[stems.index(STEM) - 1] == "0086_child_prompt_item"
+    assert stems[stems.index(STEM) - 1] == "0087_agents_alongside"
 
 
 def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_path: Path) -> None:

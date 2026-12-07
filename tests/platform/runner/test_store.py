@@ -428,7 +428,7 @@ TABLES = {
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
-    # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0074_telegram)
+    # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0075_telegram)
     "telegram_poll": [
         "owner_id",
         "session_id",

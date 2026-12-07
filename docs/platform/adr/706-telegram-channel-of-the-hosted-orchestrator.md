@@ -58,7 +58,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
   the end-to-end notice (§5). One record per user (not a kind with several records).
 - `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
-  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0087_telegram_bot`):
+  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0088_telegram_bot`):
   a bot can serve one user only – the same `bot_id` of another user is `409 id_conflict` with `detail.reason`
   `bot_in_use` (a reason of that error code, not an error code of its own; the agent tool names it `bot_in_use`), so
   two users' data never meet in one bot. A device's write of the record (the link, §3) keeps the stored `bot_id`;
@@ -121,7 +121,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 5. Outbound: the mirror, and the end-to-end notice
 - The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
   text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. It keeps
-  one row per message and chat with the number of parts sent (runner migration `0074_telegram`, tables
+  one row per message and chat with the number of parts sent (runner migration `0075_telegram`, tables
   `runner.telegram_poll`, `runner.telegram_update`, `runner.telegram_out`, `runner.telegram_notice`;
   [05-runner.md](../spec/05-runner.md) §17.8) and reads the text at send time from the session's local event drafts;
   the runner tables hold no text.
@@ -203,10 +203,10 @@ here.
 ## Consequences
 
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
-  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0087_telegram_bot`.
+  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0088_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
-  reconcile step, the link, the inbound and the mirror; runner migration `0074_telegram`).
+  reconcile step, the link, the inbound and the mirror; runner migration `0075_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.
 - Web: the settings section "Telegram" and the mark "via Telegram".
