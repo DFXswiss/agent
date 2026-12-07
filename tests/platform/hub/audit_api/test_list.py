@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -21,6 +22,7 @@ from agent_hub.audit.query import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from tests.platform.contracts.audit_details import valid_detail
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -34,9 +36,11 @@ def add(
     org: str | None = None,
     at: datetime | None = None,
     account: bool = False,
+    agent: UUID | None = None,
     **ids: str,
 ) -> int:
-    """One audit row of the org (`mine` unless `org`; none for an `account` row) at `at` (default now); its `seq`."""
+    """One audit row of the org (`mine` unless `org`; none for an `account` row) at `at` (default now), written by a
+    request of `agent` if given; its `seq`."""
     with watch.hub.pool.connection() as connection:
         stored = append_audit(
             connection,
@@ -53,6 +57,7 @@ def add(
                 target_kind="test",
                 target_id=action,
                 detail=valid_detail(action),
+                agent_id=agent,
             ),
         )
     return stored.seq
@@ -229,9 +234,10 @@ def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
     assert response.json() == {"rows": [], "next_before": None}
 
 
-def plan(watch: Watch, clauses: list[str], params: list[Any]) -> str:
-    """The plan of a page of `hub.audit` with `clauses` and a one-minute window 30 days back."""
-    watch.desk.execute("ANALYZE hub.audit")
+def plan(watch: Watch, owner: psycopg.Connection[Any], clauses: list[str], params: list[Any]) -> str:
+    """The plan of a page of `hub.audit` with `clauses` and a one-minute window 30 days back, on the statistics of the
+    rows written so far (`ANALYZE` needs the owner of the table)."""
+    owner.execute("ANALYZE hub.audit")
     start = watch.now() - timedelta(days=30)
     window = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
     window.apply(clauses, params)
@@ -244,22 +250,25 @@ def plan(watch: Watch, clauses: list[str], params: list[Any]) -> str:
         )
 
 
-def test_the_time_window_has_its_indexes(watch: Watch) -> None:
+def test_the_time_window_has_its_indexes(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """A window in the past is found by `at` (migration 0083_audit_time_window), not by walking every newer row."""
     now = watch.now()
     for hour in range(24 * 60, 0, -1):  # sixty days of the org's audit, one row an hour
         add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour))
-    found = plan(watch, ["org_id = %s"], [UUID(watch.mine.id)])
+    found = plan(watch, owner, ["org_id = %s"], [UUID(watch.mine.id)])
     assert "audit_org_at" in found, found
 
 
-def test_the_time_window_of_the_account_audit_has_its_indexes(watch: Watch) -> None:
-    """The account audit finds a window in the past by `at` through both of its indexes (`ACCOUNT_ROWS`)."""
+def test_the_time_window_of_the_account_audit_has_its_indexes(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """The account audit finds a window in the past by `at` through both of its indexes (`ACCOUNT_ROWS`): the user's
+    own rows through `audit_actor_at`, the rows of the user's agent through `audit_agent_at`."""
     now = watch.now()
-    for hour in range(24 * 60, 0, -1):  # sixty days of the user's account audit, one row an hour
-        add(watch, "auth.login", watch.admin, account=True, at=now - timedelta(hours=hour))
     user = UUID(watch.admin.id)
-    found = plan(watch, [ACCOUNT_ROWS], [user, user])
+    agent = stored_agent(watch.hub, user).agent_id
+    for hour in range(24 * 60, 0, -1):  # sixty days of the user's account audit and of the agent, one row an hour each
+        add(watch, "auth.login", watch.admin, account=True, at=now - timedelta(hours=hour))
+        add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour), agent=agent)
+    found = plan(watch, owner, [ACCOUNT_ROWS], [user, user])
     assert "audit_actor_at" in found, found
     assert "audit_agent_at" in found, found
 
