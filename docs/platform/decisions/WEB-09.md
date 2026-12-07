@@ -45,8 +45,8 @@ GitHub connect, workgroup settings, operation cards and the Operations tab, suba
    empty). The newest verified event wins by its signed header (`ts`, then the event ID), as the runner decides
    (ADR-039); a new event is signed at least one millisecond after the latest signed one, also one under an epoch the
    user holds no key of, so it wins also when the browser's clock is behind; an event signed more than 120 seconds
-   after the hub received it counts nowhere, as at the runner, and a save after one that far ahead of the browser's
-   clock is refused (`time_skew`); a body that does not fit the contract is reported and the defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit
+   after the hub received it (a frame of the live stream: after the browser's clock) counts nowhere, as at the runner,
+   and a save after one that far ahead of the browser's clock is refused (`time_skew`); a body that does not fit the contract is reported and the defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit
    warning ("show the newer settings" / "save mine anyway"); a save checks again right before sealing
    (`settings_conflict`, client only). Readers see the values without any control (06-web.md §1).
 10. **Operation cards.** `ui/chat-items/operation.params.tsx` renders the card (`ui/chat-items/operation/Card.tsx`,

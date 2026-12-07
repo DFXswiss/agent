@@ -14,9 +14,10 @@ when that event was signed before another one the device had already handled (a 
 row keeps it, while the web client and the tool show the later-signed one, until an event signed after the row's
 arrives - which every writer's next save is, since it signs after the latest signed event of the scope.
 
-The signed `ts` counts only within the request window of the hub: an event signed more than `FUTURE_S` (120) seconds
-after the hub received it (`received_at`) is refused (`time_skew`, `signed_in_time`), so no event wins by a time ahead
-of the clocks; the web client and the tool leave such an event out as well.
+The signed `ts` counts only within the request window of the hub (`TIME_WINDOW_S`, 120 seconds): an event signed more
+than that after the hub received it (`received_at`) is refused (`time_skew`, `signed_in_time`), so no event wins by a
+time ahead of the clocks; the web client and the tool leave such an event out as well. A row kept before this rule
+whose `ts` is more than the window ahead of the database clock gives way to the next event, whatever its signed time.
 
 Without any verified event a workgroup has the defaults: no repository list, no protected branch (ADR-079 section 3,
 A17: GitHub's own branch protection applies; a workgroup may set its own list), pull requests as drafts.
@@ -43,11 +44,10 @@ from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.rules import DEFAULT_PROTECTED
 from agent_runner.operations.stored import open_stored
+from agent_runner.sync.http import TIME_WINDOW_S
 
 INVALID = "settings_invalid"
 TIME_SKEW = "time_skew"
-FUTURE_S = 120
-"""Seconds a settings event may be signed after the hub received it (the request window of the hub)."""
 KEYS = frozenset({"repositories", "protected_branches", "pr_draft_default"})
 OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
@@ -150,13 +150,13 @@ def parse(body: Mapping[str, object]) -> WorkgroupSettings:
 
 
 def signed_in_time(ts: object, received_at: object) -> bool:
-    """True when the signed `ts` is at most `FUTURE_S` seconds after `received_at`, the time the hub received the
+    """True when the signed `ts` is at most `TIME_WINDOW_S` seconds after `received_at`, the time the hub received the
     event (module docstring); a time that does not parse is not in time."""
     try:
         signed, received = parse_time(ts), parse_time(received_at)
     except CryptoError:
         return False
-    return signed <= received + timedelta(seconds=FUTURE_S)
+    return signed <= received + timedelta(seconds=TIME_WINDOW_S)
 
 
 async def keep(
@@ -170,15 +170,18 @@ async def keep(
     sealed: Mapping[str, object],
 ) -> bool:
     """Store the event when its signed header (`ts`, then the event ID) is later than the stored one of its
-    workgroup; True when it was stored."""
+    workgroup, or when the stored one was signed more than `TIME_WINDOW_S` seconds ahead of the database clock (a row
+    kept before the window applied, module docstring); True when it was stored."""
     cur = await conn.execute(
         "INSERT INTO runner.workgroup_settings (wg_id, org_id, event_id, scope_seq, author_sig, sealed)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id) DO UPDATE SET org_id = EXCLUDED.org_id,"
         " event_id = EXCLUDED.event_id, scope_seq = EXCLUDED.scope_seq, author_sig = EXCLUDED.author_sig,"
         " sealed = EXCLUDED.sealed"
         " WHERE (EXCLUDED.sealed -> 'header' ->> 'ts', EXCLUDED.event_id)"
-        " > (runner.workgroup_settings.sealed -> 'header' ->> 'ts', runner.workgroup_settings.event_id)",
-        (wg_id, org_id, event_id, scope_seq, author_sig, Jsonb(dict(sealed))),
+        " > (runner.workgroup_settings.sealed -> 'header' ->> 'ts', runner.workgroup_settings.event_id)"
+        " OR (runner.workgroup_settings.sealed -> 'header' ->> 'ts')::timestamptz"
+        " > now() + make_interval(secs => %s)",
+        (wg_id, org_id, event_id, scope_seq, author_sig, Jsonb(dict(sealed)), TIME_WINDOW_S),
     )
     return cur.rowcount == 1
 

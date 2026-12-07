@@ -300,6 +300,29 @@ def test_a_settings_event_signed_ahead_of_its_receipt_is_refused_and_audited(rig
     run(rig, body)
 
 
+def test_a_row_kept_before_the_window_and_signed_far_ahead_gives_way_to_the_next_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # a row the scope order kept before the window applied, signed far ahead of every clock
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        async with env.pool.connection() as conn:
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=ahead["header"]["id"], scope_seq=1, author_sig=SIG, sealed=ahead
+            )
+        assert stored is True
+        env.world.add_event(WG, 1, ahead, received_at="2026-11-21T12:10:00.000Z")
+        assert await pull(env) == 1  # position 1 is refused now (`time_skew`); the row stays until the next event
+        assert (await stored_settings(env))[1] == [(ahead["header"]["id"], 1)]
+        later = settings_event(env, "later", "2026-11-21T12:20:00.000Z", STRICT)
+        env.world.add_event(WG, 2, later, received_at="2026-11-21T12:20:00.000Z")
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
 def test_the_signed_time_may_be_up_to_two_minutes_after_the_receipt() -> None:
     received = "2026-11-21T12:20:00.000Z"
     assert settings.signed_in_time("2026-11-21T12:22:00.000Z", received)

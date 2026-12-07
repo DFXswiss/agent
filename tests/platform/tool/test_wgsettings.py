@@ -15,6 +15,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.sync.http import TIME_WINDOW_S
 
 from .conftest import Tool
 from .hubfake import HubFake, User, now_ms_text
@@ -185,7 +186,7 @@ def test_a_new_settings_event_is_signed_now_or_after_the_newest() -> None:
 
 
 def test_no_settings_event_is_signed_after_one_two_minutes_or_more_ahead_of_the_clock() -> None:
-    for newest in (now_ms_text(timedelta(seconds=wgsettings.FUTURE_S + 1)), "9999-12-31T23:59:59.999Z"):
+    for newest in (now_ms_text(timedelta(seconds=TIME_WINDOW_S + 1)), "9999-12-31T23:59:59.999Z"):
         with pytest.raises(PlatformError) as refused:
             wgsettings.signed_after(newest)
         assert (refused.value.code, refused.value.fields) == ("hub_refused", {"hub_error": "time_skew"})

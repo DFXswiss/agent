@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { formatTime, parseTime } from '../../../src/core/encoding/time';
+import { WINDOW_SECONDS } from '../../../src/core/net/responseCheck';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { EventEntry } from '../../../src/core/store/slices/events';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -12,7 +13,6 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import {
   checkBody,
   DEFAULTS,
-  FUTURE_S,
   mergeValues,
   parseSettings,
   REPO_RE,
@@ -272,9 +272,22 @@ describe('saveSettings', () => {
     expect(signedInTime('2026-11-21T12:00:00.000Z', 'yesterday')).toBe(false);
   });
 
+  it('bounds an event of the live stream, which carries no receipt time, by this clock', async () => {
+    const t = await taskWorld();
+    const ahead = formatTime(Date.now() + 86_400_000);
+    putEvents(t.store, t.wg, [
+      entry(t, 1, VALID),
+      entry(t, 2, { ...VALID, repositories: [] }, 'verified', 'settings.workgroup', ahead),
+    ]);
+    expect(selectCurrent(t.wg)(t.store.getState())).toMatchObject({ seq: 1, settings: VALID });
+    const now = parseTime('2026-11-21T12:20:00.000Z');
+    expect(signedInTime('2026-11-21T12:22:00.000Z', null, now)).toBe(true);
+    expect(signedInTime('2026-11-21T12:22:00.001Z', null, now)).toBe(false);
+  });
+
   it('refuses a save after an event two minutes or more ahead of this clock', async () => {
     const t = await taskWorld();
-    const ahead = formatTime(t.clock.now + FUTURE_S * 1000);
+    const ahead = formatTime(t.clock.now + WINDOW_SECONDS * 1000);
     putEvents(t.store, t.wg, [{ ...entry(t, 1, VALID, 'verified', 'settings.workgroup', ahead), receivedAt: ahead }]);
     const base = orderOf(selectCurrent(t.wg)(t.store.getState()));
     await expect(saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base })).rejects.toMatchObject({

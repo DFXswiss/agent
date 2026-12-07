@@ -110,13 +110,13 @@ describe('workgroup settings', () => {
     expect(await screen.findByTestId('wg-settings.saved')).toBeVisible();
     // another writer's event, signed after the own one but at a lower position than the own (41): the form follows it
     const theirs = { ...SAVED, repositories: ['their/repo'] };
-    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 9, theirs, '2099-01-01T00:00:00.000Z')]));
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 9, theirs, '2026-11-21T12:30:00.000Z')]));
     expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('their/repo');
     fireEvent.change(screen.getByTestId('wg-settings.repositories'), { target: { value: 'mine/again' } });
     // an event signed before the shown one changes nothing, whatever its position
     act(() => putEvents(t.store, t.wg, [settingsEvent(t, 50, SAVED)]));
     expect(screen.queryByTestId('wg-settings.conflict')).toBeNull();
-    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 10, SAVED, '2099-01-01T00:00:01.000Z')]));
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 10, SAVED, '2026-11-21T12:30:01.000Z')]));
     expect(screen.getByTestId('wg-settings.conflict')).toBeVisible();
     expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('mine/again');
   });

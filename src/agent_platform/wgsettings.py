@@ -6,11 +6,12 @@ signed by the user (`POST /v1/events`); the newest verified one wins by its sign
 never by the hub's `scope_seq`, as the runner decides (ADR-039); a body that does not fit the contract counts as
 `invalid` and the defaults apply. A new event is signed at least one millisecond after the latest signed one of the
 scope, also one under an epoch this user holds no key of, so it wins also when this device's clock is behind the one
-that wrote it. As the runner does, an event signed more than `FUTURE_S` (120) seconds after the hub received it is
-left out (`signed_in_time`), and a save is refused (`hub_refused`, `time_skew`) when the latest signed event is that
-far ahead of this device's clock. Writing needs `wg:write` (checked here against the verified log, and again by the
-hub). Repositories are `owner/name` (stored lower case, duplicates dropped, at most 500); an empty list allows every
-repository the user's GitHub connection reaches. Protected branch patterns: at most 100.
+that wrote it. As the runner does, an event signed more than the hub's request window (`TIME_WINDOW_S`, 120 seconds)
+after the hub received it is left out (`signed_in_time`), and a save is refused (`hub_refused`, `time_skew`) when the
+latest signed event is that far ahead of this device's clock. Writing needs `wg:write` (checked here against the
+verified log, and again by the hub). Repositories are `owner/name` (stored lower case, duplicates dropped, at most
+500); an empty list allows every repository the user's GitHub connection reaches. Protected branch patterns: at most
+100.
 
 - `repos list|allow|disallow --wg`: the list, and a change of it;
 - `wg settings --wg`: shows the settings, or with `--protected-branch` / `--pr-draft-default` sets them; the merge
@@ -35,10 +36,9 @@ from agent_platform.orgs import display_name, find_org
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.sync.http import TIME_WINDOW_S
 
 KIND = "settings.workgroup"
-FUTURE_S = 120
-"""Seconds a settings event may be signed after the hub received it (`agent_runner.operations.settings.FUTURE_S`)."""
 DEFAULT_PROTECTED: tuple[str, ...] = ()
 """No default (ADR-079 section 3): GitHub's own branch protection applies."""
 MAX_REPOSITORIES = 500
@@ -100,13 +100,15 @@ def _place(account: Account, wg: str) -> str:
 
 
 def signed_in_time(ts: object, received_at: object) -> bool:
-    """True when the signed `ts` is at most `FUTURE_S` seconds after `received_at`, the time the hub received the
-    event (module docstring); a time that does not parse is not in time."""
+    """True when the signed `ts` is at most `TIME_WINDOW_S` seconds after `received_at`, the time the hub received the
+    event (module docstring); a time that does not parse is not in time. The twin of
+    `agent_runner.operations.settings.signed_in_time`, which this tool does not import: that module needs the
+    database driver of the runner."""
     try:
         signed, received = parse_time(ts), parse_time(received_at)
     except CryptoError:
         return False
-    return signed <= received + timedelta(seconds=FUTURE_S)
+    return signed <= received + timedelta(seconds=TIME_WINDOW_S)
 
 
 def current(account: Account, wg: str) -> dict[str, Any]:
@@ -146,13 +148,13 @@ def current(account: Account, wg: str) -> dict[str, Any]:
 
 def signed_after(newest: str | None) -> str:
     """The time to sign a new settings event at: now, but at least one millisecond after `newest` (module docstring);
-    `hub_refused` with `time_skew` when that is more than `FUTURE_S` seconds ahead of this device's clock, as readers
-    would leave such an event out."""
+    `hub_refused` with `time_skew` when that is `TIME_WINDOW_S` seconds or more ahead of this device's clock, as
+    readers would leave such an event out."""
     now = datetime.now(UTC)
     if newest is None:
         return format_time(now)
     latest = parse_time(newest)
-    if latest >= now + timedelta(seconds=FUTURE_S):
+    if latest >= now + timedelta(seconds=TIME_WINDOW_S):
         raise PlatformError("hub_refused", hub_error="time_skew")
     return format_time(max(now, latest + timedelta(milliseconds=1)))
 
