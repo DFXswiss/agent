@@ -12,7 +12,7 @@ import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
-import { listOwnKeys, ownKeys } from '../../../src/core/credentials/records';
+import { currentKey, listOwnKeys, ownKeys, putCredential, sealingKey } from '../../../src/core/credentials/records';
 import { credentialKey, formerAgentKey, selfWrapperKey } from '../../../src/core/github/connection';
 import { ownCredentialKey } from '../../../src/core/jobs/catch-up';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
@@ -38,10 +38,19 @@ import { verifyPlatformLog } from '../../../src/core/log/platform';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { Prefs } from '../../../src/core/account/prefs';
 import { createStore } from '../../../src/core/store';
-import { setSession } from '../../../src/core/store/slices/me';
+import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
-import { API_KEY, credWorld, type CredWorld, LOGIN_TOKEN, MAILBOX, seed, SUBSCRIPTION } from '../credentials/world';
+import {
+  API_KEY,
+  credWorld,
+  type CredWorld,
+  LOGIN_TOKEN,
+  MAILBOX,
+  seed,
+  selfWrap,
+  SUBSCRIPTION,
+} from '../credentials/world';
 
 /** The epoch start of the world's CK_1 self-wrap (`credWorld`). */
 const START = Date.parse('2026-11-21T11:00:00.000Z');
@@ -565,7 +574,7 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     return { t, bot };
   }
 
-  it("takes the active agent's epoch as the user's own, never one of a stranger or of a removed agent", async () => {
+  it("takes the active agent's epoch as the user's own, a removed agent's only up to the user's newest", async () => {
     const { t, bot } = await withAgent();
     const stranger = await actor('stranger wrapper');
     const key2 = Secret.of(new Uint8Array(32).fill(2));
@@ -579,7 +588,8 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     expect(await credentialKey(t.context, t.me.id, t.me.identity, 3)).toBeNull();
     // the agent stored a record under its epoch
     await seed(t, 'anthropic_api_key', API_KEY, { author: bot, key: key2, epoch: 2 });
-    // removed: its epoch is the user's no more, only for opening; the stranger's never
+    // removed: its epoch 2 is above the user's newest own epoch 1, so it opens nothing (ADR-082 section 9.15); the
+    // stranger's never
     await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }], { ts: AFTER });
     setLog(t.store, t.org, t.world.log!);
     ensureOrg(t.store, 'an org not verified yet');
@@ -587,40 +597,147 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     expect(formerAgentKey(t.store, t.me.id, stranger.id)).toBeNull();
     expect((await ownKeys(t.context, t.me.id, t.me.identity)).map((k) => k.epoch)).toEqual([1]);
     const listed = await listOwnKeys(t.context, t.me.id, t.me.identity);
-    expect(listed.opening.map((k) => k.epoch)).toEqual([2, 1]);
+    expect(listed.opening.map((k) => k.epoch)).toEqual([1]);
+    expect(listed.beyond).toEqual([2]);
     expect(listed.listed).toBe(3);
     expect(await ownCredentialKey(jobContext(t), t.me.id, t.me.identity)).toMatchObject({ epoch: 1 });
-    expect(await credentialKey(t.context, t.me.id, t.me.identity, 2)).not.toBeNull();
+    expect(await credentialKey(t.context, t.me.id, t.me.identity, 2)).toBeNull();
     expect(await credentialKey(t.context, t.me.id, t.me.identity, 3)).toBeNull();
-    // the rotation its removal owes opens the record and re-encrypts it, signed by the user, under a new epoch
+    // a self-wrap of a later epoch that does not verify raises no bound
+    const unsigned = { ...(await selfWrap(t, 5, key2, null)), sig: 'AAAA' };
+    t.client.on('GET /v1/wraps', () => ({ wraps: [...t.hub.wraps, unsigned] }));
+    expect(await credentialKey(t.context, t.me.id, t.me.identity, 2)).toBeNull();
+    t.client.on('GET /v1/wraps', () => ({ wraps: t.hub.wraps }));
+    // the rotation its removal owes deletes the record under epoch 2 (it opens for no reader) and re-signs nothing
     t.hub.epoch = 3;
     const handled = new Set<string>();
     expect(await rotateCredentialKey(t.context, handled)).toEqual({
       status: 'rotated',
       epoch: 4,
-      records: 1,
-      dropped: 0,
+      records: 0,
+      dropped: 1,
     });
-    const header = t.hub.rotations[0]!.records[0]!.header as Record<string, unknown>;
-    expect([header.epoch, header.author]).toEqual([4, t.me.id]);
+    expect(t.hub.records.size).toBe(0);
     expect(await rotateCredentialKey(t.context, handled)).toBeNull();
+    // the user's epoch 4 is above it: epoch 2 opens again for what is still sealed under it
+    expect((await listOwnKeys(t.context, t.me.id, t.me.identity)).opening.map((k) => k.epoch)).toEqual([4, 2, 1]);
+    expect(await credentialKey(t.context, t.me.id, t.me.identity, 2)).not.toBeNull();
     t.client.on('GET /v1/wraps', () => ({ wraps: [] }));
-    expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toEqual({ keys: [], opening: [], listed: 0 });
+    expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toEqual({
+      keys: [],
+      opening: [],
+      beyond: [],
+      listed: 0,
+      userEpoch: 0,
+    });
     // a blocked log names no former agent
     blockOrg(t.store, t.org, { code: 'log_chain', stored: null, served: null, lh: null });
     expect(formerAgentKey(t.store, t.me.id, bot.id)).toBeNull();
   });
 
-  it('rotates when only a former agent wrapped the current key (an unknown epoch start fails closed)', async () => {
+  it('builds on no epoch only a former agent wrapped: without an own epoch nothing rotates', async () => {
     const { t, bot } = await withAgent();
     const key2 = Secret.of(new Uint8Array(32).fill(2));
     t.hub.wraps.splice(0, t.hub.wraps.length, await agentSelfWrap(t, bot, 2, key2));
     await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }], { ts: BEFORE });
     setLog(t.store, t.org, t.world.log!);
     t.hub.epoch = 2;
-    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 3 });
-    t.hub.wraps.splice(0, t.hub.wraps.length);
+    expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toMatchObject({ keys: [], opening: [], beyond: [2] });
     expect(await rotateCredentialKey(t.context)).toBeNull();
+    expect(t.hub.rotations).toEqual([]);
+  });
+
+  it("waits while a log is blocked when the current epoch is one only the user's agent wrapped", async () => {
+    const { t, bot } = await withAgent();
+    const key2 = Secret.of(new Uint8Array(32).fill(2));
+    t.hub.wraps.push(await agentSelfWrap(t, bot, 2, key2));
+    await seed(t, 'anthropic_api_key', API_KEY);
+    t.hub.epoch = 2;
+    const holder = await actor('holder of the agent epoch');
+    const me = (orgs: { org_id: string }[]) => () => ({
+      user_id: t.me.id,
+      orgs,
+      cred_holders: { epoch: 2, devices: [holder.id] },
+    });
+    // the log of another org of the user is blocked: it may revoke the agent, so its epoch 2 is no verdict yet
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    t.client.on('GET /v1/me', me([{ org_id: t.org }, { org_id: 'a blocked org' }]));
+    expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toMatchObject({ beyond: [], userEpoch: 1 });
+    expect(await rotateCredentialKey(t.context)).toBeNull();
+    expect(t.hub.rotations).toEqual([]);
+    // with every log verified the agent is active: the rotation builds on its epoch
+    t.client.on('GET /v1/me', me([{ org_id: t.org }]));
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 3 });
+  });
+
+  it("seals nothing under an epoch only the user's agent wrapped while a log is blocked", async () => {
+    const { t, bot } = await withAgent();
+    const key2 = Secret.of(new Uint8Array(32).fill(2));
+    t.hub.wraps.push(await agentSelfWrap(t, bot, 2, key2));
+    t.hub.epoch = 2;
+    const org = (id: string) => ({ org_id: id, default_wg: `${id} wg`, private: false, role: 'member', name: id });
+    setProfile(t.store, { orgs: [org(t.org), org('a blocked org')] });
+    // the log of another org of the user is blocked: it may revoke the agent, so no record goes under its epoch 2
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    const owned = await listOwnKeys(t.context, t.me.id, t.me.identity);
+    expect([owned.keys[0]!.epoch, owned.userEpoch]).toEqual([2, 1]);
+    const refused = async (run: () => unknown) => {
+      try {
+        await run();
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+      return 'none';
+    };
+    expect(await refused(() => sealingKey(t.store, owned))).toBe('epoch_stale');
+    expect(await refused(() => currentKey(t.context, t.me.id, t.me.identity))).toBe('epoch_stale');
+    expect(await refused(() => putCredential(t.context, 'anthropic_api_key', API_KEY))).toBe('epoch_stale');
+    expect(t.client.of('PUT /v1/me/credentials/anthropic_api_key')).toEqual([]);
+    // an epoch the user wrapped itself needs no verdict: with a blocked log the user's own newest epoch is built on
+    expect(sealingKey(t.store, { keys: owned.keys.slice(1), userEpoch: 1 }).epoch).toBe(1);
+    // with every log verified the agent is active: records go under its epoch
+    setProfile(t.store, { orgs: [org(t.org)] });
+    expect(sealingKey(t.store, owned).epoch).toBe(2);
+    expect(await putCredential(t.context, 'anthropic_api_key', API_KEY)).toBe(1);
+    expect(t.hub.records.get('anthropic_api_key')!.record.header.epoch).toBe(2);
+  });
+
+  it("deletes a record under an epoch a removed agent wrapped above the user's newest, never re-signs it", async () => {
+    const { t, bot } = await withAgent();
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }], { ts: BEFORE });
+    setLog(t.store, t.org, t.world.log!);
+    // after its removal, with the removed agent's key: a self-wrap of a new epoch and a record of a high version
+    const key5 = Secret.of(new Uint8Array(32).fill(5));
+    t.hub.wraps.push(await agentSelfWrap(t, bot, 5, key5));
+    await seed(t, 'mailbox', MAILBOX, { author: bot, key: key5, epoch: 5, version: 900 });
+    await seed(t, 'anthropic_api_key', API_KEY);
+    t.hub.epoch = 5;
+    const own = await listOwnKeys(t.context, t.me.id, t.me.identity);
+    expect([own.opening.map((k) => k.epoch), own.beyond]).toEqual([[1], [5]]);
+    // its removal is older than the user's epoch: nothing is owed
+    expect(await rotateCredentialKey(t.context)).toBeNull();
+    // a holder the hub names makes the rotation owed; while the log of another org of the user is blocked, epoch 5 is
+    // no verdict yet: nothing is deleted or rotated
+    const holder = await actor('holder named by the hub');
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    t.client.on('GET /v1/me', () => ({
+      user_id: t.me.id,
+      orgs: [{ org_id: t.org }, { org_id: 'a blocked org' }],
+      cred_holders: { epoch: 1, devices: [holder.id] },
+    }));
+    expect(await rotateCredentialKey(t.context)).toBeNull();
+    expect([...t.hub.records.keys()].sort()).toEqual(['anthropic_api_key', 'mailbox']);
+    expect(t.hub.rotations).toEqual([]);
+    // with every log verified the record under epoch 5 is deleted, the user's re-signed
+    t.client.on('GET /v1/me', () => ({
+      user_id: t.me.id,
+      orgs: [{ org_id: t.org }],
+      cred_holders: { epoch: 1, devices: [holder.id] },
+    }));
+    expect(await rotateCredentialKey(t.context)).toEqual({ status: 'rotated', epoch: 6, records: 1, dropped: 1 });
+    const header = t.hub.rotations[0]!.records[0]!.header as Record<string, unknown>;
+    expect([header.kind, header.author, header.version, header.epoch]).toEqual(['anthropic_api_key', t.me.id, 2, 6]);
+    expect([...t.hub.records.keys()]).toEqual(['anthropic_api_key']);
   });
 });
 

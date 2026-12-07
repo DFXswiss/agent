@@ -2,7 +2,8 @@
 `contracts/changes/KOR-48.md`):
 
 - `GET /v1/workgroups/{wg}/pr-links?task&cursor&limit` (`wg:read`; `limit` 1-200, default 100, else `400`): the rows
-  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at}` newest first, `next_cursor` an opaque position;
+  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at}` newest first, `next_cursor`
+  an opaque position;
 - `POST /v1/workgroups/{wg}/pr-links {epoch, tag, sealed, task_id}` (`wg:write`, `403 forbidden` otherwise; the task
   in that workgroup, `404`; the current epoch only, `400 epoch_stale`): `201 {created: true, link}`, a tag linked
   under that epoch already `200 {created: false, link}`;
@@ -33,7 +34,9 @@ from agent_runner.crypto.log.state import WG
 
 from ..hubfake import HubFake, Json, Request, User, now_ms_text
 
-ROW_KEYS = ("epoch", "tag", "sealed", "task_id", "session_id", "linked_by", "created_at")
+ROW_KEYS = ("epoch", "tag", "sealed", "task_id", "session_id", "linked_by", "created_at", "outcome", "outcome_at")
+OPEN = {"outcome": None, "outcome_at": None}
+"""A link nothing was reported for (a person's link always)."""
 INVOLVED_KEYS = ("id", "task_id", "session_id", "user_id", "role", "sealed", "at")
 
 
@@ -67,9 +70,12 @@ def device_link(
     sealed: bool = True,
     session: str | None = None,
     adopted: bool = False,
+    outcome: str | None = None,
+    outcome_at: str | None = None,
 ) -> Json:
     """A link the device of the task registered under the workgroup's current epoch (`user` holds the key); `adopted`:
-    its session found the pull request open already (CI-02)."""
+    its session found the pull request open already (CI-02); `outcome`/`outcome_at`: what the device reported became
+    of it (PR-LINKS)."""
     row = hub.tasks[task]["task"]
     wg, org = row["wg_id"], row["org_id"]
     epoch = hub.orgs[org].log.state.epoch(WG, wg)
@@ -96,6 +102,8 @@ def device_link(
         "session_id": session,
         "linked_by": None,
         "created_at": now_ms_text(),
+        "outcome": outcome,
+        "outcome_at": outcome_at,
     }
     index(hub).rows.append(link)
     return link
@@ -185,7 +193,7 @@ def install(hub: HubFake) -> None:
         known = find(wg, str(body["epoch"]), body["tag"])
         if known is not None:
             return 200, {"created": False, "link": public(known)}
-        row = {"wg": wg, **body, "session_id": None, "linked_by": request.user, "created_at": now_ms_text()}
+        row = {"wg": wg, **body, "session_id": None, "linked_by": request.user, "created_at": now_ms_text(), **OPEN}
         found.rows.append(row)
         return 201, {"created": True, "link": public(row)}
 
