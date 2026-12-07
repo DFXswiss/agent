@@ -509,7 +509,8 @@ class AppTokens:
         repository, or no longer grants the permissions read from it) drops the kept installation and permissions of
         the repository (`forget`) and tries once more with fresh ones; refused again, the repository is `NotInstalled`
         - or GitHub's refusal of the permissions is passed on."""
-        for again in (False, True):
+        again = False
+        while True:  # the second attempt returns or raises
             if scope.repo is None:
                 number = installation if installation is not None else await self.first(jwt, app)
                 permissions, repositories = dict(META), None  # `GET /installation/repositories` needs no more
@@ -531,13 +532,13 @@ class AppTokens:
                         raise
                     self.forget(app, number, scope.repo)
                     if not again:
+                        again = True
                         continue
                     if kind == REFUSED_PERMISSIONS:
                         raise
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
                 return Grant(number, token, until, permissions)
-        raise AssertionError("unreachable: the second attempt returns or raises")  # pragma: no cover
 
     def forget(self, app: App, number: int, repo: str) -> None:
         """Drop the kept installation of `repo` and the kept permissions of installation `number`."""

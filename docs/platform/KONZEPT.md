@@ -1679,9 +1679,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-57"></a>
+<a id="e-59"></a>
 
-### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
 
 - **Datum:** 2026-12-04
 - **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-07)
 
-- [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57)
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: The GitHub Actions suites of a pull request in this repository (`test`, `platform-static`, `platform-web`, `platform-runner`) start for a head only once the defect-free Review 1 comment of exactly that head exists, decided by the guard's own `first_review_on_head_at`; until then the step `review 1` fails and the job that decides each workflow fails with it, never skipped and never green. The workflow `platform-review-hold` re-runs a held run once the comment exists, and the gate holds only while that workflow is active. Pushes to `develop` and `main` and the release pull request run everything as before.
 

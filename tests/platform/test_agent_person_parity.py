@@ -82,6 +82,12 @@ ALLOWED: dict[tuple[str, str], str] = {
         "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
         " exception for checks for humans"
     ),
+    # ADR-691 section 3: the run of a `ci.check` event belongs to the device that signed its first event
+    (
+        "agent_hub/events/store.py",
+        "SQL: SELECT 1 FROM hub.event WHERE kind = %s AND ref = %s AND (author_id <> %s OR task_id IS DISTINCT FROM %s)"
+        " LIMIT 1",
+    ): SIGNER + " (a CI run stays with the device that wrote its first event)",
     # ADR-465 decision 2: a py-spy capture of a platform process is the operator's own request
     ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
         "a profile of a guest's or the runner's process is taken only on a request the operator signed itself, so no"
