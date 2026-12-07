@@ -7,12 +7,14 @@
   user's `CK` by the logs (`403 device_not_assigned`); a plaintext `org_id` (a company account, KOR-47) is accepted
   for a `github.connect` of an admin of that org only (`403 forbidden`) and kept with the request; the same ID again
   is `replayed` when identical, else `409 id_conflict`; a new root request ends an active one of the same user, device,
-  kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side);
+  kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side); a follow-up is accepted only
+  while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online.
 
-`respond` seals a response of the request's device (the platform device's identity), `script` lets the device answer
+`respond` seals a response of the request's device (the platform device's identity; a final one answers the request's
+whole chain, as the hub's `end_chain`), `script` lets the device answer
 a new request at once, `opened` opens a request as the device does.
 """
 
@@ -80,6 +82,11 @@ def respond(hub: HubFake, request: str, body: object, *, final: bool = False, si
     envelope = seal_response(header, user.identity.kem_public(), body_json(body), device.sig)
     stored["responses"].append({"seq": header["seq"], "envelope": envelope, "created_at": now_ms_text()})
     stored["state"] = "answered" if final else "delivered"
+    if final:  # a final response to any request of a chain answers the whole chain, as the hub does
+        root = stored["follows"] or request
+        for other in relay(hub).requests.values():
+            if other["request_id"] == root or other["follows"] == root:
+                other["state"] = "answered"
 
 
 def opened(hub: HubFake, request: str) -> object:
@@ -147,7 +154,12 @@ def install(hub: HubFake) -> None:
         if follows:
             original = found.requests.get(cast(str, follows))
             place = (user.id, header["device"], header["kind"])
-            if original is None or (original["user"], original["device_id"], original["kind"]) != place:
+            if (
+                original is None
+                or (original["user"], original["device_id"], original["kind"]) != place
+                or original["follows"]
+                or original["state"] not in ACTIVE
+            ):
                 return 400, {"error": "params_invalid"}
         if header["device"] not in {row["device_id"] for row in eligible(hub, user.id)}:
             return 403, {"error": "device_not_assigned"}

@@ -1,0 +1,149 @@
+"""The owner of a pull request a session of another device created (spec 16 section 18.6, decisions D-12 and D-13).
+
+Every runner registers each pull request its sessions create at the hub (`contexts.prlinks`): an opaque tag
+`HMAC(pk_e, {number, repo})` and a sealed body under the workgroup key `WK_e` whose additional data binds the
+workgroup, epoch, tag, the task and the origin `device:<session_id>` (04-crypto.md section 4.11a). The hub sets the
+task and session of such a link itself from the registering device's own session and can neither compute a tag nor
+move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any device of the workgroup:
+
+1. for every workgroup the device is assigned to (`OrgBook.assignments`) - only those of the repository's
+   organization when the controller names it, so other organizations see no read rows - and every epoch of it whose
+   key the device holds (`runner.scope_key`, newest first) it computes the tag and asks
+   `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`;
+2. a link counts only when a session registered it (`session_id` set, `linked_by` empty: a person's link is no
+   creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
+   `device:<session_id>` and the row's task, names exactly this repository and number (`open_pr_link_body` recomputes
+   the tag) and is not sealed as adopted (the session's `github.create_pull_request` found the pull request open
+   already, `contexts.prlinks`). Every candidate link is read; a link sealed as adopted vetoes every link of the same
+   session, also one of another epoch sealed before CI-02 (the runner registers its adopted links once more after the
+   update, migration `0070_adopted_pr_links`; the hub replaces the body of the same epoch and tag, a rotated epoch gets
+   a link of its own), but never the link of another session that created the pull request (after a key rotation the
+   creator's link and an adopter's link lie under different epochs). A link without a body (registered by an older
+   runner) authenticates no task and does not count;
+3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
+   task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
+
+`404 not_found` of the hub is "no link under this tag"; any other refusal or a transport failure ends the lookup with
+`LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
+The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
+"no link" is not final at once: the controller asks again on every poll for `ci.bounds.LINK_WAIT_S` after the pull
+request was opened and refuses only then (spec 16 section 18.6). Nothing is kept between lookups: the session that
+registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
+controller asks once per head. Log lines carry IDs and codes only, never the repository.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol, cast
+
+from agent_runner.ci.area import Owner
+from agent_runner.ci.link import LinkRefused
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
+
+
+class _Adopted(Exception):
+    """A link sealed as adopted by `session`: no link of that session names a creator."""
+
+    def __init__(self, session: str) -> None:
+        super().__init__(session)
+        self.session = session
+
+
+class Hub(Protocol):
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]: ...
+
+
+class Book(Protocol):
+    def assignments(self) -> list[tuple[str, str]]: ...
+
+
+@dataclass
+class HubPulls:
+    """The hub's links of the device's workgroups (module docstring)."""
+
+    hub: Hub
+    db: Any
+    storage_key: bytes
+    book: Book
+    log: Callable[[str], None]
+
+    async def _keys(self, wg: str) -> list[tuple[int, bytes]]:
+        async with self.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT epoch FROM runner.scope_key WHERE scope = 'wg' AND scope_id = %s ORDER BY epoch DESC", (wg,)
+            )
+            epochs = [int(row[0]) for row in await cursor.fetchall()]
+            keys: list[tuple[int, bytes]] = []
+            for epoch in epochs:  # each slot was just listed, so its key is there
+                keys.append((epoch, cast(bytes, await load_scope_key(conn, self.storage_key, "wg", wg, epoch))))
+            return keys
+
+    async def _row(self, wg: str, epoch: int, tag: str) -> dict[str, object] | None:
+        try:
+            return await self.hub.request("GET", TARGET.format(wg=wg, epoch=epoch, tag=tag))
+        except HubRefusal as refused:
+            if refused.code == "not_found":
+                return None
+            self.log(f"runner.ci pull_lookup_failed code={refused.code}")
+        except HubTransportError as failed:
+            self.log(f"runner.ci pull_lookup_failed {failed.describe()}")
+        raise LinkRefused("hub_unavailable")
+
+    def _owner(self, row: dict[str, object], scope: tuple[str, str, int], key: bytes, tag: str) -> Owner | None:
+        org, wg, epoch = scope
+        task, session, sealed = row.get("task_id"), row.get("session_id"), row.get("sealed")
+        if not isinstance(task, str) or not isinstance(session, str) or row.get("linked_by") is not None:
+            return None  # a person's link (D-12) or a row that does not fit
+        try:
+            _repo, _number, adopted = crypto.open_pr_link_body(
+                crypto.pr_link_body_key(key),
+                crypto.pr_link_key(key),
+                wg_id=wg,
+                epoch=epoch,
+                tag=tag,
+                task_id=task,
+                origin=f"device:{session}",
+                sealed=sealed,
+            )
+        except CryptoError as refused:
+            self.log(f"runner.ci pull_link_refused wg_id={wg} epoch={epoch} code={refused.code}")
+            return None
+        if adopted:  # the session found the pull request open already: it did not create it (D-12)
+            self.log(f"runner.ci pull_link_adopted wg_id={wg} epoch={epoch}")
+            raise _Adopted(session)
+        return Owner(org, wg, task, session)
+
+    async def find(self, repo: str, number: int, org_id: str | None = None) -> Owner | None:
+        """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
+        with `org_id` only the workgroups of that organization are asked."""
+        pull = (repo.lower(), number)
+        owners: list[Owner] = []
+        adopters: set[str] = set()
+        for org, wg in self.book.assignments():
+            if org_id is not None and org != org_id:
+                continue
+            for epoch, key in await self._keys(wg):
+                tag = crypto.pr_link_tag(crypto.pr_link_key(key), *pull)
+                row = await self._row(wg, epoch, tag)
+                if row is None:
+                    continue
+                try:
+                    owner = self._owner(row, (org, wg, epoch), key, tag)
+                except _Adopted as mark:
+                    adopters.add(mark.session)
+                    continue
+                if owner is not None:
+                    owners.append(owner)
+        # an adopted mark vetoes the links of its own session (one sealed before CI-02 under another epoch), never the
+        # creation of another session
+        first = next((owner for owner in owners if owner.session_id not in adopters), None)
+        if first is not None:
+            self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
+        return first
