@@ -230,6 +230,42 @@ def test_a_reconciliation_left_unfinished_is_tried_again_each_round(monkeypatch:
     assert calls.count("guard_pass") == 2
 
 
+def test_the_test_runs_wait_for_the_volume_and_the_vm_reconciliation_waits_for_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HOT-25: `TestRuns.reconcile` answers None while the volume of the slot homes is away; each round asks again, and
+    the work VM reconciliation, which deletes the run VMs, runs only after it kept their logs."""
+    monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+    answers = iter([None, None, 0])
+
+    class HeldRuns(FakeRuns):
+        async def reconcile(self) -> int | None:  # type: ignore[override]
+            self.workvms.calls.append("runs")
+            return next(answers)
+
+    monkeypatch.setattr(tasks, "runs_of", lambda context, workvms: HeldRuns(workvms))
+
+    async def run() -> list[str]:
+        stopping = asyncio.Event()
+        workvms = FakeWorkVms(stopping, passes=3)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await asyncio.wait_for(tasks.run_workvm(SimpleNamespace(stopping=stopping)), 5)
+        return workvms.calls
+
+    assert asyncio.run(run()) == [
+        "check_volume",
+        "left_over",
+        "runs",
+        "runs",
+        *ROUND,
+        "runs",
+        "left_over",
+        "reconcile",
+        *ROUND,
+        *ROUND,
+    ]
+
+
 def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tasks, "INTERVAL", 60.0)
 

@@ -7,10 +7,13 @@ slot back), the pressure pass (idle work VMs give way while the host's really fr
 ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
 of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
 its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
-first looks at the volume (`volume_pass`: mounted back when it was unmounted, the alarm while it stays away), and no
-pass that stops or deletes VMs (slot pass, reconciliation, idle pass, browser idle pass with its sweep, pressure pass,
-sweep, pool refill) changes anything while it is away (`WorkVms.volume_away`). The task ends at once on a device
-without work VMs."""
+first looks at the volume (`volume_pass`: mounted back when it was unmounted, the alarm while it stays away). Every
+pass of this task that stops or deletes VMs is held while the volume is away (`WorkVms.volume_away`): the
+reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep, the idle pass, the pressure
+pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that no
+longer holds is a breach of the boundary, and every VM goes at once whatever the volume (an instance whose deletion
+counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
+once on a device without work VMs."""
 
 from __future__ import annotations
 
@@ -47,23 +50,32 @@ def _reconciled(workvms: Any) -> bool:
     return bool(workvms.reconciled)
 
 
+async def _reconcile_runs(context: Any, workvms: Any) -> None:
+    """The test runs the old daemon left `running` end `error` (`TestRuns.reconcile`); while the volume of the slot
+    homes is away it answers None and the next round asks again."""
+    if await runs_of(context, workvms).reconcile() is not None:
+        workvms.runs_reconciled = True
+
+
 async def run_workvm(context: Any) -> None:
     """The start reconciliation runs once per daemon (`WorkVms.left_over`, `reconciled`, `runs_reconciled`): a restart
     of this task after a failure never takes the VMs and test runs sessions started since for leftovers of the old
-    daemon (HOT-59)."""
+    daemon (HOT-59). The work VM reconciliation follows the test runs' only: it deletes the run VMs whose log the test
+    runs' keeps first."""
     workvms = workvms_for(context)
     if workvms is None:
         return
     await workvms.check_volume()
     left = await workvms.left_over()
     if not workvms.runs_reconciled:
-        await runs_of(context, workvms).reconcile()
-        workvms.runs_reconciled = True
-    if not workvms.reconciled:
+        await _reconcile_runs(context, workvms)
+    if workvms.runs_reconciled and not workvms.reconciled:
         await workvms.reconcile(left)
     browsers = browsers_of(context, workvms)
     while not context.stopping.is_set():
-        if not workvms.reconciled:  # a leftover whose step failed is tried again (`WorkVms.reconcile`)
+        if not workvms.runs_reconciled:  # held while the volume was away (`TestRuns.reconcile`)
+            await _round(workvms, "runs_reconcile", _reconcile_runs(context, workvms))
+        if workvms.runs_reconciled and not workvms.reconciled:  # a leftover whose step failed is tried again
             await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
             if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
                 workvms.alarm.clear("reconcile")

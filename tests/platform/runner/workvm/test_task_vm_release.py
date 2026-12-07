@@ -2,8 +2,8 @@
 times in the middle of a job of the main session, each time a review subagent of the same task gave its VM back with
 `workvm.release`. The subagent's release without `scope` (default `task`) resolved the task VM and deleted it, its
 running jobs `lost`. Now a subagent's release reaches only its own session VM, the task VM stays while another
-session of the task has a job running in it, and a job that ends with its VM names why. Also: no pass that stops or
-deletes VMs changes anything while the volume of the slot homes is not in place."""
+session of the task has a job running in it, and a job that ends with its VM names why. Also: every pass that stops
+or deletes VMs, except the boundary guard, is held while the volume of the slot homes is not in place."""
 
 from __future__ import annotations
 
@@ -275,6 +275,29 @@ def test_the_pool_pass_changes_nothing_while_the_volume_is_away(world: World) ->
     assert not any(operation == "delete" for operation, _slot in world.calls)
     assert set(pooled) <= set(world.instances)  # their disks are still there
     assert (refilled, entries) == (1, 2)  # with the volume back the pool fills again
+
+
+def test_giving_way_keeps_the_pool_entries_while_the_volume_is_away(world: World) -> None:
+    """`capacity.reclaim` (a workgroup VM needs room) makes the work VMs give way (`WorkVms.give_way`): with the volume
+    away the deletion of a warm pool entry would count as done while its disk stays, so the entries stay; with the
+    volume back they give their room as before."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+
+    async def body(vms: WorkVms) -> tuple[list[str], int, list[str], bool, int, int]:
+        await vms.pool_pass()
+        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        world.volume = False
+        held = await vms.give_way(100_000)
+        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        deleted = any(operation == "delete" for operation, _slot in world.calls)
+        world.volume = True
+        return pooled, held, kept, deleted, await vms.give_way(100_000), len(await records.pool(vms.deps.db))
+
+    pooled, held, kept, deleted, released, entries = world.run(body)
+    assert len(pooled) == 1
+    assert (held, kept, deleted) == (0, pooled, False)
+    assert (released > 0, entries) == (True, 0)  # with the volume back the entry gives its room
+    assert any(operation == "delete" for operation, _slot in world.calls)
 
 
 def test_the_credit_passes_change_nothing_while_the_volume_is_away(world: World) -> None:

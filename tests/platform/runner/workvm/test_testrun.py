@@ -652,7 +652,7 @@ def test_a_session_end_and_a_closed_task_cancel_their_runs(world: World) -> None
 def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
     world.scripts["forever"] = (b"", "running", None)
 
-    async def body(vms: WorkVms) -> int:
+    async def body(vms: WorkVms) -> int | None:
         runs = runs_for(vms)
         task = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"})))
         while not run_rows(world):
@@ -712,7 +712,7 @@ def test_after_a_restart_the_log_of_a_run_whose_vm_still_runs_is_kept_before_the
 
     vms_db: list[Any] = []
 
-    async def body(vms: WorkVms) -> int:
+    async def body(vms: WorkVms) -> int | None:
         vms_db.append(vms.deps.db)
         vm = await left_running(vms, job="j-000000000001")
         shell = vms.deps.shell_for(vm)
@@ -748,7 +748,7 @@ def test_after_a_restart_a_run_without_readable_output_ends_without_log(world: W
     async def failing(*_: Any) -> dict[str, Any]:
         raise RuntimeError("store")
 
-    async def body(vms: WorkVms) -> int:
+    async def body(vms: WorkVms) -> int | None:
         vm = await left_running(
             vms,
             job=None if case == "no_job" else "j-00000000000a",
@@ -775,6 +775,37 @@ def test_after_a_restart_a_run_without_readable_output_ends_without_log(world: W
         ("stopped", None) if case == "stopped" else ("running", None) if case == "no_vm" else ("deleted", "restart")
     )
     assert any("reason=restart logged=0" in line for line in world.logs)
+
+
+def test_after_a_restart_the_runs_wait_for_the_volume_and_keep_their_log(world: World) -> None:
+    """HOT-25: while the volume of the slot homes is away a job list fails and the deletion of the run's VM counts as
+    done while its disk stays - the log would be lost. The rows stay `running` until the volume is back; a run of this
+    daemon (`active`) is never taken for a leftover."""
+    world.scripts["forever"] = (PYTEST_FAIL, "running", None)
+
+    async def body(vms: WorkVms) -> tuple[list[int | None], str, int | None, str, int | None]:
+        vm = await left_running(vms)
+        runs = runs_for(vms)
+        world.volume = False
+        held = [await runs.reconcile(), await runs.reconcile()]
+        kept = (await records.get(vms.deps.db, vm.id)).state  # type: ignore[union-attr]
+        world.volume = True
+        runs.active[RUN_ID] = SimpleNamespace()  # type: ignore[assignment]  # a run of this daemon
+        own = await runs.reconcile()
+        still = run_rows(world)[0]["state"]
+        del runs.active[RUN_ID]
+        return held, kept, own, still, await runs.reconcile()
+
+    held, kept, own, still, done = world.run(body)
+    assert (held, kept) == ([None, None], "running")
+    assert world.logs.count("runner.testrun reconcile_held cause=volume_not_in_place") == 1
+    assert (own, still) == (0, "running")  # a run of this daemon stays
+    assert done == 1
+    (row,) = run_rows(world)
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")
+    assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)  # the log was kept once the volume was back
+    (vm,) = vm_rows(world)
+    assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
 
 
 # -- output ----------------------------------------------------------------------------------------------------------

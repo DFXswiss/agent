@@ -67,11 +67,16 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      word is checked to be a plain path or name, so the rule cannot widen). This is the one new sudo right; it
      replaces "no new sudo right" above for these two commands and goes beyond E-25 by the owner's order. The daemon
      looks every round (`volume_pass`), mounts back, alerts (`runner.alert workvm_volume`, the gauge
-     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away no pass
-     stops or deletes VMs - the slot pass, the start reconciliation, the idle pass, the idle pass of the platform
-     browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill and the credit
-     passes of the reconcile step (Lima lists no instance, a job list fails and a deletion counts as done then) - and
-     a start waits up to 90 s for it, a tool call not (13-work-vm.md §6).
+     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away every
+     pass that stops or deletes VMs is held (Lima lists no instance, a job list fails and a deletion counts as done
+     then): the slot pass, the start reconciliation of the work VMs and of the test runs, the idle pass, the idle pass
+     of the platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool
+     refill, the pool part of giving way to a workgroup VM and the credit passes of the reconcile step. The one
+     exception is the boundary guard (`guard_pass`): a boundary that no longer holds tears every VM down at once,
+     whatever the volume. The teardowns of one VM that its own event decides (a release, a pause or the end of its
+     session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room) are
+     no passes and go on; an instance a deletion leaves on the volume is deleted by the sweep as an orphan once it is
+     back (point 4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

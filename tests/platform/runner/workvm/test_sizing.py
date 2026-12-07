@@ -1238,3 +1238,38 @@ def test_a_refused_release_answers_older_guests_without_in_use(world: World) -> 
         "status": "failed",
         "error": {"code": "x"},
     }
+
+
+def test_a_guest_with_every_change_gets_the_answer_unchanged(world: World) -> None:
+    """`answer_for`: a guest that has every gated change (and an answer without a VM, `vm_id` None: the current guest)
+    passes every gate - no field is taken away."""
+    answer = {
+        "status": "succeeded",
+        "result": {
+            "released": False,
+            "workvm_id": "wvm-0123abcd",
+            "in_use": True,
+            "resources": NONE_BODY,
+            "fork": "x",
+            "commits": [{"sha": "a" * 40, "verification": {"verified": True, "reason": "valid"}}],
+            "written": [],
+        },
+    }
+    changes = [
+        guest_features.VERIFICATION.name,
+        guest_features.WAITING.name,
+        guest_features.SHA256.name,
+        guest_features.RELEASE_IN_USE.name,
+        guest_features.APP_LOGINS.name,
+    ]
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, "0.40.0")
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", (changes,))
+        return [
+            await guest_features.answer_for(vms.deps.db, VM_ID, answer),
+            await guest_features.answer_for(vms.deps.db, None, answer),
+        ]
+
+    assert world.run(body) == [answer, answer]

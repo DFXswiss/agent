@@ -700,10 +700,15 @@ class WorkVms:
 
     async def volume_away(self) -> bool:
         """The volume of the slot homes is not in place on a device with slots: Lima finds no slot home, a listing is
-        empty, a job list fails and a deletion counts as done - the passes that would stop or delete VMs on that
-        (`slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `pool_pass`, the credit pass of the
-        reconcile step `reconcile.credit_pass`, and the browser's `Browsers.idle_pass`, `Browsers.sweep` and
-        `Browsers.credit_pass`) change nothing meanwhile."""
+        empty, a job list fails and a deletion counts as done. Every pass that stops or deletes VMs changes nothing
+        meanwhile: `slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `pool_pass`, the pool part of
+        `give_way` (`capacity.reclaim`), the test runs' `TestRuns.reconcile`, the credit pass of the reconcile step
+        `reconcile.credit_pass`, and the browser's `Browsers.idle_pass`, `Browsers.sweep` and `Browsers.credit_pass`.
+        The one exception is `guard_pass`: a boundary that no longer holds tears every VM down at once (spec 13
+        section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
+        or the end of its session, the end of its task, test run, login or CI job, a failed start or resize, a start
+        that makes room); the instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan
+        once it is back."""
         return bool(self.deps.settings.slots) and not await self.deps.volume_ok()
 
     async def volume_pass(self) -> bool:
@@ -1872,9 +1877,10 @@ class WorkVms:
         session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
         is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
         off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
-        stay (a work VM request settles them itself, `_drop_one_pooled`)."""
+        stay (a work VM request settles them itself, `_drop_one_pooled`); they also stay while the volume of the slot
+        homes is away (`volume_away`, HOT-25: the deletion of an entry counts as done then while its disk stays)."""
         released = 0
-        for entry in await records.pool(self.deps.db) if pool else []:
+        for entry in await records.pool(self.deps.db) if pool and not await self.volume_away() else []:
             if released < need_mib and entry.state == "ready":
                 await self._drop(entry)
                 released += entry.memory_mib

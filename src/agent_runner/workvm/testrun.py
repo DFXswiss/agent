@@ -40,7 +40,8 @@ still `running` ends `error` (`restart`) with its final event, and the pipeline 
 job (the newest of the VM's jobs with the run's command) is killed and its output kept like in step 5 (`_keep`: tail,
 counts and the log of kind `log` with the run ID as `ref`, within `CAPTURE_TIMEOUT`), and the result and the final
 event carry `log`, `tail` and `summary`; only then is the VM deleted (`restart`). When the VM is gone, does not answer
-or the capture fails, the run ends as before without log.
+or the capture fails, the run ends as before without log. While the volume of the slot homes is away this waits
+(`reconcile` answers None, HOT-25) and the daemon task asks again every round.
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
@@ -255,6 +256,8 @@ class TestRuns:
     clock: Callable[[], float] = time.monotonic
     active: dict[str, Active] = field(default_factory=dict)
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    reconcile_held: bool = False
+    """`reconcile` waits for the volume of the slot homes; logged once per absence."""
 
     # -- executor ------------------------------------------------------------------------------------------------
 
@@ -571,16 +574,27 @@ class TestRuns:
                 found.append(active.run_id)
         return found
 
-    async def reconcile(self) -> int:
+    async def reconcile(self) -> int | None:
         """After a restart: every run still `running` ends `error` (`restart`), with the log of its VM when that still
-        runs (module docstring); returns their number."""
+        runs (module docstring); returns their number. A run of this daemon (`active`) is never one of them.
+
+        While the volume of the slot homes is away (`WorkVms.volume_away`, HOT-25) nothing is judged and None comes
+        back (`runner.testrun reconcile_held cause=volume_not_in_place`, once): a job list fails then and the deletion
+        of the run's VM counts as done while its disk stays, so its log would be lost. The rows stay `running`; the
+        daemon task asks again every round (`tasks.run_workvm`) and the work VM reconciliation waits for it."""
+        if await self.workvms.volume_away():
+            if not self.reconcile_held:
+                self.reconcile_held = True
+                self.store.log("runner.testrun reconcile_held cause=volume_not_in_place")
+            return None
+        self.reconcile_held = False
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
                 " command, cwd, size, timeout_seconds, started_at, workvm_id, resources FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
-            rows = await cursor.fetchall()
+            rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
         for row in rows:
             run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
             kind, command, cwd, size, timeout, at, vm = row[6:13]
