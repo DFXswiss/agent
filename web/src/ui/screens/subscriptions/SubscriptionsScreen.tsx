@@ -1,5 +1,5 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68), the overview of the category "AI subscriptions" and
-// the one place of the subscriptions in the app (rule E-57, ADR-642): every subscription once (06-web.md section 12.3b,
+// the one place of the subscriptions in the app (rule E-58, ADR-642): every subscription once (06-web.md section 12.3b,
 // 2026-12-02), in two categories by its use (`sections`: "DFX Workspace" – the ones sessions may use – and "View only"
 // – "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 // subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
@@ -163,7 +163,7 @@ export function SubscriptionsScreen() {
         </>
       )}
       {rows !== null && (
-        // adding one or several is the form of the page "Manage subscriptions", its one place (rule E-57, ADR-642)
+        // adding one or several is the form of the page "Manage subscriptions", its one place (rule E-58, ADR-642)
         <Link
           className="inline-flex min-h-11 items-center self-start underline"
           to="/subscriptions/manage"

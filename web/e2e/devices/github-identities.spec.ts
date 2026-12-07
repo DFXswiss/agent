@@ -1,9 +1,7 @@
 // GitHub identities (ADR-078, KM-35) against the real hub with the device double: the user's primary account through
 // the device flow, a further own account stored by the user's browser under the user's CK, the list in the settings
-// with the primary badge, "make primary" and the disconnect of a further account; a company account connected by the
-// admin – the device answers the credential body, the browser seals it under a fresh epoch of the organization's
-// credential key for its devices only and the hub holds nothing readable – listed by metadata on the organization's
-// GitHub screen and removed again.
+// with the primary badge, "make primary" and the disconnect of a further account; the organization's GitHub screen
+// shows the admin how to register a GitHub App as company account (ADR-681) and offers no connection of a token.
 import { uuid7 } from '../../src/core/encoding/ids';
 import { formatTime } from '../../src/core/encoding/time';
 import { bodyJson } from '../../src/core/encoding/json';
@@ -75,57 +73,20 @@ test('lists own accounts, makes a further one primary and disconnects it', async
   await expect(page.getByTestId('github.accounts.item')).toHaveCount(1);
 });
 
-test('connects a company account for the devices of the organization only', async ({ page, baseURL }) => {
+test('shows the registration of a GitHub App as company account, no connection of a token', async ({
+  page,
+  baseURL,
+}) => {
+  // ADR-681: a company account is a GitHub App the agent tool registers; the browser connects none
   const user = await freshUser(page, baseURL!);
-  const api = await PageUser.open(page, user.recoveryCode);
-  // the first task assigns the platform device to the default workgroup
-  await navigateInApp(page, '/settings/connections');
-  await page.getByTestId('github.connect').click();
-  await expect(page.getByTestId('github.devices.select')).toHaveValue(user.device);
-  await page.getByTestId('github.flow.close').click();
   await navigateInApp(page, `/o/${user.org}/github`);
   await expect(page.getByTestId('company-github.empty')).toBeVisible();
-  await page.getByTestId('company-github.add').click();
-  await page.getByTestId('company-github.add-panel.device-flow').click();
-  await expect(page.getByTestId('github.devices.select')).toHaveValue(user.device);
-  await page.getByTestId('github.start').click();
-  await expect(page.getByTestId('github.waiting')).toBeVisible();
-  const opened = await answerRequest(user.device, [
-    {
-      body: {
-        step: 'done',
-        login: 'acme-bot',
-        scopes: ['repo'],
-        source: 'device_flow',
-        body: { ...BODY, login: 'acme-bot', created_at: formatTime(Date.now()) },
-      },
-      final: true,
-    },
-  ]);
-  expect(opened).toMatchObject({ kind: 'github.connect', body: { org_id: user.org } });
-  const item = page.getByTestId('company-github.item');
-  await expect(item.getByTestId('company-github.label')).toContainText('acme-bot');
-  const listed = (await api.request('GET', '/v1/me/github-identities')) as {
-    identities: { id: string; owner_kind: string; epoch: number }[];
-  };
-  const company = listed.identities.find((identity) => identity.owner_kind === 'org')!;
-  expect(company.epoch).toBe(1);
-  expect(JSON.stringify(listed)).not.toContain('acme-bot');
-  // the workgroup's default: a company account of the organization (or the devices to update first, ADR-078 section 3)
-  const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
-  const wg = me.orgs.find((org) => org.org_id === user.org)!.default_wg;
-  await navigateInApp(page, `/o/${user.org}/w/${wg}/settings`);
-  const select = page.getByTestId('wg-settings.github.select');
-  await select.selectOption(company.id);
-  await expect
-    .poll(
-      async () =>
-        (await page.getByTestId('wg-settings.github.failed').count()) > 0 || (await select.inputValue()) === company.id,
-    )
-    .toBe(true);
-  await select.selectOption('');
-  await navigateInApp(page, `/o/${user.org}/github`);
-  await item.getByTestId('company-github.remove').click();
-  await page.getByTestId('company-github.remove.confirm').click();
-  await expect(page.getByTestId('company-github.empty')).toBeVisible();
+  await expect(page.getByTestId('company-github.register.command')).toHaveText(
+    `agent-platform github connect --org ${user.org} --app-id <app_id> --private-key <file>`,
+  );
+  await expect(page.getByTestId('company-github.register.guide')).toHaveAttribute(
+    'href',
+    'https://github.com/DFXswiss/agent/blob/develop/docs/github-app-company-identity.md',
+  );
+  await expect(page.getByTestId('company-github.add')).toHaveCount(0);
 });

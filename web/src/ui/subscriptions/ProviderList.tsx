@@ -20,7 +20,7 @@
 //    logged out and removed ("Manage subscriptions", ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. The lines open and close
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login – are not nested in another control.
-// Nothing missing is shown as 0 %. Used by the overview `/subscriptions` only (`SectionList`; rule E-57, ADR-642: the
+// Nothing missing is shown as 0 %. Used by the overview `/subscriptions` only (`SectionList`; rule E-58, ADR-642: the
 // card of the home page that repeated it is a link now).
 import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router-dom';

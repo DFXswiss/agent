@@ -689,6 +689,12 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
   by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
   repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
+- Full suite before Review 1 (E-57, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
+  `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
+  no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
+  `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
+  without a known head as well. `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
+  Every other command is a targeted run and stays allowed.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same

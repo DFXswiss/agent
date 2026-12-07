@@ -3,7 +3,7 @@
 // (14-community.md section 6: the community's unread messages); `useNavState` reads both for the shell. An entry
 // may also bring its own badge component (Home: the decisions waiting for the user, KOR-39).
 //
-// The navigation is a tree (ADR-642, rule E-57: every view in one place, pages grouped by category): an entry with a
+// The navigation is a tree (ADR-642, rule E-58: every view in one place, pages grouped by category): an entry with a
 // `category` is a page of that category (`ui/categories.ts`); the main navigation shows the category once, and the
 // pages of the category are the sub-navigation of its pages (`shell/CategoryNav.tsx`). An entry without a category is
 // a top-level entry of its own.

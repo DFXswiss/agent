@@ -20,7 +20,7 @@
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
 // - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
-//   category "AI subscriptions" (rule E-57, ADR-642; until then the card "My subscriptions" repeated it here).
+//   category "AI subscriptions" (rule E-58, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';

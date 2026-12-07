@@ -1,6 +1,7 @@
 # ADR-084: Pull requests at a glance and "Fix conflicts" – the same session merges the base into the branch with a merge commit, no automatic merge
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): with a GitHub
+App company record GitHub signs the merge commit (section 4).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -186,6 +187,11 @@ KOR-43) on the resolved workspace before the merge commit, when the repository h
 
 Identity and attribution follow ADR-078 for every one of these operations (`github_identity`, author, committer,
 co-authors, signature – the signature covers both parent lines).
+
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** with a company record that holds a GitHub
+> App the merge commit carries no author, committer or own signature: GitHub signs it as `<slug>[bot]`, and the acting
+> person is its `Co-authored-by` trailer; its push asks the App's token for `workflows: write` when the merge brings a
+> change below `.github/workflows/`.
 
 ### 5. Feedback
 - On success the chat shows the operation cards (base merged with n conflicts, merge commit, branch updated) and the

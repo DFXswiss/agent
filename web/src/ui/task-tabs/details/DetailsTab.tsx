@@ -5,7 +5,7 @@
 // (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
 // tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
 // form and requests as before, no write path of its own) and the link to the tab "Pull requests" (the linked pull
-// requests are shown there only, rule E-57, ADR-642), and what the task has consumed at one glance as a link to the
+// requests are shown there only, rule E-58, ADR-642), and what the task has consumed at one glance as a link to the
 // tab "Consumption" (`ConsumptionGlance`, ADR-477); the total of the charges is the link to the tab "Costs". Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
@@ -268,7 +268,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
     <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
       <Summary row={row} directory={directory} />
       <TaskFields row={row} writer={writer} directory={directory} />
-      {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-57, ADR-642):
+      {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-58, ADR-642):
           here the way to it */}
       <Link
         className="inline-flex min-h-11 items-center self-start text-blue-800 underline"

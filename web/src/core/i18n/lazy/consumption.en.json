@@ -80,5 +80,13 @@
   "workvm.row": "Work VM {workvm} of session {session} · measured {runtime} · CPU {cpu} · memory {memory}",
   "cpu.short": "{core} (peak {peak} cores)",
   "memory.short": "peak {peak}",
-  "model.none": "no model"
+  "model.none": "no model",
+  "subscriptions": "Subscriptions: {list}",
+  "subscriptions.entry": "{name}{now}: {tokens} tokens ({share}; input {input}, output {output}, cache read {read}, cache write {write}), requests: {requests}, {first} to {last}",
+  "subscriptions.now": " (in use now)",
+  "subscriptions.empty": "Subscriptions: none reported",
+  "subscriptions.none": "now on no subscription ({access})",
+  "subscriptions.unattributed": "{tokens} tokens without a subscription",
+  "subscriptions.unknown": "Subscriptions: not reported by the hub",
+  "access.none": "not started"
 }

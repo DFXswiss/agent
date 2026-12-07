@@ -297,14 +297,15 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
         await turns.accepted(await turns.prompt(BOB))
         await turns.idle()  # the platform interrupted bob's turn
         continued = await continuation(BOB)
-        async with env.pool.connection() as conn:  # a repeated hand-over keeps the first row
+        # a repeated hand-over keeps the first row, with the person checked for it (here alice) before acceptance
+        async with env.pool.connection() as conn:
             await acting.continuation(conn, session_id=turns.sid, prompt_id=continued, actor_id=ALICE, cause="model")
         await turns.accepted(continued)
-        assert await turns.turn() == (BOB, True)
-        assert await turns.request() == BOB
+        assert await turns.turn() == (ALICE, True)
+        assert await turns.request() == ALICE
         rows = await env.rows("SELECT cause, accepted_at IS NOT NULL FROM runner.platform_prompt")
         assert rows == [("credit", True)]
-        # a replayed acceptance of it never brings bob back
+        # a replayed acceptance of it acts for nobody
         await turns.idle()
         await turns.accepted(await turns.prompt(ALICE))
         await turns.idle()
@@ -323,6 +324,55 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
         await turns.accepted(await turns.prompt(ALICE))
         await turns.accepted(await continuation(BOB))
         assert await turns.turn() == (None, True)
+
+    run(rig, body)
+
+
+def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not_yet_accepted(rig: Rig) -> None:
+    """A continuation stored for a person and handed over again after the person was dropped (`still_acting`) acts
+    for nobody, and for that person again once a later hand-over checked them again; a row not yet accepted always
+    names the person of its latest check, an accepted row and a row of another session stay as they are."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        turns = Turns(kit, await kit.session(actor=None))
+        other = await kit.session(2, actor=None)
+
+        async def hand_over(prompt_id: str, actor: str | None, session: str | None = None) -> None:
+            async with env.pool.connection() as conn:
+                await acting.continuation(
+                    conn, session_id=session or turns.sid, prompt_id=prompt_id, actor_id=actor, cause="credit"
+                )
+
+        async def stored(prompt_id: str) -> list[tuple[Any, ...]]:
+            rows: list[tuple[Any, ...]] = await env.rows(
+                "SELECT session_id::text, actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s", prompt_id
+            )
+            return rows
+
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+        first = uuid7()
+        await hand_over(first, ALICE)
+        await hand_over(first, BOB)
+        assert await stored(first) == [(turns.sid, BOB)]  # the person of the latest check, never an unchecked one
+        await hand_over(first, None, other)
+        assert await stored(first) == [(turns.sid, BOB)]  # a hand-over for another session changes nothing
+        await hand_over(first, None)
+        assert await stored(first) == [(turns.sid, None)]  # bob was dropped meanwhile: nobody
+        await hand_over(first, BOB)
+        assert await stored(first) == [(turns.sid, BOB)]  # bob writes again: the row names him again
+        await hand_over(first, None)
+        await hand_over(first, ALICE, other)
+        assert await stored(first) == [(turns.sid, None)]  # a hand-over for another session fills nothing
+        await turns.accepted(first)
+        assert await turns.turn() == (None, True)
+        await turns.idle()
+        accepted = uuid7()
+        await hand_over(accepted, BOB)
+        await turns.accepted(accepted)
+        await hand_over(accepted, None)
+        assert await stored(accepted) == [(turns.sid, BOB)]  # accepted already: the row is history
 
     run(rig, body)
 
