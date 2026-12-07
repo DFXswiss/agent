@@ -486,17 +486,24 @@ def test_a_pull_request_whose_fork_was_deleted_is_no_error() -> None:
 
 
 def sweep_github(runs_failed: list[dict[str, Any]], runs_cancelled: list[dict[str, Any]]) -> GitHub:
+    """Open pull requests 7 (head HEAD, its Review 1 posted), 8 (head OLD, its Review 1 posted), 11 (head `c...`, no
+    comment) and three that cannot be read (a number that is no integer, no head SHA, no author)."""
     github = GitHub()
     github.set(
         f"/repos/{REPO}/pulls?state=open&per_page=100",
         200,
         [
-            {"number": 7, "head": {"sha": HEAD}},
-            {"number": 8, "head": {"sha": OLD}},
-            {"number": "9", "head": {"sha": BASE}},
-            {"number": 10, "head": {"sha": None}},
+            {"number": 7, "head": {"sha": HEAD}, "user": {"id": AUTHOR}},
+            {"number": 8, "head": {"sha": OLD}, "user": {"id": AUTHOR}},
+            {"number": 11, "head": {"sha": "c" * 40}, "user": {"id": AUTHOR}},
+            {"number": "9", "head": {"sha": BASE}, "user": {"id": AUTHOR}},
+            {"number": 10, "head": {"sha": None}, "user": {"id": AUTHOR}},
+            {"number": 12, "head": {"sha": "d" * 40}, "user": None},
         ],
     )
+    github.set(f"/repos/{REPO}/issues/7/comments?per_page=100", 200, [comment(review_body())])
+    github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 200, [comment(review_body(head=OLD))])
+    github.set(f"/repos/{REPO}/issues/11/comments?per_page=100", 200, [comment("LGTM")])
     github.set(
         f"/repos/{REPO}/actions/runs?event=pull_request&status=failure&per_page=100",
         200,
@@ -510,37 +517,60 @@ def sweep_github(runs_failed: list[dict[str, Any]], runs_cancelled: list[dict[st
     return github
 
 
-def test_the_sweep_names_open_pull_requests_with_a_failed_or_cancelled_held_run_of_their_head() -> None:
+def test_the_sweep_names_open_pull_requests_whose_held_head_has_a_candidate_review_1() -> None:
     github = sweep_github(
         [
             run(1, TEST),
             run(2, ".github/workflows/other.yml", sha=OLD),
             run(3, STATIC, sha=BASE),
-            run(4, WEB, sha="c" * 40),
+            run(4, WEB, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
             run(6, STATIC),  # a second held run of the same head names its pull request once
+            run(7, TEST, sha="d" * 40),  # pull request 12 has no readable author
+            run(8, TEST, sha="e" * 39 + "f"),  # no open pull request has this head
         ],
         [run(5, RUNNER, sha=OLD, conclusion="cancelled")],
     )
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
 
 
-def test_the_sweep_checks_only_the_pull_requests_with_the_newest_held_runs() -> None:
+def many_held(count: int, reviewed: set[int]) -> GitHub:
+    """`count` open pull requests 100.. with one held run each, the newest last; those in `reviewed` have their
+    Review 1 posted."""
     github = GitHub()
-    count = hold.SWEEP_PULLS + 5
-    shas = [f"{index:040x}" for index in range(1, count + 1)]
+    shas = [f"{index + 1:040x}" for index in range(count)]
     github.set(
         f"/repos/{REPO}/pulls?state=open&per_page=100",
         200,
-        [{"number": 100 + index, "head": {"sha": sha}} for index, sha in enumerate(shas)],
+        [{"number": 100 + index, "head": {"sha": sha}, "user": {"id": AUTHOR}} for index, sha in enumerate(shas)],
     )
-    failed = [run(index, TEST, sha=sha, at=f"2026-12-07T{index:02d}:00:00Z") for index, sha in enumerate(shas)]
+    for index, sha in enumerate(shas):
+        body = [comment(review_body(head=sha))] if 100 + index in reviewed else []
+        github.set(f"/repos/{REPO}/issues/{100 + index}/comments?per_page=100", 200, body)
+    failed = [run(index, TEST, sha=sha, at=f"2026-12-07T10:{index:02d}:00Z") for index, sha in enumerate(shas)]
     github.set(
         f"/repos/{REPO}/actions/runs?event=pull_request&status=failure&per_page=100", 200, {"workflow_runs": failed}
     )
     github.set(
         f"/repos/{REPO}/actions/runs?event=pull_request&status=cancelled&per_page=100", 200, {"workflow_runs": []}
     )
-    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [100 + index for index in range(5, count)]
+    return github
+
+
+def test_the_sweep_finds_a_reviewed_head_behind_newer_pushes_without_review() -> None:
+    """The pull requests still being pushed have the newest held runs; the reviewed one whose release was missed is
+    older and is still found."""
+    github = many_held(12, reviewed={101})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [101]
+
+
+def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks() -> None:
+    count = hold.SWEEP_CHECKS + 5
+    everyone = many_held(count, reviewed=set(range(100, 100 + count)))
+    newest = list(range(100 + count - hold.SWEEP_PULLS, 100 + count))
+    assert hold.sweep_numbers(everyone.api(), hold.CONFIG, REPO) == newest
+    oldest_only = many_held(count, reviewed={100})
+    assert hold.sweep_numbers(oldest_only.api(), hold.CONFIG, REPO) == []
+    assert sum("/comments" in call for call in oldest_only.calls) == hold.SWEEP_CHECKS
 
 
 def guard_lookup(github: GitHub) -> None:
@@ -672,8 +702,13 @@ def test_the_release_command_reads_the_event_of_the_release_workflow(
     assert hold.main(["release"], env=env, api_factory=factory) == 0
     assert json.loads(capsys.readouterr().out) == {"errors": [], "ok": True, "writes": ["rerun:2"]}
     assert hold.main(["release", "--dry-run"], env=env, api_factory=factory) == 0
+    capsys.readouterr()
+    # a pull request that fails to release is a warning, never a red run on the default branch's tip
     github.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {})
-    assert hold.main(["release"], env=env, api_factory=factory) == 1
+    assert hold.main(["release"], env=env, api_factory=factory) == 0
+    out = capsys.readouterr().out
+    assert f"::warning title=review 1::#{NUMBER}: re-run of workflow run 2 answered HTTP 403" in out
+    assert json.loads(out.splitlines()[-1])["ok"] is False
     payload.write_text("[]", encoding="utf-8")
     assert hold.main(["release"], env=env, api_factory=factory) == 1
     assert "event payload is not an object" in capsys.readouterr().out
@@ -762,6 +797,9 @@ def test_the_release_workflow_runs_on_each_held_completion_and_checks_out_only_t
     assert set(release[True]) == {"issue_comment", "workflow_run", "schedule", "workflow_dispatch"}
     assert release["permissions"] == {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
     (job,) = release["jobs"].values()
+    # no concurrency group: a replaced pending run would end cancelled on the head of the release pull request
+    assert "concurrency" not in job
+    assert "concurrency" not in release
     source, release_step = job["steps"]
     assert source["uses"].startswith("actions/checkout@")
     assert source["with"]["ref"] == "${{ github.event.repository.default_branch }}"

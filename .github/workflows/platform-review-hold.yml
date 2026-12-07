@@ -43,9 +43,9 @@ jobs:
       && contains(github.event.comment.body, 'A38-REVIEW:v1')))
       && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
       && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'))) }}
-    concurrency:
-      group: platform-review-hold-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.run_id }}
-      cancel-in-progress: false
+    # No concurrency group: a pending run that a newer one replaced would end cancelled, and every run carries the
+    # default branch's tip, the head of the release pull request. Two releases of the same head are harmless: the second
+    # finds the run already started again (scripts/review_hold.py `_restarted`).
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

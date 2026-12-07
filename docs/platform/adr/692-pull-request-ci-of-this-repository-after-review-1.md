@@ -25,8 +25,9 @@ included: pull request #690 had six commits and got six full runs, each supersed
 1. **(a) The guard's mechanism releases the suites of the reviewed head** - chosen. The suites stay on
    `pull_request`, the only trigger that runs pull request code without a write token or secrets, also for a fork.
    Their first step `review 1` holds them; a release re-runs a held run once the comment exists, started by the same
-   events the guard workflow reacts to (every comment, the completion of every suite, a schedule), deciding with the
-   guard's own function and the guard's own pull request lookups. A re-run keeps the event, the head, the read-only
+   kinds of events the guard workflow reacts to (a comment, the completion of a suite, a schedule; section 4 narrows
+   them to review comments and held runs), deciding with the guard's own function and the guard's own pull request
+   lookups. A re-run keeps the event, the head, the read-only
    token and the privileges of the actor who started the run. The release is not a step of `a38-guard.yml` itself:
    that workflow is disabled in this repository's Actions settings (as is `platform-runner`), so a release inside it
    would never run and every held run would stay held. It is the small workflow `platform-review-hold.yml` with the
@@ -104,9 +105,13 @@ head repository whose step `review 1` did not pass (failed, cancelled, or skippe
 branch before it failed; on a pull request nothing else skips it). A run still going is left to its completion, which
 starts the release again; a run whose gate passed is never re-run (failed tests stay failed); a run at its third
 attempt is left failed, so a gate that keeps failing cannot loop. When GitHub refuses a re-run because another release
-(the comment and a run's completion can come together) already started the run again, that is no error. The
-schedule checks at most 20 pull requests per sweep, those with the newest held runs, because every read shares the
-repository's hourly token quota with the guard.
+(the comment and a run's completion can come together) already started the run again, that is no error. A pull request
+that fails to release is a warning of the job, not a failure: the job ends red only when the event itself cannot be
+read, and it has no concurrency group, so no run of it is ever cancelled by a newer one. The schedule reads the comments
+of at most 40 pull requests, those with the newest held runs, and releases at most 20 of them whose head has a comment
+of the author that may be its Review 1 (pull requests still being pushed, without Review 1, have the newest held runs;
+a reviewed head whose release was missed is older), because every read shares the repository's hourly token quota
+with the guard.
 
 ### 5. Sequences
 
@@ -136,8 +141,12 @@ repository's hourly token quota with the guard.
   `guest-linux`, `combine`), and one `release` job when a held run completes; a released or unheld head starts the
   about 20 jobs of section 8 of spec 07 as before.
 - Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
-  pull request; `.github/pr-guard.json` therefore lists the workflow in `lifecycle.ignored_workflows`, like the guard
-  itself, so a failed or cancelled release run never holds that pull request.
+  pull request. `.github/pr-guard.json` lists the workflow in `lifecycle.ignored_workflows`, like the guard itself, so
+  the guard never counts a release run; and since a release run ends red only for an unreadable event and is never
+  cancelled (section 4), the platform's own check summary of that head (`github.get_checks`), which has no ignore list,
+  does not turn red through it either.
+- Sessions of the platform read in `images/harness/RULES.md` ("The full test suite runs only after Review 1") that a
+  failed `review 1` in this repository means a held run, not a defect of the change.
 - Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the
   other pull request may need a push.
 - A gate that fails for a read error after Review 1 also uses up an attempt; after the third attempt only a push or a

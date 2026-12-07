@@ -61,8 +61,10 @@ MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
 """One page of workflow runs: the runs of one head, or the newest failed and cancelled ones for the sweep."""
+SWEEP_CHECKS = 40
+"""The sweep reads the comments of at most this many pull requests, those with the newest held runs (one read each)."""
 SWEEP_PULLS = 20
-"""The sweep checks at most this many pull requests, those with the newest held runs, each about ten reads."""
+"""The sweep releases at most this many of them, those with a candidate Review 1 comment (about ten reads each)."""
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _HELD_CONCLUSIONS = ("cancelled", "failure")
@@ -282,15 +284,22 @@ def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
 
 
 def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
-    """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest; at most
-    `SWEEP_PULLS`, the newest first, because every read shares the repository's hourly token quota with the guard."""
-    heads: dict[str, int] = {}
+    """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest and a
+    comment of the author that may be its Review 1 (`_candidate`).
+
+    Every push leaves held runs, so the newest held runs belong mostly to pull requests still being pushed, without a
+    Review 1; a reviewed head whose release was missed has older runs. The sweep therefore reads the comments of at
+    most `SWEEP_CHECKS` pull requests, those with the newest held runs, and names at most `SWEEP_PULLS` of them that
+    have such a comment: every read shares the repository's hourly token quota with the guard."""
+    heads: dict[str, tuple[int, int]] = {}
     for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
         pull = _object(item, "pull request")
         sha = _object(pull.get("head"), "pull request head").get("sha")
         number = pull.get("number")
-        if isinstance(sha, str) and type(number) is int:
-            heads[sha] = number
+        user = pull.get("user")
+        author = user.get("id") if isinstance(user, Mapping) else None
+        if isinstance(sha, str) and type(number) is int and type(author) is int:
+            heads[sha] = (number, author)
     found = sorted(
         (
             run
@@ -301,12 +310,19 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         key=_run_key,
         reverse=True,
     )
+    checked: list[int] = []
     numbers: list[int] = []
     for run in found:
-        number = heads[str(run.get("head_sha"))]
-        if number not in numbers:
+        sha = str(run.get("head_sha"))
+        number, author = heads[sha]
+        if number in checked:
+            continue
+        if len(checked) >= SWEEP_CHECKS or len(numbers) >= SWEEP_PULLS:
+            break
+        checked.append(number)
+        if any(_candidate(item, sha, author) for item in api.paginate(f"/repos/{repo}/issues/{number}/comments")):
             numbers.append(number)
-    return sorted(numbers[:SWEEP_PULLS])
+    return sorted(numbers)
 
 
 def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
@@ -416,7 +432,11 @@ def main(
     api_factory: Callable[[str], Any] | None = None,
     config: HoldConfig = CONFIG,
 ) -> int:
-    """`gate`: exit 0 lets the jobs start, 1 holds them. `release`: exit 0 unless a pull request failed to release."""
+    """`gate`: exit 0 lets the jobs start, 1 holds them. `release`: exit 0 also when one pull request failed to release
+    (a warning names it, and the next event or the schedule tries again), 1 only when the event itself is unreadable.
+
+    The release's runs carry the default branch's tip, the head of the release pull request, so a red run there would
+    mark that pull request as failing wherever every check counts."""
     environ: Mapping[str, str] = os.environ if env is None else env
     factory: Callable[[str], Any] = GitHubApi if api_factory is None else api_factory
     parser = argparse.ArgumentParser(prog="review_hold.py")
@@ -445,8 +465,10 @@ def main(
     except (HoldError, GuardError, OSError, ValueError) as exc:
         print(f"::error title={STEP}::{exc}")
         return 1
+    for error in result["errors"]:
+        print(f"::warning title={STEP}::{error}")
     print(json.dumps(result, sort_keys=True))
-    return 0 if result["ok"] else 1
+    return 0
 
 
 if __name__ == "__main__":
