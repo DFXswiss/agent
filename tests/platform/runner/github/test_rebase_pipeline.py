@@ -6,7 +6,9 @@ with a fork - after `github.commit` and `github.push` of the same task:
 - after a move to another device the head the task pushed there stays its own, as the hub registered it;
 - a branch of the fork whose head the task did not write (the fork's `topic`) is refused, also when a rebase that
   wrote nothing ran before and that branch sits at the upstream tip; a protected branch is refused before;
-- a rebase whose every change is on the upstream already moves nothing and names the old head.
+- a rebase whose every change is on the upstream already moves nothing and names the old head;
+- with a repository list that names the fork but not its parent, the rebase is refused `repo_not_allowed` with the
+  upstream named and with it left to its default, and the branch stays where it is.
 """
 
 from __future__ import annotations
@@ -193,3 +195,35 @@ def operation_row(operation_id: str, op_type: str, result_event_id: str) -> dict
         "error_code": None,
         "result_event_id": result_event_id,
     }
+
+
+def test_a_rebase_needs_the_upstream_on_the_repository_list(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    github = start_github(world=reader_world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        assert refused(await r.run(sid, "github.checkout", {"repo": REPO})) == "repo_not_allowed"
+        ok(
+            await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "feat", "from": "main"}),
+            "github.create_branch",
+        )
+        checkout = await r.run(sid, "github.checkout", {"repo": FORK, "ref": "feat"})
+        assert checkout.state == "succeeded", checkout.answer
+        (r.guest.work(sid) / "repos" / "octo-user" / "hello-mine" / README).write_text("changed in the fork\n")
+        made = ok(
+            await r.run(sid, "github.commit", {"repo": FORK, "branch": "feat", "message": "Change."}), "github.commit"
+        )
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "feat", "commit_sha": mine}), "github.push")
+
+        # the upstream moved on, but it is not on the list: neither a named nor the default upstream is read
+        advance(github, {"upstream.txt": "one\n"})
+        named = {"repo": FORK, "branch": "feat", "onto": "main", "upstream": REPO}
+        assert refused(await r.run(sid, "github.rebase", named)) == "repo_not_allowed"
+        default = {"repo": FORK, "branch": "feat", "onto": "main", "expected_sha": mine}
+        assert refused(await r.run(sid, "github.rebase", default)) == "repo_not_allowed"
+        assert refs(github, FORK)["refs/heads/feat"] == mine
+
+    run10(store_dsn, github, tmp_path, body, allowed=(FORK,), token=READER)

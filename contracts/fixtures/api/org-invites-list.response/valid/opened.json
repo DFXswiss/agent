@@ -4,6 +4,8 @@
       "invite_id": "BwcHBwcHBwcHBwcHBwcHBw",
       "kind": "user",
       "state": "open",
+      "status": "opened",
+      "accepted_by": null,
       "log_seq": 5,
       "created_by": "0193000a-0000-7000-8000-00000000000a",
       "created_at": "2026-11-21T12:00:00.000Z",

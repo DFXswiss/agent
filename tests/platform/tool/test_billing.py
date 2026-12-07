@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ from .fakes.billing import PRICES, billing, consumption
 from .fakes.sessions import add_session
 from .hubfake import HubFake, User
 from .seeding import default_wg, new_task, private_org, reader
+
+SHOWN = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/org-billing.response/valid/shown.json"
 
 
 def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
@@ -88,26 +91,48 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("billing", "--org", uuid7())[1]["hub_error"] == "not_found"
 
 
-def test_price_rows_the_web_leaves_out() -> None:
-    assert billing_module.price_rows(None) == {"token_prices": [], "hourly": []}
-    assert billing_module.price_rows({"tokens": {}, "runtime": []}) == {"token_prices": [], "hourly": []}
-    document = {
-        "tokens": {
-            "factors": {"platform": 2},
-            "models": {"a": {"input": 1, "output": 2}, "b": "x", "c": {"input": True, "output": 1}},
-        },
-        "runtime": {"per_hour": {"standard": 1, "large": "x", "default": 3}},
+def test_customer_prices_the_web_leaves_out() -> None:
+    """The customer prices are the hub's (`price_list.customer`); rows of another form are left out, as the web's
+    `customerPrices` leaves them out."""
+    assert billing_module.customer_prices(None) == {"token_prices": [], "hourly": []}
+    assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == {"token_prices": [], "hourly": []}
+    customer = {
+        "tokens": [
+            {"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4},
+            {"model": 5, "input_usd_per_million": 2, "output_usd_per_million": 4},
+            {"model": "c", "input_usd_per_million": True, "output_usd_per_million": 1},
+            {"model": "d", "input_usd_per_million": 1, "output_usd_per_million": "x"},
+            "x",
+        ],
+        "hourly": [
+            {"size": "standard", "usd_per_hour": 1},
+            {"size": "large", "usd_per_hour": "x"},
+            {"usd_per_hour": 1},
+        ],
     }
-    assert billing_module.price_rows(document) == {
+    assert billing_module.customer_prices(customer) == {
         "token_prices": [{"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4}],
         "hourly": [{"size": "standard", "usd_per_hour": 1}],
     }
-    # without a factor no token price is shown; models and hours that are not objects count as empty
-    assert billing_module.price_rows({"tokens": {"models": {"a": {"input": 1, "output": 2}}}, "runtime": {}}) == {
-        "token_prices": [],
-        "hourly": [],
-    }
     assert billing_module.number(float("nan")) is None
+
+
+def test_billing_shows_the_hub_figures_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """The same data as the hub test and the web test (`contracts/fixtures/api/org-billing.response/valid/shown.json`):
+    the tool prints the hub's customer prices and row totals unchanged."""
+    shared = json.loads(SHOWN.read_text())
+    org = private_org(hub, account)
+    stored = billing(hub)
+    stored.prices = shared["price_list"]["body"]
+    stored.balances[org] = shared["balance_micro_usd"]
+    stored.days[org] = shared["days"]
+    stored.people[org] = shared["people"]
+    shown = tool.run("billing", "--org", org)[1]
+    customer = shared["price_list"]["customer"]
+    assert shown["token_prices"] == customer["tokens"]
+    assert shown["hourly"] == customer["hourly"]
+    assert shown["days"] == shared["days"]
+    assert shown["people"] == shared["people"]
 
 
 def test_billing_answers_the_web_calls_malformed(tool: Tool, hub: HubFake, account: User) -> None:

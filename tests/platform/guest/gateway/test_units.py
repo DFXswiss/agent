@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
+from agent_guest import apisock, gateway_credentials, sessions
 from agent_guest import gateway as gateway_module
-from agent_guest import gateway_credentials, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.catalog import Budget, ModelPolicy, policy_from
 from agent_guest.config import GuestConfig
@@ -464,7 +464,9 @@ def test_journal_failure_is_logged_not_raised(capsys: pytest.CaptureFixture[str]
     assert capsys.readouterr().err == "agent-guest-api: journal usage failed: unavailable\n"
 
 
-def test_control_unreachable(guest_config: GuestConfig, short_tmp: Path) -> None:
+def test_control_unreachable(guest_config: GuestConfig, short_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A control process that stays away: after the wait for it (`apisock.RECONNECT_SECONDS`, short here) `503`."""
+    monkeypatch.setattr(apisock, "RECONNECT_SECONDS", 0.5)
     server = create_server(replace(guest_config, api_port=0, api_socket=str(short_tmp / "gone.sock")))
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
