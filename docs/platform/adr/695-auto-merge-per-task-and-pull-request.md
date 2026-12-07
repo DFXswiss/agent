@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-07; concept only – nothing is built until the owner takes the decisions of §9)
 
-- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-58](../KONZEPT.md#e-58), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
 - Summary: A person switches auto-merge on for a task (working mode `auto_merge`) or for one pull request (on, off or
   as the task; the pull request wins). A platform driver, not a model, then merges such a pull request with
@@ -18,7 +18,7 @@ einstellbar". (Numbered after its pull request, `adr/README.md`.)
 ## Context
 
 Today a person merges every pull request into `develop`. The A38 guard already decides formally when a pull request is
-ready: both review comments defect-free on its head, the full suite after Review 1 ([E-58](../KONZEPT.md#e-58),
+ready: both review comments defect-free on its head, the full suite after Review 1 ([E-59](../KONZEPT.md#e-59),
 [ADR-655](655-full-suite-after-review-1.md)), the required checks green; it even leaves draft by itself
 (`lifecycle.auto_ready` in `.github/pr-guard.json`). The person's click after that adds no check the guard has not
 made, and with more than a hundred open pull requests of agents it is the bottleneck. On the same day the owner set the

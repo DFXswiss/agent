@@ -1399,7 +1399,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
-   ([E-58](../KONZEPT.md#e-58), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
+   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
@@ -1415,7 +1415,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
-   test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
    does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
@@ -1463,6 +1463,25 @@ Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.g
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
+
+**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)). GitHub gets states only; the detail of every check
+is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
+every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
+`queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
+encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
+end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
+log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
+`j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
+was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
+command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
+a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
+device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
+and no status. A running check is reported once more when its VM is ready (its start); a final report waits while the
+area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
+15 minutes. A restarted controller follows
+a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
+replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

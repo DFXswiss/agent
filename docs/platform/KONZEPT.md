@@ -1679,9 +1679,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-58"></a>
+<a id="e-59"></a>
 
-### E-58 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+### E-59 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
 
 - **Datum:** 2026-12-04
 - **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
@@ -1698,16 +1698,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-59"></a>
+<a id="e-60"></a>
 
-### E-59 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
 
 - **Datum:** 2026-12-05
 - **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
@@ -1727,7 +1729,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ändert für Pull Requests mit Auto-Merge „Completion still requires human merge“ in
   `docs/pull-request-lifecycle.md` und „Merge stays human“ der Arbeitsweise `a38`
   ([ADR-098](adr/098-working-modes.md) §2); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
-  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-58](#e-58); Konflikte behebt
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
   weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Release-Branches nach der Branch-Regel des Owners vom
   2026-12-05: Pull Requests gehen nach `develop`, Releases gehen per Release-Pull-Request `develop` → `staging` →
   `main`, und diese mergen Menschen.

@@ -75,7 +75,8 @@ Connection = psycopg.Connection[Any]
 SAMPLE_SECONDS = BUCKET_SECONDS
 RETENTION = ROLLUP_RETENTION
 MAX_POINTS = 400
-"""The most steps of one read: the longest range of the web (90 days in steps of 6 hours) asks for 360."""
+"""The most steps of one read: the longest range of the web (90 days in steps of 6 hours) asks for 361 (its 360 and
+the lead step before them that holds the left end of the chart's centred axis, `leadRange` of the web)."""
 STEP_RE = re.compile(r"^[1-9][0-9]{0,7}$")
 FIRST = "start"
 """The `cursor` of the first page (module docstring)."""
