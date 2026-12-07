@@ -441,10 +441,11 @@ describe('the newest version a dialog changes (useNewest)', () => {
     fireEvent.click(screen.getByTestId('next'));
     expect(screen.getByTestId('probe')).toHaveTextContent('loading');
     await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('ready'));
-    expect(reads()).toBe(2);
+    // B joins: A and B are read again, one request per ref (the `ref` filter, `readRefs`)
+    expect(reads()).toBe(3);
     fireEvent.click(screen.getByTestId('next'));
     await act(async () => undefined);
-    expect(reads()).toBe(2);
+    expect(reads()).toBe(3);
     // another organization asks anew (its events cannot be read here)
     fireEvent.click(screen.getByTestId('next'));
     await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('error'));
@@ -765,7 +766,7 @@ describe('fields of this topic', () => {
     fireEvent.click(screen.getByTestId('fields.save'));
     await waitFor(() => expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'definitions_locked'));
     expect(screen.getByTestId('fields.error').textContent).toBe(
-      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+      'Its newest version cannot be read here – it is sealed with a key this browser does not hold, or it does not fit the format this browser knows – so it cannot be changed here.',
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
 

@@ -893,7 +893,7 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('views.save'));
     await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'view_locked'));
     expect(screen.getByTestId('views.error').textContent).toBe(
-      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+      'Its newest version cannot be read here – it is sealed with a key this browser does not hold, or it does not fit the format this browser knows – so it cannot be changed here.',
     );
     expect(await written(t)).toEqual([]);
   });

@@ -130,7 +130,7 @@ describe('the labels of the organization', () => {
       expect(within(bug).getByTestId('labels.item.error')).toHaveAttribute('data-code', 'label_locked'),
     );
     expect(within(bug).getByTestId('labels.item.error').textContent).toBe(
-      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+      'Its newest version cannot be read here – it is sealed with a key this browser does not hold, or it does not fit the format this browser knows – so it cannot be changed here.',
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });

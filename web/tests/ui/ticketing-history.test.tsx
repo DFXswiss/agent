@@ -140,7 +140,7 @@ describe('the history tab', () => {
       'Points: 3 → –',
       'Unknown field: x → –',
       'Labels: Bug, Label → –',
-      'Changed sealed fields (locked: no key to read them)',
+      'Changed sealed fields (locked: no key to read them, or a version this browser does not know)',
     ]);
     expect(who()[0]).toBe('Ada');
     expect(who()[1]).toBe('Ada');
