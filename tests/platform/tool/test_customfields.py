@@ -286,6 +286,12 @@ def test_new_and_changed_fields() -> None:
     assert (bounds.get("min"), bounds["max"], "options" in bounds) == (None, 5, False)
     _refused("nothing_to_change", cf.changed_field, SEVERITY, cf.FieldChange())
     _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min="one"))
+    # one bound form in both clients (the web's `INTEGER_BOUND`): ASCII digits with an optional sign, nothing `int()`
+    # takes beyond it
+    for good, number in (("12", 12), ("-5", -5), ("+7", 7)):
+        assert cf.changed_field(SEVERITY, cf.FieldChange(min=good))["min"] == number
+    for bad in (" 12 ", "1_000", "\u0661\u0662", "\uff11\uff12", "1.0", "1e3", "0x10", "-", "12a"):
+        _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min=bad))
     # a bound or the uniqueness of a field of another type: refused, also as a clearing (no unchanged event posted)
     _refused("field_range_invalid", cf.changed_field, KEY, cf.FieldChange(min=""))
     _refused("field_range_invalid", cf.changed_field, PHASE, cf.FieldChange(max="3"))

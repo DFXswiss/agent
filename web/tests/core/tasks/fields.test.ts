@@ -128,12 +128,14 @@ const DATE: FieldDef = { id: id('f-date'), name: 'Due', type: 'date' };
 const BOOL: FieldDef = { id: id('f-bool'), name: 'Billable', type: 'bool' };
 
 describe('definitions', () => {
-  it('reads an integer bound only in the form INTEGER_TEXT', () => {
+  it('reads an integer bound only in the form INTEGER_BOUND, as the agent tool', () => {
     expect(integerBound('')).toBeUndefined();
     expect(integerBound('12')).toBe(12);
     expect(integerBound('-5')).toBe(-5);
     expect(integerBound('+7')).toBe(7);
-    for (const text of ['1e3', '0x10', ' 12 ', '1.5', '-', '12a', '99999999999999999999']) {
+    // the tool's `_bound` refuses the same texts (`test_customfields.py`): also `1_000`, `1.0` and other digits
+    const refused = ['1e3', '0x10', ' 12 ', '1.5', '1.0', '1_000', '\u0661\u0662', '\uff11\uff12', '-', '12a'];
+    for (const text of [...refused, '99999999999999999999']) {
       expect(integerBound(text)).toBeNull();
     }
   });

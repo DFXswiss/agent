@@ -370,13 +370,17 @@ class FieldChange:
         return self == FieldChange()
 
 
+INTEGER_BOUND = re.compile(r"[+-]?[0-9]+")
+"""The one form of an integer bound (`--min`/`--max`), in both clients (the web's `INTEGER_BOUND`): ASCII digits with an
+optional sign - never ` 12 `, `1_000`, `1.0`, `1e3` or digits of another script, which `int()` alone would take."""
+
+
 def _bound(text: str) -> int | None:
     if text == UNSET:
         return None
-    try:
-        return int(text)
-    except ValueError:
-        raise invalid("field_range_invalid") from None
+    if INTEGER_BOUND.fullmatch(text) is None:
+        raise invalid("field_range_invalid")
+    return int(text)
 
 
 def _change_options(options: list[dict[str, Any]], change: FieldChange) -> None:
