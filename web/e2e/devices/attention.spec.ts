@@ -132,7 +132,9 @@ test('a missing connection, a refused action and a failed session show under the
   );
   await walk(push, ['idle']);
   const build = await working(failing!);
-  await walk(build, ['failed'], { reason: 'agent_exited' });
+  // a failure of the session's own work: the platform does not start it again (ADR-371 §1 starts `agent_exited` again
+  // by itself), so the task stays failed under "Stuck"
+  await walk(build, ['failed'], { reason: 'oom' });
   await home(page);
   await show(page, 'decision');
   const connect = entryIn(page, 'decision', 'Open the pull request');
