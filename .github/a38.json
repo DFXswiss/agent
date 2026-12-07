@@ -169,6 +169,21 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards (ADR-552)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "review-1",
+      "reason": "Hold of a pull request run until the defect-free Review 1 comment of its head (ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the jobs behind it run only when it passes."
+    },
+    {
+      "workflow": ".github/workflows/platform-review-hold.yml",
+      "job": "release",
+      "reason": "Release of the pull request runs held for Review 1 (ADR-692): runs scripts/review_hold.py of the default branch on comments, on the completion of a held run and on a schedule, and re-runs a held run once the defect-free Review 1 comment of its head exists; checks out no pull request code and tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "review-1",
+      "reason": "Hold of a pull request run until the defect-free Review 1 comment of its head (ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the jobs behind it run only when it passes."
     }
   ]
 }

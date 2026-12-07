@@ -2,6 +2,9 @@
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. The jobs it waits for have at most 7 minutes and it
 # has 2, so the execution of every run stays under ten minutes.
+# On a pull request every job waits for the job `review 1` (ADR-692): it passes only once the defect-free Review 1
+# comment of the head exists, and platform-review-hold re-runs a held run then; the required job `pytest` fails while
+# the run is held, it is never skipped.
 name: test
 
 on:
@@ -9,8 +12,13 @@ on:
   push:
     branches: [develop, main]
 
+# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
+# and its comments
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
+  issues: read
 
 # a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
 concurrency:
@@ -18,10 +26,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  review-1:
+    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
+    # develop or main skips both steps and passes
+    name: review 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Sources of the review hold (default branch)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .review-hold
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            src/agent_cli
+      - name: review 1
+        if: github.event_name == 'pull_request'
+        working-directory: .review-hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOLD_REPO: ${{ github.repository }}
+          HOLD_PR: ${{ github.event.pull_request.number }}
+          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
+          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+
   shard:
     # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
     # four keep every job well within its 7.
     name: pytest ${{ matrix.shard }}/4
+    needs: review-1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
@@ -85,6 +126,7 @@ jobs:
 
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
+    needs: review-1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     services:
@@ -118,11 +160,18 @@ jobs:
 
   pytest:
     # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
+    # A run held for Review 1 (ADR-692) skips the shards and the timing tests behind the job `review 1`; this job still
+    # runs then and fails, so the required check is never skipped.
     needs: [shard, timing]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      - name: The run is not held for Review 1
+        if: needs.shard.result == 'skipped' && needs.timing.result == 'skipped'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          exit 1
       - name: Every shard and the timing tests passed
         if: needs.shard.result != 'success' || needs.timing.result != 'success'
         run: |
