@@ -154,6 +154,22 @@ describe('selectCiRuns', () => {
     expect(selectCiRuns('other-wg', TASK)(store.getState())).toEqual([]);
   });
 
+  it('names the newest run of the same head in every older one (a restarted controller)', () => {
+    const store = createStore();
+    const third = '0190f000-0000-7000-8000-00000000e003';
+    putEvents(store, WG, [
+      entry(body({ state: 'held', check_id: null, job_id: null, log: null }), { ref: RUN }),
+      entry(body({ sha: 'b'.repeat(40) }), { ref: third }),
+      entry(body({ queued_at: '2026-12-06T13:00:00.000Z' }), { ref: NEXT }),
+    ]);
+    const runs = selectCiRuns(WG, TASK)(store.getState());
+    expect(runs.map((run) => [run.run, run.replaced_by])).toEqual([
+      [NEXT, null],
+      [third, null],
+      [RUN, NEXT],
+    ]);
+  });
+
   it('keeps the order of the scope between runs queued at the same time', () => {
     const store = createStore();
     putEvents(store, WG, [entry(body(), { ref: RUN }), entry(body({ sha: 'd'.repeat(40) }), { ref: NEXT })]);

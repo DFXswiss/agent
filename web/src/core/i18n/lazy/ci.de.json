@@ -9,6 +9,8 @@
   "run.missing": "Dieser Lauf der CI-Prüfungen ist für diese Aufgabe (noch) nicht bekannt.",
   "run.all": "Alle Läufe dieser Aufgabe",
   "run.open": "Diesen Lauf öffnen",
+  "run.replaced": "Dieser Head wurde in einem neueren Lauf erneut geprüft (der CI-Controller wurde neu gestartet); dieser Lauf wird nicht mehr aktualisiert.",
+  "run.newest": "Neuesten Lauf öffnen",
   "run.head": "{repo} #{number} auf {sha}",
   "run.queued": "Eingereiht",
   "run.state.passed": "Alle Prüfungen bestanden",

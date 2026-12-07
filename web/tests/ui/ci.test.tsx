@@ -152,6 +152,23 @@ describe('task tab CI', () => {
     expect(screen.getAllByTestId('ci.run')).toHaveLength(2);
   });
 
+  it('lists the newest run of a head only and sends an older one to it', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ state: 'running' })),
+        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+      ]),
+    );
+    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([NEXT]);
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`));
+    expect(screen.getByTestId('ci.run.replaced')).toHaveTextContent('checked again in a newer run');
+    fireEvent.click(screen.getByTestId('ci.run.newest'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${NEXT}`));
+    expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+  });
+
   it('names a run it does not know and loads nothing else', async () => {
     const { t } = await logWorld();
     show(t, `?tab=ci&run=${NEXT}`);

@@ -6,13 +6,15 @@ pulls `ci.check` (`GET /v1/device/pull`)."""
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 import pytest
 
 from agent_hub.device.pull import WG_KINDS, allowed_kinds, check_kinds
 from agent_hub.errors import HubError
-from agent_hub.events.store import CI_CHECK
+from agent_hub.events.store import CI_CHECK, append_events
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
 
@@ -27,6 +29,10 @@ def _link(scene: Scene, task: str, session: str) -> None:
             " VALUES (%s, 1, %s, %s, %s, %s)",
             (scene.wg, "tag-" + new_id(), task, session, scene.world.hub.clock()),
         )
+
+
+def root(scene: Scene) -> bytes:
+    return scene.world.hub.config.platform_root_key
 
 
 def _check(scene: Scene, device: Any, task: str, session: str, run: str) -> Json:
@@ -73,6 +79,45 @@ def test_a_device_is_refused_for_a_run_that_is_not_its_own(scene: Scene) -> None
     assert _stored(scene, run) == [(str(scene.device.id), task)]
     own = new_id()
     assert len(scene.append(scene.other_device, _check(scene, scene.other_device, task, session, own))) == 1
+
+
+def test_two_devices_bringing_the_first_event_of_one_run_at_once_bind_it_once(scene: Scene) -> None:
+    """The binding is checked again under the run's lock: the second call waits for the first, sees its event and is
+    refused, although both passed the first check before either had stored anything."""
+    task, session = scene.start_session()
+    _link(scene, task, session)
+    run = new_id()
+    hub = scene.world.hub
+    first, second = _check(scene, scene.device, task, session, run), _check(scene, scene.other_device, task, session, run)
+    entered = threading.Event()
+    outcome: dict[str, str] = {}
+
+    def late() -> None:
+        try:
+            with hub.pool.connection() as connection, connection.transaction():
+                entered.set()
+                append_events(connection, [second], scene.other_device.id, now=hub.clock(), root_key=root(scene))
+        except HubError as error:
+            outcome["code"] = error.code
+
+    with hub.pool.connection() as connection, connection.transaction():
+        append_events(connection, [first], scene.device.id, now=hub.clock(), root_key=root(scene))
+        thread = threading.Thread(target=late)
+        thread.start()
+        assert entered.wait(10)
+        time.sleep(0.5)  # the second call passed its first check and waits for the scope and the run
+        assert thread.is_alive()
+    thread.join(10)
+    assert outcome == {"code": "author_not_writer"}
+    assert _stored(scene, run) == [(str(scene.device.id), task)]
+
+
+def test_devices_get_no_hint_of_a_check(scene: Scene) -> None:
+    task, session = scene.start_session()
+    stored = scene.append(scene.device, _check(scene, scene.device, task, session, new_id()))
+    assert stored[0].devices == frozenset()
+    output = scene.append(scene.device, scene.session_event(scene.device, session))
+    assert output[0].devices == frozenset({str(scene.other_device.id)})
 
 
 def test_a_run_never_moves_to_another_task(scene: Scene) -> None:

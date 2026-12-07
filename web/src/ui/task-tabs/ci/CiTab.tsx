@@ -2,7 +2,8 @@
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
 // duration, exit code and test counts, and "Open log" once it ended (`ui/logs/LogView`: text only, one page at a
-// time). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
+// time). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
+// limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended.
@@ -25,6 +26,7 @@ import { useSummaryText } from '../../chat-items/test.run';
 import { useSeconds } from '../../countdown/parts';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
@@ -128,6 +130,18 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
           </Link>
         )}
       </div>
+      {single && run.replaced_by !== null && (
+        <p className="text-sm text-amber-900" data-testid="ci.run.replaced">
+          {t('ci.run.replaced')}{' '}
+          <Link
+            to={{ pathname: location.pathname, search: `?tab=ci&run=${run.replaced_by}` }}
+            className="min-h-11 text-blue-800 underline"
+            data-testid="ci.run.newest"
+          >
+            {t('ci.run.newest')}
+          </Link>
+        </p>
+      )}
       <table className="w-full text-left">
         <thead>
           <tr className="text-xs text-gray-600">
@@ -146,6 +160,16 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
       </table>
     </section>
   );
+}
+
+/** Runs rendered at first and added per move; the most rendered at once (ADR-086 section 1). */
+const PAGE = 20;
+const MAX_ROWS = 100;
+const runKey = (run: CiRun) => run.run;
+
+/** One run of the list (a stable component for `WindowedList`). */
+function RunRow({ item }: RowProps<CiRun>) {
+  return <RunView run={item} single={false} />;
 }
 
 export function CiTab({ orgId, taskId }: TaskTabProps) {
@@ -172,7 +196,9 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
   const load: Load = loaded.key === key ? loaded : { status: 'loading', code: null };
   const select = useMemo(() => selectCiRuns(wg ?? '', taskId), [wg, taskId]);
   const runs = useStore(select, app.store);
-  const shown = run === null ? runs : runs.filter((found) => found.run === run);
+  // the list shows the newest run of each head; an older one stays reachable by its address
+  const current = useMemo(() => runs.filter((found) => found.replaced_by === null), [runs]);
+  const shown = run === null ? current : runs.filter((found) => found.run === run);
   return (
     <section className="flex flex-col gap-3" aria-label={t('ci.title')} data-testid="task.ci" data-status={load.status}>
       <p className="text-sm text-gray-700">{t('ci.intro')}</p>
@@ -208,9 +234,21 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
           {t(run === null ? 'ci.empty' : 'ci.run.missing')}
         </p>
       )}
-      {shown.map((found) => (
-        <RunView key={found.run} run={found} single={run !== null} />
-      ))}
+      {run !== null && shown.length > 0 && <RunView run={shown[0]!} single />}
+      {run === null && (
+        <WindowedList
+          listId="task.ci"
+          items={current}
+          getKey={runKey}
+          Row={RunRow}
+          newest="start"
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          testId="ci.runs"
+          className="flex flex-col gap-3"
+          rowHeight="lg"
+        />
+      )}
     </section>
   );
 }

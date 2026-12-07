@@ -9,6 +9,8 @@
   "run.missing": "This run of the CI checks is not known for this task (yet).",
   "run.all": "All runs of this task",
   "run.open": "Open this run",
+  "run.replaced": "This head was checked again in a newer run (the CI controller restarted); this run is no longer updated.",
+  "run.newest": "Open the newest run",
   "run.head": "{repo} #{number} at {sha}",
   "run.queued": "Queued",
   "run.state.passed": "All checks passed",

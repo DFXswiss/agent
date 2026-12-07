@@ -184,7 +184,9 @@ class Run:
     posted: tuple[str, str] | None = None
     audited: bool = False
     reported: str | None = None
-    """The state of the last report the runner took (`Controller._report`, ADR-691)."""
+    """The state of the last report the runner took, `running+` once with its start (`Controller._report`, ADR-691)."""
+    ready: bool = False
+    """The runner answered `running` for the check: its VM is ready and the command began."""
 
 
 @dataclass
@@ -677,6 +679,8 @@ class Controller:
             reason = "runner_restarted" if refused.code == "not_found" else refused.code
             await self._ended(head, run, {"state": "error", "reason": reason})
             return
+        if answer.get("state") == "running":
+            run.ready = True  # its VM is ready and the command began: the page shows its start (`_report`)
         if answer.get("state") in FINAL:
             await self._ended(head, run, answer)
 
@@ -712,7 +716,10 @@ class Controller:
         )
 
     async def _post(self, head: Head) -> None:
-        """Post every status of the head that GitHub does not have yet (module docstring)."""
+        """Report the head's checks for its page (`_report`), then post every status of the head that GitHub does not
+        have yet (module docstring): the run's first event is in the runner's outbox before an address of its page can
+        reach GitHub (ADR-691 section 3)."""
+        await self._report(head)
         link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
@@ -722,7 +729,6 @@ class Controller:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, description, link):
                     run.posted = run.want
-        await self._report(head)
 
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
@@ -745,14 +751,16 @@ class Controller:
         """Report every check of the head whose shown state the runner has not taken yet (`report`, an event
         `ci.check` of the owner's session, ADR-691). A runner that is away is asked again on the next tick; a refused
         report is logged and not repeated; a runner without `report` (an older version, `unknown_op`) gets no report
-        until the controller restarts. Nothing of this changes a check or a commit status."""
+        until the controller restarts. A running check is reported once more when its VM is ready (`Run.ready`), so
+        the page gets its start. Nothing of this changes a check or a commit status."""
         if not self.reports or head.attribution is None:
             return
         owner = head.attribution.owner.body()
         place = {"repo": head.repository.repo, "number": head.number, "sha": head.sha}
         for run in head.runs:
             state = self.shown(head, run)
-            if state == run.reported:
+            seen = f"{state}+" if state == "running" and run.ready else state
+            if seen == run.reported:
                 continue
             try:
                 await self.link.call(
@@ -774,7 +782,7 @@ class Controller:
                     self.log("ci.report_unsupported")
                     return
                 self.log(f"ci.report_refused number={head.number} check={run.check.name} code={refused.code}")
-            run.reported = state
+            run.reported = seen
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
         try:

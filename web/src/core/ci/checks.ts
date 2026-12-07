@@ -5,7 +5,8 @@
 // - `parseCiCheck`: the decrypted body checked against `contracts/events/objects.json` (`body_ci_check`: every field
 //   required, no other field); anything else is null and is left out (never rendered);
 // - `selectCiRuns`: the runs of one task, each with the latest valid body per check in scope order, newest run first;
-//   a body that names another head than the run's first one is left out (a run is one head);
+//   a body that names another head than the run's first one is left out (a run is one head); an older run of the
+//   same head (a restarted controller follows the head again under a new run) names the newest one (`replaced_by`);
 // - `pullCiChecks`: reads the newest pages of the task's `ci.check` events, or of one run's, into the store (the live
 //   channel adds the later ones);
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
@@ -129,6 +130,11 @@ export interface CiRun {
   readonly queued_at: string;
   /** The latest body of each check, in the order the checks were first reported. */
   readonly checks: readonly CiCheck[];
+  /**
+   * The newest run of the same head when this one is older: a restarted CI controller follows a head again under a
+   * new run and never ends the old one (ADR-691), so only the newest run of a head counts.
+   */
+  readonly replaced_by: string | null;
 }
 
 /** Whether a check ended red: anything but open and `passed` (a superseded check did not pass either). */
@@ -160,22 +166,26 @@ function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): 
       known.checks.set(body.check, body);
     }
   }
-  return [...runs.entries()]
-    .map(([run, { head, checks }], index) => ({
-      index,
-      run: {
-        run,
-        wg,
-        task,
-        repo: head.repo,
-        number: head.number,
-        sha: head.sha,
-        queued_at: head.queued_at,
-        checks: [...checks.values()],
-      },
-    }))
-    .sort((a, b) => parseTime(b.run.queued_at) - parseTime(a.run.queued_at) || b.index - a.index)
-    .map((entry) => entry.run);
+  const sorted = [...runs.entries()]
+    .map(([run, { head, checks }], index) => ({ index, run, head, checks: [...checks.values()] }))
+    .sort((a, b) => parseTime(b.head.queued_at) - parseTime(a.head.queued_at) || b.index - a.index);
+  const newest = new Map<string, string>();
+  return sorted.map(({ run, head, checks }) => {
+    const key = `${head.repo} ${head.number} ${head.sha}`;
+    const first = newest.get(key);
+    if (first === undefined) newest.set(key, run);
+    return {
+      run,
+      wg,
+      task,
+      repo: head.repo,
+      number: head.number,
+      sha: head.sha,
+      queued_at: head.queued_at,
+      checks,
+      replaced_by: first ?? null,
+    };
+  });
 }
 
 /** A selector of the runs of `task` (newest first), memoized on the workgroup's scope. */

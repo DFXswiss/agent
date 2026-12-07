@@ -1229,10 +1229,15 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
 - **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
-  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so.
+  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so. A restarted
+  controller follows a head again under a new run: the list shows the newest run of each head, and an older run
+  reached by its address says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
 - **Untrusted content.** Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
-- Test IDs: `task.ci` (`data-status`), `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
+- **Volume** (ADR-086): the runs are a windowed list (`task.ci`, 20 rows per move, at most 100 rendered); the checks
+  of one run are at most 20. The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
+  volume gate measures the tab and the list (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
+- Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
   `ci.run.open`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed`, `ci.reload`.

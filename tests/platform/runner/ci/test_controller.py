@@ -873,6 +873,29 @@ def test_a_runner_that_is_away_is_asked_again_and_a_refused_report_is_not_repeat
     assert [state for check, state, *_ in _reports(link) if check == "unit"].count("passed") == 1
 
 
+def test_a_running_check_is_reported_again_once_its_vm_is_ready(tmp_path: Path) -> None:
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(control)  # started: running as far as the controller knows
+    assert [state for _check, state, *_ in _reports(link)] == ["held", "held", "running", "running"]
+    _tick(control, poll=False)  # the runner answers `running`: the VM is ready, the page gets the start
+    assert [state for _check, state, *_ in _reports(link)][4:] == ["running", "running"]
+    _tick(control, poll=False)
+    assert len(link.ops("report")) == 6
+
+
+def test_a_restarted_controller_reports_the_head_under_a_new_run(tmp_path: Path) -> None:
+    """A restart forgets the old run; the web shows the newest run of a head (`core/ci/checks.ts` `replaced_by`)."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    _tick(control)
+    old = _head(control).run
+    restarted = Controller(control.config, link, github, logs.append, clock=lambda: clock[0], wall=lambda: 1_000_000.0)
+    _tick(restarted)
+    new = _head(restarted)
+    assert new.run != old
+    assert [(body["run"], body["head"]["sha"]) for body in link.ops("report")][-2:] == [(new.run, SHA)] * 2
+    assert restarted.page_of(new) == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={new.run}"
+
+
 def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> None:
     control, _link, _github, _clock, _logs = _controller(tmp_path, task_url=None)
     _tick(control)

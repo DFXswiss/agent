@@ -31,18 +31,27 @@ every capture failed (`runner.ci capture_failed`).
 2. **Who writes**: the CI area of the device that runs the check, on the controller's report (op `report`). The
    controller names the head, the check, its state and when the head was queued; the area adds what it knows itself
    from its record of the check (start, end, duration, exit code, counts, log) and refuses a record of another task
-   or check. The controller reports each change once; a refused report is not repeated, a runner that is away is
-   asked again, an older runner (`unknown_op`) gets none until the controller restarts. Nothing of it changes a check
-   or a status.
+   or check. The controller reports each change once, and a running check once more when its VM is ready (so the page
+   shows its start); a refused report is not repeated, a runner that is away is asked again, an older runner
+   (`unknown_op`) gets none until the controller restarts. Nothing of it changes a check or a status. A restarted
+   controller follows a head again under a new run and cannot end the old one (it keeps no state); the page lists the
+   newest run of a head only and shows an older one, reached by its address, as replaced, with a link to the newest.
 3. **Least privilege at the hub** (right `device_ci_run`, `agent_hub.events.store.ci_run_binding`): the author is a
    device assigned to the workgroup (E5, as readers check it); the header's session belongs to the header's task and
    workgroup and runs on the author device or registered a pull-request link - exactly the binding the hub already
    applies to the log of a CI check at its upload (CI-02); and no stored `ci.check` names the run with another author
    or another task. The first event of a run binds it: a device never writes into a run of another device, and a run
-   never moves to another task. Run IDs are random and known to nobody before their first event is stored. The hub
+   never moves to another task. The binding is checked again under a lock of the run after the scope heads are locked,
+   so two first events of one run that arrive at once (also in two workgroups) bind it once. Run IDs are random, and
+   the controller reports a head's checks before it posts statuses that may name the run's page, so the first event is
+   queued before the run's address can reach GitHub; a device of the same workgroup that wrote first anyway would take
+   the run, which it could disturb by every other device kind of that workgroup as well. The hub
    cannot check which pull request a run belongs to - it never sees one (§7) - so the binding is to the device that
    runs the check and to the task its pull request belongs to, the same trust the hub gives the check's log and its
-   billing. A person never writes the kind.
+   billing. A person never writes the kind. Reused: E7's `session_device` for "runs on the author device". Not reused:
+   `agent_hub.contexts.store.own_session`, whose job is to resolve the session of a device's own HTTP route under that
+   device's `DeviceView` (route answers `not_found`/`forbidden`, the main-session rule of a checkpoint) without binding
+   a task; the event store has no device view and must bind the header's task and workgroup.
 4. **Who reads**: the readers of the workgroup's events and of the task's logs (`wg:read`, `task:read`) - the people
    who read the task today; nothing is wider. Devices do not pull the kind (`GET /v1/device/pull`): none needs it,
    and an older device knows no such kind.
