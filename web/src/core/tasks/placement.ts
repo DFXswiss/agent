@@ -43,6 +43,8 @@ export interface WorkgroupDevice {
   readonly kind: string;
   readonly online: boolean;
   readonly capacity: Capacity | null;
+  /** The hub's session limit per VM of the device (`session_limit`; null: none, or a malformed value). */
+  readonly session_limit: number | null;
   readonly assigned_via: 'workgroup' | 'org';
   readonly vms: readonly VmLoad[];
   /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
@@ -95,6 +97,7 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
     kind: typeof value.kind === 'string' ? value.kind : 'org',
     online: value.online === true,
     capacity: isCapacity(value.capacity) ? value.capacity : null,
+    session_limit: count(value.session_limit) && value.session_limit > 0 ? value.session_limit : null,
     assigned_via: value.assigned_via === 'org' ? 'org' : 'workgroup',
     vms: vms.sort((a, b) => Number(a.vm_id > b.vm_id) - Number(a.vm_id < b.vm_id)),
     ...withNameHint(value.name_hint),

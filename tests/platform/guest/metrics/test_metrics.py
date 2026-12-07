@@ -92,6 +92,7 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "load1": 0.42,
         "mem_free_bytes": 6842120 * 1024,
         "swap_total_bytes": 0,
+        "swap_used_bytes": 0,
         "mem_psi_some_avg10": 0.42,
         "mem_psi_some_avg60": 0.13,
         "mem_psi_full_avg10": 0.0,
@@ -121,6 +122,21 @@ def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:
     assert metrics.parse_vmstat_oom(f"oom_kill ²\noom_kill {huge}\n") == {}
     assert metrics.parse_pressure("some avg10=٣ avg60=1 avg300=0 total=1\n") == {}
     assert metrics.parse_vmstat_oom("oom_kill 3\n") == {"oom_kills": 3}
+
+
+def test_the_swap_in_use_is_reported_when_both_swap_lines_are_there() -> None:
+    """ADR-364 addendum 1: `swap_used_bytes` (`SwapTotal - SwapFree`) is the swap limit of the placement; without
+    `SwapFree` it is left out, and more free than total (a torn read) is never negative."""
+    both = "MemFree: 4 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n"
+    assert metrics.parse_memory_extra(both) == {
+        "mem_free_bytes": 4096,
+        "swap_total_bytes": 2 * 1024**3,
+        "swap_used_bytes": 1024**3,
+    }
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapTotal: 4 kB\n")
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapFree: 4 kB\n")
+    assert metrics.parse_memory_extra("SwapTotal: 1 kB\nSwapFree: 2 kB\n")["swap_used_bytes"] == 0
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapTotal: 1 kB\nSwapFree: ² kB\n")
 
 
 @pytest.mark.parametrize(

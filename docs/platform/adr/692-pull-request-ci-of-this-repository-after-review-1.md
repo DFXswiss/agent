@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-07)
 
-- [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57)
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: The GitHub Actions suites of a pull request in this repository (`test`, `platform-static`, `platform-web`, `platform-runner`) start for a head only once the defect-free Review 1 comment of exactly that head exists, decided by the guard's own `first_review_on_head_at`; until then the step `review 1` fails and the job that decides each workflow fails with it, never skipped and never green. The workflow `platform-review-hold` re-runs a held run once the comment exists, and the gate holds only while that workflow is active. Pushes to `develop` and `main` and the release pull request run everything as before.
 
@@ -74,16 +74,17 @@ waits; a held run therefore **fails**, the strictest state: the job `review 1` f
 skipped, and every other job that the change's scope needs runs and fails at its first step (only `timing` and `docs`
 start their PostgreSQL service before their steps; no job checks out the pull request or installs anything before it
 fails), so no check that carries a job's own name is ever skipped while its tests did not run. The `scope` jobs of
-`test` and `platform-runner` (they read the pull request's file list and test nothing) pass, and a job the scope rules
-out for the change - `timing` without a legacy change, `guest-linux` for Markdown files alone, `docs` for anything
-else - is skipped held or not (07-testing.md section 8):
+`test` and `platform-runner` (they read the pull request's file list and test nothing) and the job `plan` of
+`platform-runner` (it reads the change and tests nothing, #621) pass, and a job the scope rules out for the change -
+`timing` without a legacy change, `guest-linux` for Markdown files alone or a code change whose `plan` leaves it out,
+`docs` for anything else - is skipped held or not (07-testing.md section 8):
 
 | Workflow | Deciding job | Held head | Other jobs |
 | --- | --- | --- | --- |
 | `test` | `pytest` (required by `.github/pr-guard.json`) | failure: it runs unless cancelled and fails at once when `review 1` did not pass | `review 1` failure; `scope` success; `timing` failure (runs unless cancelled when the legacy suite is in scope, fails at once); shards skipped |
 | `platform-static` | `static` | failure: the step `review 1` is its first step | - |
 | `platform-web` | `web` | failure: the step `review 1` is its first step | - |
-| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; `scope` success; `guest-linux` failure (called with `held`, fails at once) for a code change; `docs` failure (fails at once) for Markdown files alone; shards skipped |
+| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; `scope` success; `plan` success for a code change (it reads the change and tests nothing, #621); `guest-linux` failure (called with `held`, fails at once) for a code change whose `plan` selects it, else skipped; `docs` failure (fails at once) for Markdown files alone; shards skipped |
 
 The guard's lifecycle (`pr_lifecycle.ci_state`) then reports `CI not green: .github/workflows/test.yml (failure)`,
 `Required CI check not green: .github/workflows/test.yml / pytest` and every failed check: no Ready, no merge signal.
@@ -141,8 +142,9 @@ guard.
 - The checks of a held head are red, not yellow (section 3).
 - A held push still takes runners, each for seconds instead of minutes: `test` 4 jobs (`review 1`, `scope`, `timing`
   with its PostgreSQL service when the legacy suite is in scope, `pytest`), `platform-static` 1 and `platform-web` 1
-  where their paths changed, `platform-runner` 4 (`review 1`, `scope`, `guest-linux` or `docs`, `combine`); a released
-  or unheld head starts the jobs its scope needs, at most about 26 (ADR-552, Consequences).
+  where their paths changed, `platform-runner` 4 or 5 (`review 1`, `scope`, for a code change `plan` and `guest-linux`
+  when `plan` selects it, for Markdown files alone `docs`, `combine`); a released or unheld head starts the jobs its
+  scope and its `plan` need, at most about 27 (ADR-552, Consequences).
 - Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
   pull request, and every run leaves a check run there (a skipped one for a comment without the review marker): one per
   comment in the repository and 48 a day from the schedule, about 110 a day at the comment rate of 2026-12-06; the tip

@@ -713,11 +713,18 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 **Devices**
 
 ```sh
-agent-platform device list [--org <org_id>]
+agent-platform device list [--org <org_id>]                      # with the hub's capacity figures (see below)
 agent-platform device invite --org <org_id> --wg <wg_id>         # code and enroll_command for an own computer
 agent-platform device rename --device <device_id> --name "Mac mini"
 agent-platform device unassign --wg <wg_id> --device <device_id> # changes the keys
 ```
+
+Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
+`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
+(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
+`capacity`.
 
 **Credentials and connections**
 
@@ -756,7 +763,8 @@ of this computer (`gh auth token`; none: `github_login_missing`), and `github co
 already has: the GitHub CLI login (`gh auth token | agent-platform github connect --token -`) or a personal access
 token (a fine-grained one limited to the repositories the agents need is recommended). The token is read from stdin
 only, never from the command line; it goes only into the request sealed to the execution device, which checks it at
-GitHub and stores it encrypted. The result names the login, the scopes and `source: token`, or a `failure` such as
+GitHub and stores it encrypted (target of rule E-62, ADR-538: that device is the central executor of the platform,
+never a runner device). The result names the login, the scopes and `source: token`, or a `failure` such as
 `token_refused` (revoked, expired or unknown), `scope_missing` (no `repo` scope) or `sso_required` (authorize the token
 for the organization's SSO at GitHub first). Use a token only when your user asks for it. `github disconnect` says
 whether the devices revoke the token at GitHub (`revoked_at_github`); a token the platform did not mint stays valid
@@ -825,7 +833,8 @@ only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 c
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs). Nothing is
 released by default: a session can read a mailbox only once it is released to the workgroup of its task, and only
 while its owner has access to that workgroup. `mailbox list` names a hub mirror of the release that differs from the
-sealed one (`mirror`); the sealed one decides.
+sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
+rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
@@ -870,7 +879,8 @@ and only for a turn your user instructed; `credentials list` shows the API URL a
 **Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
 arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
 `select`, `where`, `groupBy`, `orderBy`, `limit` (required, 1-10000), `offset`; the endpoint's allowlist decides tables
-and columns (personal data are masked or left out). The device signs in, keeps the token only for the query and answers
+and columns (personal data are masked or left out). The device signs in (target of rule E-62, ADR-538: the central
+executor of the platform, never a runner device), keeps the token only for the query and answers
 `{table, keys, rows, rows_total, truncated}`. It only reads: there is no `poll` or any other write. A column outside
 the allowlist is `params_invalid` with the endpoint's message; reading sensitive data of more persons per day than the
 endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (process `SupportDebug`) is
@@ -929,7 +939,8 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
-agent-platform monitoring --org <org_id>
+agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
+agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform passkey list
@@ -946,6 +957,15 @@ agent-platform platform revoke --id <invite_id>
 agent-platform security                                          # checks the web build against its manifest
 ```
 
+Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
+second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
+`guest_mem_available_share` (used over present, null when the values do not fit together) and `stale_at` (60 s after
+the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
+with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
+`7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts` and `cpu_share`, and a `summary` of
+the whole platform counted before the lists are cut.
+
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
@@ -955,7 +975,9 @@ pool of DFX); nobody else's session uses it otherwise. The primary one (`own ses
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
-lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`). Rule E-62
+(ADR-538) moves the login, the renewal and the measuring off the runner devices to the central executor of the
+platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.

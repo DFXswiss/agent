@@ -4,7 +4,6 @@
 // hub applies it (`effective_placement`: a default whose device is no longer a candidate is automatic, KONZEPT E-58).
 // Without any device the choice is not shown.
 import { useEffect, useId, useState } from 'react';
-import { sessionsPerVm } from '../../core/org/devices';
 import { loadWorkgroupDevices, type Placement, type WorkgroupDevices } from '../../core/tasks/placement';
 import { useI18n } from '../i18n';
 import { useDeviceNames } from '../screens/devices/labels';
@@ -47,7 +46,7 @@ export function PlacementSelect({ org, devices, value, onChange, testId, disable
   const deviceId = useId();
   const vmId = useId();
   const chosen = value === null ? undefined : devices.devices.find((item) => item.device_id === value.device_id);
-  const limit = chosen === undefined ? null : sessionsPerVm(chosen.capacity);
+  const limit = chosen === undefined ? null : chosen.session_limit;
   const vmValue = value === null || value.vm_id === null ? ANY_VM : value.vm_id;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">

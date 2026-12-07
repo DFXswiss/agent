@@ -20,7 +20,9 @@ form of the page "Subscriptions" of the local dashboard: one line per provider w
 the used share; opened, the 5-hour window, the week, the week per model and every account with its own bar and the age
 of its measurement; below a table with every column; "detailed" and "sort by used". Everything is measured centrally
 (ADR-090 §4); nothing runs on the user's computer. The subscriptions that platform devices still read from the
-operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas`.
+operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas` (target of
+[ADR-538](538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62): the token files become further
+subscriptions of the operator, records measured by the central executor, and end with the strip, P6).
 
 ## Decision
 
@@ -30,7 +32,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
    not answer, or an unknown author while a log of the user's orgs, or the platform log one of them needs, is
    missing or blocked) is no verdict: it keeps its reading and the hub's need, but the hub's state of it is no
-   signed word of the owner and counts as usable nowhere until the record opens. The card of the subscription logins in the settings, which loads
+   signed word of the owner and counts as usable nowhere until the record opens. The card of the subscription logins in the settings (since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the section of the page "Manage subscriptions", `/subscriptions/manage`), which loads
    its records itself, says "Noch nicht geprüft" for an unknown author while a log is missing (`unchecked`) and offers
    no step on it. For the holder of the platform role `operator` in the verified platform log only,
    the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
@@ -44,7 +46,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 3. **Figures: what is left, by the existing parts.** Nothing is computed a second time; the page and its card put the
    existing parts together:
    - **What is left** (`freePercent` of `web/src/core/credentials/quotas.ts`, shared by the page, the card and the
-     settings sections "My own subscription" and "Model access and quotas"): E-30 asks for the remaining quota, so
+     settings sections "My own subscription" and "Model access and quotas"; since
+     [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone, the page and
+     "Model access and quotas" share it): E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
      below 0 %; a window whose reset has passed is free again (as the pool's load of the local dashboard counts it).
      Bars are filled as far as something is left and coloured by it – amber at 30 % left or less, red at 10 % or less.
@@ -125,7 +129,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    ist, sieht man keine fable restguthaben informationen"; 2026-11-30: "falls oben fable aktiviert ist, werden alle
    angeben ausschliesslich auf dem fable restkontingent berechnet"). A switch at the top of the page next to "least free
    first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
-   the page shows with it off.
+   the page shows with it off (the card is gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04).
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
      Fable") is left out of every level. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
@@ -177,6 +181,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    in the browser, which alone can see the sealed names), one rule for usable and exhausted (the hub's states,
    `agent_hub.models.quotas`). The summary is removed from the answer, the counter from the situation view; the
    section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
+   (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card is gone: the provider line of the page
+   `/subscriptions` is this one count, and the home page and "Model access and quotas" link there.)
    Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
    access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
    `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
@@ -283,7 +289,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
-   tool's command.
+   tool's command. (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
+   settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
+   the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
