@@ -64,6 +64,9 @@ export interface TaskRow {
   readonly runtime_since?: string | null;
   /** and what may be done to the task by its state (`core/tasks/details.ts` `taskAction`). */
   readonly actions?: readonly string[];
+  /** The step a person may take while the task waits for a place to run (contracts/changes/ATTENTION-STATE.md):
+   *  assign a device, or let the platform choose; absent for every other task. */
+  readonly waiting_action?: 'assign' | 'automatic';
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

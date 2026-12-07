@@ -30,7 +30,9 @@ that changed a repository without a pull request (contracts/changes/DRAFT-PR.md)
 sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task list shows "No PR" from that time on.
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
-no write when it passes, so a session that stops writing before the limit is marked as well.
+no write when it passes, so a session that stops writing before the limit is marked as well. `waiting_action` is the
+step a person may take while the task waits for a place to run (`agent_hub.attention.derive.waiting_action`: `assign`
+a device, or let the platform choose, `automatic`); it is left out for every other task.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
@@ -62,6 +64,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles
 from agent_hub.sessions.controls import INTERRUPTIBLE
@@ -251,6 +254,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["completed_by"] = completed_by
     if first_change is not None:
         found["no_pr_at"] = as_json(first_change + NO_PR_AFTER)
+    action = waiting_action(found["state"], found["state_reason"], device is not None)
+    if action is not None:
+        found["waiting_action"] = action
     return found
 
 

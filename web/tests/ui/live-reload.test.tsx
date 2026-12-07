@@ -16,6 +16,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Bell } from '../../src/ui/shell/header/bell';
+import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 const empty = { events: [], next_after: null, head: 0 };
@@ -56,7 +57,17 @@ describe('screens after a reconnect or resync', () => {
   it('the task list loads its first page again and shows the state it missed', async () => {
     const t = await world();
     let state = 'idle';
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [taskRow(t, { state })], next_before: null }));
+    // each row brings the hub's record of the task (its state word, contracts/changes/ATTENTION-STATE.md)
+    const kinds: Record<string, [string, string]> = {
+      idle: ['done', 'idle'],
+      working: ['working', 'working'],
+      closed: ['done', 'closed'],
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      const row = taskRow(t, { state });
+      const [category, reason] = kinds[state]!;
+      return { tasks: [{ ...row, attention: record(row.task_id as string, { category, reason }) }], next_before: null };
+    });
     mount(t, <TaskListScreen />, `/o/${t.org}/w/${t.wg}`, '/o/:org/w/:wg');
     await waitFor(() => expect(screen.getByTestId('tasks.row.state')).toHaveAttribute('data-state', 'idle'));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
@@ -67,6 +78,7 @@ describe('screens after a reconnect or resync', () => {
     state = 'closed';
     frame(t.store, 'resync');
     await waitFor(() => expect(screen.getByTestId('tasks.row.state')).toHaveAttribute('data-state', 'closed'));
+    expect(screen.getByTestId('tasks.row.state')).toHaveAttribute('data-agent', 'closed');
   });
 
   it('the task page loads the task with its sessions and their usage again', async () => {

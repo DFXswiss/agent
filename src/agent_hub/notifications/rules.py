@@ -60,14 +60,16 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
 The after-commit rules run from the subscribers of `agent_hub.notifications.signals` and are idempotent: a row whose
 recipient, kind, org, task, reference and time match an existing row is not written again (task and invitation rules),
 so a repeated signal never notifies twice. Every created row goes to the recipient's browsers as the stream frame
-`notification` (`publish_rows`, after the commit).
+`notification` (`publish_rows`, after the commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`)
+and the recipient's unread count, read after the commit.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -79,8 +81,8 @@ from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASI
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.notifications import pings
-from agent_hub.push import sender
+from agent_hub.notifications import pings, view
+from agent_hub.push import sender, store
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -112,9 +114,12 @@ class Notification:
     ref: str | None
     created_at: datetime
     read_at: datetime | None
+    unread: int = 0
+    """The recipient's unread count (`agent_hub.push.store.unread`), read by `publish_rows` after the commit; only the
+    stream frame and the push payload carry it."""
 
     def to_json(self) -> dict[str, Any]:
-        """The `notification_row` of the API and of the stream frame."""
+        """The `notification_row` of the API, with the hub's `detail` and `target` (`agent_hub.notifications.view`)."""
         return {
             "notification_id": str(self.id),
             "kind": self.kind,
@@ -122,9 +127,15 @@ class Notification:
             "wg_id": None if self.wg_id is None else str(self.wg_id),
             "task_id": None if self.task_id is None else str(self.task_id),
             "ref": self.ref,
+            "detail": view.detail(self.kind, self.ref),
+            "target": view.target(self.kind, self.org_id, self.wg_id, self.task_id, self.ref),
             "created_at": format_time(self.created_at),
             "read_at": None if self.read_at is None else format_time(self.read_at),
         }
+
+    def frame(self) -> dict[str, Any]:
+        """The data of the stream frame `notification`: the row and the recipient's unread count."""
+        return {**self.to_json(), "unread": self.unread}
 
 
 def row(values: tuple[Any, ...]) -> Notification:
@@ -525,11 +536,34 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
     return _reply(connection, task_id, found[1], found[0], COMPLETED_REF)
 
 
-def publish_rows(rows: Iterable[Notification]) -> None:
-    """The stream frame `notification` of every row to its recipient's browsers (after the commit); an account
-    notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The rows of
-    the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`)."""
+def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
+    """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
+
+    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.unread`),
+    so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
+    frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
+    account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
+    rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
+    It reads the database: call it off the event loop (`publish_rows_async`). The rows are committed already, so a count
+    that cannot be read is logged and the frames and pushes are left out (a frame needs the count; the rows stay in the
+    list and the bell's next `GET /v1/me`): it never turns the committed request into an error."""
     listed = list(rows)
-    for notification in listed:
-        publish(Audience("user", notification.recipient_id), "notification", notification.to_json())
-    sender.deliver(listed)
+    if not listed:
+        return
+    try:
+        with pool.connection() as connection:
+            counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    except Exception:  # after the commit: a failing announcement never turns the request into an error
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return
+    counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
+    for notification in counted:
+        publish(Audience("user", notification.recipient_id), "notification", notification.frame())
+    sender.deliver(counted)
+
+
+async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:
+    """`publish_rows` from a request handler: on a worker thread, so the event loop never waits for the count."""
+    listed = list(rows)
+    if listed:
+        await asyncio.to_thread(publish_rows, listed, context.pool)
