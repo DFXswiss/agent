@@ -424,12 +424,12 @@ def custom_view(account: Account, org: str, wg: str, task: str, topic: str | Non
     own = defined.get(topic, []) if topic is not None else []
     doubled: set[str] | None = set()
     if customfields.unique_values(own, stored.values):
+        # the hint never fails `task show`, `capture` or `edit` after their writes: a workgroup whose tasks cannot be
+        # read (`topic_scan`) or a task whose values cannot be opened leaves it null
+        tasks, complete = customfields.topic_scan(account, org, str(topic))
         try:
-            tasks = customfields.topic_tasks(account, org, str(topic))
-            doubled = customfields.taken(tasks, own, (task, stored.values))
-        except PlatformError as error:
-            if error.fields.get("reason") != "unique_unchecked":  # the hint cannot be given: null, never a failure
-                raise
+            doubled = customfields.taken(tasks, own, (task, stored.values)) if complete else None
+        except PlatformError:  # `unique_unchecked`, the only refusal of `taken`
             doubled = None
     return {
         "fields": customfields.view(defined, topic, stored, doubled),

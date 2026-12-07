@@ -208,30 +208,23 @@ def test_import_compares_against_locked_values_and_meta() -> None:
 
 def test_the_not_unique_hint_never_fails_show(monkeypatch: pytest.MonkeyPatch) -> None:
     """`task show`, `edit` and `capture` answer `not_unique: null` when the check cannot be made (another task's values
-    are locked; the scan itself always runs to the end); any other failure stays one."""
+    are locked, or a workgroup of the topic could not be read: `topic_scan` incomplete) - never a failure after the
+    writes."""
     field = {"id": F1, "name": "ID", "type": "text", "unique": True}
     monkeypatch.setattr(customfields, "task_values", lambda *_a, **_k: {T1: customfields.Stored({F1: "K-1"}, [])})
     monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
 
-    def scan(*_args: Any) -> Any:
-        raise PlatformError("invalid_argument", reason="unique_unchecked")
+    def hint(scanned: tuple[list[Any], bool]) -> list[object]:
+        monkeypatch.setattr(customfields, "topic_scan", lambda *_args: scanned)
+        shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+        return [row["not_unique"] for row in shown["fields"]]
 
-    monkeypatch.setattr(customfields, "topic_tasks", scan)
-    shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
-    assert [(row["name"], row["not_unique"]) for row in shown["fields"]] == [("ID", None)]
-
-    for failure in (PlatformError("hub_unreachable"), PlatformError("invalid_argument", reason="unique_taken")):
-
-        def broken(*_args: Any, raised: PlatformError = failure) -> Any:
-            raise raised
-
-        monkeypatch.setattr(customfields, "topic_tasks", broken)
-        with pytest.raises(PlatformError) as error:
-            tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
-        assert error.value is failure
-    monkeypatch.setattr(customfields, "topic_tasks", lambda *_args: [(WG, {"task_id": T2}, customfields.EMPTY)])
-    shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
-    assert [row["not_unique"] for row in shown["fields"]] == [False]
+    locked = (WG, {"task_id": T2}, customfields.Stored({}, [], locked=True))
+    assert hint(([locked], True)) == [None]
+    # a workgroup that could not be read (unreadable, the hub's rate limit): the scan is incomplete, null
+    assert hint(([(WG, {"task_id": T2}, customfields.Stored({F1: "K-1"}, []))], False)) == [None]
+    assert hint(([(WG, {"task_id": T2}, customfields.EMPTY)], True)) == [False]
+    assert hint(([(WG, {"task_id": T2}, customfields.Stored({F1: "K-1"}, []))], True)) == [True]
 
 
 def test_moving_a_task_checks_its_unique_values(monkeypatch: pytest.MonkeyPatch) -> None:
