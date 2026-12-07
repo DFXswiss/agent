@@ -1031,7 +1031,8 @@ class WorkVms:
         began, logged = place.began, None
         begun = time.monotonic()
         try:
-            await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
+            # the mirror names the place's first age, as the admission's ticket and its metric do
+            await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, place.began)
             async with self.deps.admission.waits(
                 waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus, since=place.since
             ) as admit:

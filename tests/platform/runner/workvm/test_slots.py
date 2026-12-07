@@ -67,6 +67,13 @@ def by_task(world: World) -> dict[str, dict[str, Any]]:
     return {row["task_id"]: row for row in rows(world) if row["state"] != "deleted"}
 
 
+def since_of(world: World, ticket: str) -> Any:
+    """When the queue's mirror (`runner.workvm_wait`) says the request `ticket` waits since; None without its row."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        row = conn.execute("SELECT since FROM runner.workvm_wait WHERE ticket = %s", (ticket,)).fetchone()
+        return None if row is None else row[0]
+
+
 def waits(world: World) -> int:
     with psycopg.connect(world.dsn, autocommit=True) as conn:
         row = conn.execute("SELECT count(*) FROM runner.workvm_wait").fetchone()
@@ -337,6 +344,37 @@ def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) 
     assert created is True
     assert still == [("task", TASK_C)]
     assert places == []  # TASK_B got its VM, TASK_C's request was cancelled: no place is left
+
+
+def test_a_request_that_continues_a_kept_place_is_mirrored_with_its_first_age(world: World) -> None:
+    """Review 1 of dd2b4694: the queue's mirror (`runner.workvm_wait`, read by `agent-runner status` and the doctor
+    check `workvm_queue`) names the place's first age, like the admission's ticket and its metric - not the time of
+    the request that continues the place after a time-out."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def no_time(seconds: float) -> None:
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed):
+            await vms.request(of(TASK_B), {})
+        began = vms.places[("task", TASK_B)].began
+        vms.deps.sleep = no_time
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        mirrored = None
+        for _ in range(500):
+            if vms.queue and (mirrored := since_of(world, vms.queue[0].ticket)) is not None:
+                break
+            await asyncio.sleep(0.01)
+        again.cancel()
+        await asyncio.gather(again, return_exceptions=True)
+        return [began, world.now, mirrored]
+
+    began, now, mirrored = world.run(body)
+    assert began < now  # the time-out took the queue time on the world's clock
+    assert mirrored == began
 
 
 def test_a_time_out_is_never_retried_inside_the_operation_also_without_a_queue_time(world: World) -> None:
