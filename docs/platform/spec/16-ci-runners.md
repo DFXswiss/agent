@@ -1445,8 +1445,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    hub answers as the first one, so a booking it made is never booked twice; once the hub lists it in
    `ci_handovers_out` that `check` joins it without a request - also once it is listed ended, so the check takes the
    target's result and never runs a second time - and the source keeps it until that `check` took it or the hub no
-   longer lists it; one the hub never lists goes after an hour (the hub's `checks.KEEP`), and its size no longer fits.
-   The source gives it up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the
+   longer lists it. Each lost send restarts its clock: only a device state received an hour after the last lost send
+   (the hub's `checks.KEEP`, the shortest time a booking stays listed) that does not list it drops it, never the clock
+   alone, and its size then no longer fits. One listed open whose key the controller no longer asks for ten minutes
+   is cancelled `superseded` (no controller `cancel` can reach a check the source refused). Else the source gives it up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the
    hub) or answers it with `target: null`. The kept handover lives in the runner's memory only: after a restart of the
    runner a lost answer can let the check run twice (as D-14). Without a device with room (`target: null`) the check
    stays queued in the controller (`handover_deferred`); so does a check whose owner is a session of another device (not in the

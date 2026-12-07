@@ -555,9 +555,12 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
     run(rig, body)
 
 
-def test_a_kept_handover_the_hub_never_lists_goes_after_its_hour(rig: Rig, tmp_path: Path) -> None:
-    """A kept handover the hub never lists within `KEPT_S` (the hub's hour) was never booked: it goes, its size no
-    longer fits and its key is decided anew."""
+def test_a_kept_handover_the_hub_never_lists_goes_with_a_device_state_an_hour_after_its_last_loss(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """A kept handover the hub has not listed in a device state received `KEPT_S` (the hub's hour) after its last lost
+    send was never booked: it goes, its size no longer fits and its key is decided anew. The clock alone drops
+    nothing, and a state before that hour drops nothing either."""
 
     async def body(env: Any) -> None:
         ck, owner = await setup(env)
@@ -571,10 +574,91 @@ def test_a_kept_handover_the_hub_never_lists_goes_after_its_hour(rig: Rig, tmp_p
         now[0] += ci.KEPT_S - 1
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())
         assert handover.waiting("standard")
-        now[0] += 1  # the hub's hour passed unlisted: never booked
+        now[0] += 1  # the hub's hour passed, but no device state since: still kept
+        assert handover.waiting("standard")
+        assert handover.unanswered(KEY)
+        await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # a state an hour after: never booked
         assert not handover.waiting("standard")
         assert not handover.unanswered(KEY)
         assert any(line.endswith(f"kept_dropped handover_id={unlisted} reason=unlisted") for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_repeat_lost_just_before_the_hour_keeps_the_handover_until_a_later_device_state(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """L-1: the first send times out at t=0; at t=`KEPT_S`-5 the repeat books at the hub, but its answer is lost too.
+    The lost repeat restarts the entry's clock, so the device state 5 s later (and any before `KEPT_S` after the
+    repeat) drops nothing; the next state lists the booking and the key's `check` joins it - one booking, one run."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        lossy = LostAnswers(ck, owner, head(tmp_path / "in.tar.gz"))
+        handover, sent = lossy.handover, lossy.sent
+        now = [0.0]
+        handover.clock = lambda: now[0]
+        lossy.outcomes.extend([transport_error(), transport_error()])
+        assert await lossy.hand() is None  # t=0: lost before the hub booked it
+        now[0] = ci.KEPT_S - 5
+        assert await lossy.hand() is None  # the repeat books at the hub, its answer is lost
+        assert handover.pending[KEY].at == ci.KEPT_S - 5
+        now[0] = ci.KEPT_S
+        await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # an hour after the first send only
+        now[0] = 2 * ci.KEPT_S - 6
+        await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # still before the repeat's hour
+        assert handover.unanswered(KEY)
+        assert handover.waiting("standard")
+        booked = str(sent[-1]["handover_id"])
+        listed = {"handover_id": booked, "target_id": TARGET, "state": "booked", "result": None}
+        await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())
+        assert await lossy.hand() == booked  # joined: no third send
+        assert len(sent) == 2
+        assert not any("reason=unlisted" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_listed_kept_handover_whose_key_is_not_asked_again_is_cancelled(rig: Rig, tmp_path: Path) -> None:
+    """N-1: the area never stored a check it refused `handover_deferred`, so no controller `cancel` reaches its kept
+    handover. Listed open, and its key not asked for `UNASKED_S` since the hub first listed it (the controller dropped
+    the key), it is cancelled `superseded` and the next `check` of the key is decided anew. One listed ended is not
+    cancelled: it stays joinable until the hub forgets it."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        archive = head(tmp_path / "in.tar.gz")
+        lossy = LostAnswers(ck, owner, archive)
+        handover, sent = lossy.handover, lossy.sent
+        now = [100.0]
+        handover.clock = lambda: now[0]
+        other = "o/r#7@0123456789abcdef0123456789abcdef01234567/lint"
+        lossy.outcomes.extend([transport_error()] * 2)
+        assert await lossy.hand() is None
+        assert await handover.hand(owner, SPEC, archive, 8192, key=other) is None
+        running, ended = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
+        result = {**ci.WAITING, "state": "passed", "exit_code": 0}
+        out = [
+            {"handover_id": running, "target_id": TARGET, "state": "running", "result": None},
+            {"handover_id": ended, "target_id": TARGET, "state": "ended", "result": result},
+        ]
+        await handover.reconcile({**MOVE, "ci_handovers_out": out}, Area())  # first listed at t=100
+        now[0] += ci.UNASKED_S - 1
+        await handover.reconcile({**MOVE, "ci_handovers_out": out}, Area())
+        cancel = ("POST", f"/v1/device/ci-handovers/{running}/cancel")
+        assert (handover.unanswered(KEY), cancel in ck.hub.targets) == (True, False)
+        now[0] += 1
+        await handover.reconcile({**MOVE, "ci_handovers_out": out}, Area())
+        assert ck.hub.targets.count(cancel) == 1
+        assert handover.cancels == {}
+        assert not handover.unanswered(KEY)
+        assert handover.unanswered(other)  # listed ended: joinable, never cancelled
+        assert not any(f"/{ended}/cancel" in target for _method, target in ck.hub.targets)
+        assert any(line.endswith(f"kept_cancelled handover_id={running} reason=unasked") for line in ck.lines)
+        lossy.outcomes.append({"target": TARGET, "replayed": False})
+        fresh = await lossy.hand()  # decided anew: a new handover
+        assert fresh not in (None, running)
+        assert await handover.hand(owner, SPEC, archive, 8192, key=other) == ended  # joined the ended one
 
     run(rig, body)
 

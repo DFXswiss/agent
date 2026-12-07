@@ -18,7 +18,7 @@ from agent_runner.ci.area import DEFER_S, Area, owner_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover import objects
-from agent_runner.handover.ci import KEPT_S, CiHandover, Forbidden
+from agent_runner.handover.ci import KEPT_S, UNASKED_S, CiHandover, Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -479,8 +479,9 @@ def test_a_lost_handover_the_hub_never_lists_is_dropped_after_the_hubs_hour(
     world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A handover whose answer was lost, which the hub never lists and whose key the controller never asks again (the
-    check superseded), goes after `KEPT_S` (the hub's hour): `capacity` then answers from the hint again, and no
-    request is sent for it."""
+    check superseded), goes with the first device state received `KEPT_S` (the hub's hour) after the lost send that
+    does not list it - not with the clock alone: `capacity` then answers from the hint again, and no request is sent
+    for it."""
     hub = CommittingHub()
     desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
     handover, _uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
@@ -497,11 +498,50 @@ def test_a_lost_handover_the_hub_never_lists_is_dropped_after_the_hubs_hour(
         await handover.reconcile({**desired, "ci_handovers_out": []}, area)
         assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
         now[0] += KEPT_S
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # no device state since: kept
+        await handover.reconcile({**desired, "ci_handovers_out": []}, area)
         assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # dropped: the hint again
         assert handover.pending == {}
         assert len(hub.targets("/v1/device/ci-handovers")) == 1
 
     _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_listed_lost_handover_whose_key_the_controller_drops_is_cancelled_at_the_hub(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N-1: the check refused `handover_deferred` after a lost answer is not in `Area.checks`, so a controller `cancel`
+    cannot reach its booking. Once the hub lists it running and no `check` of the key came for `UNASKED_S`, the
+    source forwards a cancel `superseded`; a later `check` of the key is decided anew (here it starts on this
+    device)."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, _uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+    now = [5000.0]
+    handover.clock = lambda: now[0]
+
+    async def body(area: Area) -> str:
+        await _full(area)
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        [booked] = hub.bookings
+        listed = {"handover_id": booked, "target_id": HANDOVER, "state": "running", "result": None}
+        state = {**desired, "ci_handovers_out": [listed]}
+        await handover.reconcile(state, area)
+        now[0] += UNASKED_S
+        await handover.reconcile(state, area)
+        assert hub.targets(f"/{booked}/cancel") == [{"reason": "superseded"}]
+        assert handover.pending == {}
+        await _room_here(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].handover_id is None  # decided anew: it runs here
+        task = area.checks[check_id].task
+        assert task is not None
+        await task
+        return str((await area.handle("result", {"check_id": check_id}))["state"])
+
+    assert _run(world, body, spool=spool, handover=handover) == "passed"
 
 
 def test_a_refused_repeat_cancels_the_lost_handover_and_the_check_is_decided_anew(

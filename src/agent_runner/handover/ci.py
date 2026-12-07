@@ -19,8 +19,11 @@ ID, no new room request or upload), and the hub answers a repeated `handover_id`
 (`agent_hub.handover.checks`), so a booking it made is handed once and never booked a second time. Once the hub lists
 the handover in `ci_handovers_out` (`reconcile`), the next `check` of the key joins it without a request - also once it
 is listed ended (the check takes the target's result) or gone (`never_ran` or `not_found`, as for any handed check) -
-and the entry goes when that `check` took it or the hub no longer lists it (it forgets a check `KEPT_S` after its
-end). One the hub never lists goes after `KEPT_S` (`_expire`), and its size no longer `fits`. The source gives up on
+and the entry goes when that `check` took it or the hub no longer lists it (it forgets a check an hour after its end).
+One listed open whose key no `check` asks for `UNASKED_S` is cancelled `superseded` (the controller dropped the key).
+Each lost send restarts the entry's clock (`Kept.at`); only a device state received `KEPT_S` after the last lost send
+that does not list it drops it (`_list_kept`: the hub lists a booking for at least `KEPT_S` from its commit, so it was
+never booked) - never the clock alone - and its size then no longer `fits`. Else the source gives up on
 a kept handover only when the hub refuses the repeat with a `4xx` (the first send may have booked it: recorded as
 handed away - `outgoing`, `fresh` - and cancelled, `superseded`, sent again like every cancel until the hub took it; a
 `404` answers that the hub never booked it, and the record goes) or answers it with `target: null` (nothing booked).
@@ -66,13 +69,21 @@ FORBIDDEN = 403
 NOT_FOUND = 404
 SERVER_ERROR = 500
 GIVEN_UP = "superseded"
-"""The reason of the cancel forwarded for a kept handover whose repeat the hub refused (`_abandon`)."""
+"""The reason of the cancel forwarded for a kept handover whose repeat the hub refused (`_abandon`), or whose key the
+controller no longer asks for (`UNASKED_S`)."""
 KEPT_S = 3600.0
-"""How long a kept handover the hub never lists is kept (`CiHandover._expire`). It is the hub's `checks.KEEP` (1 h),
-which a runner module cannot import: a booking the hub committed is listed at the next device state, a `booked` check
-no target took up ends `gone` after that hour, and an ended one is listed for that hour - so one unlisted for an hour
-was never booked. The same hour as `agent_runner.ci.area.KEEP_S`, which this module cannot import either (the area
-imports it)."""
+"""How long after its last lost send a kept handover the hub has not listed is held (`CiHandover._list_kept`): a device
+state received that long after it that does not list it drops it. Its job is to hold an unlisted lost booking, bounded
+by the hub's `checks.KEEP` (1 h), the shortest time a committed booking stays listed: a `booked` check ends `gone`
+an hour after its commit and is listed for another hour, an ended one is listed for an hour after its end. It is not the
+area's `KEEP_S`, whose job is to prune an ended check's result; the two hours are equal, the jobs are not."""
+UNASKED_S = 600.0
+"""How long a kept handover the hub lists open (booked or running) waits for a `check` of its key before it is
+cancelled `superseded` (`CiHandover._list_kept`): the area never stored the check (it refused it `handover_deferred`),
+so no controller `cancel` can reach it. While the controller wants the key it asks every tick
+(`agent_runner.ci.controller.TICK_S`, 10 s), as `waiting` keeps its size fitting: ten minutes without one means it
+dropped the key (a newer head, a closed pull request). A later `check` of the key is decided anew, as after `_abandon`.
+Not the area's `DEFER_S` (the back-off of a refused size) nor `KEPT_S` (an unlisted booking)."""
 ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
 UNREADABLE = frozenset({"restore_failed", "context_unavailable"})
@@ -114,10 +125,14 @@ class Kept:
     """The check's size: the area's capacity probe answers `fits` for it (`CiHandover.waiting`)."""
     body: dict[str, Any]
     """The body sent again as it was."""
-    at: float
-    """The clock when its first answer was lost (`CiHandover._expire`)."""
+    at: float = 0.0
+    """The clock when its last send was lost (`CiHandover._send`): a device state received `kept_s` after it that does
+    not list it drops it (`CiHandover._list_kept`)."""
     listed: bool = False
     """The hub lists it in `ci_handovers_out`, in any state: the next `check` of the key joins it without a request."""
+    listed_at: float = 0.0
+    """The clock when the hub first listed it: listed open and its key not asked for `unasked_s` since, it is cancelled
+    (`CiHandover._list_kept`)."""
 
 
 @dataclass
@@ -135,6 +150,7 @@ class CiHandover:
     pending: dict[str, Kept] = field(default_factory=dict)
     """Check key -> a handover whose answer was lost: sent again (or joined) by the next `check` of the key."""
     kept_s: float = KEPT_S
+    unasked_s: float = UNASKED_S
     clock: Callable[[], float] = time.monotonic
     _hint: bool = False
 
@@ -160,7 +176,7 @@ class CiHandover:
         body = await self._fresh_body(owner, spec, archive, memory_mib)
         if body is None:
             return None
-        return await self._send(key, Kept(str(spec.get("size")), body, self.clock()))
+        return await self._send(key, Kept(str(spec.get("size")), body))
 
     async def repeat(self, key: str) -> str | None:
         """The kept handover of `key` (module docstring): joined once the hub lists it, else sent again as it was -
@@ -180,7 +196,10 @@ class CiHandover:
         except Exception as error:
             self.line(f"hand_failed handover_id={handover} error={type(error).__name__}")
             if not isinstance(error, HubRefusal) or error.status >= SERVER_ERROR:
-                self.pending[key] = kept  # the hub may have booked it: the next `check` of the key sends it again
+                # the hub may have booked it (now, or with this repeat): the next `check` of the key sends it again,
+                # and only a device state `kept_s` after this loss that does not list it drops it (`_list_kept`)
+                kept.at = self.clock()
+                self.pending[key] = kept
             elif repeat:  # the first send may have booked it: cancelled, never run unseen
                 await self._abandon(handover)
             return None  # a first send the hub refused booked nothing: the check waits for this device
@@ -214,23 +233,12 @@ class CiHandover:
 
     def unanswered(self, key: str) -> bool:
         """A handover of the check's key lost its answer: the area backs off no size, the next `check` repeats it."""
-        self._expire()
         return key in self.pending
 
     def waiting(self, size: str) -> bool:
         """A handover of a check of `size` lost its answer: the area's capacity probe answers `fits` for that size
         whatever the hint, so the controller sends the `check` that repeats it (`repeat`)."""
-        self._expire()
         return any(kept.size == size for kept in self.pending.values())
-
-    def _expire(self) -> None:
-        """Drop a kept handover the hub has not listed within `kept_s` (`KEPT_S`): it was never booked, and a key the
-        controller no longer asks for (the check superseded) holds no size `fits` for ever."""
-        now = self.clock()
-        for key, kept in list(self.pending.items()):
-            if not kept.listed and now - kept.at >= self.kept_s:
-                del self.pending[key]
-                self.line(f"kept_dropped handover_id={kept.body['handover_id']} reason=unlisted")
 
     async def _abandon(self, handover: str) -> None:
         """Record a handover the hub may have booked as handed away and forward its cancel (`cancels` repeats it)."""
@@ -334,7 +342,8 @@ class CiHandover:
             self.outgoing.pop(forgotten, None)
         self.fresh -= set(listed)
         self.outgoing.update(listed)
-        self._list_kept(listed)
+        for unasked in self._list_kept(listed):
+            await self.cancel(unasked, GIVEN_UP)
         await self._resend_cancels()
         for item in _items(desired.get("ci_handovers")):
             handover = item.get("handover_id")
@@ -351,18 +360,31 @@ class CiHandover:
             else:
                 await self._take(item, area)
 
-    def _list_kept(self, listed: Mapping[str, Mapping[str, Any]]) -> None:
-        """A kept handover the hub lists was booked: it is in `outgoing` now (with its state and result) and the next
-        `check` of its key joins it, whatever its state; one the hub listed and no longer lists (it forgot it `KEPT_S`
-        after its end) goes, and so does one never listed within `kept_s` (`_expire`, module docstring)."""
+    def _list_kept(self, listed: Mapping[str, Mapping[str, Any]]) -> list[str]:
+        """The kept handovers against a device state (module docstring); the ones to cancel `superseded`.
+
+        One the hub lists was booked: it is in `outgoing` now (with its state and result) and the next `check` of its
+        key joins it, whatever its state - unless it is listed open and no `check` asked for the key `unasked_s` after
+        its first listing, then it goes and its cancel is forwarded (`UNASKED_S`). One the hub listed and no longer
+        lists (it forgot it an hour after its end) goes. One never listed goes only when this state came `kept_s`
+        after its last lost send (`KEPT_S`): a booking is listed for at least that long from its commit."""
+        now, cancels = self.clock(), []
         for key, kept in list(self.pending.items()):
             handover = str(kept.body["handover_id"])
             if handover in listed:
-                kept.listed = True
+                if not kept.listed:
+                    kept.listed, kept.listed_at = True, now
+                elif listed[handover].get("state") in ("booked", "running") and now - kept.listed_at >= self.unasked_s:
+                    del self.pending[key]  # a later `check` of the key is decided anew, as after `_abandon`
+                    self.line(f"kept_cancelled handover_id={handover} reason=unasked")
+                    cancels.append(handover)
             elif kept.listed:
                 del self.pending[key]
                 self.line(f"kept_dropped handover_id={handover} reason=forgotten")
-        self._expire()
+            elif now - kept.at >= self.kept_s:
+                del self.pending[key]
+                self.line(f"kept_dropped handover_id={handover} reason=unlisted")
+        return cancels
 
     async def _known(self, item: Mapping[str, Any], area: Any) -> None:
         """A check this device runs or ran: a listed cancel ends it, and a step the hub missed (its report failed) is
