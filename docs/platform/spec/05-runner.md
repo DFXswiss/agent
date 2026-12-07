@@ -396,8 +396,9 @@ the next run, which fetches and verifies the organization's log; the devices and
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
 there (`keys_pending`). Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule
 [E-58](../KONZEPT.md#e-58), step P7): a runner device of the platform no longer receives organization and workgroup
-keys; the scheduler judges it by the sealed-session feature its release announces instead, and the guest's boot key is
-a precondition for delivering a session, not for placing it.
+keys; the scheduler judges it by the sealed-session feature its release announces and by a central executor holding
+the workgroup's current key instead, and the guest's boot key is a precondition for delivering a session, not for
+placing it.
 
 ### 2.5b Platform key **(new, ADR-470)**
 

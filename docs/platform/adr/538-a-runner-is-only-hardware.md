@@ -105,6 +105,13 @@ sentence names devices of an organization itself, that sentence holds.
   the central executor issues for exactly one session, valid while the session is active, sealed to the guest
   gateway's key of the current boot (an X25519 key the guest creates in memory and reports in its session start
   answer). The runner carries the sealed grant and cannot open it.
+- **Cryptography in the guest (P3).** Creating the boot key and opening sealed items needs X25519 and HPKE, which the
+  Python standard library lacks. With P3 the guest agent gets the `cryptography` wheel pinned in `images/versions.json`
+  (the one KM-41 already allows for `/opt/agent-orch`), installed for the guest agent's own system account and
+  readable by no session account, so the session sandbox can neither import it nor read the boot key. KM-37 ("the
+  guest has no cryptography library at all") and its import-boundary test
+  (`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`) change with P3
+  to name this exception, as they name KM-41's; the boot key never leaves the guest agent's memory.
 - The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
   §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
   it. Quota measurement therefore sees every request of every session centrally; the polling of the usage endpoint
@@ -152,8 +159,10 @@ sentence names devices of an organization itself, that sentence holds.
   of them, wrappers apply it, recipients re-check it, and the hub refuses such wraps for other platform devices under
   W3 and deletes those it holds. The scheduler's `keys_pending` (ADR-075 §3, ADR-471 §2) judges a runner device of
   the platform by the feature its P7 release announces (sealed session content, as `log.platform_join` is announced
-  today) instead of by holding the workgroup key, so a device without a running VM of the workgroup can still be
-  chosen and boot its first VM; the guest's boot key is a precondition for delivering a session, not for placing it. The client of an admin of each organization with platform access
+  today) **and** by a central executor holding a wrap of the workgroup's current key, instead of by the device holding
+  the workgroup key; so a device without a running VM of the workgroup can still be chosen and boot its first VM, and
+  a session waits as `keys_pending` (reason: the central executor lacks the key) instead of stalling while the central
+  executor's catch-up runs. The guest's boot key is a precondition for delivering a session, not for placing it. The client of an admin of each organization with platform access
   rotates every organization and workgroup key of that organization once (04-crypto.md §5.10), deciding it from the
   root-signed central certificates and the verified logs, not from a list of the hub; so no epoch a runner device
   copied protects anything sealed after P7. Residual: content sealed before that rotation under an epoch a runner
@@ -310,7 +319,8 @@ path is removed only after every running session moved over by itself.
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
-   access. The guest's boot key (section 3) comes with this step. The operator's secrets are imported as records; the
+   access. The guest's boot key and the pinned cryptography library of the guest agent (section 3, with the change of
+   KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records; the
    pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers and
    the GitHub calls of the CI controller run centrally; from this step the workspace transfers of `github.checkout`
@@ -376,6 +386,10 @@ path is removed only after every running session moved over by itself.
   rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
   credentials stay with the customer; it keeps E-58 (no runner device holds a credential) without handing the
   customer's keys to DFX.
+- **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
+  on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
+  Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every
+  organization key (section 8), against [§5](../KONZEPT.md#k-5).
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
   towards the readers - it checks each prompt's author signature (B2) before it seals the prompt to the session key,
   seals and signs the session's events under the workgroup key (E3/E5 of 04-crypto.md §6.4 extended to central
@@ -384,10 +398,6 @@ path is removed only after every running session moved over by itself.
   signs the session's events with a per-boot signing key certified by the central executor, and the dedupe tags are
   made by the central executor. Recommendation: (a), because it needs no new key in the guest beyond the session key
   and keeps every reader's verification rules as they are apart from one new author kind.
-- **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
-  on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
-  Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every
-  organization key (section 8), against [§5](../KONZEPT.md#k-5).
 
 ### 10. Superseded parts
 
