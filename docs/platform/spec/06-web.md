@@ -930,9 +930,11 @@ The task itself as a ticket: everything the platform knows about the task as an 
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
-the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
-names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
-example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
+the plain link, a link pasted from outside resolves the same, and a commit status that is not one of a check - the
+error of a CI definition that does not fit, or every status while the runner takes no CI reports - gives the link its
+CI configuration names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens
+"Details"; the old example `/tasks/{task_id}` was no route of the client, ADR-105 addendum); the statuses of a head's
+checks link to its CI page instead (§5.6a "One head");
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
@@ -1229,7 +1231,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
 - **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
-  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so. A restarted
+  task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
+  `agent/<name>`). An unknown run says so. A restarted
   controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
   run of another device never replaces one), and an older run reached by its address - its pages are read together
   with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
