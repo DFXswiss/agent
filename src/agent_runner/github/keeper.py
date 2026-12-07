@@ -104,13 +104,14 @@ which then waits), or the renames from the merge commit message of a merge the k
 whenever there is one).
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
-the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
-that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
-prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
-its way): the delivery resumes the session for that prompt and hands it over first, the notice follows in a later
-round. The turn the notice starts is reported as the platform's (`working` with the reason `platform_prompt`,
-`sessions.journal`), so the hub never takes it for the delivery of an instruction. While a credit or model pause holds
-the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
+the session's last turn (`credentials.acting.continuation`, cause `branch`), so the audit of a turn that resolves
+conflicts names that person (its access follows the task, ADR-636). A suspended session is resumed for it, as for the
+continuations of `model.retry` - but never while a prompt of a person waits for the session (`_interrupted`, also a
+prompt stored for the task whose routing is still on its way): the delivery resumes the session for that prompt and
+hands it over first, the notice follows in a later round. The turn the notice starts is reported as the platform's
+(`working` with the reason `platform_prompt`, `sessions.journal`), so the hub never takes it for the delivery of an
+instruction. While a credit or model pause holds the session it waits for a later round. Its prompt ID is stable per
+row (`prompt_id`).
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the

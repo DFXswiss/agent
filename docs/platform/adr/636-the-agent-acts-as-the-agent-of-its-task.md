@@ -126,6 +126,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-097 section 7**: a process analysis reads no other workgroup, not even figures; scope `org` analyses the
   organization level from the task's workgroup, and the visibility notices no longer promise totals of other workgroups.
 - **ADR-098 section 3 / 18-working-modes.md section 3**: a typed turn never passes the quote check of `task.mode`.
+- **ADR-098 sections 3 and 4 / 18-working-modes.md section 3**: a driver's operations act with the task's access; the
+  chooser is their acting user for the audit only. The switch-off when the chooser loses `wg:write` (`chooser_left`)
+  stays as a lifecycle rule.
 - **ADR-110 section 3**: the owner's instruction is no longer required; the release suffices, also for a continuation
   of another writer's turn (`tests/platform/runner/dfxdebug/test_limits.py`).
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by

@@ -1,11 +1,13 @@
 """The chooser's rights count (ADR-098 section 3): a mode whose chooser lost `wg:write` is switched off.
 
-Drivers act with the rights of the person who chose a mode (A15). A person loses write access to a workgroup or
-leaves an organization only through the organization's membership log, so the subscriber of `log.appended` (`org_id`)
-is the moment to look: every mode that is on for a task of the organization whose `chosen_by` no longer holds
-`wg:write` on the task's workgroup (`agent_hub.orgs.rights.can`: removed, access revoked or narrowed to `read`, the
-workgroup archived) is switched off with the reason `chooser_left` by the hub (`modes.store.switch_off`, audit
-`task.mode_off`), with the `task` frame and `reconcile {}` to the task's devices after the commit.
+A driver's operations act with the task's access and name the chooser for the audit only (ADR-636), but a mode must
+not outlive its chooser's write access to the workgroup (ADR-098 section 3). A person loses write access to a
+workgroup or leaves an organization only through the organization's membership log, so the subscriber of
+`log.appended` (`org_id`) is the moment to look: every mode that is on for a task of the organization whose
+`chosen_by` no longer holds `wg:write` on the task's workgroup (`agent_hub.orgs.rights.can`: removed, access revoked
+or narrowed to `read`, the workgroup archived) is switched off with the reason `chooser_left` by the hub
+(`modes.store.switch_off`, audit `task.mode_off`), with the `task` frame and `reconcile {}` to the task's devices after
+the commit.
 
 Like `agent_hub.device.signals` the subscriber reads with the pool of the bound hub context and queues the work on one
 background thread (`wait` drains it); without a bound context it does nothing (the next append looks again). A failure

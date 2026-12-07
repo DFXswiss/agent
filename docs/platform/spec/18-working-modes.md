@@ -73,11 +73,11 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
   budget per GitHub identity (`runner.mode_rate`, 600 per hour for all drivers of the device), the step, its
-  operations recorded as operations of the task's main session with the chooser as acting user (the ordinary
-  pipeline: checks, registration, audit, execution), the wake-up (a paused session is resumed and gets a content-free
+  operations recorded as operations of the task's main session with the chooser as acting user - for the audit only;
+  they act with the task's access, ADR-636 (the ordinary pipeline: checks, registration, audit, execution), the wake-up (a paused session is resumed and gets a content-free
   platform sentence naming the operation, the continuation path of ADR-081) and the report `PUT
-  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). The chooser acts only
-  while the device's verified log still gives that person `wg:write` on the session's workgroup
+  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). A driver steps only
+  while the device's verified log still gives the chooser `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`); otherwise the driver holds the mode - no step, no operation, no wake, its state
   unchanged - until the hub's switch-off (`chooser_left`, section 2) reaches the device.
 - Drivers run no repository code and start no process (a structural test); repository code runs only as `test.run` in

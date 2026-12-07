@@ -22,7 +22,7 @@ driver and a live main session of its task on this device, one step each when it
 3. **Step**: `driver.step(current)` returns the next `Step`: the new step name and counters, the delay until its next
    step (None: none until the mode changes), the operations to request and whether to wake the session.
 4. **Operations**: every request is recorded as an operation of the task's main session in state `received` with the
-   chooser of the mode as acting user (A15: drivers act with the rights of the person who chose the mode) and goes
+   chooser of the mode as acting user (for the audit only; the operation acts with the task's access, ADR-636) and goes
    through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
