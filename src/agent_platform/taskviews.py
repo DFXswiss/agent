@@ -504,6 +504,16 @@ def fresh_own_view(account: Account, org: str, view: str) -> tuple[str, dict[str
         return own_view(account, org, view)
 
 
+def check_name_free(account: Account, org: str, name: str, ref: str) -> None:
+    """Refuses (`view_name_taken`) a name another of the user's own listed views already has (case-insensitive), read
+    past the command's read cache right before the write: by name a view would no longer be found (`view_ambiguous`)."""
+    with account.fresh_reads():
+        found = listed(views(account, org))
+    for other, view in found.items():
+        if other != ref and view["mine"] and isinstance(view.get("name"), str) and folded(view["name"]) == folded(name):
+            raise invalid("view_name_taken")
+
+
 def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[str, Any]:
     """Posts a version of the view; a body the contract refuses (a bound such as more than 20 labels or 20 field
     filters) is `view_invalid` with the key it names, and nothing is posted."""
@@ -572,6 +582,7 @@ def view_save(account: Account, org: str, name: str, change: ViewChange, view: s
         "collapsed": grouping.checked_collapsed(change.collapsed) if change.collapsed else stored.get("collapsed"),
         "titles": parse_titles(change.titles) or stored.get("titles"),
     }
+    check_name_free(account, org, text, ref)
     return _write(account, org, ref, {**body, **{key: value for key, value in extra.items() if value}})
 
 
@@ -581,6 +592,7 @@ def view_rename(account: Account, org: str, view: str, name: str) -> dict[str, A
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
     ref, current = fresh_own_view(account, org, view)
+    check_name_free(account, org, text, ref)
     return _write(account, org, ref, {**stored_body(current), "name": text})
 
 

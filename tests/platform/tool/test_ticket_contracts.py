@@ -16,7 +16,7 @@ from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from tests.platform.contracts.harness import Contracts
 
-ORG, WG, TOPIC, USER, F1, F2, F3, F4, O1, L1 = (uuid7() for _ in range(10))
+ORG, WG, TOPIC, USER, F1, F2, F3, F4, O1, L1, L2 = (uuid7() for _ in range(11))
 FIELDS: list[dict[str, Any]] = [
     {"id": F1, "name": "Severity", "type": "integer", "min": 1, "max": 10},
     {"id": F2, "name": "Phase", "type": "multi", "options": [{"id": O1, "label": "Fix"}]},
@@ -44,6 +44,7 @@ def written(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
         monkeypatch.setattr(module, "posted", lambda _account, _event: 1)
     monkeypatch.setattr(labels, "labels", lambda _a, _o: {L1: {"name": "security", "color": None, "archived": False}})
     monkeypatch.setattr(customfields, "definitions", lambda _a, _o, topic=None: {TOPIC: FIELDS})
+    monkeypatch.setattr(taskviews, "views", lambda _a, _o: {})  # no stored view unless a test names some
     return found
 
 
@@ -232,6 +233,22 @@ def test_new_versions_of_a_view_keep_its_body(
     with pytest.raises(PlatformError) as error:
         taskviews.view_rename(_account(), ORG, L1, "")
     assert error.value.fields["reason"] == "view_name_invalid"
+    # a name another of the user's own listed views has (case-insensitive) is refused; another member's shared view
+    # or a deleted one of that name is no obstacle
+    found[L2] = {**STORED, "name": "Triage"}
+    taken_calls: list[Callable[[], object]] = [
+        lambda: taskviews.view_save(_account(), ORG, " triage ", taskviews.ViewChange()),
+        lambda: taskviews.view_save(_account(), ORG, "TRIAGE", taskviews.ViewChange(), L1),
+        lambda: taskviews.view_rename(_account(), ORG, L1, "Triage"),
+    ]
+    for taken in taken_calls:
+        with pytest.raises(PlatformError) as error:
+            taken()
+        assert error.value.fields["reason"] == "view_name_taken"
+    for other in ({"mine": False, "shared": True}, {"deleted": True}):
+        found[L2] = {**STORED, "name": "Triage", **other}
+        assert taskviews.view_rename(_account(), ORG, L1, "Triage")["name"] == "Triage"
+    del found[L2]
     refusals: tuple[tuple[dict[str, Any], str], ...] = (
         ({"mine": False, "shared": True}, "view_not_owned"),
         ({"locked": True}, "view_locked"),
