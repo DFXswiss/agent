@@ -230,11 +230,13 @@ describe('loadIdentities', () => {
     const add = async (agent: Actor, gen: number): Promise<LogFields> => {
       const pub = agent.identity.public();
       const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
     };
     t.world.add(bot, newer);
     await t.world.batch(t.me, [await add(bot, 1)]);
-    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    await t.world.batch(t.me, [await add(newer, 2)]);
+    // the user revokes bot explicitly; a new pairing supersedes nobody (ADR-432 section 4)
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
     setLog(t.store, t.org, t.world.log!);
     const third = '0190f000-0000-7000-8000-0000000000c9';
     company(hub, COMPANY, { record: { header: { author: bot.id } } });
@@ -262,6 +264,30 @@ describe('loadIdentities', () => {
     const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND, third, gone], usableOthers: [], automatic: null }];
     const scope = { wg: t.wg, private: false };
     expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);
+  });
+
+  it('keeps a record of any active agent added alongside usable (ADR-432 section 5)', async () => {
+    const { t, hub } = await world();
+    const [bot, second] = [await actor('company bot'), await actor('company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
+    };
+    t.world.add(bot, second);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(second, 2)]); // a further orchestrator supersedes nobody
+    setLog(t.store, t.org, t.world.log!);
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    company(hub, SECOND, { record: { header: { author: second.id } } });
+    const loaded = await loadIdentities(t.context);
+    expect(loaded.map((item) => [item.id, item.status, 'revokedAuthor' in item])).toEqual([
+      [COMPANY, 'company', false],
+      [SECOND, 'company', false],
+    ]);
+    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND], automatic: null }];
+    const scope = { wg: t.wg, private: false };
+    expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([COMPANY, SECOND]);
   });
 
   it('reads no keys without own records and skips records that vanished', async () => {

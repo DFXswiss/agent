@@ -322,11 +322,37 @@ async def erase_ended(db: Any, box_id: str, outcome: str, at: datetime) -> int |
     return int((at - rows[0]["started_at"]).total_seconds()) if rows else None
 
 
-async def open_erase(db: Any, box_id: str) -> dict[str, Any] | None:
-    """The running erase of the box (`method`, `started_at`, `mdm_command`, `mdm_sent_at`, `package_command`)."""
+async def erase_confirmed(db: Any, box_id: str, at: datetime) -> None:
+    """Record that the source of the running erase of the box (the MDM or the DFU restore) confirmed it; the first
+    confirmation is kept."""
+    async with db.connection() as conn:
+        await conn.execute(
+            "UPDATE runner.mac_erase SET confirmed_at = %s"
+            " WHERE box_id = %s AND ended_at IS NULL AND confirmed_at IS NULL",
+            (at, box_id),
+        )
+
+
+async def erased_since_use(db: Any, box_id: str) -> bool:
+    """True when every allocation of the box was followed by an erase its source confirmed (migration
+    `0072_mac_erase_confirmed`): an erase started at or after the allocation's release with `confirmed_at` set. A box
+    that was never assigned is True; a box with a live allocation is False."""
     rows = await _rows(
         db,
-        "SELECT method, started_at, mdm_command, mdm_sent_at, package_command FROM runner.mac_erase"
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.mac m WHERE m.box_id = %s AND NOT EXISTS ("
+        "SELECT 1 FROM runner.mac_erase e WHERE e.box_id = m.box_id AND e.confirmed_at IS NOT NULL"
+        " AND e.started_at >= m.released_at)) AS erased",
+        (box_id,),
+    )
+    return bool(rows[0]["erased"])
+
+
+async def open_erase(db: Any, box_id: str) -> dict[str, Any] | None:
+    """The running erase of the box (`method`, `started_at`, `mdm_command`, `mdm_sent_at`, `package_command`,
+    `confirmed_at`)."""
+    rows = await _rows(
+        db,
+        "SELECT method, started_at, mdm_command, mdm_sent_at, package_command, confirmed_at FROM runner.mac_erase"
         " WHERE box_id = %s AND ended_at IS NULL",
         (box_id,),
     )
@@ -334,11 +360,13 @@ async def open_erase(db: Any, box_id: str) -> dict[str, Any] | None:
 
 
 async def set_erase_method(db: Any, box_id: str, method: str) -> None:
-    """Switch the running erase of the box to another method (the DFU restore after a failed MDM erase)."""
+    """Switch the running erase of the box to another method (the DFU restore after a failed MDM erase), or start it
+    again under its method. The erase that starts now is confirmed only by its own source: an earlier confirmation of
+    the row (`confirmed_at`) is cleared with the commands of the old one."""
     async with db.connection() as conn:
         await conn.execute(
-            "UPDATE runner.mac_erase SET method = %s, mdm_command = NULL, mdm_sent_at = NULL, package_command = NULL"
-            " WHERE box_id = %s AND ended_at IS NULL",
+            "UPDATE runner.mac_erase SET method = %s, mdm_command = NULL, mdm_sent_at = NULL, package_command = NULL,"
+            " confirmed_at = NULL WHERE box_id = %s AND ended_at IS NULL",
             (method, box_id),
         )
 

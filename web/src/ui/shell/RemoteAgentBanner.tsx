@@ -1,6 +1,6 @@
-// The banner of a main orchestrator on another computer (ADR-067 section 4.4): while the user's main orchestrator
-// (the newest confirmed or active agent) was paired from another computer, every signed-in page shows "Your main
-// orchestrator runs on another computer (<host>), connected <time>" with "Disconnect". It comes from the agent list
+// The banner of an orchestrator on another computer (ADR-067 section 4.4): while one of the user's orchestrators (a
+// confirmed or active agent, ADR-432) was paired from another computer, every signed-in page shows the newest such one,
+// "An orchestrator runs on another computer (<host>), connected <time>" with "Disconnect". It comes from the agent list
 // (`GET /v1/me/agents`, loaded once the identity is unlocked), never from a notification's read state, so an agent
 // that marks its notification read cannot hide it. A new notification of a remote pairing (or of a revoked agent)
 // loads the list again, so the banner also appears in a client that was open while the pairing was confirmed

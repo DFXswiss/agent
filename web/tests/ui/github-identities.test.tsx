@@ -42,17 +42,19 @@ async function setup(options: { member?: boolean; private?: boolean } = {}): Pro
   return w;
 }
 
-/** Company record `id` written by an agent a new pairing of the user then replaced, `fine` by its successor (§9.14). */
+/** Company record `id` written by an agent the user then revoked, `fine` by its other agent (§9.14, ADR-432). */
 async function replacedAuthor(t: CredWorld, hub: IdentityHub, id: string, fine?: string): Promise<void> {
   const [bot, newer] = [await actor(`company bot ${id}`), await actor(`company bot 2 ${id}`)];
   const add = async (agent: Actor, gen: number): Promise<LogFields> => {
     const pub = agent.identity.public();
     const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
   };
   t.world.add(bot, newer);
   await t.world.batch(t.me, [await add(bot, 1)]);
-  await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+  await t.world.batch(t.me, [await add(newer, 2)]);
+  // the user revokes bot explicitly; a new pairing supersedes nobody (ADR-432 section 4)
+  await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
   act(() => setLog(t.store, t.org, t.world.log!));
   company(hub, id, { record: { header: { author: bot.id } } });
   if (fine !== undefined) company(hub, fine, { record: { header: { author: newer.id } } });

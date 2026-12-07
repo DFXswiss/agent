@@ -5,9 +5,9 @@
 // for the `cred` scope of a user the owner plus devices assigned to any workgroup in which the owner has **explicit**
 // access, in any org in which the owner joined by its own entry, not by `admit` (section 2, ADR-007, ADR-058 section
 // 1: the inherited read of an admin does not spread credentials; ADR-060: an admission without consent does not
-// either). Decertified platform devices are passed as `excluded`. The owner's active agent (ADR-082) is a reader of
-// the credential key too, unless it is revoked (`revokedAgents`); an org whose `genesis`/`accept` of the owner was
-// signed by a revoked agent gives no consent.
+// either). Decertified platform devices are passed as `excluded`. Every active agent of the owner (ADR-082, ADR-432)
+// is a reader of the credential key too, unless it is revoked (`revokedAgents`); an org whose `genesis`/`accept` of
+// the owner was signed by a revoked agent gives no consent.
 // - W1: a principal may wrap a scope epoch for itself if it holds the key (it is entitled now).
 // - W2: a holder may wrap for any principal that is entitled now. A holder of `(scope, scope_id, e)` is the creator
 //   of epoch e, a principal that could read the scope while e was current, or a principal entitled now.
@@ -84,35 +84,39 @@ export function slotOf(value: { scope: string; scope_id: string; epoch: number; 
 
 /**
  * The agents that are revoked across the verified states of a user's logs (ADR-082 section 9.1): superseded (an agent
- * of the same user with a higher generation exists in any state) or removed by its user, an agent of its user or itself
- * in any
- * state.
+ * of the same user with a higher generation that was added without `alongside` exists in any state; ADR-432: an agent
+ * added `alongside` supersedes nobody) or removed by its user, an agent of its user or itself in any state. A removal
+ * by an admin only ends its membership in that org.
  */
 export function revokedAgents(states: Iterable<OrgState>): Set<string> {
   const agents = [...states].flatMap((state) => [...state.principals.values()].filter((p) => p.kind === AGENT));
+  const newest = new Map<string, number>();
+  for (const agent of agents) {
+    if (agent.alongside) continue;
+    newest.set(agent.parent!, Math.max(newest.get(agent.parent!) ?? 0, agent.gen!));
+  }
   return new Set(
     agents
-      .filter(
-        (agent) =>
-          agent.removedByOwner || agents.some((other) => other.parent === agent.parent && other.gen! > agent.gen!),
-      )
+      .filter((agent) => agent.removedByOwner || agent.gen! < (newest.get(agent.parent!) ?? 0))
       .map((agent) => agent.id),
   );
 }
 
 /**
  * The user's membership gives consent (ADR-082 section 9.1 as amended): joined by its own key, or by an agent that is
- * not revoked, or confirmed explicitly by the user (`trust`, its `anchor`: the user or an agent that is not revoked). A
+ * not revoked, or confirmed explicitly by the user (`trust`, its `anchors`: the user, or any of its agents that is not
+ * revoked - with several agents, ADR-432, one revoked signer does not withdraw the confirmation of another). A
  * re-pairing, an agent adding itself or a clean-up never confirms; only the person does, org by org.
  */
 export function anchored(member: Principal, revoked: Set<string>): boolean {
-  const { joinAgent, anchor } = member;
-  return joinAgent === null || !revoked.has(joinAgent) || (anchor !== null && !revoked.has(anchor));
+  const { joinAgent, anchors } = member;
+  return joinAgent === null || !revoked.has(joinAgent) || anchors.some((anchor) => !revoked.has(anchor));
 }
 
 /**
  * The orgs among `states` in which the user `owner` joined by its own entry through an agent that is revoked since and
- * has not confirmed its membership (`trust`): their devices are no readers of its `CK` until it does.
+ * has not confirmed its membership (`trust` by the user or by any of its agents that is not revoked, over every agent
+ * of the user in `states`, ADR-432): their devices are no readers of its `CK` until it does.
  */
 export function unconfirmed(states: Iterable<OrgState>, owner: string): string[] {
   const list = [...states];
@@ -145,8 +149,7 @@ export function credReaders(states: Iterable<OrgState>, owner: string, excluded:
   for (const state of list) {
     const user = state.member(owner);
     if (user === null) continue;
-    const agent = state.activeAgent(owner);
-    if (agent !== null && !revoked.has(agent.id)) found.add(agent.id);
+    for (const agent of state.activeAgents(owner)) if (!revoked.has(agent.id)) found.add(agent.id);
     if (!user.consented || !anchored(user, revoked)) continue;
     for (const device of state.principals.keys()) {
       if (!skip.has(device) && credDevice(state, owner, device)) found.add(device);

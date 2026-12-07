@@ -121,6 +121,27 @@ def test_append_runs_the_extra_step_in_the_same_transaction(world: World) -> Non
     assert logs.ORG_LOGS.get((uuid.UUID(draft.id), head[0], head[1])) is not None
 
 
+def test_every_caller_of_append_batch_adds_agents_only_alongside(world: World) -> None:
+    """ADR-432: `append_batch` itself refuses an agent entry without `alongside` (`client_outdated`), not only the
+    routes."""
+    draft = world.public_org()
+    admin = draft.founder
+    entry = {"body": {"type": "agent_add", "by": admin.appender.id, "subject": new_id()}, "sig": "x"}
+    with pytest.raises(HubError) as refused, world.hub.pool.connection() as connection, connection.transaction():
+        append_batch(
+            connection,
+            org_id=uuid.UUID(draft.id),
+            appender=admin.appender,
+            expected_seq=1,
+            entries=[entry],
+            wraps=[],
+            events=[],
+            now=world.hub.clock(),
+            root_key=world.hub.config.platform_root_key,
+        )
+    assert refused.value.code == "client_outdated"
+
+
 def test_malformed_entries_reach_the_format_check(world: World) -> None:
     draft = world.public_org()
     body = {"expected_seq": 1, "entries": ["not an entry"], "wraps": [], "events": []}
