@@ -18,10 +18,12 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler.core import Capacity
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -114,6 +116,14 @@ def _route(ops: Ops, operation: str, child: str, step: str = "routed", device: A
 
 
 # --- placement ---------------------------------------------------------------------------------------------------
+
+
+def test_the_switch_is_read_from_the_environment_and_off_unless_configured() -> None:
+    assert load_config(hub_environ()).capacity_move is False
+    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="0")).capacity_move is False
+    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1")).capacity_move is True
+    with pytest.raises(ConfigError, match="AGENT_HUB_CAPACITY_MOVE must be 0 or 1"):
+        load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="yes"))
 
 
 def test_with_the_switch_off_every_child_starts_on_its_parents_device(ops: Ops) -> None:

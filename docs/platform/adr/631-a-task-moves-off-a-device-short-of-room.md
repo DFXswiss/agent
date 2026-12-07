@@ -639,6 +639,8 @@ open, it is recorded here; the sections above stay as accepted.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
+   - The parent's device closes a remote turn before it pings it; a restarted parent's device pings the turns of live
+     remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.
 6. **Test runs and CI checks (section 8).**
    - The source keeps waiting for a handed run after its own restart (decided 2026-12-05 by the person instructing
      the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours. A target

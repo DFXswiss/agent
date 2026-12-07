@@ -2812,7 +2812,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, with
   the ping ID of its newest instruction (a `failed` child has no final text and needs no settling); until then it
   answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
-  same ping ID, as for a local child. The child's device starts a child listed with `parent_elsewhere` from its listed
+  same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
+  (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
   request and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
@@ -2822,7 +2823,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   hub lists its instruction; the parent's device drops the kept events of a remote child a day after the child ended and
   keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
   start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
-  ends.
+  ends. All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
+  sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
+  starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

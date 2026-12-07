@@ -55,9 +55,13 @@ def guest(found: SKit) -> TurnGuest:
     return found.guest
 
 
-def state(found: SKit, **fields: Any) -> None:
+MOVING = {"capacity_move": {"api": 1}}
+"""The section of a hub that accepts everything of ADR-631 (`remote.moving`); `state` sends it unless told not to."""
+
+
+def state(found: SKit, *, moving: bool = True, **fields: Any) -> None:
     """The hub's device state of this step (only what the area reads)."""
-    found.ops.kit.session_env.desired = {"sessions": [], "remote_children": [], **fields}
+    found.ops.kit.session_env.desired = {"sessions": [], "remote_children": [], **(MOVING if moving else {}), **fields}
 
 
 def listed(child: str, parent: str, child_state: str = "working", accepted: list[str] | None = None) -> dict[str, Any]:
@@ -600,6 +604,57 @@ def test_a_restarted_daemon_pings_the_end_of_a_remote_child_recorded_before_once
     run(rig, body)
 
 
+def test_a_restarted_daemon_pings_again_the_turns_of_a_live_remote_child_that_ended_before(rig: Rig) -> None:
+    """Review 2 of #675: `tick` closes a remote turn in the store and only then pings it, so a daemon that stopped
+    between the two never sent that ping. The first tick of the next daemon pings again, once, with the stable ping ID,
+    every turn of a live remote child that ended within `store.RECENT_S` (`_restore`); an older turn is not pinged
+    again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        old_child = uuid7()
+        state(found, remote_children=[listed(child, parent), listed(old_child, parent, "agent_starting")])
+        elsewhere = {"state": "accepted", "child_session_id": old_child, "child_elsewhere": True}
+        assert (await found.subagent(parent, child=old_child, decision=elsewhere)).state == "succeeded"
+        state(found, remote_children=[listed(child, parent), listed(old_child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        notify = found.controller.notify
+        found.controller.notify = None  # the daemon stops after the close of the turn, before its ping
+        await events.mark(child, request)
+        await events.hook(child, "Stop")
+        await settle_remote(found)
+        async with env.pool.connection() as conn:
+            assert (await instructions.get(conn, request)).ended_at is not None  # type: ignore[union-attr]
+        assert found.pinged == []
+        # the turn of the other child ended longer ago than `store.RECENT_S`
+        long_ago = remote_.env.wall() - store.RECENT_S - 1
+        await sql(
+            env,
+            "UPDATE runner.subagent_instruction SET accepted_at = to_timestamp(%s), ended_at = to_timestamp(%s)"
+            " WHERE child_session_id = %s",
+            long_ago,
+            long_ago,
+            old_child,
+        )
+        # the restart: a fresh `Remote` has pinged nothing
+        found.controller.notify = notify
+        found.controller.remote = remote.Remote(found.controller)
+        remote_ = found.controller.remote
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        assert any(
+            f"remote turn_restored child_session_id={child} instruction_id={request}" in line for line in found.lines
+        )
+        assert not any(f"turn_restored child_session_id={old_child}" in line for line in found.lines)
+        await remote_.tick()
+        assert len(found.pinged) == 1
+
+    run(rig, body)
+
+
 def test_the_outer_bound_settles_the_end_of_a_remote_child_whose_scope_never_drains(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -721,6 +776,7 @@ async def placed_here(found: SKit) -> tuple[Events, str, str]:
     events = Events(found)
     child, request = uuid7(), uuid7()
     params = {"purpose": PURPOSE, "prompt": PROMPT}
+    state(found)
     event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
     prompts = [{"operation_id": request, "params_event_id": event, "triggered_by": OWNER}]
     await found.controller.reconcile(placed_state(found, child, prompts), Book())
@@ -919,6 +975,7 @@ def test_a_child_placed_here_takes_its_requested_model_and_starts_once_at_a_time
         child, request = uuid7(), uuid7()
         model = "deepseek/deepseek-v4.1-flash-1017"
         params = {"purpose": PURPOSE, "prompt": PROMPT, "model_id": model}
+        state(found)
         event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
         prompts = [remote.ChildPrompt(request, event, None)]
         item = main_desired(
@@ -941,6 +998,7 @@ def test_a_start_that_records_nothing_is_not_accepted_and_a_child_without_prompt
         found = await setup(env)
         events = Events(found)
         child, request = uuid7(), uuid7()
+        state(found)
         event = await events.params(
             request, "subagent.request", {"purpose": "p", "prompt": "q"}, parent=ELSEWHERE_PARENT
         )
@@ -1416,6 +1474,52 @@ def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(
     run(rig, body)
 
 
+def test_a_hub_without_capacity_move_gets_nothing_of_adr_631(rig: Rig) -> None:
+    """Review 2 of #675 (contracts/changes/ADR-631.md, "Compatibility"): to a hub that does not send `capacity_move`
+    the runner sends no item `child_prompt` and no `jobs`, starts no child for a parent elsewhere and keeps no
+    `operation.params` of other devices."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        events = Events(found)
+        parent, child, _request = await placed_elsewhere(found)
+        state(found, moving=False, remote_children=[listed(child, parent)])
+        # an instruction or a stop of a remote child fails before anything is routed
+        for op_type in ("subagent.instruct", "subagent.stop"):
+            op_id, task = await _instruct(found, parent, child, op_type)
+            await task
+            op = await found.ops.op(op_id)
+            assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert await routed(found) == []
+        # no params of another device are kept, nor by a daemon without the controller
+        await events.params(uuid7(), "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=parent)
+        body_ = {"operation_id": uuid7(), "type": "subagent.instruct", "params": {"session_id": child, "prompt": "x"}}
+        sealed = await events.seal("operation.params", session=parent, ref=str(body_["operation_id"]), body=body_)
+        async with env.pool.connection() as conn:
+            await remote.keep(SimpleNamespace(), conn, sealed)
+        assert await env.rows("SELECT count(*) FROM runner.child_params") == [(0,)]
+        # a child listed for a parent elsewhere is not started here
+        placed = uuid7()
+        state(found, moving=False, sessions=[{"session_id": placed, "parent_elsewhere": True, "child_prompts": []}])
+        found.controller.remote.place(placed_desired(placed), [], known=False)
+        assert placed not in found.controller.remote.placing
+        # a start or a hand-over under way when the hub stopped sending it routes nothing
+        await found.controller.remote._route(uuid7(), placed, remote.ACCEPTED)
+        assert await routed(found) == []
+        assert any(f"remote not_routed child_session_id={placed}" in line for line in found.lines)
+        # no jobs are reported
+        vms = object.__new__(WorkVms)
+        vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=placed))}  # type: ignore[dict-item]
+        workvm_service.install(env.context, vms)
+        await found.controller.remote.report_jobs()
+        assert [b for kind, b in await found.ops.outbox() if kind == "session_transition" and "jobs" in b] == []
+
+    run(rig, body)
+
+
 # --- the hub's answer ----------------------------------------------------------------------------------------------
 
 
@@ -1433,6 +1537,9 @@ def test_the_registration_answer_names_a_child_elsewhere_only_with_true_and_a_ch
 
 
 def test_the_listings_of_the_device_state() -> None:
+    assert remote.moving(None) is False
+    assert remote.moving({"capacity_move": "junk"}) is False
+    assert remote.moving(MOVING) is True
     assert remote.listing(None) == {}
     assert remote.listing({"remote_children": "junk"}) == {}
     assert remote.placed({"sessions": "junk"}) == {}

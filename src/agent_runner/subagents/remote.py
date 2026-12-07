@@ -22,7 +22,8 @@ never stop, suspend, read or report it.
   has no final text and needs none): until then `get_subagent_result` answers it `stopping`, then its final state with
   the last message of its last turn, and the parent gets its `subagent.finished` ping then, once, with the stable ping
   ID of its newest instruction (`tick`). A daemon that starts takes up the end pings of the children that ended within
-  `store.RECENT_S` (`_restore`), as a local child that ended before a restart is pinged again with the same ID. A day
+  `store.RECENT_S` and pings again the turns of live children that ended within it (`_restore`), as a local child that
+  ended before a restart is pinged again with the same ID. A day
   after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
   `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
   `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
@@ -53,6 +54,11 @@ starting the child) or `subagent.instruct` for exactly that child.
 - Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
+
+**Only with a hub that sends `capacity_move`** (`moving`; contracts/changes/ADR-631.md: a runner sends none of the parts
+of ADR-631 to another hub): without it no item `child_prompt` is sent (`subagent.instruct` and `subagent.stop` of a
+remote child fail `upstream_error`), no listed child is started or given instructions (`place`), no `jobs` are reported
+and no `operation.params` of other devices are kept (`keep`).
 """
 
 from __future__ import annotations
@@ -139,6 +145,7 @@ START_FAILED = (
     " that device in time, or its start failed there)."
 )
 ENDED = "The subagent ended before it received the instruction."
+NO_MOVE = "The hub takes no instruction for a subagent on another device now (it sends no capacity_move)."
 COLUMNS = (
     "session_id::text AS session_id, parent_id::text AS parent_id, task_id::text AS task_id, org_id::text AS org_id,"
     " wg_id::text AS wg_id, operation_id::text AS operation_id, created_at, state, ended_at"
@@ -178,6 +185,13 @@ class _Op:
 
 
 # -- the device state -----------------------------------------------------------------------------------------------
+
+
+def moving(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md): only such a hub accepts the item
+    `child_prompt` and the field `jobs`, and only it places children elsewhere. Without it this area sends the hub none
+    of them, starts no child for a parent elsewhere and keeps no `operation.params` of other devices."""
+    return isinstance((desired or {}).get("capacity_move"), Mapping)
 
 
 def listing(desired: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
@@ -245,12 +259,16 @@ async def live(conn: AsyncConnection[Any]) -> list[RemoteChild]:
 async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -> None:
     """The inbox consumer of this area (module docstring): the `operation.params` of a subagent request or instruction
     of another device, and the outputs and hooks of a remote child of this device, kept as received with the author's
-    verified signing key."""
+    verified signing key. The `operation.params` only while the hub sends `capacity_move` (`moving`): no other hub
+    places a child on this device."""
+    from agent_runner.subagents.controller import existing  # noqa: PLC0415 - the controller imports this module
+
     header = event.header
     lh = header["lh"]
     assert isinstance(lh, int)
     if event.kind == "operation.params":
-        if event.body.get("type") not in PARAM_TYPES:
+        controller = existing(context)
+        if event.body.get("type") not in PARAM_TYPES or controller is None or not moving(controller.env.desired):
             return
         await conn.execute(
             "INSERT INTO runner.child_params (operation_id, event_id, org_id, wg_id, session_id, author_sig, sealed)"
@@ -431,7 +449,17 @@ class Remote:
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
 
+    def _require_move(self) -> None:
+        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`."""
+        if not moving(self.env.desired):
+            raise OperationFailed("upstream_error", message=NO_MOVE)
+
     async def _route(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> None:
+        """The item `child_prompt`, only to a hub that sends `capacity_move` (`moving`); a hub that stopped sending
+        it gets none (a start or hand-over under way when it stopped)."""
+        if not moving(self.env.desired):
+            self.line(f"not_routed child_session_id={child_id} operation_id={operation_id} step={step}")
+            return
         body = {"operation_id": operation_id, "session_id": child_id, "step": step, "at": self.env.at()}
         if code is not None:
             body["code"] = code
@@ -472,6 +500,7 @@ class Remote:
         """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params."""
         op = ctx.operation
         self._own(child, ctx.session)
+        self._require_move()
         async with self.env.transaction() as conn:
             await instructions.add(
                 conn,
@@ -503,6 +532,7 @@ class Remote:
             return {"session_id": child.session_id, "state": child.state}
         if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
             raise OperationFailed("not_found", message=NOT_CHILD)
+        self._require_move()
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             await self.c.sleep(self.wait_s)
@@ -571,13 +601,15 @@ class Remote:
         accepted a later instruction before this device saw the end of an earlier turn - the hub's listing and the inbox
         are two channels - and each turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local
         child. Then the end ping of every child whose recorded end settled (`closing`, `_end_settled`); the first tick
-        of a daemon takes up the end pings of children that ended before it started (`_restore`)."""
+        of a daemon takes up the end pings of children that ended before it started and pings again the turns of live
+        children that ended before it started (`_restore`)."""
         await self.report_jobs()
         async with store_session(self.env.db) as conn:
-            if not self.restored:
-                await self._restore(conn)
+            restored = [] if self.restored else await self._restore(conn)
             running = {child.session_id: child for child in await live(conn)}
             pending = await instructions.open_delivered(conn, list(running))
+        for child, turn_id in restored:
+            await self._ping(child, f"{child.session_id}:{turn_id}", turn_id)
         for found in pending:
             child = running[found.child_session_id]
             key = f"{child.session_id}:{found.operation_id}"
@@ -598,13 +630,18 @@ class Remote:
             self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
             await self._ping(ended_child, f"{child_id}:end", instruction_id)
 
-    async def _restore(self, conn: AsyncConnection[Any]) -> None:
+    async def _restore(self, conn: AsyncConnection[Any]) -> list[tuple[RemoteChild, str]]:
         """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
         `closing` lives in memory only. Every remote child that ended within `store.RECENT_S` and that this daemon has
         neither put into `closing` nor pinged goes into `closing` with the ID of its newest handed-over instruction, so
         `tick` pings it once its end settled (`_end_settled`: an end older than `settle_max_s` at once, a younger one
         like an end seen now), as `controller.Subagents.tick` pings a local child that ended before a restart again
-        with its stable ping ID; the guest drops a repeat."""
+        with its stable ping ID; the guest drops a repeat.
+
+        The turn pings likewise: `tick` closes a turn in the store and only then pings it, so a daemon that stopped
+        between the two never sent that ping. Answered are the instructions of every live remote child whose turn ended
+        within `store.RECENT_S`, oldest end first, which `tick` pings again with their stable ping IDs
+        (`turns.ping_id`). (An ended child's last turn shares its ping ID with the child's end ping above.)"""
         since = datetime.fromtimestamp(self.env.wall() - store.RECENT_S, UTC)
         cursor = conn.cursor(row_factory=dict_row)
         await cursor.execute(
@@ -620,7 +657,15 @@ class Remote:
             found = newest.get(child.session_id)
             self.closing[child.session_id] = (child, None if found is None else found.operation_id)
             self.line(f"end_restored child_session_id={child.session_id} state={child.state}")
+        running = {child.session_id: child for child in await live(conn)}
+        turns = [
+            (running[found.child_session_id], found.operation_id)
+            for found in await instructions.ended_since(conn, list(running), since)
+        ]
+        for child, instruction_id in turns:
+            self.line(f"turn_restored child_session_id={child.session_id} instruction_id={instruction_id}")
         self.restored = True
+        return turns
 
     def _end_settled(self, child: RemoteChild) -> bool:
         """Whether the recorded end of `child` settled, so the outputs of its last turn that follow the hub's listing
@@ -719,9 +764,10 @@ class Remote:
     # -- the child's device ---------------------------------------------------------------------------------------
 
     def place(self, item: Desired, prompts: list[ChildPrompt], *, known: bool) -> None:
-        """Start a listed child (`known` False) or hand its further instructions over, one task per child at a time."""
+        """Start a listed child (`known` False) or hand its further instructions over, one task per child at a time;
+        nothing while the hub sends no `capacity_move` (`moving`)."""
         running = self.placing.get(item.session_id)
-        if running is not None and not running.done():
+        if (running is not None and not running.done()) or not moving(self.env.desired):
             return
         work = self._start(item, prompts) if not known else self._deliver(item, prompts)
         self.placing[item.session_id] = asyncio.ensure_future(work)
@@ -786,9 +832,11 @@ class Remote:
         so the restated state is never older than a transition before it. A report the hub does not list within
         `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
         restart, which lost the daemon's jobs. An ended or ending child reports nothing (the hub counts no ended
-        child)."""
+        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: only such a hub takes `jobs`)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
+        if not moving(self.env.desired):
+            return
         vms = workvm_service.existing(self.env.context)
         running = set() if vms is None else vms.job_sessions()
         listed = with_jobs(self.env.desired)

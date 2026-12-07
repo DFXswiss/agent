@@ -155,6 +155,17 @@ async def ended_before_newest(conn: AsyncConnection[Any], children: list[str], s
     return [Instruction(**row) for row in await cursor.fetchall()]
 
 
+async def ended_since(conn: AsyncConnection[Any], children: list[str], since: datetime) -> list[Instruction]:
+    """The instructions of `children` whose turn ended at or after `since`, oldest end first."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
+        " AND i.ended_at >= %s ORDER BY i.ended_at, i.operation_id",
+        (children, since),
+    )
+    return [Instruction(**row) for row in await cursor.fetchall()]
+
+
 async def delivered(conn: AsyncConnection[Any], operation_id: str, at: datetime) -> None:
     await conn.execute(
         "UPDATE runner.subagent_instruction SET delivered_at = %s WHERE operation_id = %s AND delivered_at IS NULL",
