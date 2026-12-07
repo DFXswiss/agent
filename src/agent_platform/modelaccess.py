@@ -1,6 +1,6 @@
 """Model access with fallback and visible quotas (ADR-081 sections 1, 5 and 6; twins of
-`web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the settings section "Model access and
-quotas" and the card `quota_choice` of the situation view).
+`web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the section "Model access and quotas"
+of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
 - `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
   newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the

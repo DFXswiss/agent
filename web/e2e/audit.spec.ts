@@ -6,6 +6,7 @@ import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
+import { openPage } from './helpers/nav.ts';
 
 const TIME_FORMAT = /^(\d{2}\.\d{2}\.\d{4} |\d{2}\/\d{2}\/\d{4} )?\d{2}:\d{2}:\d{2}\.\d{3}$/;
 
@@ -14,7 +15,7 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Lovelace' });
   const api = await PageUser.open(page, ada.recoveryCode);
 
-  await page.getByTestId('shell.nav.audit').click();
+  await openPage(page, 'audit');
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/audit$`));
   const rows = page.getByTestId('audit.row');
   await expect(page.locator('[data-testid="audit.row"][data-action="log.genesis"]')).toBeVisible();

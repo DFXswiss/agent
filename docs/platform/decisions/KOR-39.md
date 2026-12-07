@@ -99,7 +99,9 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
   type; otherwise "cannot be verified (code)".
 - **Actions**: answers, approvals and "Continue" go through the chat's `sendPrompt` (the sealed prompt is kept for a
   retry); "Continue" sends `Continue.`; "Try again" is the task page's `retryPrompt` (the newest prompt again).
-  "Connect GitHub" and "Open model settings" lead to `/settings` (the sections live there); "Assign a computer" leads
+  "Connect GitHub" and "Open model settings" lead to `/settings` (the sections live there; since
+  [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, to `/settings/connections` and
+  `/subscriptions/access`, the pages of the sections); "Assign a computer" leads
   admins, and every writer of a private organization, to `/o/:org/devices`, others see who can do it. Read-only users
   see the entry with "Open task" and the tree toggle only (navigation, not controls).
 - **Badge**: `NavEntry` got an optional `Badge` component (Home registers it in its own `nav.ts`); the sidebar/row and

@@ -2137,7 +2137,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the settings section "Model access and quotas" and, for the holder of the role `operator`, as the token-file
+  it in the section "Model access and quotas" of the page "Model access" (ADR-642) and, for the holder of the role `operator`, as the token-file
   rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`. The snapshot, `doctor`
   `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
   the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).
