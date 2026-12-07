@@ -173,7 +173,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the pool of operator subscriptions the active organization may draw on, for every member; the overview ' +
       '`/subscriptions` lists the token files only for a holder of the role `operator`, as the subscriptions they ' +
-      'keep across their organizations',
+      "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
+      'have no record ID)',
   },
 };
 

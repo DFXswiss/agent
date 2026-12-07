@@ -54,21 +54,24 @@ The user decided (2026-12-03):
 2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
-   main line of a screen), `via` (the pool, and only the caller's organizations its use names), its newest
+   main line of a screen), `via` (the pool, and only the organizations its use names that the caller and the owner are both active members of, §1), its newest
    reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
    the caller's tasks (with their organization, for the link) and their sessions on it in the running week, the newest
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
-   bound left some out (ADR-086 §2; the page notes it below the tasks). No owner ID, no name, no note, no address, no device, nothing of other people but the measured
-   percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
+   §4). No owner ID, no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
    `shared` (readings without the device), so the chart "net free" (ADR-091 §3c) and its preview stay the figure the
    page shows. Read in pages (`cursor`, the bound of the signed clients), a page holds the own records and those of
    `shared` together by ID - its own ones in `subscriptions`, its shared ones in `shared` -, so the cursor keeps
-   growing and up to 100 shared subscriptions over 90 days never make one page too large.
+   growing and up to 100 shared subscriptions over 90 days never make one page too large. The samples cover the whole
+   requested span, also the time before the subscription was shared with the caller (2026-12-07): they are the
+   measured percentages of the whole subscription without the device, the same figure the list gives now, and the
+   hub keeps no history of the use mirror to cut them by.
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every

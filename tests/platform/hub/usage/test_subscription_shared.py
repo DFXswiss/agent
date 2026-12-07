@@ -87,6 +87,24 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
     assert pooled not in {row["id"] for row in _shared(admin)}
 
 
+def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: Meter) -> None:
+    """The owner's client writes the mirror: an organization it names counts only while the owner is an active member
+    of it as well (ADR-703 section 1); the pool of an operator stays, with `via` narrowed to the pool."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    named = _record(meter, reader, primary=False)
+    _use(meter, named, reader, orgs=[org])
+    both = _record(meter, reader, primary=False)
+    _use(meter, both, reader, pool=True, orgs=[org])
+    _platform(meter, operator=reader)
+    assert {row["id"]: row["via"] for row in _shared(writer)} == {
+        named: {"pool": False, "orgs": [org]},
+        both: {"pool": True, "orgs": [org]},
+    }
+    # the owner left the organization: its name in the mirror counts no more
+    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE principal_id = %s AND org_id = %s", reader.id, org)
+    assert {row["id"]: row["via"] for row in _shared(writer)} == {both: {"pool": True, "orgs": []}}
+
+
 def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-086 section 2: at most `MAX_SHARED` subscriptions of other owners, the newest changes first."""
     writer, reader = meter.scene.writer, meter.scene.reader

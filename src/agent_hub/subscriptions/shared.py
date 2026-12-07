@@ -5,10 +5,10 @@
 - `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use
   mirror (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`) and its owner is an active member of as well (2026-12-07: the mirror alone
-  would let an outsider name any organization), or puts it into the operator's pool while the verified platform log grants the
-  operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role `operator`
-  there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the mirror,
-  which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
+  would let an outsider name any organization), or puts it into the operator's pool while the verified platform log
+  grants the operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role
+  `operator` there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the
+  mirror, which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
   descending (as the own records), at most `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether
   the pool counts for the caller and the organizations the use names that the caller and the owner share, sorted -
   never another organization of the owner.

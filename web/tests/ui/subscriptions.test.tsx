@@ -982,7 +982,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(4));
   });
 
-  it('lists the subscriptions of other owners apart, counts them in the total and shows the own use (ADR-703)', async () => {
+  it('lists the subscriptions of other owners apart, counts them in the total and links the own use to Who used how much (ADR-703, E-61)', async () => {
     const t = await world();
     const mineOf = (tokens: number, estimated: number | null) => ({
       since: FRESH,
@@ -1061,7 +1061,9 @@ describe('the page', () => {
       'href',
       '/subscriptions/usage',
     );
-    // an own subscription has no such link: its people are on the same page
+    // an own subscription, opened, has no such link: "Who used how much" is reached from the page's own link
+    toggle(account(id(1)), true);
+    expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toBeInTheDocument();
     expect(within(account(id(1))).queryByTestId('subscriptions.account.mine')).toBeNull();
     expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();

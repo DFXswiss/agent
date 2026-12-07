@@ -534,7 +534,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
-  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  long), linked below the page's heading ("Who used how much") and from level 3 of each subscription of another owner
+  (ADR-703, rule E-61); a link "Back to My subscriptions" leads back. The same
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
   usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
