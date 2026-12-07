@@ -10,9 +10,10 @@ running. Both restarts are designed for and tested:
 - `agent-guest-api`: it loses the sessions' model credentials, which live only in its memory; the next model request
   of a session reports `guest.error credential_missing`, waits up to 22 s and the runner provisions the credential
   again (KOR-09, golden scenario `kor-09-api-restart`). That the runner provisions a credential is the legacy path of
-  rule [E-62](../KONZEPT.md#e-62) until [ADR-538](../adr/538-a-runner-is-only-hardware.md) P3: from then no provider
-  credential reaches the VM, and the runner provisions a relay grant of the central executor instead, which it
-  carries sealed and cannot open. How the restarted service gets a grant it can open is part of P3 (a grant is sealed
+  rule [E-62](../KONZEPT.md#e-62) until [ADR-538](../adr/538-a-runner-is-only-hardware.md) P3: from then, for sessions on platform
+  devices whose guest has a boot key, no provider credential reaches the VM, and the runner provisions a relay grant
+  of the central executor instead, which it carries sealed and cannot open; devices of an organization (D-538-1), VMs
+  of an older golden and running sessions until their next renewal keep the path described here. How the restarted service gets a grant it can open is part of P3 (a grant is sealed
   to the gateway's key of the current boot, ADR-538 §3); this runbook is updated with that package.
 
 When to use it: a VM whose services have grown (alert `agent-runner-guest-memory-high` or

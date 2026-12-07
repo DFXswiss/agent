@@ -1336,7 +1336,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 > P7): for the sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` - for example the `purpose`
 > and the `prompt` of `subagent.request` and `subagent.instruct` - the session's guest makes the formal checks of
 > the column "Formal checks (runner)" against the same contract and hands the runner the outcome; the runner keeps
-> the checks on metadata (`session_id`, `model_id`, sizes, IDs).
+> the checks on metadata (`session_id`, `model_id`, sizes, IDs). The text of the task operations (`task.complete`,
+> `task.mode`, `task.set_title`, `human.question`, `human.approval`, `person.request`) is sealed by the guest under
+> the session key; the party open decision D-538-3 names for the session's events checks its length and writes it
+> (also the `task.meta` of `person.request`, which the device seals today), and the quote check of `task.mode`
+> (`mode_not_instructed`) is made by the party that verifies the prompt; the runner sees the type and the IDs.
 
 | Type | Params | Formal checks (runner) | Dedupe fields | Window | Result |
 |---|---|---|---|---|---|
