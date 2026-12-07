@@ -1456,6 +1456,148 @@ def test_a_volume_that_stays_away_names_itself_to_the_session(world: World) -> N
     assert "runner.workvm unavailable cause=volume" in world.logs
 
 
+def away(world: World) -> None:
+    """The volume of the slot homes is away and the cached answer says so: Lima finds no instance."""
+    world.hidden.update(world.instances)
+    world.instances.clear()
+    world.volume = False
+
+
+async def resume_by(vms: WorkVms, by: str) -> tuple[str, str]:
+    """The stopped task VM resumed by a `workvm.request` or a tool call that fails: its error and message."""
+    if by == "request":
+        with pytest.raises(OperationFailed) as failed:
+            await vms.request(session(), {})
+        return failed.value.code, failed.value.message
+    with pytest.raises(CallFailed) as caught:
+        await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30})
+    return caught.value.error, caught.value.message
+
+
+def unavailable(by: str) -> tuple[str, str]:
+    if by == "request":
+        return "workvm_unavailable", manager_module.NO_VOLUME
+    return "unavailable", f"The stopped work VM could not start yet: {manager_module.NO_VOLUME}"
+
+
+@pytest.mark.parametrize("by", ["request", "call"])
+def test_a_resume_waits_for_the_volume_and_keeps_the_stopped_vm(world: World, by: str) -> None:
+    """Review 2 of #604: a stopped VM resumed while the volume was away found no instance, the start failed
+    `lima_instance_missing` and the VM was deleted with the disk the session wanted to keep. Now the resume waits for
+    the volume as a new start does - a request up to `VOLUME_WAIT`, a tool call not at all - and the VM stays stopped;
+    with the volume back the same VM runs again."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        slept, calls = len(world.sleeps), len(world.calls)
+        away(world)
+        failed = await resume_by(vms, by)
+        kept, waits = states(world), world.sleeps[slept:]
+        tried = sum(1 for operation, _slot in world.calls[calls:] if operation == "start")
+        world.mount()
+        return vm_id, failed, kept, waits, tried, await vms.request(session(), {})
+
+    vm_id, failed, kept, waits, tried, again = world.run(body)
+    assert failed == unavailable(by)
+    assert (kept, tried) == ({"task": "stopped"}, 0)  # no start was tried: the VM keeps its disk
+    rounds = int(manager_module.VOLUME_WAIT / manager_module.VOLUME_POLL) if by == "request" else 0
+    assert waits == [manager_module.VOLUME_POLL] * rounds
+    assert "runner.workvm unavailable cause=volume" in world.logs
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+def test_a_resume_goes_on_once_the_volume_is_back(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[str, dict[str, Any]]:
+        vm_id = await stopped_task_vm(vms)
+        away(world)
+        world.on_sleep = lambda world: world.mount() if len(world.sleeps) >= 2 else None
+        return vm_id, await vms.request(session(), {})
+
+    vm_id, resumed = world.run(body)
+    assert resumed["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+@pytest.mark.parametrize("by", ["request", "call"])
+@pytest.mark.parametrize(
+    ("error", "cause"), [(None, "volume_not_in_place"), (OSError("diskutil hangs"), "look_failed error=OSError")]
+)
+def test_a_resume_that_finds_no_instance_keeps_the_vm_unless_it_is_gone(
+    world: World, by: str, error: Exception | None, cause: str
+) -> None:
+    """The volume went after the resume found it in place (the cached answer still says so): the start finds no
+    instance. The VM is deleted only when a fresh look finds the volume in place and its slot listed again lacks the
+    instance (`instance_gone`); a look that finds it away, or that fails, keeps the VM stopped with its disk."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        world.unmount(remounts=False)
+        world.look_error = error
+        failed = await resume_by(vms, by)
+        kept = states(world)
+        world.look_error = None
+        world.mount()
+        return vm_id, failed, kept, await vms.request(session(), {})
+
+    vm_id, failed, kept, again = world.run(body)
+    assert failed == unavailable(by)
+    assert kept == {"task": "stopped"}
+    assert f"runner.workvm deletion_held step=resume workvm_id={vm_id} cause={cause}" in world.logs
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+def test_a_resume_whose_instance_is_gone_with_the_volume_in_place_deletes_it(world: World) -> None:
+    """The instance is really gone (the volume in place, the slot listed again lacks it): the VM goes as before and
+    the request gets a new one."""
+
+    async def body(vms: WorkVms) -> tuple[str, dict[str, Any], Any]:
+        vm_id = await stopped_task_vm(vms)
+        world.instances.clear()
+        got = await vms.request(session(), {})
+        return vm_id, got, await records.get(vms.deps.db, vm_id)
+
+    vm_id, got, old = world.run(body)
+    assert got["workvm_id"] != vm_id
+    assert old is None or old.state == "deleted"
+    assert not any("deletion_held step=resume" in line for line in world.logs)
+
+
+def test_a_resume_gives_no_pool_entry_back_while_the_volume_is_away(world: World) -> None:
+    """The volume goes while the resume waits in the queue: the deletion of a ready pool entry would count as done
+    while its disk stays, so the entry stays until the volume is back."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    seen: list[tuple[list[str], bool]] = []
+
+    async def body(vms: WorkVms) -> tuple[str, list[str], dict[str, Any]]:
+        vm_id = await stopped_task_vm(vms)
+        await vms.pool_pass()
+        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        fits = vms._fits
+
+        async def judged(*args: Any, **kwargs: Any) -> tuple[bool, int]:
+            if not seen:  # the first look in the queue: the volume went after `_resume` found it in place
+                seen.append(([], False))
+                world.volume = False
+                world.on_sleep = lambda world: setattr(world, "volume", True)  # back for the next look
+                return False, world.free_mib
+            if len(seen) == 1:
+                entries = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+                seen.append((entries, any(operation == "delete" for operation, _slot in world.calls)))
+            return await fits(*args, **kwargs)
+
+        vms._fits = judged  # type: ignore[method-assign]
+        return vm_id, pooled, await vms.request(session(), {})
+
+    vm_id, pooled, resumed = world.run(body)
+    assert len(pooled) == 1
+    assert seen[1] == (pooled, False)  # the entry stayed while the volume was away
+    assert resumed["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
 def test_without_slots_the_volume_is_not_asked(world: World) -> None:
     world.settings = manager_module.Settings(
         slots=0, max_size="large", idle_seconds=600, queue_seconds=10, ssh_port_base=47200, test_mode=True

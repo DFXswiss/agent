@@ -409,8 +409,12 @@ state file while it waits and asks systemd once, for its answer.
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
-  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
-  names the volume (log `runner.workvm unavailable cause=volume`).
+  once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`); a tool
+  call does not wait and gets that sentence at once. A stopped VM stays stopped with its disk meanwhile: its resume
+  gives no pool entry's slot back while the volume is away, and a start of it that finds no instance deletes it only
+  when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
+  `deletion_held step=resume`, the VM stopped again).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.

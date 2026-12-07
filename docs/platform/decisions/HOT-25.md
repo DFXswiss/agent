@@ -112,7 +112,10 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      volume. The teardowns of one VM that its own event decides (a release, a pause or the end of its session, the
      end of its task, test run, login or CI job, a failed start or resize, a start that makes room) are no passes and
      go on; an instance a deletion leaves on the volume is deleted by the sweep as an orphan once it is back (point
-     4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6).
+     4). A start waits up to 90 s for the volume, a tool call not (13-work-vm.md §6). So does the resume of a stopped
+     VM: before, it went ahead without the volume, Lima found no instance and the start deleted the VM with the disk
+     the session kept (Review 2 of #604). Now it waits, gives no pool entry's slot back while the volume is away, and a
+     start that finds no instance deletes the VM only when `instance_gone` lets it go (`deletion_held step=resume`).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

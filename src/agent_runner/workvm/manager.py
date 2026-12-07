@@ -812,6 +812,18 @@ class WorkVms:
             raise OperationFailed("workvm_unavailable", message=UNAVAILABLE.get(str(reason), NOT_READY))
         return image
 
+    async def _volume_back(self, *, wait: bool = True) -> None:
+        """Before the resume of a stopped VM (`_resume`): the volume of the slot homes waited for as `_ready_image`
+        waits (up to `VOLUME_WAIT`, not with `wait` False), else `workvm_unavailable` with `NO_VOLUME` - the VM stays
+        stopped with its disk: without the volume Lima finds no instance and the start would delete it."""
+        waited = 0.0
+        while await self.volume_away():
+            if not wait or waited >= VOLUME_WAIT:
+                self.deps.log("runner.workvm unavailable cause=volume")
+                raise OperationFailed("workvm_unavailable", message=NO_VOLUME)
+            await self.deps.sleep(VOLUME_POLL)
+            waited += VOLUME_POLL
+
     async def check_volume(self) -> bool:
         """Log once at the start of the task when the volume of the slot homes does not hang at its mount point
         (HOT-25): no work VM is offered until it does; `doctor` names it (`workvm_volume`)."""
@@ -830,7 +842,9 @@ class WorkVms:
         section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
         or the end of its session, the end of its task, test run, login or CI job, a failed start or resize, a start
         that makes room); the instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan
-        once it is back.
+        once it is back. A start waits for the volume (`_ready_image`), and so does the resume of a stopped VM
+        (`_resume`, `_volume_back`): it gives no pool entry's slot back while the volume is away, and a start that
+        finds no instance deletes the VM only when it is gone (`_start_stopped`, `instance_gone`).
 
         This hold reads the cached answer (`Deps.volume_ok`): the round's `volume_pass` looked first in the round,
         before every other pass, and every deletion a pass decides because an instance or a job list is absent waits
@@ -2355,17 +2369,20 @@ class WorkVms:
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
         return True
 
-    async def _resume(self, vm: WorkVm) -> WorkVm | None:
+    async def _resume(self, vm: WorkVm, *, wait: bool = True) -> WorkVm | None:
         """Start a stopped VM again with its disk (what the session installed is still there) through the queue: in
         its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits (a ready pool
         entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
         is (None: deleted meanwhile); a VM that does not start is deleted (`failed`) and None returned (the caller gets
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
-        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. The resume is a start in flight of the VM
+        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue it waits for the volume of
+        the slot homes as a new start does (`_volume_back`; `wait` False inside a tool call): `workvm_unavailable`
+        with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume is a start in flight of the VM
         (`_resuming`, `_held_by`) until it returns - also after it left the queue -, and a call counts itself in
         `calls` right after, without a wait between (`_call`)."""
         with self._resuming(vm.id):
+            await self._volume_back(wait=wait)
             return await self._resume_queued(vm)
 
     async def _resume_queued(self, vm: WorkVm) -> WorkVm | None:
@@ -2393,8 +2410,10 @@ class WorkVms:
                     if fits:
                         await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
                         return current
-                if await self._drop_pooled_in(vm.slot) or await self._drop_one_pooled(
-                    free_mib=free, need_mib=vm.memory_mib, disk_short=False
+                # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
+                if not await self.volume_away() and (
+                    await self._drop_pooled_in(vm.slot)
+                    or await self._drop_one_pooled(free_mib=free, need_mib=vm.memory_mib, disk_short=False)
                 ):
                     continue
                 if not enough and await self._make_room(vm.memory_mib, free):
@@ -2420,7 +2439,11 @@ class WorkVms:
     async def _start_stopped(self, vm: WorkVm) -> WorkVm | None:
         """Start the stopped VM in its slot. A start that failed for a transient reason (`START_REASON_TEXT`: the
         device was busy starting other VMs) leaves the VM stopped with its disk and raises `upstream_error`
-        (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42); any other failure deletes it."""
+        (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42). A start that found no instance
+        deletes it only when it is gone (`instance_gone`: a fresh look finds the volume in place and its slot listed
+        again lacks it); else - the volume went after `_resume` checked it, or a look failed - the VM is stopped again
+        with its disk and `workvm_unavailable` with `NO_VOLUME` raised. Any other failure deletes it."""
+        evidence = self.evidence()
         async with self._lock(vm.id):
             try:
                 await asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name)
@@ -2430,6 +2453,9 @@ class WorkVms:
                 self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
                 if await self._keep_stopped(vm, error):
                     raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
+                if error.code == "lima_instance_missing" and not await self.instance_gone("resume", vm, evidence):
+                    await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
+                    raise OperationFailed("workvm_unavailable", message=NO_VOLUME) from None
             else:
                 self.resume_failures.pop(vm.id, None)
                 running = await records.update(
@@ -3256,7 +3282,7 @@ class WorkVms:
             if self.deps.exhausted(session.org_id):
                 raise CallFailed("unavailable", NO_CREDIT)
             try:
-                vm = await self._resume(vm)
+                vm = await self._resume(vm, wait=False)  # the guest waits less than `VOLUME_WAIT` (`_volume_back`)
             except OperationFailed as failed:
                 raise CallFailed("unavailable", f"The stopped work VM could not start yet: {failed.message}") from None
         start = self._in_flight(session, vm)
