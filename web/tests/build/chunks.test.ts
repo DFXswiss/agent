@@ -40,6 +40,15 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/core/push/open.ts`)).toBe(false);
     expect(screens.test(`${web}/src/core/pushy.ts`)).toBe(true);
     expect(screens.test(`${web}/node_modules/uplot/dist/uPlot.esm.js`)).toBe(false);
+    // the terminal view of "Open in browser" (ADR-647) with xterm.js, its SSH client and tunnel: loaded lazily by the
+    // session screen's button, which stays a screen part
+    expect(screens.test(`${web}/src/ui/terminal/BrowserTerminal.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/terminal/xterm.ts`)).toBe(false);
+    expect(screens.test(`${web}/src/core/ssh/client.ts`)).toBe(false);
+    expect(screens.test(`${web}/src/core/terminal/attach.ts`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/screens/session/TerminalAction.tsx`)).toBe(true);
+    expect(screens.test(`${web}/src/core/i18n/lazy/terminal.ts`)).toBe(true);
+    expect(screens.test(`${web}/node_modules/@xterm/xterm/lib/xterm.js`)).toBe(false);
     // the public landing page and its texts are a chunk of their own; its route entry stays in the first load
     expect(screens.test(`${web}/src/ui/screens/landing/LandingScreen.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/screens/landing/art.tsx`)).toBe(false);
