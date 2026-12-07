@@ -1409,21 +1409,26 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `agent_ci_checks_held_total` counts the ticks. The head of a release rule's pull request (§18.2) is not held: its
    commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
    (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller - unless the hub sends
-   `capacity_move` (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`): then the runner of a device short of room resolves
-   the owner (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of
-   the owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device
-   with room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`).
-   The controller's `result` and `cancel` go through this runner and the hub to the target; after a restart of either
-   runner the check is gone and `result` answers `not_found` (D-14 open); the controller sets the commit status as
-   before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
-   work VM of
-   scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
-   `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
-   helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   `capacity_move` (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`): then the runner of a device short of room - its
+   device state carries `handover_room: true` while it is short for a check and another device has room, a hint on
+   which the area may answer the controller's capacity probe with fits - first asks `POST /v1/device/ci-handovers/room`
+   whether the hub would book a device now (no: it uploads nothing and the check waits here), then resolves the owner
+   (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
+   owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
+   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
+   controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
+   the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
+   target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
+   open); a check the target lost (`gone`) before it started there - in a restart, or because it cannot read the copy
+   now (`restore_failed`, `context_unavailable`) - the source may run itself; the controller sets the
+   commit status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
+   work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive
+   into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's
+   job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
-   test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
    does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
@@ -1471,6 +1476,25 @@ Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.g
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
+
+**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)). GitHub gets states only; the detail of every check
+is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
+every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
+`queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
+encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
+end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
+log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
+`j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
+was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
+command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
+a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
+device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
+and no status. A running check is reported once more when its VM is ready (its start); a final report waits while the
+area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
+15 minutes. A restarted controller follows
+a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
+replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

@@ -7,7 +7,9 @@
 // props); new points – a new read, or a preview that moves with the page's clock – are set into it (`setData`), so the
 // tooltip, the series hidden in the legend and the canvas stay. With a preview
 // (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
-// preview's mark in the legend), the preview's area its background, caption and the line "now".
+// preview's mark in the legend), the preview's area its background, caption and the line "now", and the time axis the
+// preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
+// the room of its label (`tickSpace`), so labels never overlap.
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -104,6 +106,19 @@ function previewPlugin(current: { readonly current: ChartProps }): uPlot.Plugin 
   };
 }
 
+/** The least room between two ticks of the time axis, in CSS pixels (uPlot's own for a time axis). */
+export const TICK_SPACE = 50;
+
+/** The room a tick of the time axis needs, in CSS pixels: its widest label (`measure` in canvas pixels, `ratio` canvas
+ *  pixels per CSS pixel) and a gap of 16, at least `TICK_SPACE` – so uPlot picks a step whose labels never overlap,
+ *  also with the date beyond a day. */
+export const tickSpace = (label: string, measure: (text: string) => number, ratio: number): number =>
+  Math.max(TICK_SPACE, Math.ceil(measure(label) / ratio) + 16);
+
+/** The time axis: the preview's `span` when it has one (`ChartPreview`), else the first to the last point. */
+export const xRange = (preview: ChartProps['preview'], min: number, max: number): [number, number] =>
+  preview?.span === undefined ? [min, max] : [preview.span[0], preview.span[1]];
+
 /** The series of `props` as uPlot takes them: the times, then per series its values – with a preview its measured and
  *  its foreseen part (`splitAt`). */
 function aligned({ data, preview }: ChartProps): uPlot.AlignedData {
@@ -169,6 +184,16 @@ export default function UPlotChart(props: ChartProps) {
       },
       axes: [
         {
+          // as much room per tick as its widest label (the one of the end of the axis, in the format of the span)
+          space: (plot, _axis, min, max) => {
+            const { ctx } = plot;
+            ctx.save();
+            ctx.font = font(false);
+            const label = latest.current.formatTick(max, max - min);
+            const room = tickSpace(label, (text) => ctx.measureText(text).width, uPlot.pxRatio);
+            ctx.restore();
+            return room;
+          },
           values: (plot, ticks) => {
             const span = plot.scales.x!.max! - plot.scales.x!.min!;
             return ticks.map((tick) => latest.current.formatTick(tick, span));
@@ -176,8 +201,13 @@ export default function UPlotChart(props: ChartProps) {
         },
         { size: 80, values: (_plot, values) => values.map((value) => latest.current.format(value)) },
       ],
-      // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an axis)
-      scales: { y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] } },
+      scales: {
+        // the time axis of the preview (`span`: "now" in its middle), else the points'
+        x: { time: true, range: (_plot, min, max) => xRange(latest.current.preview, min, max) },
+        // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an
+        // axis)
+        y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
+      },
       plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest)] : [])],
     };
     const plot = new uPlot(options, aligned(latest.current), element);
@@ -193,10 +223,12 @@ export default function UPlotChart(props: ChartProps) {
       built.current = null;
     };
   }, [labels, yMax, ahead, texts]);
-  // new points or a new start of the preview: into the chart as it is (built just before when it was built again)
+  // new points, a new start or a new time axis of the preview: into the chart as it is (built just before when it was
+  // built again); setting the data sets the time axis again (`xRange`)
+  const span = props.preview?.span?.join(' ') ?? null;
   useEffect(() => {
     built.current!.setData(aligned(latest.current));
-  }, [data, from]);
+  }, [data, from, span]);
   return (
     <div data-testid="monitoring.chart.canvas">
       <div ref={host} aria-hidden="true" />
