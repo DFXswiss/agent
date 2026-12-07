@@ -16,7 +16,7 @@ import json
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -176,7 +176,7 @@ async def rig_up(env: Env, tmp: Path, *, state: str = "idle", slots: int = 1) ->
             " ON CONFLICT DO NOTHING",
             (world.image,),
         )
-    vms = WorkVms(world.deps(env.pool))
+    vms = WorkVms(replace(world.deps(env.pool), moves=moving.moves_of(env.context)))  # the daemon's one registry
     turns = Turns(SimpleNamespace(env=pk.kit.session_env))
     calls = Calls(vms)
     releaser = Releaser(pk.kit.session_env, deliverer=pk.deliverer, turns=turns, workvms=vms, calls=calls)
@@ -471,9 +471,10 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         await r.occupy()
         prompt = await r.turn()
         waiting = await r.waiting_request()
-        answer, seen = r.releaser._answer, []  # the moment `cutting` is written, under the locks
+        leave, seen = r.releaser._leave, []  # the moment `stopping` and `cutting` committed, under the locks
 
-        async def snapshot(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
+        async def snapshot(*args: Any, **named: Any) -> bool:
+            left = await leave(*args, **named)
             seen.append(
                 (
                     (await r.local()).state,
@@ -481,14 +482,15 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
                     len(r.vms.queue),
                     ("control", (MAIN, "interrupt")) in r.guest.calls,
                     r.pk.deliverer.lock(MAIN).locked(),
+                    await r.answers(),
                 )
             )
-            return await answer(session, outcome, why, **named)
+            return left
 
-        r.releaser._answer = snapshot  # type: ignore[method-assign]
+        r.releaser._leave = snapshot  # type: ignore[method-assign]
         await r.ask(cut=True, prompt=prompt)
         # under the locks only `stopping` and `cutting`: the gate stays closed, the start still waits, no interrupt yet
-        assert seen == [("stopping", {TASK}, 1, False, True)]
+        assert seen == [("stopping", {TASK}, 1, False, True, [(MAIN, CUTTING)])]
         with pytest.raises(OperationFailed) as withdrawn:
             await asyncio.wait_for(waiting, 5)
         assert withdrawn.value.code == "device_short"
@@ -853,13 +855,13 @@ def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_st
     go(rig, tmp_path, body)
 
 
-def test_a_start_that_left_the_queue_before_the_withdrawal_is_cancelled_without_a_deadlock(
+def test_a_start_whose_slot_comes_free_during_the_cut_stays_held_and_is_cancelled(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-631 section 6 step 3.3: the implicit start waits when the decision begins, but while the decision answers
-    `cutting` its slot comes free: it leaves the queue, its VM row exists and it boots. The cancellation runs only after
-    the decision's locks were let go, so `_cancel_starts` waits for the start's end and its teardown deletes the VM
-    row under that VM's lock - nothing waits for a lock the decision holds. The boot is held until the test lets go."""
+    """ADR-631 section 6 step 3.3: the implicit start waits when the decision begins, and while the decision answers
+    `cutting` its slot comes free. The closed gate holds it (`WorkVms._held`, Review 1 of #671 at 3bdc3e4a, B1): it
+    takes neither the slot nor a VM row and does not boot. The cancellation runs only after the decision's locks were
+    let go (`_cancel_starts`), and the start leaves the queue without a VM of the task."""
     booting, boot_done = threading.Event(), threading.Event()
     real_start = FakeLima.start
 
@@ -886,26 +888,25 @@ def test_a_start_that_left_the_queue_before_the_withdrawal_is_cancelled_without_
         assert call is not None
         await asyncio.wait_for(polled.wait(), 5)
         await asyncio.wait_for(call, 5)
-        answer = r.releaser._answer  # the moment between `cutting` and the let-go of the locks
+        leave = r.releaser._leave  # the moment between `cutting` and the let-go of the locks
+        held: list[Any] = []
 
-        async def answer_then_free(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
-            written = await answer(session, outcome, why, **named)
-            if outcome == CUTTING:
-                other = await vm_records.for_scope(r.vms.deps.db, task_id=OTHER_TASK, session_id=None)
-                assert other is not None
-                await r.vms.delete(other, reason="released")  # the slot comes free: the start leaves the queue
-                await asyncio.wait_for(asyncio.to_thread(booting.wait, 5), 6)
-                live = [(v.id, v.task_id, v.state) for v in await vm_records.live(r.vms.deps.db)]
-                assert r.vms.booting(TASK), (r.vms.queue, list(r.vms.starting), live)
-            return written
+        async def leave_then_free(*args: Any, **named: Any) -> bool:
+            left = await leave(*args, **named)
+            other = await vm_records.for_scope(r.vms.deps.db, task_id=OTHER_TASK, session_id=None)
+            assert other is not None
+            await r.vms.delete(other, reason="released")  # the slot comes free and wakes the queue
+            await asyncio.sleep(0.2)  # the start looks again: the gate holds it
+            held.extend([booting.is_set(), r.vms.booting(TASK), len(r.vms.waiting(TASK, MAIN))])
+            return left
 
-        monkeypatch.setattr(r.releaser, "_answer", answer_then_free)
+        monkeypatch.setattr(r.releaser, "_leave", leave_then_free)
         try:
             await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 10)
-            boot_done.set()
             await asyncio.wait_for(r.releaser.settle(), 10)
         finally:
             boot_done.set()
+        assert held == [False, False, 1]
         assert await r.answers() == [(MAIN, CUTTING)]
         assert (r.vms.starting, r.vms.queue) == ({}, [])
         assert [vm.id for vm in await r.vms.task_vms(TASK)] == []
@@ -1007,6 +1008,164 @@ def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
         await asyncio.gather(waiting, return_exceptions=True)
 
     go(rig, tmp_path, body, slots=2)
+
+
+@dataclass
+class SlowLook:
+    """A ready pool entry that the request's look in the queue finds only once the test lets it go: the fast path
+    (`_obtain` without a queue) finds none, the look in the queue begins before the decision and ends during it."""
+
+    r: R
+    looking: asyncio.Event = field(default_factory=asyncio.Event)
+    go_on: asyncio.Event = field(default_factory=asyncio.Event)
+    looks: int = 0
+
+    async def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.r.vms.deps.settings = replace(self.r.vms.deps.settings, pool_size=1)
+        assert await self.r.vms.pool_pass() == 1  # the only slot holds a ready pool entry
+        real = self.r.vms._from_pool
+
+        async def from_pool(*args: Any, **named: Any) -> Any:
+            self.looks += 1
+            if self.looks == 1:
+                return None  # the fast path finds none: the request goes into the queue
+            if self.looks == 2:
+                self.looking.set()
+                await self.go_on.wait()
+            return await real(*args, **named)
+
+        monkeypatch.setattr(self.r.vms, "_from_pool", from_pool)
+
+    async def start(self, kind: str) -> asyncio.Future[Any]:
+        """The main session's `browser.open {url}` or `workvm.request` of the turn, whose look is under way."""
+        local = await self.r.local()
+        operation = await insert_operation(self.r, kind, "executing")
+        if kind == "browser.open":
+            browsers = Browsers(
+                workvms=self.r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
+            )
+            context = OperationContext(
+                context=self.r.env.context, operation=cast(Any, SimpleNamespace(id=operation)), session=local,
+                params={"url": "https://example.test/"}, data={}, attempt=1, env=self.r.pk.kit.session_env,
+            )  # fmt: skip
+            started = asyncio.ensure_future(browsers.open(context))
+        else:
+            with manager.for_operation(operation):
+                started = asyncio.ensure_future(self.r.vms.request(local, {}))
+        await asyncio.wait_for(self.looking.wait(), 5)
+        return started
+
+
+@pytest.mark.parametrize("moment", ["before_stopping", "after_stopping"])
+@pytest.mark.parametrize("kind", ["browser.open", "workvm.request"])
+def test_a_start_whose_look_ends_during_the_cut_gets_nothing_and_ends_device_short(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, moment: str
+) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1: the turn waits for its `browser.open {url}` (or `workvm.request`), whose look
+    in the queue began before the cut decision; the look finds a ready pool entry - no clone, no boot - while the
+    decision writes `stopping` (or right after it committed, before `withdraw`). The closed gate holds what it took
+    (`WorkVms._decided`): nothing is granted, the withdrawal gives it back, the operation ends `device_short`, and no
+    navigation reaches the browser VM."""
+
+    async def body(r: R) -> None:
+        look = SlowLook(r)
+        await look.install(monkeypatch)
+        prompt = await r.turn()
+        started = await look.start(kind)
+        leave = r.releaser._leave
+
+        async def look_ends(*args: Any, **named: Any) -> bool:
+            if moment == "before_stopping":
+                look.go_on.set()
+                await asyncio.sleep(0.1)  # the look returns the pool entry while the decision holds its locks
+            left = await leave(*args, **named)
+            if moment == "after_stopping":
+                look.go_on.set()
+                await asyncio.sleep(0.1)
+            assert not any(waiter.granted for waiter in r.vms.queue)
+            return left
+
+        r.releaser._leave = look_ends  # type: ignore[method-assign]
+        await r.ask(cut=True, prompt=prompt)
+        await r.releaser.settle()
+        with pytest.raises(OperationFailed) as ended:
+            await asyncio.wait_for(started, 5)
+        assert (ended.value.code, ended.value.message) == ("device_short", manager.WITHDRAWN)
+        assert await r.answers() == [(MAIN, CUTTING)]
+        assert r.world.browser.requests == []  # no navigation, no action
+        assert r.vms.queue == []
+        assert any("withdrawn_after_look" in line for line in r.world.logs)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_start_held_by_a_busy_decision_gets_what_its_look_found_once_the_gate_opens(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look of the turn's `workvm.request` ends while a cut decision runs that answers `busy`: the gate held what
+    it took only until the decision answered; the opened gate wakes it (`WorkVms.wake`) and it gets the pool entry."""
+
+    async def body(r: R) -> None:
+        look = SlowLook(r)
+        await look.install(monkeypatch)
+        prompt = await r.turn()
+        started = await look.start("workvm.request")
+        cuttable = r.releaser._cuttable
+
+        async def look_ends(*args: Any, **named: Any) -> str | None:
+            look.go_on.set()
+            await asyncio.sleep(0.1)
+            assert not started.done()  # held while the decision runs
+            await cuttable(*args, **named)
+            return "effect"
+
+        r.releaser._cuttable = look_ends  # type: ignore[method-assign]
+        await r.ask(cut=True, prompt=prompt)
+        assert (await r.answers(), r.why(), r.moves.gated) == ([(MAIN, BUSY)], ["effect"], set())
+        result = await asyncio.wait_for(started, 5)
+        assert [vm.id for vm in await r.vms.task_vms(TASK)] == [result["workvm_id"]]
+        assert r.vms.queue == []
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_failing_answer_leaves_no_stopping_and_no_mark(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    """Review 1 of #671 at 3bdc3e4a, N1: `releasing` and `cutting` are written in the transaction of the `stopping`
+    (`_leave`): when the answer cannot be written, the stop is not committed either - the session stays as it was,
+    without its mark or leaving mark, its locks are let go and its gate opens again; no answer is sent."""
+
+    async def body(r: R) -> None:
+        waiting = None
+        prompt = None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        before = await r.pk.kit.transitions(MAIN)
+        outbox = r.pk.kit.session_env.outbox
+        real = outbox.enqueue
+
+        async def failing(conn: Any, kind: str, item: Any) -> int:
+            if kind == release.ITEM:
+                raise RuntimeError("outbox")
+            return int(await real(conn, kind, item))
+
+        monkeypatch.setattr(outbox, "enqueue", failing)
+        with pytest.raises(RuntimeError):
+            await r.ask(cut=cut, prompt=prompt)
+        assert (await r.local()).state == ("working" if cut else "idle")
+        assert await r.pk.kit.transitions(MAIN) == before
+        assert (await marks(r), r.moves.leaving, r.moves.gated, await r.answers()) == ([], {}, set(), [])
+        assert not r.pk.deliverer.lock(MAIN).locked()
+        if waiting is not None:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
 
 
 def test_the_read_types_are_the_types_of_class_read_of_the_contract() -> None:
@@ -1112,8 +1271,10 @@ def test_the_guests_report_of_the_end_names_the_move_when_it_comes_first(rig: Ri
     async def body(r: R) -> None:
         prompt = await r.turn()
         ends: dict[str, object] = {"cut": True, "prompt_event_id": prompt} if cut else {}
+        local = await r.local()
+        answer = r.releaser._body(local, CUTTING, requested_at=ASKED, prompt_event_id=prompt)
         left = await r.releaser._leave(
-            await r.local(), [], ends, states=frozenset({"working"}), turn=r.moves.turns.get(MAIN)
+            local, [], answer, ends, states=frozenset({"working"}), turn=r.moves.turns.get(MAIN)
         )
         assert left is True
         await r.pk.journal(MAIN, state="stopped")
@@ -1230,14 +1391,14 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
         await r.occupy()
         prompt = await r.turn()
         waiting = await r.waiting_request()
-        answer = r.releaser._answer
+        leave = r.releaser._leave
 
-        async def restart_after_cutting(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
-            written = await answer(session, outcome, why, **named)
+        async def restart_after_cutting(*args: Any, **named: Any) -> bool:
+            left = await leave(*args, **named)  # `stopping` and `cutting` committed
             delattr(r.env.context, moving.ATTRIBUTE)  # the daemon restarts: memory is gone, the store stays
-            return written
+            return left
 
-        r.releaser._answer = restart_after_cutting  # type: ignore[method-assign]
+        r.releaser._leave = restart_after_cutting  # type: ignore[method-assign]
         r.releaser.end = never_ends  # the end and the interrupt do not come before the restart
         await r.ask(cut=True, prompt=prompt)
         assert (await r.local()).state == "stopping"

@@ -64,7 +64,9 @@
   starts, calls and jobs (`task_vms`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`) and takes the
   VM locks only when they are free (`vm_lock`), never `slot_lock`; the cut of a turn takes the task's waiting starts
   out of the queue (`withdraw`): an implicit start is cancelled, a request ends `device_short`, and the places go to
-  the others. A call counts for the bound of a cut only once `_tool` runs it (`sessions.moving.reached`).
+  the others. While the gate of the task is closed (`Deps.moves`) its requests take nothing (`_held`), so none is
+  granted between the decision and the withdrawal, and a request of a leaving session ends `device_short`. A call
+  counts for the bound of a cut only once `_tool` runs it (`sessions.moving.reached`).
 - **paused sessions** (KOR-43, ADR-080 section 4): `pause` stops the session's VM (no RAM, no runtime); a request or
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
@@ -338,14 +340,6 @@ class Waiter:
     """Set once it left the queue (`_leave`)."""
 
 
-def _withdrawn_meanwhile(waiter: Waiter) -> None:
-    """A withdrawn request fails `device_short`: a waiting one at its next look (`_queued`), one withdrawn after it got
-    its slot (`withdraw` ends granted ones as well) once its start ended - the VM it started stays the task's and ends
-    with the task's sessions; the turn is not given it."""
-    if waiter.withdrawn:
-        raise OperationFailed("device_short", message=WITHDRAWN)
-
-
 def _wait_target(waiter: Waiter) -> str:
     """The work VM a request waited for: its row's ID, else the implicit start's ID, else `none`."""
     start = _START.get()
@@ -432,6 +426,10 @@ class Deps:
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
     """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
     what held it back)."""
+    moves: moving.Moves = field(default_factory=moving.Moves)
+    """The daemon's registry of moving tasks (`sessions.moving.moves_of`; default: one that closes nothing): a request
+    of a task whose cut is being decided takes nothing (`WorkVms._held`), one of a leaving session ends `device_short`
+    (`WorkVms._withdrawn_meanwhile`)."""
 
 
 RUN_HEAD = 2048
@@ -894,7 +892,8 @@ class WorkVms:
                 requested=requested,
             )
 
-        if not self.queue:
+        # a request of a moving task goes through the queue, where a cut decision holds it (`_queued`)
+        if not self.queue and not self.deps.moves.closed(session.task_id, session.id):
             pooled = await from_pool()
             if pooled is not None:
                 self._measured(pooled, {"queue": 0.0})
@@ -967,7 +966,7 @@ class WorkVms:
         finally:
             await self._leave(waiter)
         self._measured(vm, phases, waiter.reason)
-        _withdrawn_meanwhile(waiter)
+        self._withdrawn_meanwhile(waiter)
         return vm
 
     def _measured(self, vm: WorkVm, phases: Mapping[str, float], held_back: str | None = None) -> None:
@@ -1039,22 +1038,21 @@ class WorkVms:
             ) as admit:
                 waiter.admit = admit
                 while True:
-                    _withdrawn_meanwhile(waiter)  # its task moves (`withdraw`): its place and slot go to the others
+                    self._withdrawn_meanwhile(waiter)  # its task moves: its place and slot go to the others
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
                     released = self.released
-                    if await self._turn(waiter):
+                    held = self._held(waiter)  # a cut decision of its task runs: it takes nothing now
+                    if not held and await self._turn(waiter):
                         found = await attempt()
-                        if found is not None and waiter.withdrawn:  # withdrawn while it looked: nothing is kept
-                            await self._give_back(waiter, found)
-                            raise OperationFailed("device_short", message=WITHDRAWN)
                         if found is not None:
+                            await self._decided(waiter, found)
                             waiter.granted = True
                             # it waits no more: the mirror (`agent-runner doctor` `workvm_queue`) counts the queue
                             # only, not the clone and boot that follow
                             with contextlib.suppress(Exception):
                                 await records.wait_remove(self.deps.db, waiter.ticket)
                             return found
-                    else:
+                    elif not held:
                         admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first
                     if self.deps.now() >= deadline:
                         raise OperationFailed(
@@ -1066,6 +1064,39 @@ class WorkVms:
             if (waited := time.monotonic() - begun) > SLOW_QUEUE_SECONDS:  # a long wait that ended without a VM
                 self._slow_start(_wait_target(waiter), waited, waiter.reason, _outcome(error))
             raise
+
+    def _held(self, waiter: Waiter) -> bool:
+        """A cut decision of the request's task runs, or decided the cut and `withdraw` has not run yet: the gate of
+        the task is closed (`sessions.moving`, without an `await` before the decision checks anything). The request
+        takes nothing then - no pool entry, no slot - and does not hold back the requests behind it (`_turn`); what a
+        look that began before took waits for the decision (`_decided`). So no start of the task is granted between a
+        cut decision and the withdrawal (ADR-631 section 6 step 3.3)."""
+        return waiter.task_id is not None and waiter.task_id in self.deps.moves.gated
+
+    def _withdrawn_meanwhile(self, waiter: Waiter) -> None:
+        """A request taken out for a move fails `device_short`: one withdrawn by a cut (`withdraw`) - a waiting one at
+        its next look (`_queued`), one withdrawn after it got its slot once its start ended (the VM it started stays the
+        task's and ends with the task's sessions; the turn is not given it) -, and one of a session that leaves this
+        device (the leaving mark of a release or a cut) unless a cut decision holds it (`_held`)."""
+        leaving = waiter.session_id in self.deps.moves.leaving and not self._held(waiter)
+        if waiter.withdrawn or leaving:
+            raise OperationFailed("device_short", message=WITHDRAWN)
+
+    async def _decided(self, waiter: Waiter, found: WorkVm) -> None:
+        """What a look took goes to the request only once no cut decision of its task holds it (`_held`: the gate
+        closed while it looked); a request withdrawn meanwhile, or whose session leaves, gives it back
+        (`_give_back`) and fails `device_short` - also one cancelled while it waits here."""
+        try:
+            while self._held(waiter) and not waiter.withdrawn:
+                await self._pause(self.released)  # `withdraw` and the opened gate wake it
+            self._withdrawn_meanwhile(waiter)
+        except BaseException:
+            await self._give_back(waiter, found)
+            raise
+
+    def wake(self) -> None:
+        """The gate of a task opened (a cut decision answered `busy`): its held requests look again at once."""
+        self._wake()
 
     async def _give_back(self, waiter: Waiter, vm: WorkVm) -> None:
         """What a withdrawn request took in its last look goes back before anything runs (ADR-631 section 6 step 3.3):
@@ -1088,8 +1119,10 @@ class WorkVms:
         ones behind it while it boots: its row (`starting`) already holds its slot, RAM and disk, so the next start
         is judged on what is really left (HOT-42: before, every work VM waited for the boot of the one before it -
         5-6 minutes in the queue with 310 GiB free; owner, 2026-12-01: a wait for a place while the host has
-        reserves is a bug)."""
-        before = [other for other in self.queue[: self.queue.index(waiter)] if not other.granted]
+        reserves is a bug). A request a cut decision holds (`_held`) holds no one back either."""
+        before = [
+            other for other in self.queue[: self.queue.index(waiter)] if not other.granted and not self._held(other)
+        ]
         if any(other.slot is None for other in before):
             return False
         held = await records.vm_slots(self.deps.db) if before else set()
@@ -1894,7 +1927,7 @@ class WorkVms:
             resumed = await self._start_stopped(starting)
         finally:
             await self._leave(waiter)
-        _withdrawn_meanwhile(waiter)
+        self._withdrawn_meanwhile(waiter)
         return resumed
 
     async def _start_stopped(self, vm: WorkVm) -> WorkVm | None:

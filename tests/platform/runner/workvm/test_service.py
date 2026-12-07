@@ -27,6 +27,7 @@ import pytest
 
 import agent_runner.sessions.service as sessions_service
 from agent_runner import admission
+from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
@@ -610,6 +611,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     )
     assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
     assert deps.admission.cpu_load_max == 0.85
+    assert deps.moves is moving.moves_of(ctx)  # the daemon's one registry of moving tasks (ADR-631)
     assert deps.now() == datetime.fromtimestamp(WALL, UTC)
     assert deps.sleep is host_sleep
     assert deps.scratch == tmp_path / "tmp"

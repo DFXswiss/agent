@@ -46,6 +46,7 @@ from agent_runner import admission
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.sessions.events import session_event
+from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
@@ -641,6 +642,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         volume_ok=VolumeCheck(config.workvm_slots_self),
         alert=Alarm(context),
         slow_start=SlowStartAlarm(context),
+        moves=moves_of(context),
     )
     return install(context, WorkVms(deps))
 

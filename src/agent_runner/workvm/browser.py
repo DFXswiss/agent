@@ -70,6 +70,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     BROWSER_SCOPE,
     SYNC_TIMEOUT,
+    WITHDRAWN,
     CallFailed,
     Identity,
     WorkVms,
@@ -86,6 +87,8 @@ SEARCH_OFF = "Automated search is not switched on: open a search page with url, 
 LOST_ERROR = "The browser VM stopped answering and was removed; the next action starts a fresh one."
 FAILED_ERROR = "The browser did not answer as expected."
 BROKEN_ERROR = "The action did not complete on the runner."
+MOVED_ERROR = "The task moves to another execution device; the action did not run."
+"""The record of an action the move of its task refused (`_Moved`)."""
 TIMEOUT_ERROR = "timeout"
 CLOSED_TEXT = "The browser session was closed. Try again."
 BLANK = "about:blank"
@@ -130,6 +133,15 @@ class _Failed(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class _Moved(Exception):
+    """The task moves (ADR-631, `sessions.moving`): the gate of a cut decision or the leaving mark refused the action
+    before it went to the browser VM; `leaving` once the session leaves (released or cut here)."""
+
+    def __init__(self, leaving: bool) -> None:
+        super().__init__("moving")
+        self.leaving = leaving
 
 
 def _iso(value: datetime) -> str:
@@ -260,6 +272,7 @@ class Browsers:
             ready_ms = int((self.clock() - begun) * 1000)
             url, title = row.url, ""
             if "url" in params:
+                moves = moving.moves_of(ctx.context)
                 with moving.watch() as found:
                     try:
                         answer = await self._act(
@@ -272,10 +285,14 @@ class Browsers:
                             begun=self.clock(),
                             notices=notices,
                             restarted=False,
+                            moves=moves,
                         )
+                    except _Moved as moved:  # its task moves: the navigation never went out (ADR-631 section 6)
+                        message = WITHDRAWN if moved.leaving else moving.MOVING
+                        raise OperationFailed("device_short", message=message) from None
                     finally:  # also a navigation that failed after it reached the browser VM
                         if moving.effect_of("browser_navigate", bool(found)):
-                            moving.moves_of(ctx.context).effect(session.task_id)
+                            moves.effect(session.task_id)
                 url, title = str(answer["url"]), str(answer["title"])
         return {
             "browser_id": row.browser_id,
@@ -326,9 +343,13 @@ class Browsers:
                     raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
                 if restarted:
                     notices.append(RESTART_NOTICE)
-            return await self._act(
-                env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices, restarted=restarted
-            )
+            try:
+                return await self._act(
+                    env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices,
+                    restarted=restarted, moves=moving.moves_of(getattr(env, "context", None)),
+                )  # fmt: skip
+            except _Moved:  # its task moves: the action never went out (ADR-631 section 6)
+                raise CallFailed("unavailable", moving.MOVING) from None
 
     async def _act(
         self,
@@ -342,17 +363,24 @@ class Browsers:
         begun: float,
         notices: Sequence[str],
         restarted: bool,
+        moves: moving.Moves,
     ) -> dict[str, Any]:
+        """One action in the browser VM. The move of the task (`moves`: the gate of a cut decision, the leaving mark)
+        refuses it with `_Moved` - checked after the last `await` before the action goes out, with none between the
+        check and `moving.reached`: an action after a cut was decided never reaches the browser VM (ADR-631
+        section 6)."""
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
-        moving.reached()  # the action goes to the browser VM: it counts for the bound of a cut (ADR-631 section 6)
         try:
+            if moves.closed(session.task_id, session.id):
+                raise _Moved(session.id in moves.leaving)
+            moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
             answer, file = await self._perform(
                 env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
             )
-        except BaseException:  # the used seq still gets its entry: the record has no gaps
-            broken = _blank(row.url, BROKEN_ERROR)
+        except BaseException as error:  # the used seq still gets its entry: the record has no gaps
+            broken = _blank(row.url, MOVED_ERROR if isinstance(error, _Moved) else BROKEN_ERROR)
             await asyncio.shield(
                 asyncio.ensure_future(
                     self._finish(row, seq, tool=tool, arguments=arguments, answer=broken, notices=notices, begun=begun)

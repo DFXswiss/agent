@@ -44,7 +44,9 @@ at}`, in the order of the desired sessions:
   hold after a restart of the daemon; a mark goes once its session is no longer `stopping`, `moving.drop_marks` in
   `apply`) - the Deliverer refuses a session in that state, a child's instruction is an operation and refused, and a
   typed turn needs the pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is
-  written; then the locks are let go. Only after that, without any of them, a cut takes the task's starts out of the
+  written in that transaction too (the stop and its answer commit together); then the locks are let go. From the
+  closed gate of a cut on no start of the task is granted (`WorkVms._held`), and no browser action or navigation
+  goes out (`Browsers._act`). Only after that, without any of them, a cut takes the task's starts out of the
   queue (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
   `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
@@ -338,9 +340,10 @@ class Releaser:
             why = await self._between_turns(session, request, seen, children, scope)
             if why is not None:
                 return await self._answer(session, BUSY, why, requested_at=request.requested_at)
-            if not await self._leave(session, children, states=RELEASABLE, turn=judged):
+            answer = self._body(session, RELEASING, requested_at=request.requested_at)
+            if not await self._leave(session, children, answer, states=RELEASABLE, turn=judged):
                 return await self._answer(session, BUSY, "state", requested_at=request.requested_at)
-            return await self._answer(session, RELEASING, requested_at=request.requested_at)
+            return self._said(session, RELEASING)
         finally:
             for lock in reversed(locks):
                 lock.release()
@@ -395,12 +398,13 @@ class Releaser:
                 # answer and the end name the cut prompt, so the hub repeats it also after a late answer
                 assert request.prompt_event_id is not None  # `parse_requests`: a cut always names it
                 ends = {"cut": True, "prompt_event_id": request.prompt_event_id}
-                if not await self._leave(session, children, ends, states=frozenset({"working"}), turn=judged):
-                    return await self._answer(session, BUSY, "state", requested_at=request.requested_at)
-                cut = True
-                return await self._answer(
+                answer = self._body(
                     session, CUTTING, prompt_event_id=request.prompt_event_id, requested_at=request.requested_at
                 )
+                if not await self._leave(session, children, answer, ends, states=frozenset({"working"}), turn=judged):
+                    return await self._answer(session, BUSY, "state", requested_at=request.requested_at)
+                cut = True
+                return self._said(session, CUTTING)
             finally:
                 for lock in reversed(locks):
                     lock.release()
@@ -408,6 +412,8 @@ class Releaser:
         finally:
             if not cut:
                 self.moves.gated.discard(session.task_id)  # `busy`: the task's calls and operations go on
+                if self.workvms is not None:
+                    self.workvms.wake()  # and its starts the gate held (`WorkVms._held`) look again at once
 
     async def _cuttable(  # noqa: PLR0911 - one return per reason
         self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], scope: Scope
@@ -583,6 +589,7 @@ class Releaser:
         self,
         session: LocalSession,
         children: list[LocalSession],
+        answer: Mapping[str, object],
         ends: dict[str, object] | None = None,
         *,
         states: frozenset[str],
@@ -592,7 +599,10 @@ class Releaser:
         after a release, `cut` and `prompt_event_id` after a cut), then the main session `stopping` with
         `device_short` - only while it is still as the decision judged it: its row, locked in this transaction, in
         `states`, and its turn (`Moves.turns`) the one judged (a typed turn accepted since, or a turn that began, is
-        not stopped). False, and the marks taken back, otherwise."""
+        not stopped). Its durable mark and the answer `answer` (`releasing` or `cutting`, `_body`) are written in the
+        same transaction, so the stop and its answer commit together or not at all (the outbox items of the
+        transaction are written at its end, after the row lock and the mark: the lock order of `sync.outbox.deferred`).
+        False, and the marks taken back, otherwise - also when a write fails."""
         for leaving in (session, *children):
             self.moves.leaving[leaving.id] = leaving.task_id
         self.moves.ends[session.id] = dict(ends or {})
@@ -610,6 +620,7 @@ class Releaser:
                         extra=ends or None,
                     )  # fmt: skip
                     await moving.mark(conn, session.id, session.task_id, ends)  # its refusals and end survive a restart
+                    await self.env.outbox.enqueue(conn, ITEM, answer)  # the answer commits with the stop
             left = unchanged  # committed
         finally:
             if not left:
@@ -618,22 +629,25 @@ class Releaser:
                 self.moves.ends.pop(session.id, None)
         return left
 
-    async def _answer(
-        self,
-        session: LocalSession,
-        outcome: str,
-        why: str | None = None,
-        *,
-        requested_at: str,
-        prompt_event_id: str | None = None,
-    ) -> str:
-        """The item `session_release` (once per request; it echoes the request's `requested_at`, so the hub matches a
-        late answer to its request; `cutting` names the cut prompt) and its log line."""
+    async def _answer(self, session: LocalSession, outcome: str, why: str | None = None, *, requested_at: str) -> str:
+        """The item `session_release` of a `busy` in its own transaction (`releasing` and `cutting` are written with the
+        stop, `_leave`) and its log line."""
+        async with self.env.transaction() as conn:
+            await self.env.outbox.enqueue(conn, ITEM, self._body(session, outcome, requested_at=requested_at))
+        return self._said(session, outcome, why)
+
+    def _body(
+        self, session: LocalSession, outcome: str, *, requested_at: str, prompt_event_id: str | None = None
+    ) -> dict[str, str]:
+        """The body of the item `session_release` (once per request; it echoes the request's `requested_at`, so the hub
+        matches a late answer to its request; `cutting` names the cut prompt)."""
         body = {"session_id": session.id, "outcome": outcome, "at": self.env.at(), "requested_at": requested_at}
         if prompt_event_id is not None:
             body["prompt_event_id"] = prompt_event_id
-        async with self.env.transaction() as conn:
-            await self.env.outbox.enqueue(conn, ITEM, body)
+        return body
+
+    def _said(self, session: LocalSession, outcome: str, why: str | None = None) -> str:
+        """The log line of an answer written; the outcome."""
         self.line(f"release session_id={session.id} outcome={outcome}" + ("" if why is None else f" why={why}"))
         return outcome
 
@@ -659,6 +673,7 @@ class Releaser:
         finally:
             if cut:
                 self.moves.gated.discard(session.task_id)  # its sessions are refused by the leaving mark from now on
+                self.workvms.wake()
         self.line(f"release_ended session_id={session_id} stopped={int(stopped)}")
 
 

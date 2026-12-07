@@ -25,7 +25,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, sync
+from agent_runner.workvm import browser, manager, sync
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe, picture
 from agent_runner.workvm.browser_helper import Answer, Image
@@ -228,6 +228,55 @@ def test_the_navigation_of_open_is_an_effect_of_the_task_once_it_reached_the_bro
 
     assert world.run(body) == [0, 0, 1, 1]
     assert named == [OP]  # only the first open starts a VM; its queue request names that `browser.open`
+
+
+def test_no_navigation_or_action_goes_out_while_the_task_moves(world: World) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1: once a cut decision closed the gate of the task, or its session leaves this
+    device, `browser.open {url}` ends `device_short` (`MOVING` while the decision runs, `WITHDRAWN` once the session
+    leaves) and a browser tool call answers `unavailable` with `MOVING` - checked right before the action would go to
+    the browser VM, so none reaches it and none counts as an effect; the used seq still gets its record."""
+    context = SimpleNamespace()
+    env = SimpleNamespace(context=context)
+    moves = moving.moves_of(context)
+
+    def opened(params: dict[str, Any]) -> OperationContext:
+        return dataclasses.replace(ctx(params), context=context)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        browsers = make(vms)
+        await browsers.open(opened({}))
+        found: list[Any] = []
+        moves.gated.add(TASK)
+        with pytest.raises(OperationFailed) as gated:
+            await browsers.open(opened({"url": "https://a.test/"}))
+        found.append((gated.value.code, gated.value.message))
+        with pytest.raises(CallFailed) as called:
+            await browsers.call(env, session(), "browser_snapshot", {})
+        found.append((called.value.error, called.value.message))
+        moves.gated.discard(TASK)
+        moves.leaving[SESSION] = TASK
+        with pytest.raises(OperationFailed) as leaving:
+            await browsers.open(opened({"url": "https://b.test/"}))
+        found += [(leaving.value.code, leaving.value.message), moves.effects_of(TASK)]
+        moves.leaving.clear()
+        await browsers.call(env, session(), "browser_snapshot", {})  # the move is over: it goes out again
+        return found
+
+    found = world.run(body)
+    assert found == [
+        ("device_short", moving.MOVING),
+        ("unavailable", moving.MOVING),
+        ("device_short", manager.WITHDRAWN),
+        0,
+    ]
+    assert [request["tool"] for _vm, request in world.browser.requests] == ["browser_snapshot"]
+    actions = events(world, "browser.action")
+    assert [(body["seq"], body["ok"], body["error"]) for body in actions] == [
+        (1, False, browser.MOVED_ERROR),
+        (2, False, browser.MOVED_ERROR),
+        (3, False, browser.MOVED_ERROR),
+        (4, True, None),
+    ]
 
 
 def test_close_tears_the_vm_down_and_names_how_the_last_one_ended(world: World) -> None:

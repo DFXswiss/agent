@@ -268,6 +268,89 @@ def test_a_request_withdrawn_after_it_got_its_slot_fails_once_its_start_ended(wo
     ]
 
 
+def test_a_request_of_a_gated_task_takes_nothing_and_holds_no_one_back(world: World) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1: while a cut decision of its task runs (the gate, `Moves.gated`) a request
+    takes nothing - not even a free slot, and it does not go past the queue - and a request of another task behind
+    it is not held back (`_turn`). Once the gate opens and the queue is woken (`wake`) it gets its VM."""
+    world.settings = dataclasses.replace(world.settings, slots=2)
+    working(world, (SESSION, TASK), (OTHER, TASK_B))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        polled = await held(vms)
+        vms.deps.moves.gated.add(TASK)
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        await asyncio.wait_for(polled.wait(), 5)  # it pauses without a look
+        found: list[Any] = [len(vms.waiting(TASK, SESSION)), await vms.task_vms(TASK)]
+        other = await asyncio.wait_for(vms.request(session(OTHER, task_id=TASK_B), {}), 5)  # goes past it
+        found.append(other["workvm_id"] in [vm.id for vm in await vms.task_vms(TASK_B)])
+        vms.deps.moves.gated.discard(TASK)
+        vms.wake()
+        mine = await asyncio.wait_for(waiting, 5)
+        found += [[vm.id for vm in await vms.task_vms(TASK)] == [mine["workvm_id"]], vms.queue]
+        return found
+
+    assert world.run(body) == [1, [], True, True, []]
+
+
+def test_a_request_of_a_leaving_session_ends_device_short(world: World) -> None:
+    """A request of a session that leaves this device (the leaving mark of a release or a cut, without a cut decision
+    running) does not take the fast path past the queue and ends `device_short` at once: nothing is started."""
+    working(world, (SESSION, TASK))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        vms.deps.moves.leaving[SESSION] = TASK
+        with pytest.raises(OperationFailed) as ended:
+            await vms.request(session(SESSION, task_id=TASK), {})
+        return [ended.value.code, ended.value.message, await all_rows(vms), vms.queue]
+
+    assert world.run(body) == ["device_short", manager.WITHDRAWN, [], []]
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "leaving"])
+def test_what_a_look_took_while_the_gate_closed_waits_and_goes_back_unless_granted(world: World, ending: str) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1: the gate of the task closes while the request looks (`attempt` takes a new
+    row): the row waits for the decision (`_decided`), the request is not granted. Cancelled meanwhile, or its session
+    marked leaving when the gate opens, it gives the row back (`session_ended`, nothing cloned or booted); the leaving
+    one ends `device_short`."""
+    working(world, (SESSION, TASK))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        polled = await held(vms)
+        fits = vms._fits
+
+        async def gate_closes(*args: Any, **named: Any) -> Any:
+            vms.deps.moves.gated.add(TASK)  # the cut decision begins while the request looks
+            return await fits(*args, **named)
+
+        vms._fits = gate_closes  # type: ignore[method-assign]
+        pending = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        await asyncio.wait_for(polled.wait(), 5)  # what it took waits for the decision
+        found: list[Any] = [[(w.granted, w.workvm_id is not None) for w in vms.queue]]
+        if ending == "cancelled":
+            pending.cancel()
+        else:
+            vms.deps.moves.leaving[SESSION] = TASK
+            vms.deps.moves.gated.discard(TASK)
+            vms.wake()
+        outcome = (await asyncio.gather(pending, return_exceptions=True))[0]
+        found += [
+            type(outcome).__name__,
+            getattr(outcome, "code", None),
+            [(vm.state, vm.delete_reason) for vm in await all_rows(vms)],
+            vms.queue,
+        ]
+        return found
+
+    found = world.run(body)
+    assert found[0] == [(False, True)]
+    assert found[1:] == (
+        ["CancelledError", None, [("deleted", "session_ended")], []]
+        if ending == "cancelled"
+        else ["OperationFailed", "device_short", [("deleted", "session_ended")], []]
+    )
+    assert any("withdrawn_after_look" in line for line in world.logs)
+
+
 async def all_rows(vms: WorkVms) -> list[Any]:
     """Every row of `runner.workvm`, also deleted ones."""
     async with vms.deps.db.connection() as conn:
