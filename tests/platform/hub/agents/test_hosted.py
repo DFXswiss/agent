@@ -124,7 +124,7 @@ def test_a_user_has_any_number_of_hosted_orchestrators(world: World) -> None:
     assert [entry["task_id"] for entry in listed["orchestrators"]] == ids
     assert listed["orchestrator"] == listed["orchestrators"][0]
     assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [(3,)]
-    # the table of 0053 names the newest one for the previous hub code (migration 0085_hosted_orchestrator_tasks)
+    # the table of 0053 names the newest one for the previous hub code (migration 0086_hosted_orchestrator_tasks)
     assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
         (ids[0],)
     ]
@@ -185,7 +185,7 @@ def test_each_new_one_gets_the_smallest_number_no_open_one_holds(world: World) -
 
 
 def test_a_hosted_orchestrator_of_the_previous_hub_code_counts_and_is_taken_over(world: World) -> None:
-    """Migration 0085_hosted_orchestrator_tasks is additive:
+    """Migration 0086_hosted_orchestrator_tasks is additive:
     a hosted orchestrator the previous hub code created during the rollout is only in the
     table of 0053. It is listed with the number it will get, its profile stays fixed, and the user's next creation takes
     it over with that number."""

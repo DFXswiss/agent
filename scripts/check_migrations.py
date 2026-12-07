@@ -5,12 +5,15 @@ Every series that `.agent/migrations.json` declares must load after the rules of
 valid requirements. A series that breaks one makes `agent-hub migrate` and the runner's store refuse to start
 (`failed files`) and every test that migrates a database fail; this check finds it without a database, in the cheap
 static job, also while the platform test workflow does not run. The declaration is read with the parser of the status
-`agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations.
+`agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations. Each
+declared directory must exist, be readable and hold at least one migration.
 
     python scripts/check_migrations.py [--root <repository>]
 
-It prints one line per broken series, `<series>: <rule>: <file or stem>`, and exits 1; otherwise one line `migrations:
-<n> series ok` and exit 0.
+It prints one line per broken series and exits 1: `<series>: <rule>: <file or stem>` for a rule of the loader,
+`<series>: unreadable: <dir>`, `<series>: directory <dir> is missing` or `<series>: directory <dir> holds no
+migration`, or one line for a declaration that is missing or does not fit; otherwise one line `migrations: <n> series
+ok` and exit 0.
 """
 
 from __future__ import annotations
@@ -33,7 +36,9 @@ def problems(root: Path) -> tuple[int, list[str]]:
     A declaration without a series does not fit `parse_series`: the check would pass without checking anything. A
     series directory or file that cannot be read (missing rights, a directory named `*.sql`) is the rule `unreadable`
     of its series directory; a path that does not exist or is no directory is `directory <dir> is missing`. The
-    directory is told from an unreadable one with `stat()`, the same on every supported Python version.
+    directory is told from an unreadable one with `stat()`, the same on every supported Python version. A series
+    directory without any migration is `directory <dir> holds no migration`: a declaration that points at a wrong but
+    existing directory would otherwise pass without checking anything.
     """
     try:
         raw = (root / SERIES_PATH).read_bytes()
@@ -57,11 +62,15 @@ def problems(root: Path) -> tuple[int, list[str]]:
             found.append(f"{item.name}: directory {item.dir} is missing")
             continue
         try:
-            load(directory)
+            migrations = load(directory)
         except MigrationFileError as error:
             found.append(f"{item.name}: {error.rule}: {error.name}")
+            continue
         except OSError:
             found.append(f"{item.name}: unreadable: {item.dir}")
+            continue
+        if not migrations:
+            found.append(f"{item.name}: directory {item.dir} holds no migration")
     return len(series), found
 
 

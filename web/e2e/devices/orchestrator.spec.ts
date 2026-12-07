@@ -1,12 +1,13 @@
 // A running session on DFX hardware as the user's main orchestrator (11-agent-access.md section 11, ADR-082 sections 6
 // and 9.6-9.9) against the real hub, the session's device played by the device double: "Make this session my main
 // orchestrator" only on the owner's running main session (not on a subagent, not once it stopped); the dialog names
-// the session, its device and the main orchestrator it replaces, waits for the keys the device registers, checks the
-// device's signature under the device key of the verified platform log (a hub that shows another key's signature is
-// refused with `pairing_mismatch`), runs the pairing-tagged passkey ceremony (again after a cancelled one and after
-// `pairing_gesture_required`), confirms, sends the handover signed by the user and waits for the session's claim; the
-// replaced agent is revoked at once, the settings name the session "On DFX hardware", and the session's end revokes it
-// (a confirmation revoked before the session claims fails).
+// the session and its device and says that the other orchestrators stay connected (ADR-432), waits for the keys the
+// device registers, checks the device's signature under the device key of the verified platform log (a hub that shows
+// another key's signature is refused with `pairing_mismatch`), runs the pairing-tagged passkey ceremony (again after a
+// cancelled one and after `pairing_gesture_required`), confirms, sends the handover signed by the user and waits for
+// the session's claim; the local agent stays connected and active, the settings name the session "On DFX hardware",
+// and the session's end revokes it while the local orchestrator stays active (a confirmation revoked before the
+// session claims fails).
 import type { Page } from '@playwright/test';
 import { orchestratorHandoverText, verifyText } from '../../src/core/crypto/agent';
 import { b64uDecode } from '../../src/core/encoding/b64u';

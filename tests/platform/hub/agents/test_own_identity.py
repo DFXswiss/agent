@@ -642,7 +642,8 @@ def test_a_conversion_batch_holds_only_entries_the_log_route_takes(world: World)
     draft.add("invite_revoke", user, invite_id=new_id())
     confirm = confirm_body(hub, agent, user, [draft])
     body = {key: confirm.body[key] for key in OWN_KEYS}
-    response = client.post("/v1/agent/identity", json=body)
+    # the entry breaks the request schema on purpose: the hub's own refusal is under test
+    response = client.post("/v1/agent/identity", json=body, extensions={"contract": False})
     assert (response.status_code, response.json()) == (
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/batches/0/entries/0"]}},

@@ -210,6 +210,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_proof: async (a) => recovery.verifyProof(b(a.identity_sig_pk), a.user_id, b(a.challenge), a.proof),
   verify_enrollment: async (a) => enroll.verifyEnrollment(a.body, b(a.pk_inv)),
   verify_register: async (a) => invite.verifyRegister(b(a.pk_inv), a.user_id, b(a.challenge), a.inv_sig),
+  verify_lookup: async (a) => invite.verifyLookup(b(a.pk_inv), a.invite_id, a.lookup_sig),
   dedupe_fields: async (a) => dedupe.dedupeFields(a.type, a.params),
   verify_pop: async (a) => agent.verifyPop(a.pairing_id, b(a.kem), b(a.sig), a.pop),
   open_identity: async (a) =>
@@ -601,6 +602,10 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(invite.registerText(proof.user_id, b(proof.challenge)), proof.text, 'register text');
     same(await invite.signRegister(secrets, proof.user_id, b(proof.challenge)), proof.inv_sig, 'inv_sig');
     await invite.verifyRegister(b(proof.pk_inv), proof.user_id, b(proof.challenge), proof.inv_sig);
+    const lookup = data.lookup;
+    same(invite.lookupText(lookup.invite_id), lookup.text, 'lookup text');
+    same(await invite.signLookup(secrets), lookup.lookup_sig, 'lookup_sig');
+    await invite.verifyLookup(b(lookup.pk_inv), lookup.invite_id, lookup.lookup_sig);
   },
   identity: async (data) => {
     const secrets = await invite.inviteSecrets(b(data.invite.code));

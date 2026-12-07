@@ -1,13 +1,13 @@
 # ADR-432: Any number of orchestrators per person
 
-Status: Accepted (2026-12-02, decision of the owner, [E-62](../KONZEPT.md#e-62)). Supersedes
+Status: Accepted (2026-12-02, decision of the owner, [E-63](../KONZEPT.md#e-63)). Supersedes
 [ADR-082](082-agent-own-identity.md) §3 ("Exactly one, also in the logs") and, where they say that a new agent replaces
 the previous one, ADR-082 §1 (L5 "the user has no active agent"), §2 (the replacement in the confirmation batches) and
 §4 (the replacement by a new pairing as a revocation), [ADR-056](056-delegated-agent-access.md) §4a (one main
 orchestrator, `agent_one_per_user`) and [ADR-320](320-hosted-orchestrator.md) §1 ("Exactly one per user"; built in a
 second step, §7).
 
-- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-62](../KONZEPT.md#e-62)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-63](../KONZEPT.md#e-63)
 - Deviates from DESIGN.md: no
 - Summary: A person has any number of orchestrators at once (local agents on one or more computers and orchestrators on the platform, in any mix); a new one is added next to the others (`alongside` in the membership log) and replaces nobody; an agent ends only by an explicit revocation, so records an agent wrote for the person or the organization stay valid
 
@@ -62,7 +62,7 @@ until the person paired again and connected each account anew. The next pairing 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
   the unique index `agent_one_per_user` is dropped and the index `agent_user_gen` on `(user_id, gen)` becomes unique
-  (migration `0084_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
+  (migration `0085_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
   log while the hub keeps them active is refused.
@@ -116,7 +116,7 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
 §1-§6, which end the outages; built as follows:
 
 - **Hub.** `hub.hosted_orchestrator_task` has one row per task (primary key `task_id`, an index on `user_id`;
-  migration `0085_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
+  migration `0086_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
   number that no open hosted orchestrator of the user holds (a closed one's number is free again; each existing row is
   copied with the number 1). The migration is additive: the table of 0053 (`hub.hosted_orchestrator`, one row per
   user) stays and the hub keeps it naming the user's newest hosted orchestrator, so the previous hub code runs on the

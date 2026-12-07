@@ -50,7 +50,10 @@ disk.
 As a preferred VM it is left like a full one (HOT-48), with one difference: a working session of the task ties no new
 session to it (`lifecycle._stays`, `disk`) - a new sandbox there fails at once, as on 2026-12-03. What exists on that
 VM alone stays as on a full VM, logged and alerted (`vm_placed_full`): a resumed subagent (it has no checkpoint) and a
-resume without a complete checkpoint, because moving them would lose their work.
+resume without a complete checkpoint, because moving them would lose their work. *Changed by ADR-364 addendum 1: no
+session starts on a VM without room any more, so such a resume waits for the disk to be freed (`vm_full`, `runner.alert
+vm_full_wait`; `Room.takes_resume` is False below the minimum); a new session leaves the VM in any case, so `_stays`
+needs no `disk` flag.*
 
 ### 2. The alert (runner)
 

@@ -2,14 +2,14 @@
 // the real hub: the `/connect` page of a pairing link (fragment removed, name, computer, age, full access, main
 // orchestrator, warning), the pairing-tagged passkey gesture, the same-tab form POST to the agent's loopback listener
 // (r never in a URL), the agent's claim, "Connected agents" in the settings; an agent cannot pair another one; a second
-// pairing confirmed with the passkey names and replaces the first, which is revoked at once; the agent never receives
-// the user's identity, only the user's public keys and its certificate, and is an agent of the user in the org's log
-// (ADR-082); the replacement removes the first from the log and the second's own disconnect is cleaned up by the
-// user's browser; the audit marker of an
+// pairing confirmed with the passkey is added next to the first, which stays connected (ADR-432); the agent never
+// receives the user's identity, only the user's public keys and its certificate, and is an agent of the user in the
+// org's log (ADR-082); both stay agents of the user in the log, nothing is rotated, and the second's own disconnect is
+// cleaned up by the user's browser; the audit marker of an
 // agent's action, the disconnect dialogs and the account-level notification; a forged fingerprint, an unknown
 // pairing, a malformed link and the repeated gesture after `pairing_gesture_required`; the unlock without PRF; the
 // agent's personal message (rule E-28) quoted as plain text, and nothing of it without one; a member without admin
-// right replaces its orchestrator, rotating what the first one read in the org (ADR-082 section 4).
+// right adds a second orchestrator next to the first one (ADR-432).
 //
 // Pairing an AI agent that runs on another computer (ADR-067, 11-agent-access.md section 5.4): the `m=remote` link,
 // the warning that names the computer, the agent code typed by the user (a wrong code keeps the passkey button
@@ -37,7 +37,7 @@ import { openPage } from './helpers/nav.ts';
 // at most 3 open pairings per source address (11-agent-access.md section 2): one test of this file at a time
 test.describe.configure({ mode: 'default' });
 
-test('connects the main orchestrator with one gesture; a second one replaces it; settings, audit, notification', async ({
+test('connects the main orchestrator with one gesture; a second one is added next to it; settings, audit, notification', async ({
   page,
   baseURL,
 }) => {

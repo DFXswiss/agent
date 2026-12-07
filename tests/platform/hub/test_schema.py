@@ -55,7 +55,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
-    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0085_hosted_orchestrator_tasks)
+    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0086_hosted_orchestrator_tasks)
     "hosted_orchestrator_task": [("task_id", U), ("user_id", U), ("created_at", TS), ("number", INT)],
     "passkey": [
         ("credential_id", B),
@@ -1232,7 +1232,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
-        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0084_agents_alongside
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0085_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )
@@ -1292,6 +1292,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
+        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
+        ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
+        ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

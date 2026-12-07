@@ -1,5 +1,5 @@
 """The rows of the user's hosted orchestrators in SQL (ADR-432 section 7; migration
-0085_hosted_orchestrator_tasks), without imports, so the key
+0086_hosted_orchestrator_tasks), without imports, so the key
 resolution (`agents.keys`) uses them as well as `agents.hosted`.
 
 `hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number. The table of 0053

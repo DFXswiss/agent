@@ -91,6 +91,10 @@ has no account).
   that name, `own` is free.
 
 ## 4a. Case 3: the provider key of an org device (ADR-081 §7)
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P3): the
+> issuer and the provider's management key belong to the central executor of the platform, never to a runner device;
+> "the elected issuer (a platform device …)" below describes the state built today.
+
 - The elected issuer (a platform device with the provider's management key) creates one key per active org device of
   an organization that is not exhausted, while billing is active; the org device holds it sealed and uses it as
   `platform` access. The usage items of such sessions carry the origin `platform`; the hub does **not** charge them

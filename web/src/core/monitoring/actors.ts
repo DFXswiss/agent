@@ -1,28 +1,30 @@
 // The agent actors of the audit (ADR-095 section 4, 06-web.md section 4.0a): a `main_agent` / `subagent` actor is a
-// session, and the page's `actors` map (`parseAuditPage`, as sent) names its task, its number and its place. Checked
-// here, when a row names it: an entry that breaks `audit_agent` names no agent, and the view shows the actor by its
-// kind. Only the audit view loads this module (it stays out of the first load).
-import { agentPath, mainHandle, subagentHandle } from '../agents/name';
+// session, and the page's `actors` map (`parseAuditPage`, as sent) names its task and the handles the hub computed
+// (`handle`, `main_handle`; rule E-58: the client shows them, it builds none). Checked here, when a row names it: an
+// entry that breaks `audit_agent` names no agent, and the view shows the actor by its kind. Only the audit view loads
+// this module (it stays out of the first load).
 import { isRecord } from '../registry';
 import { type AuditActors, type AuditRow, isUuid } from './audit';
 
-/** `audit_agent` of the contracts: the task, number and place of an agent actor. */
+/** `audit_agent` of the contracts, as far as the view reads it: the task and the hub's handles. */
 export interface AuditAgent {
   readonly task_id: string;
-  readonly number: number;
-  readonly agent_path: string | null;
-  readonly parent_session_id: string | null;
+  readonly handle: string;
+  readonly main_handle: string;
 }
+
+const HANDLE = /^#[1-9][0-9]{0,15}(\.[1-9][0-9]{0,8})*$/;
+const MAIN_HANDLE = /^#[1-9][0-9]{0,15}$/;
 
 export function isAuditAgent(value: unknown): value is AuditAgent {
   return (
     isRecord(value) &&
     typeof value.task_id === 'string' &&
     isUuid(value.task_id) &&
-    Number.isSafeInteger(value.number) &&
-    (value.number as number) >= 1 &&
-    (value.agent_path === null || agentPath(value) !== null) &&
-    (value.parent_session_id === null || typeof value.parent_session_id === 'string')
+    typeof value.handle === 'string' &&
+    HANDLE.test(value.handle) &&
+    typeof value.main_handle === 'string' &&
+    MAIN_HANDLE.test(value.main_handle)
   );
 }
 
@@ -41,12 +43,10 @@ export function agentActor(row: AuditRow, actors: AuditActors): AgentActor | nul
   if ((row.actor_kind !== 'main_agent' && row.actor_kind !== 'subagent') || row.actor_id === null) return null;
   const agent = Object.hasOwn(actors, row.actor_id) ? actors[row.actor_id] : null;
   if (!isAuditAgent(agent)) return null;
-  const main = mainHandle(agent.number);
-  const sub = row.actor_kind === 'subagent' && agent.agent_path !== null;
   return {
     kind: row.actor_kind,
-    handle: sub ? subagentHandle(agent.number, agent.agent_path!) : main,
-    main,
+    handle: agent.handle,
+    main: agent.main_handle,
     task: agent.task_id,
     onBehalfOf: row.on_behalf_of ?? null,
   };

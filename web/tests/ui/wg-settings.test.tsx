@@ -12,8 +12,15 @@ import { mount } from './chat-world';
 
 const SAVED = { repositories: ['dfx/agent'], protected_branches: ['main'], pr_draft_default: false };
 
-function settingsEvent(t: TaskWorld, seq: number, body: unknown): EventEntry {
-  const header = { kind: 'settings.workgroup', author: t.me.id, id: `s${seq}` };
+/** A verified settings event at `seq`, signed at `ts` (default `seq` seconds after 12:00, so later positions are also
+ *  signed later). */
+function settingsEvent(
+  t: TaskWorld,
+  seq: number,
+  body: unknown,
+  ts = `2026-11-21T12:00:${String(seq).padStart(2, '0')}.000Z`,
+): EventEntry {
+  const header = { kind: 'settings.workgroup', author: t.me.id, id: `s${seq}`, ts };
   return {
     org: t.org,
     scopeId: t.wg,
@@ -91,6 +98,27 @@ describe('workgroup settings', () => {
     fireEvent.click(screen.getByTestId('wg-settings.conflict.overwrite'));
     expect(await screen.findByTestId('wg-settings.saved')).toBeVisible();
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('judges newer settings by their signed time, not by their scope position', async () => {
+    const t = await taskWorld();
+    serve(t);
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    fireEvent.change(await screen.findByTestId('wg-settings.repositories'), { target: { value: 'mine/repo' } });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.saved')).toBeVisible();
+    // another writer's event, signed after the own one but at a lower position than the own (41): the form follows it
+    const theirs = { ...SAVED, repositories: ['their/repo'] };
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 9, theirs, '2026-11-21T12:30:00.000Z')]));
+    expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('their/repo');
+    fireEvent.change(screen.getByTestId('wg-settings.repositories'), { target: { value: 'mine/again' } });
+    // an event signed before the shown one changes nothing, whatever its position
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 50, SAVED)]));
+    expect(screen.queryByTestId('wg-settings.conflict')).toBeNull();
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 10, SAVED, '2026-11-21T12:30:01.000Z')]));
+    expect(screen.getByTestId('wg-settings.conflict')).toBeVisible();
+    expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('mine/again');
   });
 
   it('refuses a save over newer settings that arrived without a store update in between', async () => {
