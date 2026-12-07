@@ -9,12 +9,14 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`superseded`; their statuses become `error` "superseded by a newer head").
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
-   platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
-   `denied`), counted, and nothing runs, no status is written. First, though, a release rule of the repository
-   (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06): a pull request from the
-   repository's own branch (equal repository IDs, no fork) with exactly a rule's head and base branch is served
-   whoever opened it, attributed to the fixed task (audited `accepted` with basis `repository_task` and reason
-   `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and is never held for Review 1.
+   platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
+   result `denied`; the controller remembers the refused head in memory and does not audit it again while it
+   does), counted, and nothing runs, no status is written. First, though, a
+   release rule of the repository (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06):
+   a pull request from the repository's own branch (equal repository IDs, no fork) with exactly a rule's head and
+   base branch is served whoever opened it, attributed to the fixed task (audited `accepted` with basis
+   `repository_task` and reason `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and
+   is never held for Review 1.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -99,7 +101,9 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
 
-The controller never stores a token or the app key; its log lines carry IDs and codes only.
+The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
+is an opaque keyed ID of the head or check (`target_of`); only the controller's own log lines `ci.audit` and
+`ci.audit_failed` (a failed call whose row the runner may still have taken) tie it to the pull request number.
 """
 
 from __future__ import annotations
@@ -118,6 +122,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
+
+from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
 from agent_runner.ci.area import NOT_READY, Owner
@@ -359,9 +365,23 @@ class Metrics:
         return render(metrics)
 
 
-def target_of(number: int, sha: str, name: str | None = None) -> str:
-    """The audit target of a head or check: pull request number, short head and check name (no repository name)."""
-    return f"pull:{number}:{sha[:12]}" + ("" if name is None else f":{name}")
+def _keyed_digest(key: bytes, text: str) -> str:
+    """HMAC-SHA-256 of `text` under `key` in hex, with the platform's one crypto library (04-crypto.md)."""
+    mac = hmac.HMAC(key, hashes.SHA256())
+    mac.update(text.encode())
+    return mac.finalize().hex()
+
+
+def target_of(key: bytes, repository: str, number: int, sha: str, name: str | None = None) -> str:
+    """The audit target of a head (`ci:<24 hex>`) or of one of its checks (`ci:<24 hex>:<8 hex>`): HMAC-SHA-256 under
+    the controller's own random key (`Controller.audit_key`, kept in memory only), so the hub learns no repository,
+    pull request number, commit or check name. The controller's log lines `ci.audit` and `ci.audit_failed` name the
+    target next to the pull request number (no repository: log lines carry IDs and codes only)."""
+    head = f"{repository}#{number}@{sha}"
+    target = "ci:" + _keyed_digest(key, head)[:24]
+    if name is None:
+        return target
+    return target + ":" + _keyed_digest(key, f"{head}/{name}")[:8]
 
 
 def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:
@@ -416,7 +436,8 @@ class Controller:
     wall: Callable[[], float] = time.time
     heads: dict[tuple[str, int], Head] = field(default_factory=dict)
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
-    """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
+    """Heads not checked: `(repository key, number)` -> head SHA (audited when it is refused, and not again while
+    the entry names that head; the entries live in memory only)."""
     unattributed: set[tuple[str, int]] = field(default_factory=set)
     """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
     missing: set[tuple[str, str, str]] = field(default_factory=set)
@@ -424,6 +445,8 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    audit_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    """The key of the audit targets (`target_of`), new with every start of the controller."""
     app: Callable[[], Awaitable[str]] | None = None
     """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
     slug: str | None = None
@@ -443,9 +466,10 @@ class Controller:
     async def _audit(
         self,
         task_id: str,
-        target: str,
+        head: tuple[Repository, int, str],
         stage: str,
         *,
+        check: str | None = None,
         result: str = "ok",
         reason: str | None = None,
         state: str | None = None,
@@ -455,6 +479,8 @@ class Controller:
         job_id: str | None = None,
         basis: str = "pull_request",
     ) -> bool:
+        repository, number, sha = head
+        target = target_of(self.audit_key, repository.key, number, sha, check)
         detail = {
             "stage": stage,
             "event": EVENT,
@@ -469,8 +495,9 @@ class Controller:
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:
-            self.log(f"ci.audit_failed target={target} stage={stage} error={type(error).__name__}")
+            self.log(f"ci.audit_failed number={number} target={target} stage={stage} error={type(error).__name__}")
             return False
+        self.log(f"ci.audit number={number} target={target} stage={stage}")
         return True
 
     # -- polling ---------------------------------------------------------------------------------------------------
@@ -640,7 +667,7 @@ class Controller:
             self.log(f"ci.head_refused number={pull.number} reason={decision.reason}")
             await self._audit(
                 repository.task_id,
-                target_of(pull.number, pull.head_sha),
+                (repository, pull.number, pull.head_sha),
                 "refused",
                 result="denied",
                 reason=decision.reason,
@@ -701,7 +728,7 @@ class Controller:
         )
         await self._audit(
             attribution.owner.task_id,
-            target_of(pull.number, pull.head_sha),
+            (repository, pull.number, pull.head_sha),
             "accepted",
             basis=attribution.basis,
             reason=RELEASE_RULE if attribution.release else None,
@@ -866,8 +893,9 @@ class Controller:
         run.audited = True
         await self._audit(
             head.attribution.owner.task_id,
-            target_of(head.number, head.sha, run.check.name),
+            (head.repository, head.number, head.sha),
             "ended",
+            check=run.check.name,
             result="ok" if run.state == "passed" else "failed",
             reason=run.reason,
             state=run.state,

@@ -26,9 +26,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
-`subagent.request` with `github_identity`, the check that the acting user may use that identity
-(`github.identity.usable`; `identity_forbidden` otherwise, also when the hub refuses the record with `403`; a record
-that is gone or refused is `identity_unavailable`).
+`subagent.request` with `github_identity`, the check that the task owner may use that identity
+(`credentials.acting.identity_user`, ADR-628; `github.identity.usable`; `identity_forbidden` otherwise, also when the
+hub refuses the record with `403`, and with the alarm `identity.foreign` for another person's personal record; a
+record that is gone or refused is `identity_unavailable`).
 
 The body is stored with the operation (`registration`), so every retry sends the same content and the hub answers a
 repeat with `replayed:true` instead of `409 id_conflict`.
@@ -48,7 +49,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import identities
+from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
@@ -117,7 +118,7 @@ async def attribution(context: Any, session: Any, operation: Operation, params: 
     chosen = params.get("github_identity")
     if operation.type != "subagent.request" or chosen is None:
         return {}
-    user = operation.actor_id
+    user = acting.identity_user(operation)
     if user is None:
         raise identity.forbidden()
     try:
@@ -130,6 +131,8 @@ async def attribution(context: Any, session: Any, operation: Operation, params: 
         record = None
     if record is None:
         raise CheckFailed("identity_unavailable", message="The GitHub identity is not connected.")
+    if record.owner_kind == identities.USER and record.owner != user:
+        raise identity.foreign(context, operation, "subagent")
     book = await identity.loaded(context)
     usable = await identity.usable_in(context, book, record, user=user, session=session)
     if usable is None:

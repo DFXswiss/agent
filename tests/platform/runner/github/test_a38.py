@@ -105,6 +105,7 @@ def context_for(env: Env, params: dict[str, Any]) -> OperationContext:
         id=uuid7(),
         type="github.comment",
         actor_id=ALICE,
+        owner_id=ALICE,
         created_at=datetime.now(UTC) - timedelta(milliseconds=250),
     )
     return OperationContext(

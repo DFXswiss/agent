@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
 Threat model: `docs/platform/security/work-vm-threat-model.md`
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the guests of the work VMs get a boot key, and the parameters, results and workspace archives of `workvm.*` are sealed between the session's guest and the work VM's guest; the runner carries ciphertext and no longer reads the VM's output or re-packs its archives, which the guests bound and check (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

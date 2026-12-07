@@ -38,6 +38,7 @@ RULE_UIDS = (
     "agent-runner-agent-start-timeout",
     "agent-runner-admission-wait",
     "agent-runner-reads-slow",
+    "agent-runner-github-identity-foreign",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",

@@ -11,7 +11,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
-| `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
+| `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
 | `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
@@ -105,7 +105,8 @@ KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, digest of the definition, name): a second `check`
 with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
+"""The controller's opaque audit target of a head or check (`controller.target_of`); nothing else reaches the hub."""
 SUPERSEDED = "superseded"
 CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
