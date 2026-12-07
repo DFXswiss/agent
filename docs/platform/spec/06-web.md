@@ -1493,15 +1493,17 @@ one; login, source, scopes, signing key yes/no – never the token): "make prima
 `identity_id`), "disconnect", "add another account" (device flow or existing token) and the option "also create a
 signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an organization (`/o/:org/github`) lists
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
-connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
-seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
-version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
-(author_not_writer)": the devices refuse it, so no task, workgroup default or organization default offers it (a
-default it already is can be cleared, and the workgroup settings and the task's GitHub account say the same), until an
-admin reconnects it. The workgroup
-settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
-"GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
+connected <date>" (a GitHub App: below, ADR-681). A company account is a GitHub App of the organization's GitHub
+organization (ADR-681); a person's token is none, and the browser connects or reconnects no company account. Admins
+see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
+--private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
+account and set or clear the organization's default. One whose newest version a revoked agent wrote (its header's
+author, ADR-082 §9.14) stays listed and says "not verifiable (author_not_writer)": the devices refuse it, so no task,
+workgroup default or organization default offers it (a default it already is can be cleared, and the workgroup
+settings and the task's GitHub account say the same), until an admin connects it again with the agent tool (a GitHub
+App with its App ID and key, the operator's account as before).
+The workgroup settings offer the workgroup's default (company accounts of its organization; admins and writers). The
+composer offers "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account"). `409 peer_outdated`
 reads "some devices of this organization must be updated first". A job re-seals own non-primary records under the
@@ -1515,10 +1517,19 @@ own account of the person who gives the instruction, and offers no company accou
 composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
 where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
-signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
+and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
+
+**A GitHub App as company account (ADR-681).** A company account whose metadata names a GitHub App (`app {app_id,
+slug}` of `GET /v1/me/github-identities`) is named in one line "GitHub App <slug>[bot] of <org> · connected <date>"
+on the screen **GitHub** of the organization, in the workgroup's default and in the composer's "GitHub account" (one
+presentation per page, section 12.3b: the kind and the bot are part of that label, not a second rendering). The task
+header, the operations tab and the session views name it by its bot login ("<slug>[bot], a company account of <org>").
+The browser cannot connect an App or replace its key: admins see for each App the command of the agent tool that gives
+it a new key, `agent-platform github connect --org <org> --app-id <app_id> --private-key <file> --identity <record>`;
+enabling it for workgroups, the default and "Remove" stay as for every company account. German and English.
 
 ### 8.2 Model access
 
@@ -1591,10 +1602,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
   the use), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
   it is automatic and may carry `account`.
-- "Add several subscriptions" (`AddSeveral`, shown only with such a device): rows (label, address, own mailbox, new
-  account) and one choice of organizations for all; "Log them all in" starts every login at once
-  (`addSubscriptions`, one record, request and slot each) and shows the progress of each subscription in its row
-  (stages, the check for humans, link and code, done or failed; "again" restarts that row's login).
+- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
+  address, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
+  after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
+  the hub's limit per browser session) apart (`addSubscriptions`, one record, request and slot each; a start refused
+  for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
+  as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
+  done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed. The rows'
+  fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
+  "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
+  5 s, and at once when the dialog closes with such a read due.
 - **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`. The text says the owner does the check and the platform only carries the click. A

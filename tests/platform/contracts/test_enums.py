@@ -146,6 +146,8 @@ SPEC_AUDIT_FIXED = (
     " session.context_refused session.pr_linked"
     # ADR-083 (KOR-46): withdrawing a waiting prompt
     " prompt.withdraw session.prompt_withdrawn"
+    # CI-02: a session seals its pull-request link again (an adopted pull request)
+    " session.pr_resealed"
 )
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7

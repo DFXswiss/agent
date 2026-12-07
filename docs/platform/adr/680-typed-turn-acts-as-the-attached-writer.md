@@ -212,7 +212,7 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 
 ## Rollout
 
-Runner (migration `0070_terminal_writers`, the record of writers, the decision, the audit row) and hub (the audit
+Runner (migration `0071_terminal_writers`, the record of writers, the decision, the audit row) and hub (the audit
 action) can go out in either order: an older hub refuses only the new audit row (`outbox.rejected`), an older runner
 keeps typed turns without a person. The guest change (`keyed`, guest contract change `ADR-680`) and the pinned
 `dev.tty.legacy_tiocsti = 0` come with the next golden: until a session runs on it, its guest never marks typed text

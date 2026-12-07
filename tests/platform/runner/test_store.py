@@ -107,7 +107,7 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
-        # 0070_terminal_writers (ADR-680): the last acceptance of a person's prompt or typed text
+        # 0071_terminal_writers (ADR-680): the last acceptance of a person's prompt or typed text
         "accepted_at",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -276,9 +276,9 @@ TABLES = {
         "actor_id",  # 0040 (HOT-28)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue
-    # 0070_terminal_writers (ADR-680) adds handed_at, the latest hand-over
+    # 0071_terminal_writers (ADR-680) adds handed_at, the latest hand-over
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "handed_at"],
-    # 0070_terminal_writers (ADR-680): the `write` terminal connections on a session's pane, with their person
+    # 0071_terminal_writers (ADR-680): the `write` terminal connections on a session's pane, with their person
     "terminal_writer": ["request_id", "session_id", "user_id", "boot", "attached_at", "detached_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],

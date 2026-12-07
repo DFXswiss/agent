@@ -539,6 +539,12 @@ devices, admins wrap every new epoch and write each version under a fresh epoch;
 organizations' tasks is used only by devices that are readers of the operator's organization (the root-signed list
 stays KOR-49's).
 
+Since [ADR-681](adr/681-github-app-company-identity.md) the company credential of a team organization is not a
+person's user token but the private key of a GitHub App owned by the organization's GitHub organization. It lives in
+the same scope with the same readers and writers (KM-35 unchanged); the hub learns only the App's public `app_id` and
+`slug`. Installation tokens minted from the key live for at most one hour in the runner's memory and are never sealed,
+stored or logged.
+
 ### KOR-41 – Organization-wide device assignment
 
 An org-wide device is a reader of every `WK` incl. later workgroups and of the `CK` of every member with explicit
