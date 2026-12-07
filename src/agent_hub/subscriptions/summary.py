@@ -1156,12 +1156,11 @@ def variant(
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the course -
-    as the samples themselves (`course`) or as the database's rows of them (`own`: `history.own_rows`, `files`: per
-    organization `history.operator_rows`), which `compute` turns into samples outside the transaction."""
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
+    database's rows of the samples of the course (`own`: `history.own_rows`, `files`: per organization
+    `history.operator_rows`), which `compute` turns into samples outside the transaction."""
 
     rows: list[Row]
-    course: Course | None
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
 
@@ -1173,16 +1172,16 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     orgs = _granted(connection, user, platform)
     rows = subscription_rows(_records(connection, user, query, now), _files(connection, orgs, now))
     if query.span is None:
-        return Inputs(rows, None)
+        return Inputs(rows)
     span = query.span
     files = [history.operator_rows(connection, org, span) for org in orgs]
-    return Inputs(rows, None, history.own_rows(connection, user, span), files)
+    return Inputs(rows, history.own_rows(connection, user, span), files)
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
-    """The samples of the course: as read, or built from the database's rows (`Inputs`)."""
-    if inputs.course is not None or inputs.own is None:
-        return inputs.course
+    """The samples of the course, built from the database's rows (`Inputs`); None without them."""
+    if inputs.own is None:
+        return None
     per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
     return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 

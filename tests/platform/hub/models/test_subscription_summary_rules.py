@@ -524,7 +524,7 @@ def test_the_figures_of_200_subscriptions_take_little_time() -> None:
     assert len(summary.changes(rows, NOW)) > 2 * MAX_SUBSCRIPTIONS
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     started = time.perf_counter()
-    summary.compute(summary.Inputs(rows, None), summary.checked({}, now), now)
+    summary.compute(summary.Inputs(rows), summary.checked({}, now), now)
     assert time.perf_counter() - started < 0.5
 
 
@@ -735,10 +735,11 @@ def test_the_course_of_200_subscriptions_over_90_days_takes_little_time() -> Non
         },
         now,
     )
+    assert query.span is not None
     started = time.perf_counter()
-    found = summary.compute(summary.Inputs(rows, Course(records, {})), query, now)
+    found = summary.course_charts(Course(records, {}), rows, summary.lines_of(rows, NOW), query.span, NOW)
     elapsed = time.perf_counter() - started
-    assert len(found["general"]["history"]["x"]) == 361
+    assert len(found[False]["x"]) == len(found[True]["x"]) == 361
     # about 1 s here; it took 2.2-2.7 s before the figures were kept per row (the bound leaves room for a slow runner)
     assert elapsed < 2.0
 
@@ -793,11 +794,12 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
         records.setdefault(record, []).append(sample)
     per_org = [history.operator_grouped(found, query.span.until) for found in files]
     course = Course(records, summary._file_samples(per_org, summary.ms_of(query.span.since), step * 1000))
-    from_rows = summary.compute(summary.Inputs(rows, None, database, files), query, now)
-    assert from_rows == summary.compute(summary.Inputs(rows, course), query, now)
+    from_rows = summary.compute(summary.Inputs(rows, database, files), query, now)
+    charts = summary.course_charts(course, rows, summary.lines_of(rows, NOW), query.span, NOW)
+    assert (from_rows["general"]["history"], from_rows["fable"]["history"]) == (charts[False], charts[True])
     assert any(value is not None for value in from_rows["general"]["history"]["lines"][0]["values"])
     # without the rows of a course: none, as without a span
-    assert summary.compute(summary.Inputs(rows, None), query, now)["general"]["history"] is None
+    assert summary.compute(summary.Inputs(rows), query, now)["general"]["history"] is None
 
 
 @pytest.mark.timing  # it bounds a whole read of 200 subscriptions over 90 days from the database's rows
@@ -814,7 +816,7 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     query = summary.checked({"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now)
     started = time.perf_counter()
-    found = summary.compute(summary.Inputs(rows, None, database, []), query, now)
+    found = summary.compute(summary.Inputs(rows, database, []), query, now)
     elapsed = time.perf_counter() - started
     assert len(found["general"]["history"]["x"]) == 361
     assert elapsed < 2.5
