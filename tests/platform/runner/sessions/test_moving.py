@@ -69,6 +69,17 @@ def test_effects_and_ended_calls_are_kept_per_task_for_the_newest_tasks(monkeypa
     assert [moves.calls_ended(task_id) for task_id in ("a", "b", "c")] == [2, 0, 1]
 
 
+def test_turns_are_kept_for_the_newest_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #671, L3: `turns` is bounded like `effects` - a session that ended without the guest's report and
+    without a releaser's prune leaves no entry for good: beyond `REFUSED_MAX` sessions the one whose turn began longest
+    ago goes."""
+    monkeypatch.setattr(moving, "REFUSED_MAX", 2)
+    moves = Moves()
+    for sid, at in (("a", 1.0), ("b", 2.0), ("a", 3.0), ("c", 4.0)):
+        moves.turn_began(sid, TASK, None, None, at)
+    assert {sid: turn.at for sid, turn in moves.turns.items()} == {"a": 3.0, "c": 4.0}
+
+
 def test_an_effect_is_a_call_that_reached_a_vm_status_and_sync_aside() -> None:
     tools = ("workvm_exec", "workvm_browse", "workvm_kill", "workvm_output", "browser_click")
     assert [effect_of(tool, True) for tool in tools] == [True] * 5

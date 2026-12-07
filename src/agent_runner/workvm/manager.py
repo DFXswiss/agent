@@ -100,7 +100,7 @@ import secrets
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -292,6 +292,21 @@ class Settings:
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
 
 
+_OPERATION: ContextVar[str | None] = ContextVar("workvm_operation", default=None)
+"""The `workvm.request` or `browser.open` the current asyncio task executes (`for_operation`): its queue request names
+it (`Waiter.operation_id`), so a cut sets aside only the operation whose own start waits (ADR-631 section 6)."""
+
+
+@contextlib.contextmanager
+def for_operation(operation_id: str) -> Iterator[None]:
+    """Run the executor of an operation: a request it puts into the queue names the operation."""
+    token = _OPERATION.set(operation_id)
+    try:
+        yield
+    finally:
+        _OPERATION.reset(token)
+
+
 @dataclass(eq=False)
 class Waiter:
     """A request in the slot queue: `slot` is the own slot of a stopped VM that starts again (None: a new VM),
@@ -310,6 +325,9 @@ class Waiter:
     session_id: str | None = None
     """The session whose request or call waits (a cut takes only its main session's start, ADR-631 section 6); None
     for a login VM and a start without one."""
+    operation_id: str | None = field(default_factory=_OPERATION.get)
+    """The operation whose executor put it into the queue (`for_operation`); None for a call's implicit start and a
+    start without an operation."""
     cpus: int | None = None
     """The vCPUs of the size it asked for."""
     reason: str | None = None

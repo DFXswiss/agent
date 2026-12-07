@@ -14,9 +14,10 @@ the task or is refused by it - nothing slips between the two:
 - **the turn of each main session** (`turns`, written by `sessions.journal` when the guest accepts a prompt): which
   prompt started the running turn, whether a prompt the runner wrote (`platform_prompt`) or text typed into the pane
   (`typed_prompt`) started it, the store time of that transaction and the task's count of effects then;
-- **effects outside the platform** (`effects`, written by `workvm.journal.Calls` when a call ended): per task a count
-  of the calls that reached a VM (`reached`: `WorkVms._tool` ran it, or a browser action went to its browser VM),
-  `NO_EFFECT_TOOLS` aside. A call answered `starting` while its implicit start waits, and a call that failed before it
+- **effects outside the platform** (`effects`, written by `workvm.journal.Calls` when a call ended, and by
+  `Browsers.open` when the navigation of a `browser.open` to its `url` ended): per task a count of the calls that
+  reached a VM (`reached`: `WorkVms._tool` ran it, or a browser action went to its browser VM), `NO_EFFECT_TOOLS`
+  aside. A call answered `starting` while its implicit start waits, and a call that failed before it
   reached a VM, ran nothing and is no effect (ADR-631 section 6 step 2). A cut compares the count with the one its turn
   began with - no clock is compared, so the host's clock and the store's never disagree about a call; a call that
   began before the turn and ended in it counts as well (`busy`, never a cut on a guess);
@@ -56,7 +57,7 @@ NO_EFFECT_TOOLS = frozenset({"workvm_status", "workvm_sync"})
 every browser action counts as an effect."""
 REFUSED_MAX = 10_000
 """Operation IDs the registry remembers as refused (then it starts over: an old one is long ended); also the most tasks
-`effects` and `ended` keep (the task touched longest ago goes first)."""
+`effects` and `ended` and the most sessions `turns` keep (the one touched longest ago goes first)."""
 MARK_PREFIX = "moving_"
 """The `runner.sync_state` key of a session released or cut here: this prefix and the session ID's hex digits."""
 MOVED_END = "device_short"
@@ -106,9 +107,11 @@ class Moves:
         return task_id in self.gated or session_id in self.leaving
 
     def turn_began(self, session_id: str, task_id: str, prompt_id: object, reason: str | None, at: float) -> None:
-        """A turn of the main session began: its prompt, reason and store time, and the task's count of effects."""
+        """A turn of the main session began: its prompt, reason and store time, and the task's count of effects. Kept
+        bounded like `effects` (`_touch`): a session that ends without the guest's report of it and without a
+        releaser's `prune` leaves no entry for good."""
         prompt = prompt_id if isinstance(prompt_id, str) else None
-        self.turns[session_id] = Turn(prompt, reason, at, self.effects_of(task_id))
+        _touch(self.turns, session_id, Turn(prompt, reason, at, self.effects_of(task_id)))
 
     def effect(self, task_id: str) -> None:
         _touch(self.effects, task_id, self.effects_of(task_id) + 1)

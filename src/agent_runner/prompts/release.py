@@ -32,18 +32,20 @@ at}`, in the order of the desired sessions:
   `prompt_event_id` was handed to it in the turn; no job runs in a work VM of the task or of a subagent; no
   operation of the task's sessions recorded since then is of a class other than `read` (`contracts/ops/classes.json`,
   `READ_TYPES`) in any state but `rejected` and `denied` - the executing `workvm.request` or `browser.open` of the
-  main session whose start waits aside, and those the gate refused; no other session of the task works, resumes or
-  starts; and none of the cases of section 5 (orchestrator, a terminal, a held continuation). Otherwise `busy`, and
-  the gate opens again.
+  main session whose own queue request waits (`Waiter.operation_id`) aside, and those the gate refused; the
+  navigation of a `browser.open` to its `url` is an effect as well (`Moves.effects`); no other session of the task
+  works, resumes or starts; and none of the cases of section 5 (orchestrator, a terminal, a held continuation).
+  Otherwise `busy`, and the gate opens again.
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
-  and operations are refused from now on), the main session moves to `stopping` with `device_short` and, in the same
-  transaction, gets its durable mark (`moving.mark`, with the cut: the refusal and the end's fields hold after a
-  restart of the daemon; a mark goes once its session is no longer `stopping`, `moving.drop_marks` in `apply`) - the
-  Deliverer
-  refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
-  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is written; then the locks
-  are let go. Only after that, without any of them, a cut takes the task's starts out of the queue
-  (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
+  and operations are refused from now on), the main session moves to `stopping` with `device_short` - only while its
+  row, locked in that transaction, is still `idle`/`suspended` (a release) or `working` (a cut) and its turn is the one
+  judged (`Moves.turns`: a typed turn accepted meanwhile is not stopped; otherwise `busy` and the marks go again) -
+  and, in the same transaction, gets its durable mark (`moving.mark`, with the cut: the refusal and the end's fields
+  hold after a restart of the daemon; a mark goes once its session is no longer `stopping`, `moving.drop_marks` in
+  `apply`) - the Deliverer refuses a session in that state, a child's instruction is an operation and refused, and a
+  typed turn needs the pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is
+  written; then the locks are let go. Only after that, without any of them, a cut takes the task's starts out of the
+  queue (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
   `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
   stays closed until the session ended. The `stopping`/`device_short` transition of the cut session names the cut
@@ -118,8 +120,9 @@ READ_TYPES = frozenset(
         "mail.find",
     }
 )
-"""The operation types of class `read` (`contracts/ops/classes.json`, a test compares them): no effect outside the
-platform. Every other type - also one this list does not know - is an effect."""
+"""The operation types of class `read` (`contracts/ops/classes.json`; `tests/platform/runner/prompts/test_release.py`
+compares them, `test_the_read_types_are_the_types_of_class_read_of_the_contract`): no effect outside the platform.
+Every other type - also one this list does not know - is an effect."""
 JOBS_S = 5.0
 """How long the decision asks the task's work VMs for their jobs before it takes its locks; no answer in time is
 `busy` (nothing is ended on a guess)."""
@@ -331,10 +334,12 @@ class Releaser:
             session, children = fresh
             if self.moves.calls_ended(session.task_id) != ended:
                 return await self._answer(session, BUSY, "workvm", requested_at=request.requested_at)
+            judged = self.moves.turns.get(session.id)  # `_between_turns` judges the session with it, no await between
             why = await self._between_turns(session, request, seen, children, scope)
             if why is not None:
                 return await self._answer(session, BUSY, why, requested_at=request.requested_at)
-            await self._leave(session, children)
+            if not await self._leave(session, children, states=RELEASABLE, turn=judged):
+                return await self._answer(session, BUSY, "state", requested_at=request.requested_at)
             return await self._answer(session, RELEASING, requested_at=request.requested_at)
         finally:
             for lock in reversed(locks):
@@ -382,6 +387,7 @@ class Releaser:
                 if isinstance(fresh, str):
                     return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
                 session, children = fresh
+                judged = self.moves.turns.get(session.id)  # the turn `_cuttable` reads first, no await between
                 why = await self._cuttable(session, request, seen, children, scope)
                 if why is not None:
                     return await self._answer(session, BUSY, why, requested_at=request.requested_at)
@@ -389,7 +395,8 @@ class Releaser:
                 # answer and the end name the cut prompt, so the hub repeats it also after a late answer
                 assert request.prompt_event_id is not None  # `parse_requests`: a cut always names it
                 ends = {"cut": True, "prompt_event_id": request.prompt_event_id}
-                await self._leave(session, children, ends)
+                if not await self._leave(session, children, ends, states=frozenset({"working"}), turn=judged):
+                    return await self._answer(session, BUSY, "state", requested_at=request.requested_at)
                 cut = True
                 return await self._answer(
                     session, CUTTING, prompt_event_id=request.prompt_event_id, requested_at=request.requested_at
@@ -550,42 +557,66 @@ class Releaser:
         return any(str(row[0]) not in self.moves.refused for row in await cur.fetchall())
 
     async def _effect_operations(self, conn: Any, session: LocalSession, since: float) -> bool:
-        """An operation of the task recorded since the turn began that may have had an effect (module docstring)."""
+        """An operation of the task recorded since the turn began that may have had an effect (module docstring). Only
+        the executing `workvm.request` or `browser.open` of the main session whose own start waits in the queue now
+        (`Waiter.operation_id`) is set aside: the cut withdraws it. Any other one - also a `browser.open` whose VM runs
+        and that navigates to its `url` - counts."""
+        waits: set[str | None] = (
+            set()
+            if self.workvms is None
+            else {waiter.operation_id for waiter in self.workvms.waiting(session.task_id, session.id)}
+        )
         cur = await conn.execute(
-            "SELECT id::text, type, state, session_id::text FROM runner.operation WHERE task_id = %s"
+            "SELECT id::text, type, state FROM runner.operation WHERE task_id = %s"
             " AND created_at >= to_timestamp(%s) AND state NOT IN ('rejected', 'denied')",
             (session.task_id, since),
         )
-        for operation_id, op_type, state, session_id in await cur.fetchall():
+        for operation_id, op_type, state in await cur.fetchall():
             if op_type in READ_TYPES or str(operation_id) in self.moves.refused:
                 continue
-            if op_type in START_TYPES and state == "executing" and str(session_id) == session.id:
-                continue  # the request whose start waits: the cut withdraws it
+            if op_type in START_TYPES and state == "executing" and str(operation_id) in waits:
+                continue  # the main session's request whose own start waits: the cut withdraws it
             return True
         return False
 
     async def _leave(
-        self, session: LocalSession, children: list[LocalSession], ends: dict[str, object] | None = None
-    ) -> None:
+        self,
+        session: LocalSession,
+        children: list[LocalSession],
+        ends: dict[str, object] | None = None,
+        *,
+        states: frozenset[str],
+        turn: moving.Turn | None,
+    ) -> bool:
         """The leaving mark on the task's sessions here and the fields of the main session's end (`Moves.ends`: none
         after a release, `cut` and `prompt_event_id` after a cut), then the main session `stopping` with
-        `device_short`."""
+        `device_short` - only while it is still as the decision judged it: its row, locked in this transaction, in
+        `states`, and its turn (`Moves.turns`) the one judged (a typed turn accepted since, or a turn that began, is
+        not stopped). False, and the marks taken back, otherwise."""
         for leaving in (session, *children):
             self.moves.leaving[leaving.id] = leaving.task_id
         self.moves.ends[session.id] = dict(ends or {})
+        left = unchanged = False
         try:
             async with self.env.transaction() as conn:
-                # the `stopping` of a cut session names the cut as well: the first the hub learns of it (a device
-                # failure right after it still repeats the prompt, ADR-631 section 3 step 4)
-                await records.advance(
-                    conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON, extra=ends or None
-                )
-                await moving.mark(conn, session.id, session.task_id, ends)  # its refusals and end survive a restart
-        except BaseException:
-            for leaving in (session, *children):
-                self.moves.leaving.pop(leaving.id, None)
-            self.moves.ends.pop(session.id, None)
-            raise
+                current = await records.get(conn, session.id, lock=True)
+                same_turn = self.moves.turns.get(session.id) is turn
+                unchanged = current is not None and current.state in states and same_turn
+                if unchanged:
+                    # the `stopping` of a cut session names the cut as well: the first the hub learns of it (a device
+                    # failure right after it still repeats the prompt, ADR-631 section 3 step 4)
+                    await records.advance(
+                        conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON,
+                        extra=ends or None,
+                    )  # fmt: skip
+                    await moving.mark(conn, session.id, session.task_id, ends)  # its refusals and end survive a restart
+            left = unchanged  # committed
+        finally:
+            if not left:
+                for leaving in (session, *children):
+                    self.moves.leaving.pop(leaving.id, None)
+                self.moves.ends.pop(session.id, None)
+        return left
 
     async def _answer(
         self,

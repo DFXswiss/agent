@@ -53,11 +53,13 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
 async def _stopped(env: SessionEnv, session_id: str) -> None:
     """`stopped`, without a reason - except a main session released or cut here for a move (`moving.move_end`, the
     only source of the end's fields): it ends with `device_short` and, after a cut, `cut` and `prompt_event_id`,
-    whoever stops it (the releaser, the sessions reconcile, a daemon after a restart)."""
+    whoever stops it (the releaser, the sessions reconcile, a daemon after a restart). Its turn goes from the moves'
+    memory (`Moves.turns`): the guest may never report the end."""
     async with env.transaction() as conn:
         moved = await moving.move_end(conn, env.context, session_id)
         reason = None if moved is None else moving.MOVED_END
         await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=moved)
+    moving.moves_of(env.context).turns.pop(session_id, None)
 
 
 async def stop_session(env: SessionEnv, session_id: str, reason: str | None = None) -> bool:

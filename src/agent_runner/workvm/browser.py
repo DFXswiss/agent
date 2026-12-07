@@ -74,6 +74,7 @@ from agent_runner.workvm.manager import (
     Identity,
     WorkVms,
     export_directory,
+    for_operation,
     new_workvm_id,
 )
 from agent_runner.workvm.records import WorkVm
@@ -234,7 +235,13 @@ class Browsers:
     # -- executors ---------------------------------------------------------------------------------------------
 
     async def open(self, ctx: OperationContext) -> dict[str, Any]:
-        """The `browser.open` executor (module docstring)."""
+        """The `browser.open` executor (module docstring). A start it puts into the queue names the operation
+        (`for_operation`: a cut sets it aside only while that start waits), and the navigation to `url` that reached
+        the browser VM counts as an effect of the task (`moving.watch`, ADR-631 section 6 step 2)."""
+        with for_operation(ctx.operation.id):
+            return await self._open(ctx)
+
+    async def _open(self, ctx: OperationContext) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         begun = self.clock()
         idle = int(params.get("idle_seconds", self.settings.idle_seconds))
@@ -253,17 +260,22 @@ class Browsers:
             ready_ms = int((self.clock() - begun) * 1000)
             url, title = row.url, ""
             if "url" in params:
-                answer = await self._act(
-                    ctx.env,
-                    session,
-                    row,
-                    vm,
-                    tool="browser_navigate",
-                    arguments={"url": params["url"], "snapshot": False},
-                    begun=self.clock(),
-                    notices=notices,
-                    restarted=False,
-                )
+                with moving.watch() as found:
+                    try:
+                        answer = await self._act(
+                            ctx.env,
+                            session,
+                            row,
+                            vm,
+                            tool="browser_navigate",
+                            arguments={"url": params["url"], "snapshot": False},
+                            begun=self.clock(),
+                            notices=notices,
+                            restarted=False,
+                        )
+                    finally:  # also a navigation that failed after it reached the browser VM
+                        if moving.effect_of("browser_navigate", bool(found)):
+                            moving.moves_of(ctx.context).effect(session.task_id)
                 url, title = str(answer["url"]), str(answer["title"])
         return {
             "browser_id": row.browser_id,

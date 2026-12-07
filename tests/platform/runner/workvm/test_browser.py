@@ -22,6 +22,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser, sync
@@ -186,6 +187,47 @@ def test_open_is_idempotent_per_session_and_opens_the_url(world: World) -> None:
     assert (row["seq"], row["idle_seconds"], row["url"]) == (2, 3600, PAGE_URL)
     assert [body["seq"] for body in events(world, "browser.action")] == [1, 2]
     assert len(vm_rows(world)) == 1
+
+
+def test_the_navigation_of_open_is_an_effect_of_the_task_once_it_reached_the_browser_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-631 section 6 step 2: `browser.open {url}` navigates in the browser VM - an effect of the task like every
+    browser action (`Moves.effects`), counted once the action went to the VM; an open without `url`, and a navigation
+    that failed before it reached the VM (the browser session closed meanwhile), are none. The start of its browser VM
+    names the operation in the queue (`Waiter.operation_id`)."""
+    context = SimpleNamespace()
+    named: list[str | None] = []
+
+    def opened(params: dict[str, Any], operation: str = OP) -> OperationContext:
+        return dataclasses.replace(ctx(params, operation), context=context)
+
+    async def body(vms: WorkVms) -> list[int]:
+        browsers = make(vms)
+        real = vms._queued
+
+        async def queued(waiter: Any, *args: Any) -> Any:
+            named.append(waiter.operation_id)
+            return await real(waiter, *args)
+
+        monkeypatch.setattr(vms, "_queued", queued)
+        found = [0]
+        await browsers.open(opened({}))
+        found.append(moving.moves_of(context).effects_of(TASK))
+        await browsers.open(opened({"url": "https://a.test/"}, OP_B))
+        found.append(moving.moves_of(context).effects_of(TASK))
+
+        async def closed(*_args: Any) -> None:
+            return None
+
+        monkeypatch.setattr(rows, "next_seq", closed)
+        with pytest.raises(CallFailed):
+            await browsers.open(opened({"url": "https://b.test/"}, OP_B))
+        found.append(moving.moves_of(context).effects_of(TASK))
+        return found
+
+    assert world.run(body) == [0, 0, 1, 1]
+    assert named == [OP]  # only the first open starts a VM; its queue request names that `browser.open`
 
 
 def test_close_tears_the_vm_down_and_names_how_the_last_one_ended(world: World) -> None:

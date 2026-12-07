@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import itertools
+import json
 import threading
 import time
 import uuid
@@ -25,7 +27,7 @@ import pytest
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations import journal as op_journal
 from agent_runner.operations import records as op_records
-from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.prompts import release
 from agent_runner.prompts.release import BUSY, CUTTING, RELEASING, Releaser, Request, Seen, parse_requests
 from agent_runner.reconcile.wire import ResponseInvalid
@@ -41,6 +43,7 @@ from agent_runner.workvm import records as vm_records
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.journal import Calls
 from agent_runner.workvm.manager import WorkVms
+from tests.platform.contracts.harness import CONTRACTS
 
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import ORG, OWNER, TASK, WG, session_id
@@ -137,8 +140,9 @@ class R:
         other = await self.pk.session(OTHER)
         await self.vms.request(other, {})
 
-    async def waiting_request(self, sid: str = MAIN) -> asyncio.Future[Any]:
-        """A `workvm.request` of the session that waits in the queue (every later poll blocks until a wake)."""
+    async def waiting_request(self, sid: str = MAIN, operation: str | None = None) -> asyncio.Future[Any]:
+        """A `workvm.request` of the session that waits in the queue (every later poll blocks until a wake); with
+        `operation` its executor runs for that operation (`manager.for_operation`: the queue request names it)."""
         polled = asyncio.Event()
 
         async def hold(_seconds: float) -> None:
@@ -146,7 +150,9 @@ class R:
             await asyncio.Event().wait()
 
         self.vms.deps.sleep = hold
-        waiting = asyncio.ensure_future(self.vms.request(await self.local(sid), {}))
+        local = await self.local(sid)
+        with manager.for_operation(operation) if operation is not None else contextlib.nullcontext():
+            waiting = asyncio.ensure_future(self.vms.request(local, {}))
         await asyncio.wait_for(polled.wait(), 5)
         return waiting
 
@@ -953,12 +959,103 @@ def test_operations_of_class_read_refused_or_rejected_and_the_waiting_request_do
         await insert_operation(r, "github.commit", "denied")
         refused = await insert_operation(r, "github.comment", "received")
         r.moves.refuse(refused)
-        await insert_operation(r, "workvm.request", "executing")
-        waiting = await r.waiting_request()
+        request = await insert_operation(r, "workvm.request", "executing")
+        waiting = await r.waiting_request(operation=request)  # its own start waits
         await r.ask(cut=True, prompt=prompt)
         assert await r.answers() == [(MAIN, CUTTING)]
         with pytest.raises(OperationFailed):
             await asyncio.wait_for(waiting, 5)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize(("case", "expected"), [("navigating", "operation"), ("navigated", "effect")])
+def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
+    rig: Rig, tmp_path: Path, case: str, expected: str
+) -> None:
+    """Review 2 of #671, L1: the browser of the main session runs, a second start of the session waits in the queue
+    (its executing `workvm.request`, set aside), and a `browser.open {url}` executes - it navigates in the running
+    browser VM, so its own start waits for nothing. During the navigation it is no request whose start waits
+    (`operation`); after it, the navigation is an effect of the turn (`effect`, even with its row gone). No cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        browsers = Browsers(
+            workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
+        )
+        local = await r.local()
+
+        def opening(operation: str, params: dict[str, Any]) -> OperationContext:
+            return OperationContext(
+                context=r.env.context, operation=cast(Any, SimpleNamespace(id=operation)), session=local,
+                params=params, data={}, attempt=1, env=r.pk.kit.session_env,
+            )  # fmt: skip
+
+        await browsers.open(opening(str(uuid.uuid4()), {}))  # the browser VM takes the second slot
+        opening_id = await insert_operation(r, "browser.open", "executing")
+        if case == "navigated":
+            await browsers.open(opening(opening_id, {"url": "https://example.test/"}))
+            await r.sql("DELETE FROM runner.operation WHERE id = %s", opening_id)
+        assert r.moves.effects_of(TASK) == (1 if case == "navigated" else 0)
+        request = await insert_operation(r, "workvm.request", "executing")
+        waiting = await r.waiting_request(operation=request)
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
+        assert (await r.answers(), r.why(), r.moves.gated) == ([(MAIN, BUSY)], [expected], set())
+        assert not waiting.done()
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body, slots=2)
+
+
+def test_the_read_types_are_the_types_of_class_read_of_the_contract() -> None:
+    """`release.READ_TYPES` is the set of operation types of class `read` in `contracts/ops/classes.json`."""
+    data = json.loads((CONTRACTS / "ops" / "classes.json").read_text(encoding="utf-8"))
+    assert {op_type for op_type, kind in data["types"].items() if kind == "read"} == release.READ_TYPES
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_turn_accepted_after_the_checks_is_never_stopped(rig: Rig, tmp_path: Path, cut: bool) -> None:
+    """Review 2 of #671, L4: after the decision's checks and before the `stopping` is written, the guest accepts a
+    typed turn (between turns: the session is `working` now; during a cut: another turn runs). `_leave` reads the row
+    again, locked, in its own transaction and compares the turn: `busy` (`state`), no mark stays, the session works."""
+
+    async def body(r: R) -> None:
+        prompt, waiting = None, None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        workvm_busy = r.releaser._workvm_busy
+
+        async def typed_meanwhile(*args: Any, **kwargs: Any) -> str | None:
+            found = await workvm_busy(*args, **kwargs)
+            await r.pk.journal(MAIN, state="prompt_accepted", prompt_id=str(uuid.uuid4()))
+            return found
+
+        r.releaser._workvm_busy = typed_meanwhile  # type: ignore[method-assign]
+        await asyncio.wait_for(r.ask(cut=cut, prompt=prompt), 5)
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["state"])
+        assert (r.moves.leaving, r.moves.ends, r.moves.gated, await marks(r)) == ({}, {}, set(), [])
+        assert (await r.local()).state == "working"
+        if waiting is not None:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_session_the_runner_ends_leaves_no_turn_behind(rig: Rig, tmp_path: Path) -> None:
+    """Review 2 of #671, L3: the runner itself ends a main session during a turn (`stop_session`); the guest may never
+    report the end, and no releaser may ever prune: its turn goes from `Moves.turns` with the end."""
+
+    async def body(r: R) -> None:
+        await r.turn()
+        assert MAIN in r.moves.turns
+        assert await stop_session(r.pk.kit.session_env, MAIN) is True
+        assert MAIN not in r.moves.turns
 
     go(rig, tmp_path, body)
 
@@ -1015,7 +1112,10 @@ def test_the_guests_report_of_the_end_names_the_move_when_it_comes_first(rig: Ri
     async def body(r: R) -> None:
         prompt = await r.turn()
         ends: dict[str, object] = {"cut": True, "prompt_event_id": prompt} if cut else {}
-        await r.releaser._leave(await r.local(), [], ends)
+        left = await r.releaser._leave(
+            await r.local(), [], ends, states=frozenset({"working"}), turn=r.moves.turns.get(MAIN)
+        )
+        assert left is True
         await r.pk.journal(MAIN, state="stopped")
         await r.child(state="idle")
         await r.pk.journal(CHILD, state="stopped")
