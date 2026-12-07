@@ -105,7 +105,7 @@ describe('RecoverScreen', () => {
     fireEvent.click(screen.getByTestId('recover.save-retry'));
     await screen.findByTestId('recovery-code.code');
     // stored already: the old code is gone; no retyping, no browser offer with PRF
-    expect(hub.users.get(userId)!.recoveryRotation).toBe(false);
+    expect(hub.users.get(userId)!.recoveryRotation).toBeNull();
     expect(screen.getByTestId('recovery-code.explain')).toHaveTextContent('has replaced your old one');
     expect(screen.queryByTestId('recovery-code.remember')).toBeNull();
     fireEvent.click(screen.getByTestId('recovery-code.continue'));

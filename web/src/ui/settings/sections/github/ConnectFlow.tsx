@@ -4,8 +4,9 @@
 // expires, then the GitHub login or the error. Responses are pulled on `device_response` frames and on a timer
 // (`core/requests/watch.ts`); nothing confidential is shown (the token never reaches the browser UI).
 //
-// For the sign-in only devices that run one are offered (`DeviceChoice.deviceFlow`, KOR-65); when none does, the flow
-// says so instead of a choice that would fail (the token way still works).
+// For the sign-in only devices that run one are offered (`DeviceChoice.can`, which the hub computes, KOR-65, E-58), the
+// hub's preferred device for that way preselected; when none does, the flow says so instead of a choice that would
+// fail (the token way still works).
 //
 // With `method="token"` (KOR-25, ADR-065) the same flow stores an existing token instead – with a link to create one
 // at GitHub, pre-filled with the scopes that reach every repository of the account (`TOKEN_URL`); next to the device choice
@@ -24,6 +25,8 @@ import {
   connectProgress,
   type ConnectProgress,
   type DeviceChoice,
+  OAUTH_APP,
+  SIGN_IN,
   startConnect,
   TOKEN_URL,
   tokenInput,
@@ -248,15 +251,14 @@ export function ConnectFlow({
   useEffect(() => {
     if (phase.kind !== 'devices') return;
     // while the devices load the flow offers only "Close", which unmounts it: a late answer changes nothing
-    connectDevices(env.tasks).then(
+    // the hub orders the devices for the way asked for and names the one to preselect (`connectDevices`)
+    const way = method === 'token' ? null : app === undefined ? SIGN_IN : OAUTH_APP;
+    connectDevices(env.tasks, way ?? 'request').then(
       (found) => {
-        const devices =
-          method === 'token'
-            ? found.devices
-            : found.devices.filter((item) => (app === undefined ? item.deviceFlow : item.oauthApp));
-        const selected = devices.find((item) => item.online)?.device;
+        const devices = way === null ? found.devices : found.devices.filter((item) => item.can.includes(way));
+        const selected = found.preselected;
         if (devices.length === 0 && found.devices.length > 0) setPhase({ kind: 'no_sign_in' });
-        else setPhase(selected === undefined ? { kind: 'none' } : { kind: 'choose', devices, selected });
+        else setPhase(selected === null ? { kind: 'none' } : { kind: 'choose', devices, selected });
       },
       (error: unknown) => setPhase({ kind: 'error', code: requestErrorCode(error) }),
     );

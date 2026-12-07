@@ -71,16 +71,19 @@ Otherwise it fails with `waiting for the defect-free Review 1 comment of this he
 
 A completed GitHub job cannot be "pending" without a deployment environment (a repository setting) or a runner that
 waits; a held run therefore **fails**, the strictest state: the job `review 1` fails, the matrix jobs behind it are
-skipped, and every other job runs and fails at its first step (only `timing` starts its PostgreSQL service before its
-steps; no job checks out the pull request or installs anything before it fails), so no check
-that carries a job's own name is ever skipped:
+skipped, and every other job that the change's scope needs runs and fails at its first step (only `timing` and `docs`
+start their PostgreSQL service before their steps; no job checks out the pull request or installs anything before it
+fails), so no check that carries a job's own name is ever skipped while its tests did not run. The `scope` jobs of
+`test` and `platform-runner` (they read the pull request's file list and test nothing) pass, and a job the scope rules
+out for the change - `timing` without a legacy change, `guest-linux` for Markdown files alone, `docs` for anything
+else - is skipped held or not (07-testing.md section 8):
 
 | Workflow | Deciding job | Held head | Other jobs |
 | --- | --- | --- | --- |
-| `test` | `pytest` (required by `.github/pr-guard.json`) | failure: it runs `always()` and fails when the shards were skipped | `review 1` failure; `timing` failure (runs unless cancelled, fails at once); shards skipped |
+| `test` | `pytest` (required by `.github/pr-guard.json`) | failure: it runs unless cancelled and fails at once when `review 1` did not pass | `review 1` failure; `scope` success; `timing` failure (runs unless cancelled when the legacy suite is in scope, fails at once); shards skipped |
 | `platform-static` | `static` | failure: the step `review 1` is its first step | - |
 | `platform-web` | `web` | failure: the step `review 1` is its first step | - |
-| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; `guest-linux` failure (called with `held`, fails at once); shards skipped |
+| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; `scope` success; `guest-linux` failure (called with `held`, fails at once) for a code change; `docs` failure (fails at once) for Markdown files alone; shards skipped |
 
 The guard's lifecycle (`pr_lifecycle.ci_state`) then reports `CI not green: .github/workflows/test.yml (failure)`,
 `Required CI check not green: .github/workflows/test.yml / pytest` and every failed check: no Ready, no merge signal.
@@ -136,10 +139,10 @@ guard.
   (the release workflow's state, the pull request, its comments), the full guard check only when a comment of the
   author names this head with 0 defects.
 - The checks of a held head are red, not yellow (section 3).
-- A held push still takes runners, each for seconds instead of minutes: `test` 3 jobs (`review 1`, `timing` with its
-  PostgreSQL service, `pytest`), `platform-static` 1, `platform-web` 1, `platform-runner` 3 (`review 1`,
-  `guest-linux`, `combine`; none while `platform-runner` stays disabled, so 5 in all today); a released or unheld head
-  starts the about 20 jobs of section 8 of spec 07 as before.
+- A held push still takes runners, each for seconds instead of minutes: `test` 4 jobs (`review 1`, `scope`, `timing`
+  with its PostgreSQL service when the legacy suite is in scope, `pytest`), `platform-static` 1 and `platform-web` 1
+  where their paths changed, `platform-runner` 4 (`review 1`, `scope`, `guest-linux` or `docs`, `combine`); a released
+  or unheld head starts the jobs its scope needs, at most about 26 (ADR-552, Consequences).
 - Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
   pull request, and every run leaves a check run there (a skipped one for a comment without the review marker): one per
   comment in the repository and 48 a day from the schedule, about 110 a day at the comment rate of 2026-12-06; the tip

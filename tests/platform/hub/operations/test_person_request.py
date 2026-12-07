@@ -91,7 +91,8 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     created = ops.desk.rows(
         "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.create' AND task_id = %s", task
     )
-    assert created == [("main_agent", session, {"origin": "device", "captured": True})]
+    initial = {"urgency": "high", "assignee_id": person.id, "topic_id": None}
+    assert created == [("main_agent", session, {"origin": "device", "captured": True, **initial})]
     signals.wait()
     assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
     # a repetition answers the same task and captures nothing again
