@@ -310,7 +310,7 @@ describe('writing the filters', () => {
       d: { min: 1, max: 5 },
       e: { max: -2 },
       f: { from: '2026-01-01', to: '2026-02-01' },
-      g: { to: '2026-02-01' },
+      // a bound of no form is a problem of the whole range (`checkRange`; saving refuses it, `range_invalid`)
       h: { from: '2026-01-01' },
     });
     // nothing to write: empty or malformed filters, and filters of columns that are no custom field
@@ -537,11 +537,23 @@ describe('loading, saving and deleting', () => {
       { ...BODY, filters: { ...filters, labels: ids(21) } },
       { ...BODY, filters: { ...filters, fields: [options(V1, ...ids(101))] } },
       { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(1001))] } },
-      { ...BODY, filters: { ...filters, fields: [range(V1, '9007199254740993', '')] } },
       { ...BODY, filters: { ...filters, fields: ids(51).map((id) => text(id, 'x')) } },
       { ...BODY, columns: ids(101).map((id) => `field:${id}`) },
     ]) {
       expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('request_invalid');
+    }
+    // a range with a problem (`checkRange`: beyond a safe integer, no form, reversed) is refused as the agent tool
+    // refuses it (`range_invalid`) – never saved emptied or widened
+    for (const view of [
+      { ...BODY, filters: { ...filters, fields: [range(V1, '9007199254740993', '')] } },
+      { ...BODY, filters: { ...filters, fields: [range(V1, '5', '1')] } },
+      { ...BODY, filters: { ...filters, ranges: [{ column: 'number', kind: 'range', min: '0', max: '' }] } },
+      {
+        ...BODY,
+        filters: { ...filters, ranges: [{ column: 'created', kind: 'range', min: '2026-02-01', max: '2026-01-01' }] },
+      },
+    ]) {
+      expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('range_invalid');
     }
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
     // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200)

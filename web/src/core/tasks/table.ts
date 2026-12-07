@@ -114,6 +114,9 @@ export type ColumnFilter =
   | { readonly column: string; readonly kind: 'range'; readonly min: string; readonly max: string }
   | { readonly column: string; readonly kind: 'bool'; readonly value: 'yes' | 'no' | 'empty' };
 
+/** A range filter (`checkRange`). */
+export type RangeFilter = Extract<ColumnFilter, { kind: 'range' }>;
+
 /**
  * Normalized text for a search (the title search and the text filters): NFKC, then the one rule of case and white space
  * of both clients (`folded`) – the agent tool's `search_text` (NFKC, `lower()`, `strip()`), no locale.
@@ -144,24 +147,39 @@ function ranged(value: CellValue, numbers: boolean): number | string | null {
   return isDate(value) ? value : isTime(value) ? localDay(value) : null;
 }
 
+/** Why a range filter does not apply: a bound not of its column's form (`min`, `max`), or the lower bound above the
+ * upper one (`order`) – the agent tool's `range_invalid`. */
+export type RangeProblem = 'min' | 'max' | 'order';
+
+/** What `checkRange` finds: the bounds applied (null when none is set or one is invalid) and the problem. */
+export interface RangeCheck {
+  readonly bounds: readonly [string, string, boolean] | null;
+  readonly problem: RangeProblem | null;
+}
+
 /**
- * The bounds a range filter applies, exactly those a saved view keeps of it (`views.ts`, `rangeBody` and
- * `fieldBody`), so the table shows what the view will show: the number by task numbers (1 or more), creation and last
- * activity by days, a custom field by integers when every bound is empty or an integer, else by its days. A bound that
- * is not of that form (`1.5` of a number input, a partly typed day) counts as empty; null when no bound is left.
+ * The one check of a range filter, with the rules a saved view keeps (`views.ts`) and the agent tool's
+ * (`parse_range`, `field_filter`): the number by task numbers (an integer, 1 or more), creation and last activity by
+ * days `YYYY-MM-DD`, a custom field by safe integers when every bound is empty or an integer, else by its days; the lower
+ * bound not above the upper one. A bound that is not of that form (`1.5`, `0` of the number, a partly typed day) or a
+ * reversed range is a problem the input marks: the filter then narrows nothing – never an emptied or silently widened
+ * result – and a view with it is refused (`range_invalid`).
  */
-function rangeBounds(filter: Extract<ColumnFilter, { kind: 'range' }>): [string, string, boolean] | null {
-  const sides = [stripped(filter.min), stripped(filter.max)];
-  const integer = (side: string) => INTEGER_RE.test(side);
+export function checkRange(filter: RangeFilter): RangeCheck {
+  const [low, high] = [stripped(filter.min), stripped(filter.max)];
   const numbers =
     filter.column === 'number' ||
     (filter.column !== 'created' &&
       filter.column !== 'activity' &&
-      sides.every((side) => side === '' || integer(side)));
-  const kept = (side: string) =>
-    numbers ? integer(side) && (filter.column !== 'number' || Number(side) >= 1) : isDate(side);
-  const [low, high] = sides.map((side) => (kept(side) ? side : ''));
-  return low === '' && high === '' ? null : [low!, high!, numbers];
+      [low, high].every((side) => side === '' || INTEGER_RE.test(side)));
+  const fits = (side: string) =>
+    side === '' ||
+    (numbers
+      ? INTEGER_RE.test(side) && Number.isSafeInteger(Number(side)) && (filter.column !== 'number' || Number(side) >= 1)
+      : isDate(side));
+  const reversed = low !== '' && high !== '' && (numbers ? Number(low) > Number(high) : low > high);
+  const problem: RangeProblem | null = !fits(low) ? 'min' : !fits(high) ? 'max' : reversed ? 'order' : null;
+  return { bounds: problem !== null || (low === '' && high === '') ? null : [low, high, numbers], problem };
 }
 
 /** Whether `value` passes `filter` (an empty filter passes everything). */
@@ -179,7 +197,8 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
       return filter.column === 'labels' ? filter.values.every(wanted) : filter.values.some(wanted);
     }
     case 'range': {
-      const bounds = rangeBounds(filter);
+      // a range with a problem narrows nothing: its input is marked instead (`checkRange`)
+      const { bounds } = checkRange(filter);
       if (bounds === null) return true;
       const [low, high, numbers] = bounds;
       const held = ranged(value, numbers);
@@ -193,15 +212,17 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
   }
 }
 
-/** Whether a filter narrows anything. */
+/** Whether a filter narrows anything, or is kept to be marked (a range with a problem, `checkRange`). */
 export function filterSet(filter: ColumnFilter): boolean {
   switch (filter.kind) {
     case 'text':
       return stripped(filter.text) !== '';
     case 'options':
       return filter.values.length > 0;
-    case 'range':
-      return rangeBounds(filter) !== null;
+    case 'range': {
+      const check = checkRange(filter);
+      return check.bounds !== null || check.problem !== null;
+    }
     default:
       return true;
   }

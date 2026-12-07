@@ -53,6 +53,7 @@ import {
   BUILTIN_COLUMNS,
   type CellValue,
   cellValue,
+  checkRange,
   clampWidth,
   codeRank,
   type ColumnFilter,
@@ -618,19 +619,29 @@ function ColumnFilterInput({
   if (numbered || column === 'created' || column === 'activity' || field?.type === 'date') {
     const range = current?.kind === 'range' ? current : { min: '', max: '' };
     const type = numbered ? 'number' : 'date';
+    // a bound not of its form or a reversed range is marked here and narrows nothing (`checkRange`)
+    const problem = current?.kind === 'range' ? checkRange(current).problem : null;
     return (
-      <div className="flex gap-1">
-        {(['min', 'max'] as const).map((side) => (
-          <input
-            key={side}
-            type={type}
-            className={INPUT}
-            aria-label={t(`ticketing.table.${side}-named`, { name })}
-            value={range[side]}
-            onChange={(event) => set({ column, kind: 'range', ...range, [side]: event.target.value })}
-            data-testid={`${testId}.${side}`}
-          />
-        ))}
+      <div className="flex flex-col gap-1">
+        <div className="flex gap-1">
+          {(['min', 'max'] as const).map((side) => (
+            <input
+              key={side}
+              type={type}
+              className={INPUT}
+              aria-label={t(`ticketing.table.${side}-named`, { name })}
+              aria-invalid={problem === side || problem === 'order' ? true : undefined}
+              value={range[side]}
+              onChange={(event) => set({ column, kind: 'range', ...range, [side]: event.target.value })}
+              data-testid={`${testId}.${side}`}
+            />
+          ))}
+        </div>
+        {problem !== null && (
+          <p className="text-xs text-red-800" role="alert" data-testid={`${testId}.invalid`} data-problem={problem}>
+            {t(problem === 'order' ? 'ticketing.filters.range-reversed' : 'ticketing.filters.range-invalid')}
+          </p>
+        )}
       </div>
     );
   }

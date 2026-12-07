@@ -126,6 +126,7 @@ EMPTY_NAMES: dict[str, dict[str, Any]] = {"people": {}, "labels": {}, "fields": 
 RANKS: dict[str, tuple[str, ...]] = {"urgency": tickets.URGENCIES, "status": tickets.STATUSES}
 """Columns of codes sorted in their order (low before urgent, todo before completed), not by their text."""
 RANGE = ".."
+INTEGER_BOUND = re.compile(r"[+-]?[0-9]+")
 ROW_KEYS = {
     "number": "number",
     "title": "title",
@@ -324,10 +325,11 @@ def _bounds(spec: str, parse: Any) -> dict[str, Any]:
 
 
 def _integer(text: str) -> int:
-    try:
-        value = int(text)
-    except ValueError:
-        raise invalid("field_filter_invalid") from None
+    """An integer bound of a field filter: ASCII digits with an optional sign (the web's `checkRange`; never `1_000`
+    or other digits `int` takes), within the bounds of a stored integer."""
+    if INTEGER_BOUND.fullmatch(text) is None:
+        raise invalid("field_filter_invalid")
+    value = int(text)
     if not customfields.fits({"type": "integer"}, value):
         raise invalid("field_filter_invalid")
     return value
@@ -370,6 +372,9 @@ def field_filter(field: Mapping[str, Any], spec: str) -> dict[str, Any]:
     kind = field["type"]
     if kind in ("integer", "date"):
         bounds = _bounds(spec, _integer if kind == "integer" else _date)
+        # the lower bound above the upper one is refused, as `parse_range` and the web (`checkRange`) do
+        if bounds["low"] is not None and bounds["high"] is not None and bounds["low"] > bounds["high"]:
+            raise invalid("range_invalid")
         names = ("min", "max") if kind == "integer" else ("from", "to")
         pairs = zip(names, (bounds["low"], bounds["high"]), strict=True)
         return {name: value for name, value in pairs if value is not None}

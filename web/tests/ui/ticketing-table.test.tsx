@@ -563,6 +563,25 @@ describe('the table view', () => {
     await waitFor(() => expect(rows().map((item) => item.dataset.task)).toEqual([B]));
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '' } });
     await waitFor(() => expect(rows()).toHaveLength(2));
+    // a bound of no form (a task number is 1 or more) or a reversed range is marked at the input and narrows nothing –
+    // never an emptied or silently widened result
+    expect(screen.queryByTestId('table.filter.number.invalid')).toBeNull();
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '0' } });
+    expect(screen.getByTestId('table.filter.number.invalid')).toHaveAttribute('data-problem', 'min');
+    expect(screen.getByTestId('table.filter.number.min')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('table.filter.number.max')).not.toHaveAttribute('aria-invalid');
+    expect(rows()).toHaveLength(2);
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '1' } });
+    expect(screen.getByTestId('table.filter.number.invalid')).toHaveTextContent(
+      'The lower bound is above the upper one',
+    );
+    expect(screen.getByTestId('table.filter.number.max')).toHaveAttribute('aria-invalid', 'true');
+    expect(rows()).toHaveLength(2);
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '' } });
+    expect(screen.queryByTestId('table.filter.number.invalid')).toBeNull();
+    await waitFor(() => expect(rows()).toHaveLength(2));
     // the workgroup by its name
     fireEvent.click(screen.getByTestId('table.filter.workgroup'));
     const option = screen.getByTestId('table.filter.workgroup.option');

@@ -26,7 +26,7 @@ import { collapsedKeys, isGroupBy } from './grouping';
 import { changeOrgEvent, readRefToStart, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
-import { type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
+import { checkRange, type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
 import { GITHUB_ORG_RE, GITHUB_REPO_RE, TOPIC_PAGES } from './tickets';
 import { viewBodyProblem } from './viewcheck';
 
@@ -116,7 +116,6 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isText) : []);
 /** The IDs of a list (every ID of the contract is a UUIDv7, `common.json#/$defs/uuid`; others are left out). */
 const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isUuid7) : []);
-const INTEGER_RE = /^[+-]?\d+$/;
 
 /** The column filter of `fields[id]` of a body (null when it holds nothing the table knows). */
 function fieldFilter(id: string, value: unknown): ColumnFilter | null {
@@ -150,17 +149,19 @@ function rangeFilter(column: string, value: unknown): ColumnFilter | null {
   return min === '' && max === '' ? null : { column, kind: 'range', min, max };
 }
 
-/** The `number`, `created` or `activity` body of a range filter (null when it narrows nothing well-formed). */
+/**
+ * The body of a range filter – of `number`, `created` or `activity`, or of a custom field – by the one check of both
+ * clients (`checkRange`): `min`/`max` for numbers, `from`/`to` for days; null when it narrows nothing. A range with a
+ * problem never gets here: `namedBody` refuses it (`range_invalid`).
+ */
 function rangeBody(filter: ColumnFilter): Record<string, unknown> | null {
   if (filter.kind !== 'range') return null;
-  const [min, max] = [stripped(filter.min), stripped(filter.max)];
-  if (filter.column === 'number') {
-    const ok = (bound: string) => INTEGER_RE.test(bound) && taskNumber(Number(bound));
-    const numbers = { ...(ok(min) && { min: Number(min) }), ...(ok(max) && { max: Number(max) }) };
-    return Object.keys(numbers).length === 0 ? null : numbers;
-  }
-  const dates = { ...(isDate(min) && { from: min }), ...(isDate(max) && { to: max }) };
-  return Object.keys(dates).length === 0 ? null : dates;
+  const { bounds } = checkRange(filter);
+  if (bounds === null) return null;
+  const [low, high, numbers] = bounds;
+  const [lower, upper] = numbers ? ['min', 'max'] : ['from', 'to'];
+  const value = (side: string) => (numbers ? Number(side) : side);
+  return { ...(low !== '' && { [lower]: value(low) }), ...(high !== '' && { [upper]: value(high) }) };
 }
 
 /** The filters of a body (unknown or malformed parts take their default). */
@@ -202,17 +203,9 @@ function fieldBody(filter: ColumnFilter): Record<string, unknown> | null {
       return filter.values.length === 0 ? null : { options: filter.values };
     case 'bool':
       return { bool: filter.value };
-    default: {
-      // a range bound must be a safe integer (`ticket_integer`): a larger one is no number the contract takes, and the
-      // body is refused before it is sealed (`checkedBody`)
-      const [min, max] = [stripped(filter.min), stripped(filter.max)];
-      if ([min, max].every((bound) => bound === '' || INTEGER_RE.test(bound))) {
-        const numbers = { ...(min !== '' && { min: Number(min) }), ...(max !== '' && { max: Number(max) }) };
-        return Object.keys(numbers).length === 0 ? null : numbers;
-      }
-      const dates = { ...(isDate(min) && { from: min }), ...(isDate(max) && { to: max }) };
-      return Object.keys(dates).length === 0 ? null : dates;
-    }
+    default:
+      // integers (safe ones, `ticket_integer`) or days, checked once (`checkRange`)
+      return rangeBody(filter);
   }
 }
 
@@ -384,10 +377,18 @@ function checkedBody(body: ReturnType<typeof viewBody>): ReturnType<typeof viewB
   return body;
 }
 
-/** The body of `view` as written, or `request_invalid` for a name that is not one or a bound the contract refuses. */
+/**
+ * The body of `view` as written, or `request_invalid` for a name that is not one or a bound the contract refuses;
+ * `range_invalid` for a range with a problem (`checkRange`: a bound not of its form, or a reversed range), as the agent
+ * tool refuses it – never saved emptied or widened.
+ */
 function namedBody(view: ViewBody) {
   const name = viewName(view.name);
   if (name === null) throw new SendError('request_invalid');
+  const ranges = [...view.filters.ranges, ...view.filters.fields].flatMap((filter) =>
+    filter.kind === 'range' ? [filter] : [],
+  );
+  if (ranges.some((filter) => checkRange(filter).problem !== null)) throw new SendError('range_invalid');
   return checkedBody(viewBody({ ...view, name }));
 }
 

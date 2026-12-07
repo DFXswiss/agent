@@ -272,6 +272,8 @@ export function valueError(
       return t('ticketing.value.text-invalid');
     case 'request_invalid':
       return t(keys.invalid);
+    case 'range_invalid':
+      return t('ticketing.filters.range-invalid');
     default:
       return t(keys.failed, { reason: title(code) });
   }

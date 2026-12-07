@@ -13,6 +13,8 @@
   "views.order-not-kept": "A view keeps no order by consumption: it is saved with the latest activity first.",
   "filters.active": "Filters of the table:",
   "filters.range": "{min} – {max}",
+  "filters.range-invalid": "A bound of the range is not valid (a whole number, a task number from 1, or a day YYYY-MM-DD); the filter is not applied.",
+  "filters.range-reversed": "The lower bound is above the upper one; the filter is not applied.",
   "filters.text": "“{text}”",
   "filters.open": "…",
   "filters.clear": "Clear",

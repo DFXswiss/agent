@@ -9,10 +9,12 @@ import { clientFiltered, overview, type OverviewQuery } from '../../../src/core/
 import {
   BUILTIN_COLUMNS,
   cellValue,
+  checkRange,
   clampWidth,
   codeRank,
   compareKeys,
   type ColumnFilter,
+  type RangeFilter,
   DEFAULT_CONFIG,
   DEFAULT_COLUMNS,
   fieldColumn,
@@ -132,7 +134,7 @@ describe('cellValue', () => {
 describe('filters', () => {
   const text = (value: string): ColumnFilter => ({ column: 'title', kind: 'text', text: value });
   const options = (...values: string[]): ColumnFilter => ({ column: 'labels', kind: 'options', values });
-  const range = (min: string, max: string): ColumnFilter => ({
+  const range = (min: string, max: string): RangeFilter => ({
     column: 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
     kind: 'range',
     min,
@@ -206,28 +208,43 @@ describe('filters', () => {
     expect(matchesFilter(range(' 2026-01-01 ', ''), '2026-03-01')).toBe(true);
     expect(matchesFilter(range('', '2026-01-31'), '2026-03-01')).toBe(false);
     // a value of another type than the bounds lies in no range (the agent tool's `within`): a text or a date against
-    // numbers, a number or a text that is no day against days; bounds of neither type, or of both mixed, match nothing
+    // numbers, a number or a text that is no day against days
     expect(matchesFilter(range('1', '5'), '3')).toBe(false);
     expect(matchesFilter(range('1', '5'), '2026-03-01')).toBe(false);
     expect(matchesFilter(range('2026-01-01', ''), 20260301)).toBe(false);
     expect(matchesFilter(range('2026-01-01', ''), 'soon')).toBe(false);
-    expect(matchesFilter(range('1', '2026-12-31'), 3)).toBe(false);
-    // the table applies exactly the bounds a saved view keeps (`filtersBody`): a bound of no form counts as empty
-    expect(matchesFilter(range('1.5', ''), 3)).toBe(true);
-    expect(matchesFilter(range('1.5', '5'), 3)).toBe(true);
+    // one check of a range (`checkRange`, the rules of a saved view and of the agent tool): a bound of no form – of
+    // neither type, both types mixed, `1.5`, a partly typed day, beyond a safe integer – or a reversed range is a
+    // problem the input marks; the range then narrows nothing, never an emptied or silently widened result
+    expect(checkRange(range('1', '5'))).toEqual({ bounds: ['1', '5', true], problem: null });
+    expect(checkRange(range(' 2026-01-01 ', ''))).toEqual({ bounds: ['2026-01-01', '', false], problem: null });
+    expect(checkRange(range(' ', ''))).toEqual({ bounds: null, problem: null });
+    expect(checkRange(range('1', '2026-12-31')).problem).toBe('min');
+    expect(checkRange(range('1.5', '')).problem).toBe('min');
+    expect(checkRange(range('', '1.5')).problem).toBe('max');
+    expect(checkRange(range('2026-1', '2026-01-31')).problem).toBe('min');
+    expect(checkRange(range(String(2 ** 53), '')).problem).toBe('min');
+    expect(checkRange(range('5', '1')).problem).toBe('order');
+    expect(checkRange(range('-1', '-1')).problem).toBeNull();
+    expect(checkRange(range('2026-02-01', '2026-01-01')).problem).toBe('order');
+    expect(matchesFilter(range('1', '2026-12-31'), 3)).toBe(true);
     expect(matchesFilter(range('1.5', '5'), 6)).toBe(true);
-    expect(matchesFilter(range('2026-1', '2026-01-31'), '2026-03-01')).toBe(false);
-    expect(matchesFilter(range('2026-1', '2026-01-31'), '2026-01-02')).toBe(true);
+    expect(matchesFilter(range('5', '1'), 3)).toBe(true);
+    expect(matchesFilter(range('2026-1', '2026-01-31'), '2026-03-01')).toBe(true);
     // the task number by task numbers (1 or more), creation and last activity by days only
-    const number = (min: string, max: string): ColumnFilter => ({ column: 'number', kind: 'range', min, max });
-    expect(matchesFilter(number('0', '2'), 1)).toBe(true);
-    expect(matchesFilter(number('0', '2'), 3)).toBe(false);
-    expect(matchesFilter(number('1.5', ''), 7)).toBe(true);
-    expect(matchesFilter(number('2026-01-01', ''), 7)).toBe(true);
-    const activity = (min: string, max: string): ColumnFilter => ({ column: 'activity', kind: 'range', min, max });
+    const number = (min: string, max: string): RangeFilter => ({ column: 'number', kind: 'range', min, max });
+    expect(checkRange(number('0', '2')).problem).toBe('min');
+    expect(checkRange(number('2026-01-01', '')).problem).toBe('min');
+    expect(checkRange(number('1', '0')).problem).toBe('max');
+    expect(checkRange(number('9', '3')).problem).toBe('order');
+    expect(matchesFilter(number('0', '2'), 3)).toBe(true);
+    expect(matchesFilter(number('1', '2'), 3)).toBe(false);
+    const activity = (min: string, max: string): RangeFilter => ({ column: 'activity', kind: 'range', min, max });
+    expect(checkRange(activity('5', '')).problem).toBe('min');
     expect(matchesFilter(activity('5', ''), '2026-11-21T10:00:00.000Z')).toBe(true);
-    expect(filterSet(activity('5', ''))).toBe(false);
-    expect(filterSet(number('0', ''))).toBe(false);
+    // a range with a problem is kept, so its input stays as typed and is marked
+    expect(filterSet(activity('5', ''))).toBe(true);
+    expect(filterSet(number('0', ''))).toBe(true);
     // a time (created, last activity) by its calendar day in the reader's own time zone (`view_date_range`): the whole
     // local day of each bound counts, on either side of local midnight
     const day = (min: string, max: string): ColumnFilter => ({ column: 'created', kind: 'range', min, max });

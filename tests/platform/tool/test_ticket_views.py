@@ -201,12 +201,20 @@ def test_field_filters() -> None:
         (INTEGER, ".."),
         (INTEGER, "x..3"),
         (INTEGER, str(2**60)),
+        # the one form of an integer bound (the web's `checkRange`): no `_` and no digits that are not ASCII
+        (INTEGER, "1_000"),
+        (INTEGER, chr(0xFF11)),
+        (INTEGER, "1e3"),
         (DATE, "2026-02-30"),
         (CHOICE, ";"),
         ({"type": "bool"}, "maybe"),
         ({"type": "text"}, " "),
     ):
         _refused("field_filter_invalid", taskviews.field_filter, field, spec)
+    assert taskviews.field_filter(INTEGER, "-3..+3") == {"min": -3, "max": 3}
+    # a reversed range is refused, as `parse_range` and the web refuse it - never an empty result
+    _refused("range_invalid", taskviews.field_filter, INTEGER, "5..1")
+    _refused("range_invalid", taskviews.field_filter, DATE, "2026-02-01..2026-01-01")
     _refused("option_unknown", taskviews.field_filter, CHOICE, "Other")
 
 
