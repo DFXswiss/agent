@@ -462,6 +462,18 @@
       "group": "runner"
     },
     {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
+      "group": "runner"
+    },
+    {
       "action": "outbox.rejected",
       "group": "outbox"
     },
@@ -1084,6 +1096,10 @@
     {
       "action": "session.recovery_exhausted",
       "group": "session"
+    },
+    {
+      "action": "task.moved",
+      "group": "task"
     },
     {
       "action": "task.model_consent",

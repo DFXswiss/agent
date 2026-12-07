@@ -875,6 +875,10 @@
           ],
           "description": "the lost session this one continues after a device failure (ADR-087 section 3). Absent from older hubs."
         },
+        "cut": {
+          "type": "boolean",
+          "description": "with failover_of (ADR-631 section 6 step 4): failover_of names a session whose turn was cut on a device short of room; this session repeats that turn after a move, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {

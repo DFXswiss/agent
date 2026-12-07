@@ -103,7 +103,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-608: the central conflict watch;
-    # ADR-650: every operation that touched a pull request)
+    # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull request)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -121,6 +121,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-544",
         "CI-02",
         "ADR-608",
+        "ADR-631",
         "ADR-650",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
