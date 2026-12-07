@@ -1,7 +1,7 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
 Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-62](../KONZEPT.md#e-62)): the keeper acts with the identity of the task's operations while the task owner still
+[E-63](../KONZEPT.md#e-63)): the keeper acts with the identity of the task's operations while the task owner still
 writes in the workgroup (`credentials.acting.writing_owner`, skip `no_owner`), not for the person of the last turn;
 amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them

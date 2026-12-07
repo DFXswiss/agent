@@ -1,6 +1,6 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
-Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-62](../KONZEPT.md#e-62)): an
+Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-63](../KONZEPT.md#e-63)): an
 operation uses the task owner's released connection, never the connection of the person who gave the instruction; that
 person is named only in the audit
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).

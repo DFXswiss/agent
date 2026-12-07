@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (fixed limits, one-shot children) and the
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
 decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot"); amended by
-[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-62](../KONZEPT.md#e-62)): the person of a
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-63](../KONZEPT.md#e-63)): the person of a
 child's instruction is kept for the audit only; the child's reads and connections follow its task
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)

@@ -193,7 +193,7 @@ of its assigned workgroups (KM-14), so this is also what it *can* read. KOR-45 l
 workgroup ([ADR-089](adr/089-sessions-read-like-their-human.md): points 1, 2 and 4-6 below are built, way B of point 3
 is not). The key model requires of it:
 
-1. **Rights:** since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) ([E-62](KONZEPT.md#e-62)
+1. **Rights:** since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) ([E-63](KONZEPT.md#e-63)
    point 2C, which replaces "owner ∩ instructing human") a session reads its own workgroup and the organization level
    only, whoever instructs it, evaluated at call time on the verified log (the task owner must still read the
    workgroup). Every other workgroup is `forbidden` alike, so no writer of a task learns through the agent what only
@@ -419,11 +419,11 @@ bearing on keys).
 | [A8](KONZEPT.md#a-8) | A test run's log is encrypted workgroup content of the operation; the VM holds no key. | carried | KM-37 |
 | [A9](KONZEPT.md#a-9) | One throw-away VM per test run. | none | – |
 | [A10](KONZEPT.md#a-10) | Subagents continue: still platform sessions without keys. | carried | KM-23 |
-| [A11](KONZEPT.md#a-11) | Decided by [E-62](KONZEPT.md#e-62) point 2C: a session reads its own workgroup and the organization level only. | carried | [§8](#8-reading-across-workgroups), KM-34 |
+| [A11](KONZEPT.md#a-11) | Decided by [E-63](KONZEPT.md#e-63) point 2C: a session reads its own workgroup and the organization level only. | carried | [§8](#8-reading-across-workgroups), KM-34 |
 | [A12](KONZEPT.md#a-12) | Support is its own principal with a platform role; the device is not support. | carried | KM-33 |
 | [A13](KONZEPT.md#a-13) | Default-workgroup write is a default an admin can lower to read (no rotation: the member still reads). | gap → KOR-55 | KM-32 |
 | [A14](KONZEPT.md#a-14) | No fixed limits. | none | – |
-| [A15](KONZEPT.md#a-15) | As amended by [E-62](KONZEPT.md#e-62): the task owner's own credentials are usable on the session's device (the owner's GitHub connection only where the owner released it to the workgroup): the owner has explicit access to the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
+| [A15](KONZEPT.md#a-15) | As amended by [E-63](KONZEPT.md#e-63): the task owner's own credentials are usable on the session's device (the owner's GitHub connection only where the owner released it to the workgroup): the owner has explicit access to the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
 | [A16](KONZEPT.md#a-16) | Workflow files are not blocked. | none | – |
 | [A17](KONZEPT.md#a-17) | Protected branches. | none | – |
 | [A18](KONZEPT.md#a-18) | Blocked attempts are logged. | none | – |
@@ -523,7 +523,7 @@ decision of the owner ([E-25](KONZEPT.md#e-25)); point 6 built with the orchestr
 
 The requirements of [§8](#8-reading-across-workgroups) points 1, 2 and 4–6 (KM-34); point 3 only after
 [decision D3](#decisions-for-the-orchestrator). Built by KOR-45 with way A ([ADR-089](adr/089-sessions-read-like-their-human.md));
-since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) (E-62 point 2C) no session reads another
+since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) (E-63 point 2C) no session reads another
 workgroup. The read decision is evaluated only by the runner (the hub never evaluates a session read), so its cases
 are a runner test, not a shared vector.
 

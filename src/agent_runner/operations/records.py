@@ -121,7 +121,7 @@ class Operation:
     """The next step of an operation held for repository access (`github_access`, migration 0019, KOR-65)."""
     actor_id: str | None
     """The acting user stamped at the receipt (`credentials.acting`): the person the audit names as `triggered_by`;
-    it decides nothing (KONZEPT E-62, ADR-636). None: nobody known."""
+    it decides nothing (KONZEPT E-63, ADR-636). None: nobody known."""
     actor_typed: bool
     """The turn the operation came from was typed into the pane (stamped at the receipt, migration
     `0073_operation_actor_typed`): `actor_id` is then the attached writer, a guess for the audit (ADR-636 point 5)."""
