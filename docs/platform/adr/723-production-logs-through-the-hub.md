@@ -65,8 +65,10 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   `start` at most 30 days back - the store keeps 30 days); `limit` 1-1000 (default 100); `direction` `backward`
   (default) or `forward`; `step` 1-3600 s. The runner checks them formally (`params_invalid` with pointers); the hub
   checks them again (`agent_hub.loki.params`), because it does not trust a device and cannot import the runner.
-- The request: `GET {url}/loki/api/v1/query_range` with Basic authentication, 20 s timeout (below the runner's 30 s
-  for its request to the hub), no redirects. There is no other path and no other method.
+- The request: `GET {url}/loki/api/v1/query_range` with Basic authentication, no redirects, one total deadline of
+  20 s (below the runner's 30 s for its request to the hub), the answer read as a stream of at most 16 MiB (beyond:
+  `upstream_error` asking for a narrower query). Parsing and shaping run in a worker thread, never on the hub's event
+  loop. There is no other path and no other method.
 - The result `{result_type, entries: [{ts, labels, line}], series: [{labels, values}], rows_total, truncated}`: the
   streams merged and ordered by time in the requested direction (each line cut to 2000 characters, at most `limit`),
   or the series of a metric query; at most 200 KiB.
@@ -85,11 +87,14 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
   (`GET /v1/workgroups/{wg}/logs`, the web's "Production logs" section) - the same audience that reads the task
   histories with the results. An attempt runs once (`(operation_id, attempt)`).
-- **Audit** `loki.read` (actor the session, on behalf of the person of its turn; target the operation): the attempt,
-  the outcome, the task owner and for an attempt that went to the store the time range, its length, the limit, the
-  direction, the number of entries and the SHA-256 of the query text, which binds the chained row to the record. The
-  audit chain stays metadata only (02-data-model.md section 2.9): the text lives in the record. Refusals of the hub
-  are audited with result `denied`.
+- **Audit** `loki.read` (actor the session, on behalf of the person of its turn; target the operation), twice per
+  admitted attempt: as it starts, in the same transaction that stores the record (outcome `started`, the time range,
+  its length, the limit, the direction and the SHA-256 of the query text, which binds the chained row to the record),
+  so a query that ran is in the chain also when the hub stops before it ends; and as it ends (the outcome and the
+  number of entries). The audit chain stays metadata only (02-data-model.md section 2.9): the text lives in the
+  record. Refusals of the hub are audited once with result `denied` and the refusal's code. The runner maps a refusal
+  of the hub's endpoint itself (`404` for an operation the hub does not know, `400`, `403`) to `upstream_error`, not
+  retried; `429`/`5xx` and transport errors to `hub_unreachable`, retried.
 - **Pass-through.** The hub holds a result only in the memory of the request that relays it: no table, cache, log
   line, metric label or error text receives it. The session's history keeps it sealed under the workgroup key like
   every result (04-crypto.md section 4.3).
