@@ -1,0 +1,621 @@
+"""The wipe of a closed task from this device (ADR-724, 05-runner.md section 6.8).
+
+When the hub's desired state names a task closed (`task_closed: true`, the flag ADR-080 section 5 already uses to
+delete the task's work VMs), the device removes everything the task left here, once nothing of it still runs and
+nothing of it is still owed to the hub. The encrypted history on the hub (events, checkpoints, logs) is not touched.
+
+**Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0074_task_wipe`) and drops the
+row of a task the desired state lists again as open (reopened: its next session runs as usual). The desired state
+lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
+without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
+for the state of up to `SWEEP_BATCH` tasks the device still holds sessions or checkpoints of, none of them listed and
+none recorded, in turn by task ID. `closed` records the task, and so does `gone` - the hub does not let the device read
+it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
+longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
+ended before the close, a device unassigned from the workgroup, and the tasks closed before this change.
+
+**Preconditions** (`GATES`, checked before every attempt and again inside the deleting transaction). The wipe waits
+(`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
+(`listed`), while one of its sessions has not ended, while one of its work, browser or test VMs, a workgroup VM made
+for it (ADR-112) or a dedicated Mac is live, while one of its operations runs, while a context checkpoint of it is due
+or not uploaded, while usage of its sessions is not written to the outbox, and while a pull-request link or
+involvement of its operations is not registered at the hub. Ending those is the work of the existing paths (the
+reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint and its upload run, the
+registrations retry); the wipe only waits for them. A precondition that still holds `HOLD_MAX_S` after the device first
+saw the task closed counts as a failed attempt (`held_<gate>`).
+
+**What goes**, in this order, so a failure leaves the IDs the next attempt needs:
+
+1. The task's IDs (`collect`): the task, its sessions (every session row of the task and every session a row of the
+   task names), its operations, its checkpoints and logs (`runner.context_object`) and its events (prompts, read
+   events, operation results, platform prompts), and the workgroup VM each session ran on.
+2. The session directories in the guests of those workgroup VMs (`purge`, `taskwipe.guest`).
+3. Every entry directly below each root (`<home>/tmp/`, the per-operation scratch, and `<home>/contexts/`, the
+   checkpoint cache) whose name holds one of the IDs (`remove_files`), counted (paths, bytes) before it is removed and
+   checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. This runs in the bulk-file
+   pool (`bulkio.run`), never on the event loop.
+4. In one transaction: every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of
+   whose `uuid` columns, or `text` columns named `*_id` or `*_key`, holds one of the IDs (`delete_rows`; the table list
+   is read from the catalog, so a table added later is covered without a change here); the row of `task_wipe`; and the
+   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`,
+   `guest_left`, `attempts`, `reason` null) - never a path, a name or content.
+
+**Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
+(`reason`: the runner error code, the error number's name or `error`), `attempts` grows and the next attempt waits
+`RETRY_S * 2^(attempts-1)`, at most `RETRY_MAX_S`. Each failed attempt is loud: the log line `runner.alert
+task_wipe_failed task_id=… attempts=… reason=…`, the device counter `agent_runner_device_task_wipe_failures_total`
+(`stats`, alert rule `agent-runner-task-wipe-failed`) and, for the first failure and for each new reason, the audit
+`runner.task_wiped` with result `failed`. It is retried until it succeeds.
+
+**What stays** (ADR-724 section 4): the outbox items already written (sealed; the retention task deletes each an hour
+after the hub acknowledged it), events held for a newer key epoch (`outbox_held`: never touched, they still have to
+reach the hub; the same retention once pushed), the content-addressed blob store and git trees shared by every task of
+a repository (`contexts.gitpart`, `contexts.gittree`, bounded by their own retention), the GitHub archives
+(`<home>/github-archives`, `github.archives`: one kept tarball per token, repository and commit, shared by every task
+that reads that commit with that token and trimmed least recently used at 8 GiB - no record says which task used one),
+the daemon log (IDs and codes only, rotated) and the session directories of a guest that does not know the
+purge yet or whose VM is stopped (`guest_left`; ADR-539 removes them within an hour of their final state on the guest's
+next run, at the latest after seven days).
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import re
+import shutil
+import stat
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from psycopg import AsyncConnection, sql
+from psycopg.rows import dict_row
+
+from agent_runner import bulkio
+from agent_runner.errors import RunnerError
+
+ACTION = "runner.task_wiped"
+STATS_ATTRIBUTE = "task_wipe_stats"
+WAIT_S = 30.0
+"""How often a waiting wipe checks its preconditions again (the reconcile period)."""
+RETRY_S = 30.0
+RETRY_MAX_S = 3600.0
+HOLD_MAX_S = 86_400.0
+"""A precondition that holds this long after the device first saw the task closed is a failed attempt."""
+SKIPPED_TABLES = frozenset({"task_wipe", "schema_version", "outbox_held"})
+"""Never touched by the wipe: its own record, the migrations, and the sealed items held for a newer key epoch, which
+must still reach the hub (they leave with the outbox's retention once pushed)."""
+SWEEP_S = 600.0
+"""How often the device asks the hub for the state of the tasks it holds rows of without a listed session."""
+SWEEP_BATCH = 20
+"""How many such tasks one sweep asks about (in turn, by task ID)."""
+STATES = frozenset({"closed", "gone", "open"})
+"""The answers of a sweep's question: closed, gone (the device does not read the task: unassigned from its workgroup,
+or the task does not exist) or open; None while the hub cannot be asked."""
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+_SESSIONS = "(SELECT id FROM runner.session WHERE task_id = %(task)s)"
+_OPERATIONS = "(SELECT id FROM runner.operation WHERE task_id = %(task)s)"
+GATES: tuple[tuple[str, str], ...] = (
+    ("session", "SELECT 1 FROM runner.session WHERE task_id = %(task)s AND state NOT IN ('stopped', 'failed')"),
+    ("workvm", "SELECT 1 FROM runner.workvm WHERE task_id = %(task)s AND state <> 'deleted'"),
+    ("vm", "SELECT 1 FROM runner.vm WHERE dedicated_task_id = %(task)s AND state <> 'deleted'"),
+    ("browser", "SELECT 1 FROM runner.browser_session WHERE task_id = %(task)s AND state = 'open'"),
+    ("test_run", "SELECT 1 FROM runner.test_run WHERE task_id = %(task)s AND state = 'running'"),
+    (
+        "mac",
+        # released and followed by an erase its source confirmed (`mac.records.erased_since_use`)
+        "SELECT 1 FROM runner.mac m WHERE m.task_id = %(task)s AND (m.state <> 'released' OR NOT EXISTS"
+        " (SELECT 1 FROM runner.mac_erase e WHERE e.box_id = m.box_id AND e.confirmed_at IS NOT NULL"
+        " AND e.started_at >= m.released_at))",
+    ),
+    (
+        "operation",
+        "SELECT 1 FROM runner.operation WHERE task_id = %(task)s AND state IN ('received', 'accepted', 'executing')",
+    ),
+    ("checkpoint", "SELECT 1 FROM runner.context_session WHERE task_id = %(task)s AND due_at IS NOT NULL"),
+    ("upload", "SELECT 1 FROM runner.context_object WHERE task_id = %(task)s AND state = 'sealed'"),
+    ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
+    ("pr_link", f"SELECT 1 FROM runner.context_pr_link WHERE state = 'pending' AND operation_id IN {_OPERATIONS}"),
+    (
+        "pr_involvement",
+        f"SELECT 1 FROM runner.context_pr_involvement WHERE state = 'pending' AND operation_id IN {_OPERATIONS}",
+    ),
+)
+"""The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
+
+
+class WipeFailed(Exception):
+    """An attempt that cannot finish; `reason` is a closed code."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _Held(Exception):
+    def __init__(self, gate: str) -> None:
+        super().__init__(gate)
+        self.gate = gate
+
+
+class _Forgotten(Exception):
+    """The task's row went while the attempt ran (it was reopened): nothing is deleted from the store."""
+
+
+@dataclass(frozen=True)
+class Ids:
+    """The IDs of one task on this device (module docstring, step 1)."""
+
+    task: str
+    sessions: frozenset[str] = frozenset()
+    operations: frozenset[str] = frozenset()
+    objects: frozenset[str] = frozenset()
+    events: frozenset[str] = frozenset()
+    vms: tuple[tuple[str, str], ...] = ()
+    """`(session ID, VM ID)` of each session of the task that ran on a workgroup VM."""
+
+    @property
+    def all(self) -> frozenset[str]:
+        return frozenset({self.task}) | self.sessions | self.operations | self.objects | self.events
+
+    def union(self, other: Ids) -> Ids:
+        return Ids(
+            task=self.task,
+            sessions=self.sessions | other.sessions,
+            operations=self.operations | other.operations,
+            objects=self.objects | other.objects,
+            events=self.events | other.events,
+            vms=tuple(sorted(set(self.vms) | set(other.vms))),
+        )
+
+
+@dataclass(frozen=True)
+class Row:
+    task_id: str
+    closed_at: datetime
+    state: str
+    reason: str | None
+    attempts: int
+    next_at: datetime
+
+
+@dataclass
+class Stats:
+    """What the wipes of this daemon did; `failures` feeds `agent_runner_device_task_wipe_failures_total`."""
+
+    wiped: int = 0
+    failures: int = 0
+
+
+def stats(context: Any) -> Stats:
+    """The wipe counts of this daemon (created on first use)."""
+    found = vars(context).get(STATS_ATTRIBUTE)
+    if isinstance(found, Stats):
+        return found
+    created = Stats()
+    vars(context)[STATS_ATTRIBUTE] = created
+    return created
+
+
+def failures_total(context: Any, _dropped: int) -> int:
+    """`agent_runner_device_task_wipe_failures_total` (`metrics.counters`)."""
+    return stats(context).failures
+
+
+def code_of(exc: BaseException) -> str:
+    """A closed code for a failed attempt: the runner error code, the error number's name or `error`."""
+    if isinstance(exc, WipeFailed):
+        return exc.reason
+    if isinstance(exc, RunnerError) and _CODE_RE.fullmatch(exc.code):
+        return exc.code
+    number = exc.errno if isinstance(exc, OSError) else None
+    return errno.errorcode[number].lower() if number in errno.errorcode and number is not None else "error"
+
+
+# -- the IDs ---------------------------------------------------------------------------------------------------------
+
+
+async def columns(conn: AsyncConnection[Any]) -> dict[str, dict[str, str]]:
+    """`{table: {column: data type}}` of every base table of the schema `runner`."""
+    cursor = await conn.execute(
+        "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c"
+        " JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name"
+        " WHERE c.table_schema = 'runner' AND t.table_type = 'BASE TABLE' ORDER BY c.table_name, c.ordinal_position"
+    )
+    found: dict[str, dict[str, str]] = {}
+    for table, column, kind in await cursor.fetchall():
+        found.setdefault(str(table), {})[str(column)] = str(kind)
+    return found
+
+
+async def _texts(conn: AsyncConnection[Any], query: sql.Composed | str, params: Mapping[str, Any]) -> set[str]:
+    cursor = await conn.execute(query, params)
+    return {str(row[0]) for row in await cursor.fetchall() if row[0] is not None}
+
+
+def _with(tables: Mapping[str, Mapping[str, str]], *names: str) -> list[str]:
+    """The tables that have every column of `names` as `uuid`."""
+    return [table for table, cols in tables.items() if all(cols.get(name) == "uuid" for name in names)]
+
+
+async def collect(conn: AsyncConnection[Any], task_id: str) -> Ids:
+    """The IDs of the task on this device (module docstring, step 1)."""
+    tables = await columns(conn)
+    params: dict[str, Any] = {"task": task_id}
+    sessions = await _texts(conn, "SELECT id FROM runner.session WHERE task_id = %(task)s", params)
+    for table in _with(tables, "task_id", "session_id"):
+        query = sql.SQL("SELECT session_id FROM runner.{} WHERE task_id = %(task)s").format(sql.Identifier(table))
+        sessions |= await _texts(conn, query, params)
+    params["sessions"] = sorted(sessions)
+    of_task = "task_id = %(task)s OR session_id = ANY(%(sessions)s::uuid[])"
+    operations = await _texts(conn, f"SELECT id FROM runner.operation WHERE {of_task}", params)
+    for table in _with(tables, "task_id", "operation_id"):
+        query = sql.SQL("SELECT operation_id FROM runner.{} WHERE task_id = %(task)s").format(sql.Identifier(table))
+        operations |= await _texts(conn, query, params)
+    params["operations"] = sorted(operations)
+    objects = await _texts(conn, f"SELECT object_id FROM runner.context_object WHERE {of_task}", params)
+    events: set[str] = set()
+    for text in (
+        "SELECT event_id FROM runner.prompt_event WHERE task_id = %(task)s",
+        f"SELECT event_id FROM runner.prompt_delivery WHERE {of_task}",
+        "SELECT event_id FROM runner.read_event WHERE task_id = %(task)s",
+        "SELECT event_id FROM runner.operation_result WHERE operation_id = ANY(%(operations)s::uuid[])",
+        "SELECT result_event_id FROM runner.operation WHERE id = ANY(%(operations)s::uuid[])",
+        "SELECT prompt_id FROM runner.platform_prompt WHERE session_id = ANY(%(sessions)s::uuid[])",
+    ):
+        events |= await _texts(conn, text, params)
+    cursor = await conn.execute(
+        "SELECT id::text, vm_id FROM runner.session WHERE task_id = %(task)s AND vm_id IS NOT NULL ORDER BY id", params
+    )
+    vms = tuple((str(row[0]), str(row[1])) for row in await cursor.fetchall())
+    return Ids(
+        task=task_id,
+        sessions=frozenset(sessions),
+        operations=frozenset(operations),
+        objects=frozenset(objects),
+        events=frozenset(events),
+        vms=vms,
+    )
+
+
+# -- the store -------------------------------------------------------------------------------------------------------
+
+
+def _id_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The columns of a table that can hold an ID of a task (module docstring, step 4)."""
+    return [
+        (name, kind)
+        for name, kind in cols.items()
+        if kind == "uuid" or (kind == "text" and (name.endswith("_id") or name.endswith("_key")))
+    ]
+
+
+def naming(table: str, cols: Mapping[str, str]) -> sql.Composed | None:
+    """`FROM runner.<table> WHERE <one of its ID columns holds one of %(ids)s>`, None for a table without one."""
+    found = _id_columns(cols)
+    if not found:
+        return None
+    predicate = sql.SQL(" OR ").join(
+        sql.SQL("{} = ANY(%(ids)s::{}[])").format(sql.Identifier(name), sql.SQL(kind)) for name, kind in found
+    )
+    return sql.SQL("FROM runner.{} WHERE ").format(sql.Identifier(table)) + predicate
+
+
+async def referencing_first(conn: AsyncConnection[Any], tables: Iterable[str]) -> list[str]:
+    """`tables` ordered so that a table comes before every table it references (foreign keys of the schema
+    `runner`): a cascade then never deletes rows the count of their own table's statement would miss."""
+    cursor = await conn.execute(
+        "SELECT t.relname, r.relname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid"
+        " JOIN pg_class r ON r.oid = c.confrelid JOIN pg_namespace n ON n.oid = t.relnamespace"
+        " WHERE n.nspname = 'runner' AND c.contype = 'f'"
+    )
+    edges = {(str(child), str(parent)) for child, parent in await cursor.fetchall()}
+    remaining = set(tables)
+    order: list[str] = []
+    while remaining:
+        free = {table for table in remaining if not any(c in remaining and c != p for c, p in edges if p == table)}
+        ready = sorted(free) or sorted(remaining)  # a cycle of references takes any order
+        order += ready
+        remaining -= set(ready)
+    return order
+
+
+async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str]) -> int:
+    """Delete every row of the schema `runner` that names one of `ids` (module docstring, step 4); the row count."""
+    params = {"ids": sorted(ids)}
+    # an ended erase keeps its box's record; only its link to the task's Mac goes
+    await conn.execute(
+        "UPDATE runner.mac_erase SET mac_id = NULL WHERE mac_id IN"
+        " (SELECT id FROM runner.mac WHERE task_id = ANY(%(ids)s::uuid[]))",
+        params,
+    )
+    tables = await columns(conn)
+    total = 0
+    for table in await referencing_first(conn, tables):
+        found = None if table in SKIPPED_TABLES else naming(table, tables[table])
+        if found is None:
+            continue
+        cursor = await conn.execute(sql.SQL("DELETE ") + found, params)
+        total += cursor.rowcount
+    return total
+
+
+async def rows_naming(conn: AsyncConnection[Any], ids: Iterable[str]) -> dict[str, int]:
+    """`{table: rows}` of the tables with rows that name one of `ids` (the check of the tests and of `doctor`)."""
+    params = {"ids": sorted(ids)}
+    found: dict[str, int] = {}
+    for table, cols in (await columns(conn)).items():
+        query = naming(table, cols)
+        if query is None:
+            continue
+        cursor = await conn.execute(sql.SQL("SELECT count(*) ") + query, params)
+        row = await cursor.fetchone()
+        if row is not None and row[0]:
+            found[table] = int(row[0])
+    return found
+
+
+# -- the files -------------------------------------------------------------------------------------------------------
+
+
+def _entries(root: Path) -> list[os.DirEntry[str]]:
+    try:
+        with os.scandir(root) as found:
+            return list(found)
+    except FileNotFoundError:
+        return []
+
+
+def _named(name: str, ids: frozenset[str]) -> bool:
+    return not ids.isdisjoint(_UUID_RE.findall(name))
+
+
+def _measure(entry: os.DirEntry[str]) -> tuple[int, int]:
+    """(paths, bytes) of an entry and, for a directory, everything below it (links are counted, never followed)."""
+    if not entry.is_dir(follow_symlinks=False):
+        return 1, entry.stat(follow_symlinks=False).st_size
+    paths, size = 1, 0
+    for parent, dirs, files in os.walk(entry.path):
+        for name in (*dirs, *files):
+            info = os.lstat(os.path.join(parent, name))
+            paths += 1
+            size += 0 if stat.S_ISDIR(info.st_mode) else info.st_size
+    return paths, size
+
+
+def remove_files(roots: Sequence[Path], ids: frozenset[str]) -> tuple[int, int]:
+    """Remove each entry directly below `roots` whose name holds one of `ids`; (paths, bytes) removed. A failure
+    raises (`OSError`); runs in the bulk-file pool."""
+    paths = size = 0
+    for root in roots:
+        for entry in _entries(root):
+            if not _named(entry.name, ids):
+                continue
+            count, total = _measure(entry)
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path)
+            else:
+                os.unlink(entry.path)
+            paths += count
+            size += total
+    return paths, size
+
+
+def files_naming(roots: Sequence[Path], ids: frozenset[str]) -> list[str]:
+    """The entries directly below `roots` whose name holds one of `ids` (the check after `remove_files`)."""
+    return [entry.path for root in roots for entry in _entries(root) if _named(entry.name, ids)]
+
+
+# -- the wiper -------------------------------------------------------------------------------------------------------
+
+Enqueue = Callable[[AsyncConnection[Any], str, Mapping[str, object]], Awaitable[int]]
+Purge = Callable[[Sequence[tuple[str, str]]], Awaitable[tuple[int, int]]]
+Ask = Callable[[str], Awaitable[str | None]]
+"""The state of a task at the hub: one of `STATES`, None while it cannot be told (`taskwipe.hubstate.task_state`)."""
+
+
+def audit_body(task_id: str, result: str, detail: Mapping[str, object]) -> dict[str, object]:
+    """The outbox item `audit` `runner.task_wiped` (counts and a closed code only)."""
+    return {
+        "action": ACTION,
+        "result": result,
+        "task_id": task_id,
+        "target_kind": "task",
+        "target_id": task_id,
+        "detail": dict(detail),
+    }
+
+
+def retry_delay(attempts: int) -> float:
+    """The wait before the next attempt after `attempts` failed ones."""
+    return min(RETRY_S * float(1 << min(max(attempts - 1, 0), 20)), RETRY_MAX_S)
+
+
+class Wiper:
+    """The wipes of one daemon (module docstring)."""
+
+    def __init__(
+        self,
+        *,
+        pool: Any,
+        enqueue: Enqueue,
+        roots: Sequence[Path],
+        purge: Purge,
+        wall: Callable[[], float],
+        log: Any,
+        stats: Stats,
+    ) -> None:
+        self.pool = pool
+        self.enqueue = enqueue
+        self.roots = tuple(roots)
+        self.purge = purge
+        self.wall = wall
+        self.log = log
+        self.stats = stats
+        self.swept_at: float | None = None
+        self.cursor = ""
+        """The last task ID a full sweep batch reached: the next sweep goes on after it ("" from the start)."""
+
+    def now(self) -> datetime:
+        return datetime.fromtimestamp(self.wall(), UTC)
+
+    def line(self, text: str) -> None:
+        self.log.write(f"{text}\n")
+        self.log.flush()
+
+    async def note(self, closed: Sequence[str], reopened: Iterable[str]) -> None:
+        """Record the closed tasks; forget the wipe of a task listed open again."""
+        now = self.now()
+        async with self.pool.connection() as conn, conn.transaction():
+            for task_id in closed:
+                cursor = await conn.execute(
+                    "INSERT INTO runner.task_wipe (task_id, closed_at, next_at) VALUES (%s, %s, %s)"
+                    " ON CONFLICT (task_id) DO NOTHING",
+                    (task_id, now, now),
+                )
+                if cursor.rowcount:
+                    self.line(f"runner.task_wipe noted task_id={task_id}")
+            cursor = await conn.execute(
+                "DELETE FROM runner.task_wipe WHERE task_id = ANY(%s::uuid[]) RETURNING task_id::text",
+                (sorted(reopened),),
+            )
+            for (task_id,) in await cursor.fetchall():
+                self.line(f"runner.task_wipe reopened task_id={task_id}")
+
+    async def due(self, limit: int) -> list[Row]:
+        async with self.pool.connection() as conn:
+            cursor = conn.cursor(row_factory=dict_row)
+            await cursor.execute(
+                "SELECT task_id::text, closed_at, state, reason, attempts, next_at FROM runner.task_wipe"
+                " WHERE next_at <= %s ORDER BY next_at, task_id LIMIT %s",
+                (self.now(), limit),
+            )
+            return [Row(**row) for row in await cursor.fetchall()]
+
+    async def sweep(self, listed: frozenset[str], ask: Ask) -> list[str]:
+        """Ask the hub for the state of the tasks held here without a listed session and record those that are closed
+        or gone (module docstring); at most every `SWEEP_S`. Returns the recorded tasks."""
+        now = self.wall()
+        if self.swept_at is not None and now - self.swept_at < SWEEP_S:
+            return []
+        self.swept_at = now
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT held.task FROM (SELECT task_id::text AS task FROM runner.session UNION"
+                " SELECT task_id::text FROM runner.context_object) held WHERE held.task <> ALL(%s::text[])"
+                " AND held.task > %s"
+                " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id::text = held.task)"
+                " ORDER BY held.task LIMIT %s",
+                (sorted(listed), self.cursor, SWEEP_BATCH),
+            )
+            found = [str(row[0]) for row in await cursor.fetchall()]
+        self.cursor = found[-1] if len(found) == SWEEP_BATCH else ""
+        recorded: list[str] = []
+        for task_id in found:
+            state = await ask(task_id)
+            if state in ("closed", "gone"):
+                self.line(f"runner.task_wipe learned task_id={task_id} state={state}")
+                recorded.append(task_id)
+        await self.note(recorded, [])
+        return recorded
+
+    async def gate(self, conn: AsyncConnection[Any], task_id: str) -> str | None:
+        """The first precondition that holds for the task, None when none does."""
+        for name, query in GATES:
+            cursor = await conn.execute(query + " LIMIT 1", {"task": task_id})
+            if await cursor.fetchone() is not None:
+                return name
+        return None
+
+    async def attempt(self, row: Row, listed: frozenset[str]) -> str:
+        """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile)."""
+        try:
+            if row.task_id in listed:
+                raise _Held("listed")
+            async with self.pool.connection() as conn:
+                held = await self.gate(conn, row.task_id)
+            if held is not None:
+                raise _Held(held)
+            await self._wipe(row)
+        except _Held as wait:
+            if (self.now() - row.closed_at).total_seconds() < HOLD_MAX_S:
+                await self._wait(row, wait.gate)
+                return "waiting"
+            await self._fail(row, f"held_{wait.gate}")
+            return "failed"
+        except _Forgotten:
+            return "reopened"
+        except Exception as exc:
+            await self._fail(row, code_of(exc))
+            return "failed"
+        return "done"
+
+    async def _wipe(self, row: Row) -> None:
+        task_id = row.task_id
+        async with self.pool.connection() as conn:
+            ids = await collect(conn, task_id)
+        guest, guest_left = await self.purge(ids.vms)
+        paths, size = await bulkio.run(remove_files, self.roots, ids.all)
+        if await bulkio.run(files_naming, self.roots, ids.all):
+            raise WipeFailed("files_left")
+        async with self.pool.connection() as conn, conn.transaction():
+            cursor = await conn.execute("SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,))
+            if await cursor.fetchone() is None:
+                raise _Forgotten
+            held = await self.gate(conn, task_id)
+            if held is not None:
+                raise _Held(held)
+            ids = ids.union(await collect(conn, task_id))
+            rows = await delete_rows(conn, ids.all)
+            await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
+            detail = {
+                "rows": rows,
+                "entries": paths,
+                "bytes": size,
+                "guest": guest,
+                "guest_left": guest_left,
+                "attempts": row.attempts + 1,
+                "reason": None,
+            }
+            await self.enqueue(conn, "audit", audit_body(task_id, "ok", detail))
+        self.stats.wiped += 1
+        self.line(
+            f"runner.task_wipe done task_id={task_id} rows={rows} entries={paths} bytes={size} guest={guest}"
+            f" guest_left={guest_left} attempts={row.attempts + 1}"
+        )
+
+    async def _wait(self, row: Row, gate: str) -> None:
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE runner.task_wipe SET state = 'waiting', reason = %s, next_at = %s WHERE task_id = %s",
+                (gate, self.now() + timedelta(seconds=WAIT_S), row.task_id),
+            )
+        if (row.state, row.reason) != ("waiting", gate):
+            self.line(f"runner.task_wipe waiting task_id={row.task_id} reason={gate}")
+
+    async def _fail(self, row: Row, reason: str) -> None:
+        attempts = row.attempts + 1
+        async with self.pool.connection() as conn, conn.transaction():
+            cursor = await conn.execute(
+                "UPDATE runner.task_wipe SET state = 'failed', reason = %s, attempts = %s, next_at = %s"
+                " WHERE task_id = %s",
+                (reason, attempts, self.now() + timedelta(seconds=retry_delay(attempts)), row.task_id),
+            )
+            if cursor.rowcount and (row.state, row.reason) != ("failed", reason):
+                detail = {
+                    "rows": 0,
+                    "entries": 0,
+                    "bytes": 0,
+                    "guest": 0,
+                    "guest_left": 0,
+                    "attempts": attempts,
+                    "reason": reason,
+                }
+                await self.enqueue(conn, "audit", audit_body(row.task_id, "failed", detail))
+        self.stats.failures += 1
+        self.line(f"runner.alert task_wipe_failed task_id={row.task_id} attempts={attempts} reason={reason}")
