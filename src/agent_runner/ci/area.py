@@ -631,7 +631,8 @@ class Area:
             "queued_at": queued_at,
             "started_at": None if found is None else found.started,
             "ended_at": ended,
-            "duration_ms": found.duration_ms if found is not None and found.started is not None else None,
+            # an open check has no duration yet (a report is not repeated while it runs)
+            "duration_ms": found.duration_ms if found is not None and found.started is not None and final else None,
             "exit_code": found.exit_code if found is not None and final else None,
             "summary": found.summary if found is not None and final else None,
             "log": found.log if found is not None and final else None,

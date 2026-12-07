@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
+import { LoadError } from '../../screens/errors/pages';
 import { useAppEnv } from '../../shell/context';
 import { EventTime } from '../chat/EventTime';
 
@@ -174,7 +175,7 @@ function RunRow({ item }: RowProps<CiRun>) {
 
 export function CiTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const location = useLocation();
   const wg = useStore((state) => state.tasks.tasks[taskId]?.wg_id, app.store);
   const run = runParam(location.search);
@@ -212,17 +213,7 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
         </Link>
       )}
       {load.status === 'failed' && (
-        <div className="flex flex-wrap items-center gap-2" role="alert" data-testid="ci.failed" data-code={load.code}>
-          <span className="text-sm text-red-800">{t('ci.load-failed', { reason: error(load.code!).title })}</span>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-400 px-3 text-sm"
-            onClick={() => setAttempt((count) => count + 1)}
-            data-testid="ci.reload"
-          >
-            {t('ci.reload')}
-          </button>
-        </div>
+        <LoadError code={load.code!} testId="ci.failed" retry={() => setAttempt((count) => count + 1)} />
       )}
       {shown.length === 0 && load.status === 'loading' && (
         <p className="text-sm text-gray-600" data-testid="ci.loading">

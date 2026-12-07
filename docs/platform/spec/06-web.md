@@ -1241,7 +1241,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
-  `ci.loading`, `ci.empty`, `ci.failed`, `ci.reload`.
+  `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
 
 ## 6. Whiteboards and notifications
 

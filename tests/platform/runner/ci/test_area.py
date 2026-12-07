@@ -711,6 +711,7 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert passed["job_id"] is not None
     assert passed["job_id"].startswith("j-")  # the log's ref
     assert running["job_id"] is None  # no log yet
+    assert running["duration_ms"] is None  # no duration while it runs (not repeated, so it would stay at its start)
     assert (passed["exit_code"], passed["log"]) == (0, LOG)
     assert passed["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert passed["started_at"] == running["started_at"]

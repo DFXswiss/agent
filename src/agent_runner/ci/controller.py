@@ -716,9 +716,9 @@ class Controller:
         )
 
     async def _post(self, head: Head) -> None:
-        """Report the head's checks for its page (`_report`), then post every status of the head that GitHub does not
-        have yet (module docstring): the run's first event is in the runner's outbox before an address of its page can
-        reach GitHub (ADR-691 section 3)."""
+        """Report the head's checks for its page (`_report`) first, then post every status of the head that GitHub does
+        not have yet (module docstring). So the run's first event is normally on its way before a status can name its
+        page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3)."""
         await self._report(head)
         link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
         for context, state, description in list(head.extra):
@@ -749,7 +749,8 @@ class Controller:
 
     async def _report(self, head: Head) -> None:
         """Report every check of the head whose shown state the runner has not taken yet (`report`, an event
-        `ci.check` of the owner's session, ADR-691). A runner that is away is asked again on the next tick; a refused
+        `ci.check` of the owner's session, ADR-691). A runner that is away is asked again on the next tick (the last
+        report of a head that ends meanwhile - `superseded`, `closed` - is lost then); a refused
         report is logged and not repeated; a runner without `report` (an older version, `unknown_op`) gets no report
         until the controller restarts. A running check is reported once more when its VM is ready (`Run.ready`), so
         the page gets its start. Nothing of this changes a check or a commit status."""

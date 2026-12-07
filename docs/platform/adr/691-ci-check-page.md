@@ -45,9 +45,12 @@ every capture failed (`runner.ci capture_failed`).
    or another task. The first event of a run binds it: a device never writes into a run of another device, and a run
    never moves to another task. The binding is checked again under a lock of the run after the scope heads are locked,
    so two first events of one run that arrive at once (also in two workgroups) bind it once. Run IDs are random, and
-   the controller reports a head's checks before it posts statuses that may name the run's page, so the first event is
-   queued before the run's address can reach GitHub; a device of the same workgroup that wrote first anyway would take
-   the run, which it could disturb by every other device kind of that workgroup as well. The hub
+   the controller reports a head's checks before it posts its statuses, so normally the run's first event is on its
+   way before a status can name the run's page. That is not guaranteed: a runner that is away or refuses the report
+   does not hold the statuses back, and a device of the same workgroup that wrote the run's first event before the
+   device that runs it would bind the run to itself (the real device's reports would then be refused and the page of
+   that run would show the other device's events). Such a device can disturb that workgroup with every other device
+   kind as well. The hub
    cannot check which pull request a run belongs to - it never sees one (§7) - so the binding is to the device that
    runs the check and to the task its pull request belongs to, the same trust the hub gives the check's log and its
    billing. A person never writes the kind. Reused: E7's `session_device` for "runs on the author device". Not reused:

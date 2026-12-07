@@ -3,8 +3,6 @@
   "title": "CI-Prüfungen",
   "intro": "Die Prüfungen aus .agent/ci.json für jeden Head eines Pull Requests dieser Aufgabe, ausgeführt auf agent.dfx.swiss. Das Log einer Prüfung erscheint, sobald sie beendet ist; ein Live-Log gibt es nicht.",
   "loading": "Die CI-Prüfungen werden geladen …",
-  "load-failed": "Die CI-Prüfungen konnten nicht geladen werden: {reason}",
-  "reload": "Erneut versuchen",
   "empty": "Für einen Pull Request dieser Aufgabe lief noch keine CI-Prüfung.",
   "run.missing": "Dieser Lauf der CI-Prüfungen ist für diese Aufgabe (noch) nicht bekannt.",
   "run.all": "Alle Läufe dieser Aufgabe",

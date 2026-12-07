@@ -151,6 +151,9 @@ export function runState(run: Pick<CiRun, 'checks'>): RunState {
   return run.checks.length > 0 && run.checks.every((check) => check.state === 'passed') ? 'passed' : 'running';
 }
 
+/** The checks of one run at most: the limit of `.agent/ci.json` (16-ci-runners.md section 18.1); more are left out. */
+export const CHECKS_MAX = 20;
+
 const sameHead = (a: CiCheck, b: Pick<CiRun, 'repo' | 'number' | 'sha'>) =>
   a.repo === b.repo && a.number === b.number && a.sha === b.sha;
 
@@ -164,7 +167,7 @@ function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): 
     const known = runs.get(ref);
     if (known === undefined) {
       runs.set(ref, { head: body, author: entry.header!.author as string, checks: new Map([[body.check, body]]) });
-    } else if (sameHead(body, known.head)) {
+    } else if (sameHead(body, known.head) && (known.checks.has(body.check) || known.checks.size < CHECKS_MAX)) {
       known.checks.set(body.check, body);
     }
   }

@@ -202,9 +202,11 @@ describe('task tab CI', () => {
       if (fail) throw new HubError('unavailable', 503);
       return { events: [], next_before: null, head: 0 };
     });
-    await waitFor(() => expect(screen.getByTestId('ci.failed')).toHaveAttribute('data-code', 'unavailable'));
+    // the shared error of a failed load (`LoadError`): its reason, its code and "Try again"
+    await waitFor(() => expect(screen.getByTestId('ci.failed')).toBeInTheDocument());
+    expect(screen.getByTestId('load-error.code')).toHaveTextContent('unavailable');
     fail = false;
-    fireEvent.click(screen.getByTestId('ci.reload'));
+    fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(screen.getByTestId('ci.empty')).toBeInTheDocument());
     expect(screen.queryByTestId('ci.failed')).toBeNull();
   });

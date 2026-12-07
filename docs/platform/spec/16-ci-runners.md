@@ -1415,7 +1415,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
-   test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
+   work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
    does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).

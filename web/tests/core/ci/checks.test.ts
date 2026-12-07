@@ -3,6 +3,7 @@
 // selector of the runs of a task, the run parameter of a page address and the pull of the task's events.
 import { describe, expect, it } from 'vitest';
 import {
+  CHECKS_MAX,
   CI_CHECK_KIND,
   CI_PAGES,
   type CiCheck,
@@ -179,6 +180,18 @@ describe('selectCiRuns', () => {
       [third, null],
       [RUN, NEXT],
     ]);
+  });
+
+  it('keeps at most the limit of checks of one run, and later states of those', () => {
+    const store = createStore();
+    const names = Array.from({ length: CHECKS_MAX + 1 }, (_, index) => `c${index}`);
+    putEvents(store, WG, [
+      ...names.map((check) => entry(body({ check, state: 'running' }))),
+      entry(body({ check: 'c0', state: 'passed' })),
+    ]);
+    const [run] = selectCiRuns(WG, TASK)(store.getState());
+    expect(run!.checks.map((check) => check.check)).toEqual(names.slice(0, CHECKS_MAX));
+    expect(run!.checks[0]!.state).toBe('passed');
   });
 
   it('never lets a run of another device replace one: both stay', () => {
