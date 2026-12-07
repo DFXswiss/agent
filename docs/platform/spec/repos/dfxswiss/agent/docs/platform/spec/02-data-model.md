@@ -1,0 +1,420 @@
+# 02 Data model: hub, runner store, guest journal, event log, migrations
+
+> As built: where the implementation refines or deviates from this document, see the register
+> [`spec-deviations.md`](../spec-deviations.md#02-data-model) (DOC-01).
+
+Status: binding. Column types are PostgreSQL unless stated. All timestamps `timestamptz` (UTC). All IDs
+`uuid` (UUIDv7) unless stated. `bytea` holds raw bytes (APIs carry them as b64u). Names in this document are
+the names in code; renaming requires an ADR.
+
+## 1. Principles
+
+1. The hub stores **ciphertext + the metadata of `04-crypto.md` §7** – nothing else. A column that would hold
+   confidential plaintext is a defect.
+2. **Append-only** tables carry the trigger `hub.refuse_change()` (pattern of `agent_core/record/migrate.py`):
+   `BEFORE UPDATE OR DELETE … FOR EACH ROW` and `BEFORE TRUNCATE … FOR EACH STATEMENT`, `ENABLE ALWAYS`.
+   Marked **[AO]** below. **One exception** (HOT-37, [ADR-111](../adr/111-bounded-hub-storage.md) §2, hub migration
+   0051): a `hub.event` row of kind `session.terminal` may be deleted, only through the owner's function
+   `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
+   and the delete is accounted for in `event_pruned` in the same statement. Prepared the same way, run only by
+   `storage-cleanup --phase browser`: a row of kind `browser.action` through `hub.prune_browser`. Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
+   refused.
+3. **Projections** (derived from the membership log, platform log and events) are updated in the same
+   transaction as the appended source row and can be rebuilt with `agent-hub rebuild-projections`
+   (test: rebuild equals incremental state). Marked **[P]**.
+4. Roles: owner (migrations only, `AGENT_HUB_OWNER_DATABASE`), writer (the hub, `AGENT_HUB_DATABASE`).
+   PUBLIC is revoked. Writer gets `SELECT, INSERT` on [AO] tables and `SELECT, INSERT, UPDATE, DELETE` on the
+   others.
+5. Lists exposed to the UI are **newest first** with a deterministic tie-breaker (`created_at DESC, id DESC`),
+   per the repository rule; documented exceptions: chat/event streams and logs (ascending by sequence).
+
+## 2. Hub schema `hub`
+
+The community tables (`community_*`, migration 0014) are specified in `14-community.md` §2 (KOR-26, ADR-069).
+
+### 2.1 Principals, authentication
+
+| Table | Columns | Notes |
+|---|---|---|
+| `principal` | `id` PK, `kind` text CHECK in (`user`,`device`), `created_at`, `disabled_at` NULL | |
+| `user_identity` | `user_id` PK→principal, `kem_pub` bytea(32), `sig_pub` bytea(32), `recovery_id` text UNIQUE, `created_at`, `id_sig` bytea(64) NULL, `id_invite_seq` NULL (both or neither) | identity public keys; `id_sig` = the identity proof of a registration through the platform invitation at `id_invite_seq` (ADR-060) |
+| `user_settings` | `user_id` PK, `model_access` text CHECK in (`auto`,`subscription`,`api_key`,`platform`) default `auto`, `model_id` text NULL, `locale` text CHECK in (`de`,`en`) default `en`, `fallback_own_to_dfx` bool default false, `fallback_operator_to_platform` bool default true (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), `updated_at` | plaintext preferences |
+| `identity_bundle` | (`user_id`,`slot`) PK, `ct` bytea, `updated_at` | slots `passkey:<b64u id>`, `recovery`; with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) also `password`, `passphrase:<b64u id>` and `key:<key_id>` (`04-crypto.md` §4.1), each written with `method_sig` |
+| `hosted_orchestrator` | `user_id` PK, `task_id` unique FK task (cascade), `created_at` | the user's one hosted orchestrator (ADR-320, migration 0053) |
+| `passkey` | `credential_id` bytea PK, `user_id`, `public_key` bytea(65) (uncompressed P-256 point; only ES256 is offered and accepted), `sign_count` bigint, `transports` text[], `prf_seen` bool, `created_at`, `last_used_at`, `removed_at` NULL | verification via `agent_core.passkey` |
+| `ceremony` | `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24) | purged after 1 day; `recovery_rotate`: passkey proof before a recovery code is replaced (`03-api.md` §4.1, KOR-01) |
+| `browser_session` | `key_id` text PK (`session.<32 hex>`), `user_id`, `credential_id`, `public_key` bytea (P-256 point), `statement` text, `created_at`, `expires_at`, `ended_at` NULL, `pairing_id` NULL (KOR-24) | with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) the session names its sign-in method (`method_id`, a new table of the methods) instead of requiring `credential_id`; the recovery session has none (`04-crypto.md` §5.14.6) |
+| `agent` | delegated agent access of a user (`11-agent-access.md` §2, migration 0010): `id` PK, `user_id` NULL, `kem_pub`, `sig_pub`, `state`, `bundle_ct`, `label_ct`, `claim_hash`, `claim_misses`, `source`, `created_at`, `expires_at`, `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`; hub migration 0026 (ADR-082): `own_identity` bool, `held_identity` bool (default true), `gen` int NULL, `cert` bytea(64) NULL, `user_ct` bytea NULL (sealed user anchor, in `bundle_ct`'s place), `session_id` uuid NULL, `revoked_reason` NULL CHECK in (`revoked`,`replaced`,`unclaimed`,`session_ended`); KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row) | a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted |
+| `request_nonce` | (`key_id`,`nonce`) PK, `seen_at` | rows older than 600 s deleted on insert (legacy rule) |
+| `device` | `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`, `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`; ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra"; migration 0049) | |
+| `device_presence` | `device_id` PK, `hub_instance` text, `connected_at`, `last_heartbeat_at`, `inbox_drained` uuid[] NULL (the scopes the device's last pull with cursors and without `kinds` drained; NULL after a connect until the next pull; migration 0063_device_pull_epochs) | online ⇔ heartbeat < 30 s ago; the scheduler prefers a device that drained the workgroup's scope (03-api.md §4.6.2) |
+| `device_enrollment` | `invite_id` PK, `device_id`, `request` jsonb (enrollment body incl. signatures), `created_at`, `certified_at` NULL | platform devices; org devices since `enroll_org` writes it (certified at once, hub migration 0064 for the org devices enrolled before, E-47) |
+| `invite` | `id` text PK (= `invite_id`), `scope` CHECK in (`platform`,`org`), `kind` CHECK in (`user`,`device`), `org_id` NULL, `log_seq` int NULL, `created_by`, `created_at`, `expires_at`, `registered_user` NULL (user registered through this invitation; at most one), `registered_at` NULL, `used_at` NULL, `used_by` NULL, `revoked_at` NULL, `package_ct` bytea NULL, `pk_inv` NULL (public invitation key, ADR-043; required to register) | package deleted (set NULL) on use, revocation or expiry; platform user invitations from the operator CLI also appear as `platform_entry` type `user_invite`; registrations without accept/genesis within 24 h are deleted and `registered_user` reset |
+
+### 2.2 Organizations, logs, keys
+
+| Table | Columns | Notes |
+|---|---|---|
+| `org` | `id` PK, `private` bool, `platform_access` bool [P] (true for private orgs created from a platform invitation; else from the latest `org_platform_access` platform-log entry, ADR-026, and without one from the switch `open_platform_access`, ADR-079), `platform_access_grant` bool NULL [P] (the latest `org_platform_access` of the org; migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`) | |
+| `membership_entry` [AO] | (`org_id`,`seq`) PK, `entry_text` text (canonical JSON of the entry), `entry_hash` text UNIQUE, `type`, `by_id`, `subject_id` NULL, `received_at` | appended under `SELECT … FOR UPDATE` of `org` row |
+| `platform_entry` [AO] | `seq` PK, `entry_text`, `entry_hash` UNIQUE, `type`, `subject_id` NULL, `received_at` | |
+| `org_member` [P] | (`org_id`,`principal_id`) PK, `kind` (`user`/`device`; an agent of the log never gets a row, ADR-082), `role` CHECK in (`admin`,`member`,`device`), `joined_seq`, `removed_seq` NULL, `consented` bool default true | `consented` false for a user that entered by `admit` (ADR-060): the org's devices are not eligible for its `CK` |
+| `wg` [P] | `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL | |
+| `wg_access` [P] | (`wg_id`,`user_id`) PK, `access` CHECK in (`read`,`write`), `granted_seq`, `revoked_seq` NULL, `inherited` boolean (only with `read`; KOR-34) | the effective access: default wg rows created for every member; `inherited` rows give every admin `read` on every other workgroup (ADR-058); credential eligibility ignores inherited rows |
+| `wg_device` [P] | (`wg_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL | effective assignments: explicit and through the organization (ADR-075) |
+| `org_device` [P] **(new, ADR-075)** | (`org_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL | assignments to the whole organization |
+| `wg_placement` **(new, ADR-075)** | `wg_id` PK, `device_id`, `vm_id` NULL, `set_by`, `set_at` | the workgroup's default device and VM for new tasks |
+| `wg_vm_policy` **(new, ADR-112)** | `wg_id` PK, `vm_per_task` bool, `set_by`, `set_at` | a test workgroup: every task runs in a fresh VM of its own, deleted after the task (hub migration 0048) |
+| `platform_role` [P] | (`user_id`,`role`) PK, `granted_seq`, `revoked_seq` NULL | role `inviter`, `operator` (ADR-079) or `support` (ADR-096) |
+| `support_person` [P] | `user_id` PK, `active` (in the support roster of the verified platform log), `name` NULL (1–64, set by the operator), `changed_at` | ADR-096, hub migration 0038; rebuilt from the platform log, the name kept |
+| `support_release` [P] | `wg_id` PK, `org_id`, `access` CHECK in (`read`,`write`), `granted_seq`, `granted_at` | the active `support_grant` per workgroup (ADR-096), a projection of the membership log |
+| `support_access` | (`wg_id`,`user_id`,`granted_seq`) PK, `first_at` | the first access of a support person under a release (the notification `support.access` once) |
+| `platform_policy` [P] | `name` PK (`open_platform_access`, `open_platform_invites`), `on` bool, `seq` | the switches of the platform log (ADR-079, migration 0023); a switch without a row is off |
+| `scope_epoch` | (`scope`,`scope_id`,`epoch`) PK, `created_at`, `created_seq` NULL | scope ∈ `org`,`wg`,`cred`; current = max epoch |
+| `key_wrap` | (`scope`,`scope_id`,`epoch`,`recipient_id`) PK, `wrap` bytea, `wrapped_by`, `sig` bytea, `created_at` | insert-only by convention; `org`/`wg` wraps are deleted when the recipient is removed from the org, `cred` wraps are kept (the browser rotates `CK` away from holders it does not entitle, `06-web.md` §11 job 5, KOR-04) |
+
+### 2.3 Events
+
+| Table | Columns | Notes |
+|---|---|---|
+| `scope_head` | `scope_id` PK, `scope` text, `seq` bigint | `UPDATE … SET seq = seq + 1 RETURNING seq` inside the insert transaction ⇒ gapless per scope |
+| `event` [AO] | (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at` | indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs); the one exception to [AO]: `session.terminal` rows go through `hub.prune_terminal` (principle 2) |
+| `event_pruned` **(new, HOT-37, ADR-111 §2)** | `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at` | what the terminal cleanup removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051) |
+| `device_stream` | `device_id` PK, `last_origin_seq` bigint | gapless device outbox (§5) |
+
+Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46,
+the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --phase terminal` (ADR-111 §2). Size limits from `04-crypto.md` E8.
+
+### 2.4 Tasks, sessions, VMs
+
+| Table | Columns | Notes |
+|---|---|---|
+| `task` | `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52: 1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)) | title only in `task.meta` events, the main agent's name only in `task.agent_name` events |
+| `task_transition` [AO] | (`task_id`,`seq`) PK, `state`, `reason`, `at`, `by_id` | |
+| `task_link` | `id` PK, `org_id`, `from_task_id` FK `task` ON DELETE CASCADE, `to_task_id` FK `task` ON DELETE CASCADE, `kind` CHECK in (`relates`,`blocks`,`duplicates`), `created_by`, `created_at` (organization and user without a foreign key, like `task`); CHECK `from_task_id` <> `to_task_id`; unique index `task_link_pair` (LEAST(`from_task_id`,`to_task_id`), GREATEST(`from_task_id`,`to_task_id`), `kind`) (one link of a kind per unordered pair: `relates` both ways would be the same link, mutual `blocks`/`duplicates` contradict); indexes `task_link_from` (`from_task_id`) and `task_link_to` (`to_task_id`); at most 1000 links per task (checked by the hub under the row locks of both tasks) (hub migration `0082_task_links`, ADR-455 §4) | a link between two tasks of one organization: IDs, a code and a time only; `blocks` reads "is blocked by" and `duplicates` "is duplicated by" from `to_task_id`; written only by `agent_hub.tasks.links` |
+| `session` | `id` PK, `task_id`, `org_id`, `wg_id`, `owner_id` (task owner), `github_identity` NULL (KOR-47), `device_id` NULL, `vm_id` NULL, `parent_session_id` NULL, `origin_operation_id` NULL, `depth` int (0 = main), `state` (§2.4.1), `state_reason` NULL, `model_access` CHECK in (`subscription`,`api_key`,`platform`) NULL, `model_id` NULL, `agent_kind` default `claude-code`, `agent_version` NULL, `estimate_ms` int NULL, `created_at`, `ready_at` NULL, `first_working_at` NULL, `ended_at` NULL, `context_restore` CHECK in (`restored`,`fallback`) NULL, `context_reason` NULL (closed list `contracts/common.json#/$defs/context_reason`), `interrupted_at` NULL, `interruption_ended_at` NULL, `failover_of` NULL, `redeliver_event_id` NULL, `restore_object` NULL (KOR-58), `orchestrator_at` timestamptz NULL (KOR-57, hub migration 0032: the task owner's latest request to make the session the main orchestrator, `11-agent-access.md` §11), `recovery_of` NULL, `recovery_cause` NULL, `recovery_attempt` smallint NULL, `placed_at` NULL (HOT-51, migration 0059), `local_seen_at` timestamptz NULL, `local_control` CHECK in (`interrupt`,`stop`) NULL (the last call of a local session's starter's agent and a control kept for it; ADR-308 second revision, hub migration 0065; history only since ADR-484 and migration `0076_local_sessions_removed`, nothing writes them) | `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`); `restored` with no reason or `workspace_partial`/`workspace_omitted`/`golden_switch` (the session's VM was switched to a newer golden while it was paused, ADR-093 §4); null with no reason (checked by the constraint `session_context_reason`) |
+| `task_attention` [P] | `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL); indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt` | projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org |
+| `session_transition` [AO] | (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by` | drives the countdown status list |
+| `task_mode` | (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL, `settings_sealed` jsonb NULL; index (`chosen_by`) WHERE `state` = `on` (hub migration 0057, KOR-75) | working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org |
+| `vm` | `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70) | reported by runner; `upgrade` is the switch status of an outdated workgroup VM (`contracts/common.json#/$defs/vm_upgrade`, NULL once current), `replaced_by` the VM of the newest golden that replaced it; `switch_requested_*` a member with administration rights who asked for the switch now (until the VM is current or deleted, ADR-093) |
+
+Model access with fallback (KOR-50, migration `0025_model_fallback`,
+[ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §§4–5) adds `task.model_consent` bool
+default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
+timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
+`model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
+record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+`session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
+the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
+`working/github_wait` with that time.
+
+Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
+`task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
+indexes `session (wg_id, created_at DESC, id DESC)`, `operation (wg_id, created_at DESC, id DESC)` and `audit (wg_id,
+seq DESC) WHERE wg_id IS NOT NULL` for the session reads of one workgroup's usage, operations and audit.
+
+Captured tasks (KOR-77, [ADR-107](../adr/107-captured-tasks.md), migration `0044_captured_tasks`): `task.status` text
+NOT NULL (`todo`, `inProgress`, `completed`; default `inProgress`), `task.urgency` text NOT NULL (`low`, `normal`,
+`high`, `urgent`; default `normal`), `task.assignee_id` uuid NULL (a user of the organization) and `task.topic_id` uuid
+NULL (the `ref` of a sealed `topic.profile` event of the organization) - IDs and codes only. Existing tasks are
+`completed` when closed and `inProgress` otherwise. The BEFORE INSERT OR UPDATE trigger `task_status` keeps closed ⇔
+completed (a row written `closed` gets `completed`, a row leaving `closed` with `completed` gets `inProgress`) and the
+check `task_status_closed` states it. A captured task is a row without any session: state `idle`, status `todo`, one
+transition `idle`. Indexes `task (wg_id, status, last_activity_at DESC, id DESC)` and the partial `(wg_id,
+assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
+lists.
+
+Jira-like tickets ([ADR-455](../adr/455-jira-like-tickets.md), migration `0082_task_links`): the links between two tasks
+are the table `task_link` above; custom fields, their values, labels and saved views are sealed events
+(`topic.fields`, `task.fields`, `label.profile`, `view.profile`, `04-crypto.md` §4.3) and add no column. The history of
+a task is read from its audit rows (`task.create` carries the initial `urgency`, `assignee_id`, `topic_id` and
+`imported`, §2.9) and its signed events; there is no history table.
+
+Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
+`system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
+all ended, or its own agent; NULL while it is open and for a task closed before the migration (check
+`task_completed_by`: set only while `closed`; every path that leaves `closed` clears it). `pr_link.outcome` text NULL
+(`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
+device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+
+The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
+NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
+reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
+`no_pr_at` = the earliest of its sessions plus ten minutes (`NO_PR_AFTER`) while the task is open and has no `pr_link` whose
+`outcome` is not `closed`; the task list shows "No PR" from that time on.
+
+Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
+`0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
+where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
+the person a `todo` task captured for another person than its owner waits for), the notification kind `task.reply`.
+
+Device failure (KOR-58, ADR-087, migration `0031_device_failure`): `device.offline_since` (hub time the device went
+offline; cleared by a connect or heartbeat); `session.interrupted_at` (an active session of a failed device; it
+stays) and `interruption_ended_at` (its device was back before a move; interrupted while the first is newer),
+`failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
+successor again), `restore_object` (the checkpoint pinned for a successor).
+
+Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
+the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
+`recovery_attempt` smallint (the number of the attempt in the row of automatic attempts since the last session a
+person caused) and `placed_at` (hub time the scheduler placed the session on a device; the watchdog of the
+transitional states measures a placed `requested` session from it).
+
+#### 2.4.1 Session states
+
+`requested` → `vm_assigning` → `vm_ready` → `sandbox_ready` → `agent_starting` → `prompt_delivering` →
+`working` ⇄ `idle` → (`suspended` ⇄ `resuming` → `working`) → `stopping` → `stopped`; any state → `failed`.
+`ready_at` = first `prompt_delivering`; `first_working_at` = first `working` (= prompt accepted by the
+UserPromptSubmit hook). Task state is derived: any session `working` ⇒ task `working`; main session `idle`
+⇒ `idle`; main session before `working` ⇒ `starting` (`scheduling` while no device chosen); `failed` if the
+main session failed and no retry is pending; `closed` only by user action.
+
+#### 2.4.2 Context checkpoints and pull-request links (KOR-33, ADR-072)
+
+| Table | Columns | Notes |
+|---|---|---|
+| `context_object` | `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL, `kind` CHECK in (`context`,`log`) default `context` (KOR-43: a log of a test run or work VM job, ADR-080 §3; listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; logs are pruned beyond `AGENT_HUB_LOG_KEEP` per task and have their own org quota) | `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set. Only complete objects are listed or downloaded. Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 3) they are deleted at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1); a checkpoint holds the transcript, a git reference (`git.json`) and only what git does not hold (the runner leaves out the files of the pushed commit it knows); the checkpoints of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days ago are deleted by the job `storage.context_retention`; uploads without a chunk for 6 h are deleted by the job `contexts.expire`. Quota sums count every object of the org |
+| `context_chunk` | (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea | ciphertext only; inside the transactional backup |
+| `context_start_failure` (migration `0073_context_start_failures`) | `session_id` uuid PK, `task_id` uuid, `object_id` uuid (index on both), `failed_at` timestamptz | a main session whose start failed (`sandbox_failed`, `agent_start_failed`) before the agent it restored from checkpoint `object_id` ran, as its runner reported it (`restored_object`); the device state then does not offer that checkpoint to the task's next main session, and never after two rows (`agent_hub.contexts.start_failures`); no foreign key, rows go with their task; in the org export by task |
+| `browser_watch` (UNLOGGED, KOR-44) | (`session_id`, `instance` text) PK, `until` timestamptz, `kbps` integer | the watch lease of one hub process for a session's platform browser (13-work-vm.md §13.6): written when the process's first stream watches, renewed every 10 s (`until` = now + 30 s), deleted when its last watching stream ends; not backed up |
+| `browser_live` (UNLOGGED, KOR-44) | `session_id` uuid PK, `browser_id` text, `seq` bigint, `frame` jsonb (sealed frame, `04-crypto.md` §4.13), `received_at` | the latest live frame of a watched session only (overwritten per frame, deleted with the last valid lease); ciphertext only; frequent updates of rows up to 512 KiB rely on autovacuum (unlogged, never in a backup) |
+| `pr_link` | (`wg_id`,`epoch`,`tag`) PK, `task_id` → `task` on delete cascade, `session_id` NULL, `created_at`, `sealed` text NULL (KOR-48), `linked_by` uuid NULL (KOR-48); CHECK exactly one of `session_id`, `linked_by`; index `pr_link_list` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC); index `pr_link_session` (`session_id`) (hub migration `0079_pr_link_session`: whether a session registered a link, asked on every log chunk and work VM metric sample, 16 §18.6) | opaque HMAC tag of a pull request (repository and number never reach the hub); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1). `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`). With `pr_link_watch` and `pr_link_notice` (ADR-608, which hold only its tag, an HMAC conflict key and a sealed notice) and `pr_involvement` (ADR-650) the only tables matching the "no pull-request table" guard of ADR-014 |
+| `pr_link_watch` | (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request; for a link whose first report was `checking`, that report), `polled_at` (the newest report at all; orders the assignment), `conflict_since` NULL, `told_key` text NULL, `told_at` NULL, `told_session_id` uuid NULL; CHECK `conflict_key` and `conflict_since` exactly with `conflict`, the three `told_*` all or none | the merge state of a link as the device of its task's newest main session last read it (ADR-608, migration `0084_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA; `told_*` is the conflict a session of the task was told of. Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) |
+| `pr_link_notice` | (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`) | the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it |
+| `pr_involvement` | `id` uuid PK, `wg_id`, `epoch`, `tag` (43 b64u), `task_id` → `task` on delete cascade, `session_id` uuid NULL, `user_id` uuid NULL, `role` text (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `commented`, `reviewed`, `updated`, `merged`, `read`, `asked`), `sealed` text (379 b64u), `at`, `created_at`; CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`) and (`task_id`) | who took part in a pull request (ADR-650, migration `0081_pr_involvement`): one row per succeeded operation that touched it - `id` the operation, `session_id` the acting session (a subagent's too), `at` the hub's end of the operation - or per person who asked a task to work on it (`asked`, `id` of the client). The tag and the sealed body are those of a link (`04-crypto.md` §4.11, §4.11a, bound to the row's task and origin); no foreign key to `pr_link`, so a pull request without a link is involved too. Read with its link and the tasks' sessions by `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` |
+
+#### 2.4.3 Shared sessions (KOR-46, ADR-083)
+
+| Table / column | Content | Notes |
+|---|---|---|
+| `session.triggered_by` NULL | the person whose instruction created the session: the author of the prompt a main session was created for, the triggering person of the `subagent.request` of a child | ID only; null for rows before KOR-46 or when unknown |
+| `operation.triggered_by` NULL | the person whose instruction the operation follows from (the runner's stamp of ADR-070, accepted only when null or the author of a prompt of the task) | `actor_id` stays the task owner; KOR-45 intersects the rights of both |
+| `charge.triggered_by` NULL, `charge_person_daily` | the person of a consumption item (`usage`/`runtime`) and the daily sum per organization, person (null = unattributed) and kind | IDs and amounts only ([A4](../KONZEPT.md#a-4)); booking to the organization unchanged |
+| `prompt_withdrawal` | `event_id` PK (a `prompt` event), `task_id`, `requested_by`, `requested_at`, `withdrawn_at` NULL | `withdrawn_at` set at once for a session without device, else when the device reports `session.prompt_withdrawn`; withdrawn prompts leave the routing |
+
+#### 2.4.4 Main agents (KOR-52, ADR-095)
+
+Migration `0037_main_agents`: `task_counter` (`org_id` PK, `last` bigint) and `task.number` (assigned by the BEFORE
+INSERT trigger `task_number`, existing tasks numbered per organization by `created_at`, `id`); `session.agent_path`
+text NULL (CHECK the form of `contracts/api/objects.json#/$defs/agent_path`, NULL exactly for depth 0; set by the
+BEFORE INSERT trigger `session_agent_path`: depth 1 = the next ordinal among the task's depth-1 sessions, deeper =
+the parent's path, a dot and the next ordinal among the parent's children; UNIQUE (`task_id`,`agent_path`); existing
+children numbered by `created_at`, `id`); the partial index `task_open_owner` (`org_id`,`owner_id`,
+`last_activity_at` DESC,`id` DESC) WHERE `state` <> `closed`; `audit.on_behalf_of` uuid NULL and the actor kinds
+`main_agent`, `subagent`.
+
+#### 2.4.5 Attachments of prompts (ATT-01, ADR-109)
+
+| Table | Columns | Notes |
+|---|---|---|
+| `attachment_object` | `id` uuid PK (UUIDv7 chosen by the uploading browser), `org_id`, `wg_id` (no foreign key: `wg` is a projection of the log), `author_id` (the uploading user), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `digest` NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL; indexes on `org_id` and on `updated_at` of uploads | `complete` ⇔ `completed_at` and `digest` set. Only complete objects are read. Migration `0045_attachments`; uploads without a chunk for 6 h are deleted by the job `attachments.expire`; the quota `AGENT_HUB_ATTACHMENT_ORG_BYTES` sums every object of the org. File name, media type and the prompt that names the object are never stored here (they are inside the prompt's ciphertext) |
+| `attachment_chunk` | (`object_id` → `attachment_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.14), `sha256` bytea | ciphertext only; inside the transactional backup |
+
+### 2.5 Operations
+
+| Table | Columns | Notes |
+|---|---|---|
+| `operation` | `id` PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `actor_id` (task owner), `github_identity` NULL, `triggered_by` NULL (KOR-47), `type`, `state` CHECK in (`received`,`rejected`,`accepted`,`duplicate`,`denied`,`executing`,`succeeded`,`failed`,`expired`), `error_code` NULL, `retryable` bool, `dedupe_epoch` NULL, `dedupe_tag` NULL, `duplicate_of` NULL, `attempt` int, `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at` | |
+| `operation_transition` [AO] | (`operation_id`,`seq`) PK, `state`, `error_code`, `at`, `by_id` | |
+| `dedupe_slot` | (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at` | slot taken on `accepted`, released on `failed`/`rejected`/`expired` of that operation |
+
+### 2.6 Whiteboards and notifications
+
+| Table | Columns | Notes |
+|---|---|---|
+| `whiteboard_entry` [P] | `id` PK (= `ref`), `org_id`, `level` CHECK in (`org`,`workgroup`,`task`), `wg_id` NULL, `task_id` NULL, `author_id`, `created_event_id`, `latest_event_id`, `created_at`, `updated_at`, `deleted` bool, `notify` bool | projection of whiteboard events (history = the events) |
+| `session_ping` | `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL | durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07) |
+| `notification` | `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351)), `org_id` (NULL only for `agent.account_change`, `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL | content-free |
+| `push_key` | `id` PK CHECK = 1, `private_key` (32 bytes), `public_key` (65 bytes), `created_at` | the hub's VAPID key pair (RFC 8292), used for nothing but push; created by the hub on first use, no operator step (rule E-50; hub migration 0067) |
+| `push_subscription` | `id` PK, `user_id` → `principal` ON DELETE CASCADE, `endpoint` UNIQUE (at most 2048 bytes), `service` CHECK in (`apple`,`google`,`mozilla`,`microsoft`), `p256dh` (65 bytes), `auth` (16 bytes), `lang` CHECK in (`de`,`en`), `created_at`, `updated_at`, `last_used_at` NULL | one row per browser a user allowed to receive push notifications; stored on the hub, so every device of the user lists and removes every one (rule E-50); at most 20 per user; deleted when the push service answers 404/410 (hub migration 0067) |
+
+### 2.7 Credentials and device requests
+
+| Table | Columns | Notes |
+|---|---|---|
+| `credential` | `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47) | at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `mailbox` and `personal_rules` primary; several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration 0033, ADR-090: further ones never primary; 40 until 2026-12-04), up to 200 `mailbox` records per user (100 until 2026-12-04) (KOR-74, hub migration 0040, ADR-099: the first one primary, further ones never) and up to 200 `personal_rules` records per user (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3: the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration 0046, ADR-110), one `kas` record per user (the KAS login of `subscriptions mailbox --from-kas`, hub migration 0061), company records only of kind `github` and never primary; **hard-deleted** on disconnect (only mutable content table) |
+| `github_default` | (`scope` CHECK in (`org`,`wg`), `scope_id`) PK, `identity_id` → `credential.id` ON DELETE CASCADE, `set_by`, `set_at` | default GitHub identity of an organization or workgroup (KOR-47); only company records of that organization, for a workgroup one enabled for it, never in a private organization (ADR-113) |
+| `github_enablement` | (`identity_id` → `credential.id` ON DELETE CASCADE, `wg_id`) PK, `set_by`, `set_at`; index (`wg_id`) | the workgroups of its organization a company GitHub record is enabled for (ADR-113, hub migration 0060): only there may a task choose it, a workgroup make it its default and the organization's default act; set by an admin of the owning organization, never in a private organization; the migration enables every record a default or a task choice named |
+| `github_app` | `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at` | the public part of a company GitHub record that holds a GitHub App (ADR-681, hub migration `0080_github_app`): written with the record's `PUT` by an admin of the owning organization, removed by a version without `app` and with the record; never for a personal record or in a private organization; the private key, a JWT or a token never reach the hub |
+| `device_request` | `id` PK, `user_id`, `device_id`, `kind` CHECK in (`github.connect`,`claude.login`,`credential.check`,`mailbox.check`,`github.pull_status`, later `vnc.open`, `mac.restore`, `process.profile` and `terminal.attach` of migration `0077_terminal_attach`, ADR-544), `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `slot` NULL (the root's subject, KOR-73, migration 0041: replacement only within one slot), `created_at`, `expires_at` (+15 min; +12 hours for `terminal.attach`) | |
+| `device_response` | (`request_id`,`seq`) PK, `envelope` text, `created_at` | |
+
+### 2.8 Metrics, usage, quotas
+
+| Table | Columns | Notes |
+|---|---|---|
+| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart: `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint, `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration `0072_sample_vm_values`) | raw, kept 7 h (HOT-37, ADR-111 §3) |
+| `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
+| `metric_rollup_cursor` | `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL | how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`) |
+| `prompt_steps_by_time` | `only_row` boolean PK (always true), `since` timestamptz | one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered") |
+| `metric_total` | (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz, `net_tx_last` bigint NULL (≥ 0) | the CPU and memory of a session or work VM folded from its final rollups by the rollup pass (ADR-477 §2): covered seconds 15 s per sample, at most 300 s per bucket; the integrals are the bucket averages times the seconds they cover; NULL = never measured. A work VM belongs to the session of its newest raw sample. `net_tx_last`: the newest egress counter folded, where the next fold's egress continues (ADR-477 §7). Kept after the rollups (migration `0070_task_consumption`) |
+| `device_vm_queue` | `device_id` PK → `device` ON DELETE CASCADE, `ts`, `counts` jsonb (object), `entries` jsonb (array) | the newest VM start queue of each device (VM-QUEUE, hub migration `0068_device_vm_queue`, `08-monitoring.md` §4.2): what its newest device sample with `vm_queue` reported – the waiting VM starts per kind and the oldest 100 with kind, task, requested size, since and reason; an older sample never replaces it; runtime state, not exported |
+| `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
+| `usage_model_counter` | (`session_id`,`model_id`) PK, `model_id` text (1–200 characters), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint (≥ 0, default 0) | the `usage_counter` counters per session and model (ADR-477 §1): the `usage` item adds its delta to the item's `model`, else the session's `model_id`, no row without either; migration `0070_task_consumption` took the existing counters over with the session's model |
+| `market_price` | `id` bigint PK (≥ 1); `resource` CHECK in (`vcpu`,`memory`,`disk`,`egress`,`mac`), `unit` CHECK in (`vcpu_hour`,`gib_hour`,`gib_month`,`gib`,`hour`; one per resource), `price_pico_usd` bigint (the USD price × 10¹², exact; 0–10¹⁵), `provider` (1–200), `product` (1–500), `region` (1–200), `price_page` (the provider's price list, `https://`, ≤ 2000), `read_on` date, `valid_from`, `created_at` timestamptz; UNIQUE (`resource`,`valid_from`) | the market prices of the USD equivalent (ADR-477 §7), each with its source; append-only (the writer may only insert); a price applies from `valid_from` on. Migration `0070_task_consumption` brings the vCPU, memory, disk and egress prices of Google Cloud and the dedicated Mac price of AWS, read on 2026-12-02; the operator adds further ones (`agent-hub consumption price add`) |
+| `reservation_counter` | (`session_id`,`vm_id`,`resource`,`price_id`) PK; `vm_id` text (1–63), `vm_kind` CHECK in (`session`,`work`,`ci`,`mac`), `resource` CHECK in (`held`,`vcpu`,`memory`,`disk`,`mac`,`egress`), `price_id` bigint (≥ 0; 0: no price in force), `quantity` bigint (≥ 0, default 0) | the capacity a VM reserved for a session over the time it was held (ADR-477 §7), from the `runtime` items of every device: `held` ms, vCPU-ms, MiB-ms, GiB-ms of disk, ms of a Mac, per market price in force at its time; and the network egress of a session or work VM in bytes (`egress`, `vm_id` the entity), which the rollup pass adds as it folds the final buckets, at the price in force at each bucket's start (migration `0070_task_consumption`) |
+| `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
+| `subscription_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at` | the plaintext mirror of a further subscription's sealed use (KOR-69, hub migration 0034, ADR-090 §3), sent by the owner's client; it only decides which devices hear of the subscription (`device/state` `subscriptions.shared`), the runner acts on the sealed use |
+| `subscription_usage` | (`credential_id` → `credential` ON DELETE CASCADE, `slot`, `user_id`, `session_id`) PK, `owner_id`, `org_id`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); indexes (`user_id`, `slot`), (`owner_id`), (`session_id`) (hub migration `0078_subscription_usage_session`) | the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content. Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record; the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too |
+| `mailbox_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `wgs` jsonb (non-empty array of workgroup IDs), `set_at` | the plaintext mirror of a mailbox's sealed release (KOR-74, hub migration 0040, ADR-099 §3), sent by the owner's client; it only decides which mailboxes a device is answered for a workgroup (`GET /v1/device/mailboxes`), the runner acts on the sealed release |
+| `personal_rules_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `wg_id`, `set_at`; UNIQUE (`owner_id`, `wg_id`) | the plaintext mirror of the workgroup sealed in a user's `personal_rules` record of one workgroup (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3), sent by the owner's client; it keeps one record per user and workgroup and decides which record a device is answered for a workgroup (`GET /v1/device/personal-rules/{owner}`), the runner acts on the sealed `wg`; the general record (primary) has no row |
+| `subscription_quota` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id` | the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`) |
+| `subscription_need` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id` | what a subscription (a further one or the primary record) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`) |
+| `subscription_account` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `account_ref` text NULL (hex SHA-256 of `claude-account:` and the provider's account UUID), `seen_at`, `source` (`upload`, `measured`) | the account behind each Claude subscription record as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked |
+| `quota_limit` | `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at` | the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50) |
+| `operator_quota` | `device_id` PK, `at`, `snapshot` jsonb (array), `received_at` | the newest `operator_quota` snapshot of a platform device (file names, states, windows; never a token) |
+| `subscription_sample` | (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`) | the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time; kept 90 days (job `subscriptions.prune_history`; the newest sample of each record stays whatever its age); the browser computes the chart "net free" from it |
+| `operator_sample` | (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`) | the same per token file of a platform device: its snapshot entry with its windows at its read, from which `GET /v1/me/subscriptions/history` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history); kept 90 days, the newest sample of each file a device lists now whatever its age |
+| `dfx_issuer` | `device_id` PK, `announced_at` | platform devices that announced a management key (`dfx_key_state`, ADR-081 §7) |
+| `dfx_key` | `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL | one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3) |
+| `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
+| `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
+
+### 2.9 Audit and read log
+
+| Table | Columns | Notes |
+|---|---|---|
+| `audit` [AO] | `seq` bigint PK (gapless, assigned under advisory lock `742180101`), `at`, `actor_id` NULL, `actor_kind` CHECK in (`user`,`device`,`session`,`hub`,`operator`,`anonymous`,`main_agent`,`subagent`) (`session` is no longer written; `main_agent`/`subagent`: ADR-095 §4), `action` text, `result` CHECK in (`ok`,`denied`,`rejected`,`duplicate`,`failed`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `target_kind`, `target_id`, `detail` jsonb, `event_id` NULL, `prev_hash` text, `hash` text, `agent_id` NULL (KOR-24: the agent whose request wrote the row; part of the hashed row only when set), `on_behalf_of` NULL (KOR-52: the person a `main_agent`/`subagent` actor acted for; part of the hashed row only when set) | `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))` |
+| `audit_checkpoint` [AO] | (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature` | hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`) |
+
+`action` values (closed list, `contracts/enums/audit-actions.json`; the subset runners may send via the outbox is `contracts/enums/outbox-audit-actions.json`, `03-api.md` §6.1): authentication (`auth.register`, `auth.login`,
+`auth.recovery` (detail `step`: `begin`, `finish`, `rotate`), `auth.passkey_add`, `auth.passkey_remove`, `auth.session_end`, `auth.session_renew` (rule E-40, ADR-102), `auth.refused`), invitations,
+log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `session.<state>`, `session.control`,
+`operation.<state>`, `credential.put`, `credential.delete`, `device_request.<state>`, `device.enroll`,
+`device.certify`, `device.connect`, `device.disconnect`, `whiteboard.notify`, `ping.delivered`,
+`hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job; `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested}` written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
+every session platform read reported by a runner). `detail` schemas per action list only metadata fields.
+
+## 3. Event log format
+
+- Wire and storage format of one event: `04-crypto.md` §4.3. The hub stores `header_text` exactly as received
+  (canonical) plus extracted columns; `ct` and `sig` as bytes.
+- Order: `scope_seq` per scope (org or workgroup), gapless, assigned at receipt. Readers keep one cursor per
+  scope. There is no global order across scopes; UIs merge by `(ts, scope_seq)`.
+- Event bodies per kind: `03-api.md` §10 and `contracts/events/<kind>.json`.
+- Export/backup: `agent-hub export --org <id>` writes JSON Lines `agent-hub-export-v1` (header line, log
+  entries, wraps, events, credentials metadata, signed trailer) with the export writer form of `record/export.py`;
+  restore is into an empty database only. Besides every row of the org and of its principals, each org export
+  holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
+  other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
+  `runbooks/export-restore.md`). Required for disaster recovery tests (`07-testing.md` §5.6).
+
+## 4. Runner store (PostgreSQL schema `runner`, local cluster)
+
+Cluster managed like `agent_cli.pg` (loopback only, own port in `$AGENT_RUNNER_HOME/pg/port`), except that it accepts
+only the role `agent` with the cluster's own password (`scram-sha-256`, password file `$AGENT_RUNNER_HOME/pg/pgpass`,
+`05-runner.md` §1.4).
+Identity is kept outside the database in `$AGENT_RUNNER_HOME/device.json` (`device_id`, `kind`, `hub_url`,
+`hub_key`, `enrolled_at`) and `$AGENT_RUNNER_HOME/keys/device.key` (`{"kem","sig","v":1}`, 0600) so a database
+wipe never changes the identity (legacy rule).
+
+| Table | Columns | Notes |
+|---|---|---|
+| `scope_key` | (`scope`,`scope_id`,`epoch`) PK, `scope` CHECK in (`org`,`wg`,`cred`,`platform`), `key_ct` bytea (AES-GCM under the storage key), `source` CHECK in (`package`,`wrap`,`former_agent`,`platform`), `created_at`, `wrapped_by` uuid NULL, `wrapper_seq` bigint NULL (both set or both NULL) | `wrapped_by`, `wrapper_seq`: the platform device that sealed a user's `CK` for the platform key and the platform-log `seq` of its certification (scope `cred`, source `platform` only; the device drops the key once that certification is no longer valid, also after a new certification of the same device, ADR-470, runner migration `0065_scope_key_wrapper`, which deletes such keys stored before it so that they are taken again with their wrapper) |
+| `log_entry` | (`org_id`,`seq`) PK, `entry_text`, `entry_hash` | verified copy; `log_head` (`org_id` PK, `seq`, `hash`) |
+| `platform_log_entry` | `seq` PK, `entry_text`, `entry_hash` | |
+| `outbox` | `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry; replaced only after `status:"reseal"`), `created_at`, `pushed_at` NULL | operation registrations, credentials and device responses use their own endpoints (`03-api.md` §6.1), never the outbox; after a store wipe numbering continues at `last_origin_seq + 1` from `GET /v1/device/state`; acknowledged items older than 1 h are deleted (a prefix only, the newest item stays; KOR-03, `05-runner.md` §2.3); events that cannot be sealed yet wait in `outbox_held` (ADR-047) |
+| `sync_state` | `key` PK, `value` | `pushed_origin_seq`, `hub_ws_last_connect` |
+| `inbox_cursor` | `scope_id` PK, `scope_seq` | |
+| `golden` | `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`) | `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule |
+| `vm` | `id` PK (`vm-<8 hex>`), `lima_name` UNIQUE, `golden_version`, `wg_id` NULL, `org_id` NULL, `state`, `control_token_hash`, `cpus`, `memory_mib`, `created_at`, `assigned_at`, `last_session_at` | several live VMs per workgroup and device (ADR-075 §4; the former partial UNIQUE index on `wg_id` is dropped by runner migration 0018); a VM belongs to one workgroup for its life |
+| `session` | `id` PK, `task_id`, `org_id`, `wg_id`, `vm_id`, `parent_id`, `depth`, `uid` int, `state`, `claude_session_id`, `model_access`, `model_id`, `credential_owner`, `created_at`, `ready_at`, `ended_at`, `last_prompt_at` | |
+| `prompt_delivery` | `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at` | `withdrawn`: final, never handed to a guest (ADR-083 §3) |
+| `operation` | `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb, `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at` | |
+| `guest_cursor` | `vm_id` PK, `journal_seq` | |
+| `credential_cache` | (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub) | decrypted only in memory; for `github` the owner's primary record |
+| `subscription_cache` (KOR-69, runner migration 0032) | Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version) | the further subscriptions this device logs in, measures and re-seals (ADR-090) |
+| `subscription_renewal` (KOR-71, runner migration 0033) | renewals of further subscriptions not yet confirmed by the hub: the sealed next record version and the sealed record it replaces (ciphertext only) | the device that measures an owner stores the provider's new tokens before it writes them (ADR-092 §2) |
+| `github_identity_cache`, `github_selection`, `github_default` (KOR-47) | identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to | the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3) |
+| `github_enablement`, `github_enablement_known` (ADR-113, runner migration 0055) | the workgroups each company record is enabled for, from `github_enablement` of the desired state; one row in `github_enablement_known` once a hub sent the field | while no hub sent it every company record of the task's organization stays usable (ADR-078); the last answer is kept like the defaults |
+| `device_request` | `id` PK, `kind`, `user_id`, `state`, `updated_at` | local progress of multi-step requests |
+| `browser_session` (KOR-44, migration 0028) | `browser_id` PK (`br-<12 hex>`), `operation_id` NULL (implicit open), `session_id`, `task_id`, `org_id`, `wg_id`, `workvm_id` NULL, `state` CHECK in (`open`,`closed`), `seq`, `frame_seq`, `idle_seconds`, `url`, `ready_ms`, `implicit`, `opened_at`, `last_call_at`, `closed_at`, `close_reason` | one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM |
+
+`runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
+| `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; rows of sessions ended an hour ago are deleted (RUN-14) |
+
+Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
+`operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
+to, file name only, ADR-052; KOR-50 / ADR-081: `access_limit` – used-up or blocked subscription accesses kept across
+restarts, `model_pause` – sessions paused for model quota; FIX-02 (migration 0041): `turn_retry` – turns a model rate
+limit ended and their continuation, and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
+usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
+`subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
+when each was handed over, accepted and its turn ended, no text, ADR-088 §1; HOT-28 (migration 0040): `platform_prompt`
+– the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
+cause (`credit`, `model`) and when the guest accepted it, no text, and `actor_id` on `credit_pause` and `model_pause`
+– the acting user of the turn a pause interrupted; KOR-70: `golden_switch` – a workgroup VM
+replaced by one of a newer golden while sessions on it were paused, `golden_switch_hold` – since when a cause holds
+an outdated VM, and the column `context_session.checkpoint_state` – what the newest checkpoint request ended with,
+ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh checkpoints and failed attempts,
+`golden_switch_request` – the switch requests it took over, both kept across restarts, and the columns
+`context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
+addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of a test workgroup was made for
+(migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
+`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5), and
+`vm_cordon` – the workgroup VMs an operator closed for new sessions with `agent-runner vm cordon`, `(vm_id,
+cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0060_vm_cordon`, ADR-075
+addendum 10, `05-runner.md` §3.3); ADR-110 §6
+(migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
+only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
+request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
+0057 `merging` while it moves the branch, since migration `0061_keeper_findings` `findings` for a finding of the branch's
+migrations the keeper renames nothing for; since ADR-497 a clean base without a finding of the branch's migration
+numbers gets no row), the merge commit, the conflicting paths (since ADR-681 a `behind` row of a merge a company
+account's GitHub App may not write for lack of `workflows` names the path `.github/workflows/`), when the notice was handed over and, since migration
+`0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`); since
+ADR-608 the central conflict watch (`github.watch`) writes `conflict` rows too, also for pull requests the device did
+not open (the links the hub assigns, and those the task continues with `github.merge_base`), and renews a `conflict`
+row of the same tip - or a told row of another outcome, or an untold one for a session the keeper does not tell,
+`findings` kept - when a new head conflicts with other files (new head, paths and `created_at`, `merge_sha` and
+`notified_at` cleared), and clears `notified_at` of a conflict row whose notice the session's agent will not take any
+more (the session ended, or the notice was withdrawn); and the cause
+`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
+`0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
+reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
+named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
+whether a second check confirmed it (`confirmed`); review
+of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
+the build artefacts the remembered tree tracks) and added columns are listed in
+[`../spec-deviations.md`](../spec-deviations.md#02-data-model).
+
+## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)
+
+| Table | Columns | Notes |
+|---|---|---|
+| `journal` | `seq` INTEGER PK AUTOINCREMENT, `ts` text, `session_id`, `kind`, `body` text (JSON, plaintext) | append-only by code; rows acked by the runner (`POST /v1/journal/ack`) and older than 24 h are pruned (at start and every 10 min) |
+| `session` | `id` PK, `uid`, `token_sha256`, `state`, `workspace`, `claude_session_id`, `created_at` | token compared constant-time against the hash |
+| `prompt_registry` | (`session_id`,`sha256`) PK, `registered_at`, `used_at` NULL, `speaker` NULL | `speaker`: the sender line the runner registered with the prompt, returned by `prompt.check` with the acceptance (ADR-083 §1) |
+| `pending` | `id` PK, `session_id`, `kind` CHECK in (`operation`,`query`), `request` text, `state`, `answer` text NULL, `created_at` | MCP calls waiting for the runner; a row unanswered for 1 h is removed (at start and every 10 min) with `guest.error pending_expired` of its session (KOR-02) |
+| `ping` | `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `noticed_at` NULL, `delivered_at` NULL | content-free notices; `noticed_at` when a hook answer carried the notice, `delivered_at` when `get_notifications` returned it (RUN-14) |
+
+Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
+`session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
+Bodies are defined in `03-api.md` §7.2. The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
+keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> told], prs:
+[<owner/name> with a known pull request], notices: {<session>: text}}`), not in a table of its own.
+
+## 6. Migrations
+
+| Item | Hub | Runner | Guest |
+|---|---|---|---|
+| Location | `src/agent_hub/db/migrations/<version>_<name>.sql`: `NNNN` numbered until the switch of ADR-504, then a 14-digit ID (`scripts/new_migration.py`); rules in `agent_hub.db.migration_files` | `src/agent_runner/store/migrations/<version>_<name>.sql` (same rules, `agent_runner.store.migration_files`, a byte copy) | `src/agent_guest/schema.sql` (+ `PRAGMA user_version`) |
+| Tool | `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout) | applied by `agent-runner` at start under advisory lock `742180200` | applied by `agent-guest` at start |
+| Version table | `hub.schema_version(version bigint PK, name, checksum text, applied_at)`; `agent-hub migrate` widens an `integer` column itself (ADR-504 §3) | `runner.schema_version` (same; created as `bigint`, an older `integer` column widened) | `user_version` |
+| Rules | forward-only; the applied versions are a set: every applied row needs a file with the same version, name and checksum (`migration_checksum_mismatch`), pending migrations run in version order, a pending number must be newer than every applied version, a pending ID may be older (a late migration); `-- requires: <stem>` headers name an older migration of the same series; a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same, with version and checksum compared and `migration_unknown` for an applied version without a file | the golden image version pins the schema; a new schema needs a new golden image |
+| Output | one line: `applied <n>`, `unchanged <n>` or `failed <step>`; never database error text (legacy rule). `agent-hub migrate --plan` applies nothing (read-only transaction, no lock, no widening): `plan <applied> <pending>`, and with `--list` each pending version on its own line, a late one followed by ` late` (ADR-504 §9) | same (no plan) | log line |
+
+Each series directory also keeps `released.txt` (ADR-504 §4 and §7): a first line `# seed <release>`, then
+`<stem> <release>` per migration a release shipped; the release script appends the stems of each release in a pull
+request to develop before the cut. The loaders read only `*.sql`. A listed migration is never renamed; the repair of a
+duplicate on develop (ADR-504 §7) moves only unlisted ones. `tests/platform/migrations/test_order.py` replays the
+release histories of both series from `released.txt` and compares each with a fresh database (ADR-504 §4). Column
+positions can differ between such databases, so no code depends on them: no `INSERT` or `COPY` without a column list,
+no `TABLE <name>`, no `RETURNING *` and no star in a list of columns outside a subquery
+(`tests/platform/migrations/test_positions.py`, whose docstring lists the forms), and the restore matches rows by column
+name (DR-01).
+
+Test databases: `AGENT_HUB_TEST_POSTGRES` (fixture creates `t_hub_<hex>` with owner/writer roles, pattern of
+`agent-core/tests/conftest.py`), runner tests use `AGENT_RUNNER_TEST_PG` or an ephemeral cluster (pattern of
+`agent/tests/conftest.py`).

@@ -18,6 +18,7 @@ export function SubscriptionLoginsSection() {
 
 export const section: SettingsSection = {
   id: 'subscription-logins',
+  page: 'manage',
   order: 63,
   titleKey: 'subscription-login.title',
   Component: SubscriptionLoginsSection,

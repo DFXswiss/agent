@@ -17,6 +17,9 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
+FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/org-devices.response/valid/capacity-figures.json"
+FIGURE_KEYS = ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit")
+
 
 def capacity(free: int, total: int = 8, used: int = 0, pool: int = 0) -> dict[str, int]:
     return {
@@ -41,6 +44,9 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
         "capacity": CAPACITY,
         "capacity_low": False,
         "capacity_reasons": [],
+        "memory_use": {"used_mib": 8192, "budget_mib": 65536, "share": 0.125, "short": False, "low_below_mib": 6553.6},
+        "cpu_use": None,
+        "session_limit": None,
         "assigned_via": "workgroup",
         "vms": [],
     }
@@ -75,12 +81,31 @@ def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk
     for listed in (
         reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],
         reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"],
+        reader.get(f"/v1/monitoring/overview?org={desk.org}").json()["devices"],
     ):
         found = {item["device_id"]: item for item in listed}
         mine = found[desk.scene.device.id]
         assert (mine["capacity"], mine["capacity_low"], mine["capacity_reasons"]) == (busy, True, ["cpu"])
         other = found[desk.scene.other_device.id]
         assert (other["capacity"], other["capacity_low"], other["capacity_reasons"]) == (calm, False, [])
+
+
+def test_every_device_list_serves_the_figures_of_the_shared_fixture(desk: Desk) -> None:
+    """M6 (`contracts/fixtures/api/org-devices.response/valid/capacity-figures.json`, which the web client renders and
+    the agent tool prints as well): for the capacity a device reports, every device list serves exactly the fixture's
+    reasons, memory and CPU use and session limit - the scheduler's own rule (`Capacity.fields`)."""
+    figures = json.loads(FIGURES.read_text())["devices"]
+    reader = desk.scene.reader.browser
+    keys = ("capacity", *FIGURE_KEYS)
+    for row in figures:
+        desk.set_capacity(desk.scene.device, row["capacity"])
+        for name, listed in (
+            ("workgroup", reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"]),
+            ("org", reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"]),
+            ("monitoring", reader.get(f"/v1/monitoring/overview?org={desk.org}").json()["devices"]),
+        ):
+            served = {item["device_id"]: item for item in listed}[desk.scene.device.id]
+            assert {key: served[key] for key in keys} == {key: row[key] for key in keys}, (name, row["device_id"])
 
 
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
@@ -195,7 +220,11 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "agent_version": "0.1.0",
                 "capacity": capacity(0),
                 "capacity_low": True,
+                # an older runner without free memory and load: judged by its VM slots
                 "capacity_reasons": ["slots"],
+                "memory_use": {"used_mib": 0, "budget_mib": 65536, "share": 0, "short": True, "low_below_mib": 6553.6},
+                "cpu_use": None,
+                "session_limit": None,
                 "assigned_wgs": [draft.default_wg],
                 "assigned_org": False,
                 "vms": [],

@@ -1,17 +1,14 @@
 // The test runs of a session (ADR-080): the body check of `test.run` and of the `test.run` operation result against
-// the contracts, the red state, the summary parts and the memoized selector of the latest body per run.
+// the contracts, the red state and the summary parts.
 import { describe, expect, it } from 'vitest';
 import {
   parseTestRun,
   parseTestRunResult,
   runFailed,
-  selectTestRuns,
   shownRun,
   summaryCounts,
   type TestRun,
 } from '../../../src/core/chat/testrun';
-import { createStore } from '../../../src/core/store';
-import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 
 const OBJECT = '0190f000-0000-7000-8000-00000000f001';
 const LOG = { object_id: OBJECT, bytes: 10, stored_bytes: 10, truncated: false };
@@ -127,48 +124,5 @@ describe('runFailed and summaryCounts', () => {
       ['skipped', 2],
     ]);
     expect(summaryCounts({ passed: null, failed: null, skipped: null, errors: null })).toEqual([]);
-  });
-});
-
-const WG = 'wg';
-const TASK = 'task-1';
-let seq = 1;
-const entry = (kind: string, value: unknown, session: string, options: Partial<EventEntry> = {}): EventEntry => {
-  const header = { id: `id-${seq}`, kind, task: TASK, session, author: 'd1', ts: '2026-11-21T12:00:01.000Z' };
-  return {
-    org: 'org',
-    scopeId: WG,
-    scopeSeq: seq++,
-    receivedAt: null,
-    event: { header },
-    status: 'verified',
-    code: null,
-    header,
-    body: value,
-    ...options,
-  };
-};
-
-describe('selectTestRuns', () => {
-  it('keeps the latest valid body per run of the session, newest start first, memoized on the scope', () => {
-    const store = createStore();
-    const select = selectTestRuns(WG, TASK, 'a');
-    expect(select(store.getState())).toEqual([]);
-    const first = body({ run_id: 'tr-00000000000a', state: 'running', exit_code: null, ended_at: null });
-    const firstDone = body({ run_id: 'tr-00000000000a' });
-    const second = body({ run_id: 'tr-00000000000b', started_at: '2026-11-21T12:05:00.000Z' });
-    putEvents(store, WG, [
-      entry('test.run', first, 'a'),
-      entry('test.run', second, 'a'),
-      entry('test.run', firstDone, 'a'),
-      entry('test.run', body({ run_id: 'tr-00000000000c' }), 'b'),
-      entry('test.run', { broken: true }, 'a'),
-      entry('workvm.run', body(), 'a'),
-      entry('test.run', body(), 'a', { header: { kind: 'test.run', task: 'other', session: 'a' } }),
-      entry('test.run', null, 'a', { status: 'unverifiable', header: null }),
-    ]);
-    const runs = select(store.getState());
-    expect(runs).toEqual([second, firstDone]);
-    expect(select(store.getState())).toBe(runs);
   });
 });

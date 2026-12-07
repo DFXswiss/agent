@@ -14,6 +14,7 @@ every linked pull request of an open task to the device of the task's newest mai
 a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
 session that failed or stopped - once per conflict state instead of once per base tip (amendment "2026-12-04,
 ADR-608").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -124,9 +125,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 ### 5. The merge lane
 
-After a merge of the base into a branch the lane runs `make platform-test-affected` (the tests of the areas the merge
-changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
-`tests/platform`); the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+After a merge of the base into a branch the lane runs `make platform-test-affected` (`scripts/affected_tests.py`: the
+tests of every package the merge changed and every test that uses a changed module directly or through other modules,
+read from the imports, plus the top-level tests; anything it cannot place selects all of `tests/platform`; since #621
+the same selection as the CI of a pull request, 07-testing.md section 8, so it is wider than the areas it named before);
+the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
 moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences

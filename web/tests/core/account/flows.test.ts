@@ -16,13 +16,13 @@ import {
   unlockWithPrf,
   unlockWithRecoveryCode,
 } from '../../../src/core/account/login';
-import { abandonRegistration, codeToInviteId, lookupInvite, register } from '../../../src/core/account/register';
+import { abandonRegistration, codeToSecrets, lookupInvite, register } from '../../../src/core/account/register';
 import { isUnsetRecoverySlot } from '../../../src/core/crypto/recovery';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { openEvent } from '../../../src/core/crypto/event';
-import { formatCode, generateCode, inviteId } from '../../../src/core/crypto/invite';
+import { formatCode, generateCode, inviteId, signLookup } from '../../../src/core/crypto/invite';
 import { Identity } from '../../../src/core/crypto/keys';
 import { epochKey } from '../../../src/core/log/state';
 import { checkBatch } from '../../../src/core/log/rotation';
@@ -98,29 +98,45 @@ describe('ceremonies', () => {
 });
 
 describe('invitation lookup', () => {
-  it('derives the invite_id from the code text and asks the hub', async () => {
+  it('derives the invite_id from the code text and asks the hub with the proof of the code', async () => {
     const raw = generateCode();
-    const id = await codeToInviteId(formatCode(raw).toLowerCase());
-    expect(id).toBe(await inviteId(raw));
+    const secrets = await codeToSecrets(formatCode(raw).toLowerCase());
+    expect(secrets.inviteId).toBe(await inviteId(raw));
     const hub = new SimHub();
-    const invite = await hub.addInviteId();
-    const found = await lookupInvite(anonClient(hub.fetch), invite);
-    expect(found).toMatchObject({ inviteId: invite, kind: 'user', scope: 'platform', registered: false });
+    const code = hub.addInvite();
+    const own = await codeToSecrets(code);
+    const found = await lookupInvite(anonClient(hub.fetch), own);
+    expect(found).toMatchObject({ inviteId: own.inviteId, kind: 'user', scope: 'platform', registered: false });
     expect(found.raw.scope).toBe('platform');
     expect(hub.log[0]).toMatchObject({ target: '/v1/invites/lookup', signed: false });
+    expect(JSON.parse(hub.log[0]!.body)).toEqual({ invite_id: own.inviteId, lookup_sig: await signLookup(own) });
+  });
+
+  it('is answered for an org invitation only with the proof of its code', async () => {
+    const hub = new SimHub();
+    const own = await codeToSecrets(hub.addInvite('org'));
+    const anon = anonClient(hub.fetch);
+    expect(await lookupInvite(anon, own)).toMatchObject({ inviteId: own.inviteId, scope: 'org' });
+    for (const body of [
+      { invite_id: own.inviteId },
+      { invite_id: own.inviteId, lookup_sig: await signLookup(await codeToSecrets(formatCode(generateCode()))) },
+    ]) {
+      await expect(anon('POST', '/v1/invites/lookup', body)).rejects.toMatchObject({ code: 'invite_unknown' });
+    }
   });
 
   it('refuses malformed codes and answers', async () => {
-    await expect(codeToInviteId('ABC')).rejects.toMatchObject({ code: 'invite_code_length' });
-    await expect(codeToInviteId('1'.repeat(26))).rejects.toMatchObject({ code: 'invite_code_invalid' });
-    await expect(lookupInvite(async () => ({ scope: 'x' }), 'i')).rejects.toMatchObject({ code: 'header_invalid' });
-    await expect(lookupInvite(async () => null, 'i')).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(codeToSecrets('ABC')).rejects.toMatchObject({ code: 'invite_code_length' });
+    await expect(codeToSecrets('1'.repeat(26))).rejects.toMatchObject({ code: 'invite_code_invalid' });
+    const some = await codeToSecrets(formatCode(generateCode()));
+    await expect(lookupInvite(async () => ({ scope: 'x' }), some)).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(lookupInvite(async () => null, some)).rejects.toMatchObject({ code: 'header_invalid' });
     const org = await lookupInvite(
       async () => ({ scope: 'org', kind: 'user', expires_at: 't', registered: true }),
-      'i',
+      some,
     );
     expect(org).toMatchObject({ scope: 'org', registered: true });
-    await expect(lookupInvite(anonClient(new SimHub().fetch), 'nope')).rejects.toMatchObject({
+    await expect(lookupInvite(anonClient(new SimHub().fetch), some)).rejects.toMatchObject({
       code: 'invite_unknown',
     });
   });

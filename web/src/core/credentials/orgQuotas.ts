@@ -11,8 +11,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import type { QuotaBar } from '../store/slices/quotas';
-import { freePercent, quotaBars } from './quotas';
+import { freePercent, type QuotaBar, quotaBars } from './quotas';
 
 /** The states of an operator subscription (`operator_quota` of ADR-081 section 6). */
 export const SUBSCRIPTION_STATES = ['usable', 'exhausted', 'blocked', 'deferred', 'ignored'] as const;

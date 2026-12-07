@@ -24,6 +24,7 @@ import { Actions } from './Actions';
 import { AgentStateLine } from './AgentStateLine';
 import { PullLine } from './PullLine';
 import { SessionTree } from './SessionTree';
+import '../../../core/i18n/lazy/tasks';
 
 export interface AttentionItemProps {
   readonly org: string;

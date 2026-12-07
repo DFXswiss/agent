@@ -2,6 +2,12 @@
   "devices": [],
   "vms": [],
   "orgs": [],
+  "summary": {
+    "devices": 0,
+    "online": 0,
+    "vms": 0,
+    "memory_alarms": 0
+  },
   "devices_truncated": true,
   "vms_truncated": true,
   "orgs_truncated": true
