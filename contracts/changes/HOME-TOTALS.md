@@ -14,10 +14,11 @@ summed by the web client and by the agent tool from one answer per organization;
   `read.me.tasks.counts`): the filters of `GET /v1/orgs/{org}/tasks/counts` → its answer form, over the readable
   workgroups of every org of the caller except the ones `exclude_org` names (repeated, 1-100 IDs) – the task
   dashboard names the organizations it does not list (an unverified log, or one a saved view did not choose), so it
-  never counts one it does not show,
-  and names none while it lists all of them, so any number of organizations fits the address. With `wg` (repeated,
-  1-100 IDs, not together with `exclude_org`) it counts exactly these workgroups, the ones a saved view of the
-  dashboard chose in one or several organizations (ADR-455 section 6); one the caller cannot read is `404`.
+  never counts one it does not show, and names none while it lists all of them, so any number of organizations fits
+  the address. With `wg` (repeated, 1-100 IDs, not together with `exclude_org`) it counts exactly these workgroups:
+  the ones a saved view of the dashboard chose in one or several organizations (ADR-455 section 6), or, beyond 100
+  organizations left out, the listed ones; one the caller cannot read is `404`. Clients ask one organization with at
+  most one workgroup on that organization's route and everything else here.
 - `audit/read.me.attention.summary.json`, `audit/read.me.tasks.counts.json` (new read actions,
   `enums/audit-actions.json`).
 

@@ -98,10 +98,10 @@ agent account wrote the task, as in the web. The MCP server reaches both through
   every page.
 - The hub answers counts per readable workgroup set – codes and numbers it already holds; it learns nothing new.
 - A dashboard over many organizations requests one list per readable workgroup and one counter request
-  (`GET /v1/me/tasks/counts`; it names only the organizations it leaves out, at most 100, so a user with many
-  organizations fits the address once their logs are verified; while more than 100 are not yet verified the counters
-  stay pending - dashes, no request, no error - and are asked once at most 100 remain); the lists stay paged and
-  bounded as before (ADR-086).
+  (`GET /v1/me/tasks/counts`; it names the organizations it does not list – not verified, or not chosen by a saved
+  view –, at most 100; while more are not listed it names the listed workgroups with `wg` instead, at most 100; only
+  when neither fits do the counters stay pending - dashes, no request, no error); the lists stay paged and bounded as
+  before (ADR-086).
 - Rollout: the hub first (route, order), then web and agent tool; an older hub answers the counter request with `404`
   and the dashboard says that the counts could not be loaded, the list works.
 

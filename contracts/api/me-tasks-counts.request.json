@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-tasks-counts.request.json",
   "title": "GET /v1/me/tasks/counts request",
-  "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; the web client asks one chosen workgroup on that org's route and several by wg (HOME-TOTALS)",
+  "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; a client asks one organization with at most one workgroup on that org's route and everything else here (HOME-TOTALS)",
   "type": "object",
   "properties": {
     "exclude_org": {
@@ -16,7 +16,7 @@
     },
     "wg": {
       "type": "array",
-      "description": "repeated: only these workgroups (the ones a dashboard view chose, of one or several organizations), each readable by the caller in an organization of its active memberships (else 404 not_found); not together with exclude_org (400 request_invalid /wg)",
+      "description": "repeated: only these workgroups (the ones a dashboard view chose, of one or several organizations, or the listed ones while more than 100 organizations are left out), each readable by the caller in an organization of its active memberships (else 404 not_found); not together with exclude_org (400 request_invalid /wg)",
       "items": {
         "$ref": "../common.json#/$defs/uuid"
       },
