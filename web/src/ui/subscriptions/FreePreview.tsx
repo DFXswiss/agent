@@ -1,7 +1,8 @@
-// The chart "net free over time" with the preview of the next 7 days (ADR-091 section 3d, `FreeChart`): the course and,
-// while the switch "Preview next 7 days" is on, its continuation on the same time axis (`ChartPreview`: dashed steps on
-// a light background with the caption "Preview · without further use", the line "now", a dot where a line reaches
-// 100 %; tooltip, legend and data table mark the foreseen values) and below the chart the milestones of every line.
+// The chart "net free over time" with its preview (ADR-091 section 3d, `FreeChart`): the course and, while the switch
+// "Preview as long as the range" is on, its continuation on the same time axis (`ChartPreview`: dashed steps on a light
+// background with the caption "Preview · without further use", the line "now" in the middle of the axis – as much of
+// the range before it as of the preview after it, `centred` –, a dot where a line reaches 100 %; tooltip, legend and
+// data table mark the foreseen values) and below the chart the milestones of every line over the next 7 days.
 //
 // The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
 // 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date
@@ -10,7 +11,7 @@
 // `core/subscriptions/preview.ts`). A line without a figure has none. Each line is a small table named by the line, with
 // the colour and the dashes of its line in the chart.
 import type { ChartData } from '../../core/monitoring/series';
-import { milestones, type Preview } from '../../core/subscriptions/preview';
+import { centred, milestones, type Preview } from '../../core/subscriptions/preview';
 import { Chart } from '../charts/Chart';
 import { colorOf } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
@@ -24,14 +25,17 @@ export function ChartWithPreview({
   data,
   labels,
   ahead,
+  marks,
   now,
 }: {
   readonly title: string;
   readonly data: ChartData;
   /** The label of every line of the chart, in its order. */
   readonly labels: readonly string[];
-  /** The preview `data` is continued by; null while the switch is off. */
+  /** The preview `data` is continued by, as long as the range; null while the switch is off. */
   readonly ahead: Preview | null;
+  /** The preview of the next 7 days the milestones are read from; null while the switch is off. */
+  readonly marks: Preview | null;
   /** The page's clock (`PreviewMilestones`). */
   readonly now: number;
 }) {
@@ -58,10 +62,11 @@ export function ChartWithPreview({
                 now: t('subscriptions.preview.now'),
                 mark: t('subscriptions.preview.mark'),
                 top: TOP,
+                span: centred(ahead),
               }
         }
       />
-      {ahead !== null && <PreviewMilestones preview={ahead} labels={labels} now={now} />}
+      {marks !== null && <PreviewMilestones preview={marks} labels={labels} now={now} />}
     </>
   );
 }
