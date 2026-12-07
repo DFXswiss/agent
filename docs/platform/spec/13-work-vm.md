@@ -52,8 +52,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   (an implicit start, and a call waiting for it until the call is counted; an explicit `workvm.request` of the VM's
   scope that obtains a new VM, from before its turn in the capacity queue until it answered, a VM from the warm pool
   included; or the resume of the stopped VM until its caller has it), a job the runner did not start (one from before
-  its restart) or a job list it cannot read; checked under the VM's
-  lock - and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
+  its restart) or a job list it cannot read; checked under the VM's lock - and the answer is
+  `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
   cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
   running when its VM is deleted or stopped ends `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming
   the VM, the reason and, for a release, the releasing session (log `runner.workvm job_lost job_id= workvm_id= action=
