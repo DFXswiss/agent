@@ -481,7 +481,7 @@ class Controller:
     ) -> bool:
         repository, number, sha = head
         target = target_of(self.audit_key, repository.key, number, sha, check)
-        detail = {
+        detail: dict[str, Any] = {
             "stage": stage,
             "event": EVENT,
             "basis": None if stage == "refused" else basis,
@@ -490,8 +490,9 @@ class Controller:
             "size": size,
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
-            "job_id": job_id,
         }
+        if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
+            detail["job_id"] = job_id
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:

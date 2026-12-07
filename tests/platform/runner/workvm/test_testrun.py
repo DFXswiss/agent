@@ -561,6 +561,55 @@ def test_a_time_limit_that_passes_while_the_vm_is_silent_ends_the_run_timed_out(
     assert (result["state"], result["reason"], result["log"]) == ("timed_out", None, None)
 
 
+@pytest.mark.parametrize(
+    ("case", "state", "asked"),
+    [
+        ("late", "timed_out", False),  # the time limit passed while the VM was silent
+        ("stopped", "cancelled", False),  # credit used up after a poll the VM did not answer
+        ("kill_failed", "timed_out", False),  # the VM did not answer the kill at the time limit
+        ("answers", "timed_out", True),  # the VM answered every call: its timeline is read
+    ],
+)
+def test_a_run_that_ended_after_a_call_its_vm_did_not_answer_has_no_timeline(
+    world: World, case: str, state: str, asked: bool
+) -> None:
+    """HOT-45: a run that ends right after a call for its job that the VM did not answer (a poll, the kill) does not ask
+    that VM for the timeline before it goes; the log line says why. A VM that answered is asked."""
+    world.scripts["forever"] = (b"still running\n", "running", None)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    if case in ("late", "stopped"):
+        world.helper_fail["wait"] = ShellResult(124, b"", False)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if argv[3] == "wait" and case == "stopped":
+                    world.exhausted.add(ORG)
+                if argv[3] == "kill" and case == "kill_failed":
+                    raise WorkVmError("workvm_timeout")
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        result = await runs_for(vms, clock=Clock(step=100.0)).execute(
+            ctx({"kind": "unit", "command": "forever", "timeout_seconds": 250})
+        )
+        assert not vms.alerted  # no alarm: the unanswered call alone keeps the VM from being asked
+        return result
+
+    result = world.run(body)
+    assert result["state"] == state
+    missing = any(line.endswith("reason=unresponsive") and "job_memory_missing" in line for line in world.logs)
+    assert (len(world.reported), missing) == ((1, False) if asked else (0, True))
+    assert ("memory" in {command for _vm, command in world.shell_calls}) is asked
+
+
 def test_polls_mirror_in_pieces_and_wait_between_them(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """A poll brings at most `MIRROR_BYTES`; a full piece is followed at once, a short one waits the rest of the poll
     interval (new output ends the helper's own wait early)."""

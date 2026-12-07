@@ -258,12 +258,34 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "job_id": "j-00000000000a",  # JOB-TIMELINE: names the check's memory and CPU timeline
     }
     assert link.audits[2]["detail"]["job_id"] == "j-00000000000a"
-    assert link.audits[0]["detail"]["job_id"] is None  # accepted: no job yet
+    # accepted: no job yet, and no key either - an area or hub before JOB-TIMELINE refuses a detail with the key
+    assert "job_id" not in link.audits[0]["detail"]
     assert control.metrics.accepted == 1
     assert control.metrics.ended == {"passed": 1, "failed": 1}
     assert control.metrics.pickup == [6.0, 2]
     assert "ci.head_accepted number=7 checks=2" in "\n".join(logs)
     assert not any(REPO in line or "pytest" in line for line in logs)
+
+
+def test_an_ended_check_of_an_older_area_is_audited_without_the_job_key(tmp_path: Path) -> None:
+    """JOB-TIMELINE rollout: an area before this change names no job in its report and refuses a `ci.job` detail with
+    the key `job_id`, so the controller sends the key only with a job; its row is not lost in any update order."""
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000001")
+    del link.results["ck-000000000001"]["job_id"]  # the report of an older area
+    _tick(control, poll=False)
+    (ended,) = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert set(ended["detail"]) == {
+        "stage",
+        "event",
+        "basis",
+        "reason",
+        "result",
+        "size",
+        "duration_ms",
+        "workvm_id",
+    }
 
 
 def test_an_ended_check_is_audited_once_and_only_under_a_task(tmp_path: Path) -> None:

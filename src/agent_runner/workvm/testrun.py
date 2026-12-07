@@ -450,6 +450,9 @@ class TestRuns:
         stop = self._stop_reason(active)  # a closed task may have taken the VM before this poll saw it
         if stop is not None or error.code == "workvm_job_unknown":
             outcome.end("error" if stop is None else "cancelled", reason=stop or "vm_lost")
+            # HOT-45: a VM that did not answer the last poll is not asked for the timeline (one that answered that it
+            # no longer knows the job did answer)
+            outcome.unanswered = error.code != "workvm_job_unknown"
             return True
         await self.workvms.unheard(vm)
         if silent >= LOST_SECONDS:
@@ -458,6 +461,7 @@ class TestRuns:
             return True
         if late:
             outcome.end("timed_out")
+            outcome.unanswered = True  # HOT-45: the run ends after a poll the VM did not answer
             return True
         return False
 
@@ -466,8 +470,10 @@ class TestRuns:
         stop = self._stop_reason(active)
         if stop is None and not late:
             return False
-        with contextlib.suppress(WorkVmError):
+        try:
             await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
+        except WorkVmError:
+            outcome.unanswered = True  # HOT-45: the VM did not answer the kill; its timeline is not asked for
         if stop is None:
             outcome.end("timed_out")
         else:
@@ -528,8 +534,8 @@ class TestRuns:
         """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
         and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
-        moves the timeline. A VM whose alarm is raised, or that did not answer when `_keep` asked it for the job's end
-        (`silent`; a run that ended `vm_lost` by silence is always asked there), is not asked (HOT-45, like
+        moves the timeline. A VM whose alarm is raised, or that did not answer the last call for the job (`silent`,
+        `Outcome.unanswered`: a poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
         `WorkVms._remember`): the run has no timeline, and the log line says why."""
         if silent or vm.id in self.workvms.alerted:
             self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
@@ -833,7 +839,8 @@ class Outcome:
     silent: bool = False
     """The run ended because its VM gave no answer for `LOST_SECONDS` (reason `vm_lost`)."""
     unanswered: bool = False
-    """The VM gave no answer when `_keep` asked it for the job's end (its timeline is not asked for then, HOT-45)."""
+    """The VM gave no answer to the last call for the job before the run ended (a poll, the kill, or `_keep`'s read of
+    the job's end): its timeline is not asked for then (HOT-45)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent
