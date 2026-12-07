@@ -845,8 +845,8 @@ switch – a board – can sit beside):
   while grouped the same button reads "Load all to count the groups", also in a hub order. Texts sort as the agent tool
   sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
-  the dashboard's GitHub filters; the title column a text filter of its own (a view's `title`) next to the dashboard's
-  search above (a view's `search`, always shown) – both apply; text fields a text, labels, choice fields and the
+  the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
+  hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
   workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search. A range compares only a
@@ -917,9 +917,9 @@ body and a new version starts from the stored body as well, so keys a newer clie
 saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
-and repository, labels – every one of them –, the filters of custom fields, "only mine", the search above the list
-`search`, the filter of the table's title column `title` (two filters, both kept and applied, as by the agent tool's
-`--search` and `--title-filter`), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+and repository, labels – every one of them –, the filters of custom fields, "only mine", the search `search` (the field
+above the list, or the table's title column; the web writes no `title` and reads a view's `title` – of the agent tool's
+`--title-filter` or an earlier web – as the search when the view has no `search`), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
 unique" `not_unique: true`), the column keys of `view_column`, their display names
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;
@@ -930,8 +930,8 @@ above the rows with a button to clear it (`tasks.active-filters`); the table nam
 columns it does not show (hidden, or a field of another topic), which apply all the same – a filter in the header of a
 shown column is named only there. In the table the GitHub organisation and repository filters stand in their column
 headers and are the view's `github_org` and `github_repo` (the inputs above the table are hidden while those columns
-are shown, so each filter has one control); the title column's filter is the view's `title`, and the search above stays
-shown and is the view's `search` (both apply). A view's grouping is saved again as it is stored, also while it does not
+are shown, so each filter has one control); the title column's header is the search, the view's `search`, and the search
+field above is hidden meanwhile. A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)

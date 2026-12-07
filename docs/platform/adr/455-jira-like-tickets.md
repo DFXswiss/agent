@@ -275,7 +275,9 @@ group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group
 keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
 urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
-title search (`search`), the table's title filter (`title`; two filters, both applied), and the ranges of the table's number, created and last-activity columns as
+title search (`search`; the web's search field and its table's title column are this one filter), a title filter
+(`title`, the agent tool's `--title-filter`, applied with the search there; the web writes none and reads it as the
+search when a view has no `search`), and the ranges of the table's number, created and last-activity columns as
 `number`, `created` and `activity`; the table's workgroup column filter is kept as `workgroups`);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.

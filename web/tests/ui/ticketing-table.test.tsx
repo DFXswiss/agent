@@ -250,10 +250,11 @@ function mount(
     const [config, setConfig] = useState<TableConfig>(seen.config);
     const [tickets, setTickets] = useState<TicketFilterValues>(seen.tickets);
     const [labels, setLabels] = useState<readonly string[]>(seen.labels);
-    const [search] = useState(seen.search);
+    const [search, setSearch] = useState(seen.search);
     seen.config = config;
     seen.tickets = tickets;
     seen.labels = labels;
+    seen.search = search;
     return (
       <TableView
         org={t.org}
@@ -266,6 +267,7 @@ function mount(
         }
         mine={null}
         search={search}
+        onSearch={setSearch}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         labelFilter={labels}

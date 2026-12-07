@@ -311,19 +311,16 @@ export function OverviewScreen() {
     });
     setLabels(chosenFilters.labels);
     setMine(chosenFilters.mine);
-    // the search above the list and the filter of the title column are two filters (`search`, `title`), as in the tool
-    setSearch(chosenFilters.search);
+    // one search: the field above the list, or the title column's header while that column is shown (`search`); a view
+    // of an earlier version may keep it as `title` (the title column's filter then), read as the search
+    setSearch(chosenFilters.search !== '' ? chosenFilters.search : chosenFilters.title);
     // the list's order: the view's order where the hub has it, else the latest activity
     setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
     setTable({
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
       widths: view.widths,
-      filters: [
-        ...chosenFilters.fields,
-        ...chosenFilters.ranges,
-        ...(chosenFilters.title === '' ? [] : [{ column: 'title', kind: 'text' as const, text: chosenFilters.title }]),
-      ],
+      filters: [...chosenFilters.fields, ...chosenFilters.ranges],
       titles: view.titles,
       notUnique: chosenFilters.notUnique,
     });
@@ -391,7 +388,6 @@ export function OverviewScreen() {
   // the view's `workgroups`: the table's filter of the workgroup column when it chooses some (its choices are the listed
   // workgroups, within the chosen ones), else the chosen workgroups – never an empty list for a filter that is set
   const wgFilter = table.filters.find((item) => item.column === 'workgroup' && item.kind === 'options');
-  const titleFilter = table.filters.find((item) => item.column === 'title');
   const viewWgs =
     wgFilter?.kind === 'options' && wgFilter.values.length > 0 ? wgFilter.values : picked.map((item) => item.wg);
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
@@ -413,9 +409,9 @@ export function OverviewScreen() {
       fields: table.filters.filter((item) => fieldOf(item.column) !== null),
       ranges: table.filters.filter((item) => RANGE_COLUMNS.has(item.column)),
       mine,
-      // the search above the list, and the filter of the title column (in the table's header, kept in the list too)
+      // the one search (above the list, or in the title column's header); `title` is only read, never written
       search,
-      title: titleFilter?.kind === 'text' ? titleFilter.text : '',
+      title: '',
       notUnique: table.notUnique,
     },
     columns: table.columns,
@@ -436,7 +432,7 @@ export function OverviewScreen() {
     mode === 'table'
       ? new Set(
           table.columns.flatMap((column) =>
-            HUB_COLUMNS.has(column) || column === 'labels' || column === 'workgroup'
+            HUB_COLUMNS.has(column) || column === 'labels' || column === 'workgroup' || column === 'title'
               ? [column]
               : column === 'github_org'
                 ? ['githubOrg']
@@ -524,21 +520,23 @@ export function OverviewScreen() {
       <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
         <SituationFilter value={null} onChange={choose} />
-        {/* the search (a view's `search`); the table's title column has a filter of its own (a view's `title`) */}
-        <div className="flex w-full flex-col gap-1 sm:w-auto">
-          <label htmlFor={searchId} className="text-sm">
-            {t('tasks.search.label')}
-          </label>
-          <input
-            id={searchId}
-            type="search"
-            className="min-h-11 rounded border border-gray-300 px-2"
-            value={search}
-            placeholder={t('tasks.search.placeholder')}
-            onChange={(event) => setSearch(event.target.value)}
-            data-testid="tasks.search"
-          />
-        </div>
+        {/* the search (a view's `search`); while the table shows the title column, its header is this search */}
+        {!inHeader.has('title') && (
+          <div className="flex w-full flex-col gap-1 sm:w-auto">
+            <label htmlFor={searchId} className="text-sm">
+              {t('tasks.search.label')}
+            </label>
+            <input
+              id={searchId}
+              type="search"
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={search}
+              placeholder={t('tasks.search.placeholder')}
+              onChange={(event) => setSearch(event.target.value)}
+              data-testid="tasks.search"
+            />
+          </div>
+        )}
         <StateFilter value={filter} onChange={setFilter} />
         {several && (
           <div className={FIELD}>
@@ -706,6 +704,7 @@ export function OverviewScreen() {
           listKey={key}
           mine={mine ? userId : null}
           search={search}
+          onSearch={setSearch}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           labelFilter={labels}

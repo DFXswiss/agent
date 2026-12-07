@@ -138,8 +138,9 @@ export interface TableViewProps {
   /** The hub list key (the dashboard's filters and, where it exists, the hub order of the sort). */
   readonly listKey: string | null;
   readonly mine: string | null;
-  /** The dashboard's search above the table (the title column has a filter of its own, in `config.filters`). */
+  /** The dashboard's search: the title column's header shows and sets it (the field above is hidden meanwhile). */
   readonly search: string;
+  readonly onSearch: (search: string) => void;
   readonly githubOrg: string;
   readonly githubRepo: string;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
@@ -522,6 +523,8 @@ function ColumnFilterInput({
   labelFilter,
   onLabelFilter,
   workgroups,
+  search,
+  onSearch,
 }: {
   readonly column: string;
   readonly config: TableConfig;
@@ -536,15 +539,30 @@ function ColumnFilterInput({
   readonly onLabelFilter: (labels: readonly string[]) => void;
   /** The listed workgroups with their names (the choices of the workgroup column). */
   readonly workgroups: readonly { readonly id: string; readonly label: string }[];
+  /** The dashboard's search, shown and set in the title column's header. */
+  readonly search: string;
+  readonly onSearch: (search: string) => void;
 }) {
   const { t } = useI18n();
   const name = names.column(column);
   const testId = `table.filter.${column}`;
   const current = config.filters.find((filter) => filter.column === column);
   const set = (filter: ColumnFilter) => onConfig({ ...config, filters: withFilter(config.filters, filter) });
-  // GitHub organisation and repository are the dashboard's own GitHub filters (one control per job; the dashboard
-  // leaves its controls out while these columns are shown, and a view keeps them as `github_org`, `github_repo`); the
-  // title column has a text filter of its own (a view's `title`), next to the dashboard's search (`search`)
+  // GitHub organisation and repository are the dashboard's own GitHub filters, the title column is its search (one
+  // control per job; the dashboard leaves its controls out while these columns are shown, and a view keeps them as
+  // `github_org`, `github_repo` and `search`)
+  if (column === 'title') {
+    return (
+      <input
+        type="search"
+        className={INPUT}
+        aria-label={t('ticketing.table.filter-named', { name })}
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
+        data-testid={testId}
+      />
+    );
+  }
   if (column === 'github_org' || column === 'github_repo') {
     const key = column === 'github_org' ? 'githubOrg' : 'githubRepo';
     return (
@@ -1268,6 +1286,8 @@ export function TableView(props: TableViewProps) {
                     labelFilter={props.labelFilter}
                     onLabelFilter={props.onLabelFilter}
                     workgroups={workgroupChoices}
+                    search={search}
+                    onSearch={props.onSearch}
                   />
                   {duplicates.has(column) && (
                     <label className="flex min-h-11 items-center gap-1 text-xs">
