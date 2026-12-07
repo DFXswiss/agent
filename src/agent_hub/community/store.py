@@ -418,9 +418,15 @@ def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
 
 
 def mutes(connection: Connection) -> list[dict[str, str]]:
-    """The muted users, newest mute first."""
+    """The stored mutes that bind, newest first, each under the ID it is stored on: the ID the mute was named
+    through, or the person's member row with the lowest ID when that ID did not join (`set_mute`). A stored mute of
+    a moderator's person binds nobody (`is_muted`) and is left out while the role lasts; once the role is revoked it
+    binds and is listed again."""
     rows = connection.execute(
-        "SELECT user_id, muted_at FROM hub.community_member WHERE muted_at IS NOT NULL ORDER BY muted_at DESC, user_id"
+        "SELECT m.user_id, m.muted_at FROM hub.community_member m WHERE m.muted_at IS NOT NULL"
+        " AND NOT EXISTS (SELECT 1 FROM hub.community_moderator o WHERE o.user_id ="
+        " COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = m.user_id), m.user_id))"
+        " ORDER BY m.muted_at DESC, m.user_id"
     ).fetchall()
     return [{"user": str(user_id), "muted_at": format_time(muted_at)} for user_id, muted_at in rows]
 
@@ -429,22 +435,24 @@ def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool,
     """Mute or unmute a member and with it the person it acts for: a mute named through an agent binds its user and
     every agent of the user, a moderator's agent is not muted, and an unmute through any of them frees them all
     (ADR-082). The member rows of the person are locked first, in a fixed order: two moderators who name the person
-    through different IDs at once change it once. Returns the user to tell when the state changed (audited), else
-    None."""
+    through different IDs at once change it once. The person is a member when any of its IDs joined: a mute named
+    through an ID that did not join is stored on the person's member row with the lowest ID. Returns the user to tell
+    when the state changed (audited), else None."""
     user = acting_user(connection, target)
     if muted and is_moderator(connection, user):
         raise HubError("forbidden")
     locked = connection.execute(
         f"SELECT user_id FROM hub.community_member WHERE {PERSON_ROWS} ORDER BY user_id FOR UPDATE", {"user": user}
     ).fetchall()
-    if target not in {row[0] for row in locked}:
+    members = [row[0] for row in locked]
+    if not members:
         raise HubError("not_found")
     if muted:
         changed = not is_muted(connection, target)
         if changed:
             connection.execute(
                 "UPDATE hub.community_member SET muted_at = %s, muted_by = %s WHERE user_id = %s",
-                (now, moderator, target),
+                (now, moderator, target if target in members else members[0]),
             )
     else:
         freed = connection.execute(

@@ -16,13 +16,16 @@ are also words of English (`WORD_TERMS`) count as whole words, a version number 
 chat model family count with a version only: the bare letters also name a partition table. Case does not matter.
 Before matching, the text is normalised (`normalised`): compatibility forms and precomposed letters are decomposed
 (NFKD: full-width letters, accented letters), invisible characters (`INVISIBLE`: format characters, variation
-selectors, combining marks and so accents) are removed, and the Cyrillic and
-Greek letters that look like Latin ones are read as Latin, so a disguised name still counts.
+selectors, combining marks and so accents) are removed, and the listed letters that look like Latin ones
+(`_LOOKALIKE`) are read as Latin, so a name disguised with them still counts. A name glued after a letter or a digit
+does not count: there it is part of another word (`misanthropic`).
 
 **Footers and trailers.** A line that starts (after marks such as an emoji or `-`) with `Generated with`, `Generated
 by` or `Generated using` is a footer (`generated_footer`), whatever it names. A `Co-authored-by:` trailer that names
 AI - a name of `TERMS` or an address at a vendor of AI (`AI_DOMAINS`) - is `ai_co_author`; the trailers the platform
-writes for the people who instructed a task (`github.commit` `co_authors`) stay allowed.
+writes for the people who instructed a task (`github.commit` `co_authors`) stay allowed, unless the person's GitHub
+login itself reads as such a name: the rule has no exception list, so that trailer is refused with its cause
+(`commit.trailers`), and the owner decides about the case.
 
 **What is not judged**: the content of files (blobs and trees of a commit), names of branches and refs, and every
 text that is read from GitHub. Nothing is rewritten and there is no exception list: a text that must name such a word
@@ -96,22 +99,36 @@ _LOOKALIKE = {
     0x041C: "M",
     0x0422: "T",
     0x0412: "B",
+    0x0455: "s",
+    0x0405: "S",
+    0x04CF: "l",
     # Greek
     0x03BF: "o",
     0x03B1: "a",
     0x03B9: "i",
     0x03C1: "p",
     0x03BD: "v",
+    0x03B5: "e",
+    0x03C5: "u",
     0x039F: "O",
     0x0391: "A",
     0x0399: "I",
     0x03A1: "P",
     0x039A: "K",
     0x0397: "H",
+    0x0395: "E",
+    0x03A4: "T",
+    0x039D: "N",
+    0x039C: "M",
+    0x03A7: "X",
+    # Latin letters that no decomposition leads back to their base letter
+    0x0131: "i",
+    0x0142: "l",
     # hyphens and dashes (U+2010 to U+2015, the minus sign) read as the ASCII hyphen
     **dict.fromkeys((*range(0x2010, 0x2016), 0x2212), "-"),
 }
-"""Letters of other scripts that look like Latin ones, read as those, and every dash read as a hyphen."""
+"""The listed letters that look like Latin ones (Cyrillic, Greek, the dotless i, the l with stroke), read as those,
+and every dash read as a hyphen. The table is a list, not every confusable of Unicode: a new one is one more entry."""
 
 _START = r"(?<![a-z0-9])"
 _NAME = re.compile(
@@ -286,17 +303,28 @@ OUTGOING: tuple[tuple[str, re.Pattern[str], tuple[str, ...]], ...] = (
     ("PATCH", re.compile(_REPO + r"/labels/[^/]+"), ("new_name", "description")),
     ("POST", re.compile(_REPO + r"/milestones"), ("title", "description")),
     ("PATCH", re.compile(_REPO + r"/milestones/\d+"), ("title", "description")),
-    ("POST", re.compile(r"(?:/api)?/graphql"), ("variables",)),
+    ("PUT", re.compile(_REPO + r"/issues/\d+/labels"), ("labels",)),
+    ("PUT", re.compile(_REPO + r"/pulls/\d+/reviews/\d+"), ("body",)),
+    ("PUT", re.compile(_REPO + r"/pulls/\d+/reviews/\d+/dismissals"), ("message",)),
+    ("POST", re.compile(_REPO + r"/pulls/\d+/reviews/\d+/events"), ("body",)),
+    ("PATCH", re.compile(_REPO), ("description",)),
+    ("POST", re.compile(r"(?:/api)?/graphql"), ("query", "variables")),
 )
-"""The GitHub write requests that carry a text, and the fields of their body that hold it; GraphQL by the values of
-its variables except node IDs (`texts_of`). Blobs and trees (the content of files) and refs are not among them. A test
-compares this list with every write request of `agent_runner` (`NO_TEXT` there names those without a text)."""
+"""The GitHub write requests that carry a text, and the fields of their body that hold it; GraphQL by its query and
+the values of its variables except node IDs (`texts_of`). Blobs and trees (the content of files) and refs are not
+among them. A request to a path that is not listed is not judged: a test compares this list with every write request
+of `agent_runner` (`NO_TEXT` there names those without a text), so a new one cannot be added without its row."""
+
+FREE_TEXT_IDS = frozenset({"clientMutationId", "client_mutation_id"})
+"""GraphQL variables named like an ID that hold a text the caller chooses freely: judged like every other text."""
 
 
 def is_id(key: object) -> bool:
     """Whether a GraphQL variable named `key` holds a node ID (`id`, `pullRequestId`, `subject_id`): GitHub's opaque
-    value, not a text the session wrote or could correct."""
-    return isinstance(key, str) and (key.lower() == "id" or key.endswith(("Id", "_id", "Ids", "_ids")))
+    value, not a text the session wrote or could correct. `FREE_TEXT_IDS` are no node IDs."""
+    if not isinstance(key, str) or key in FREE_TEXT_IDS:
+        return False
+    return key.lower() == "id" or key.endswith(("Id", "_id", "Ids", "_ids"))
 
 
 def texts_of(value: object) -> object:
@@ -310,8 +338,8 @@ def texts_of(value: object) -> object:
 
 def outgoing(method: str, path: str, body: Mapping[str, object] | None) -> tuple[str, str] | None:
     """The first text of a write request to GitHub that breaks the rule (`first_refusal`), None when it carries none
-    or no text (`OUTGOING`); `path` is below the API URL, without a query. GraphQL variables are judged without their
-    node IDs (`texts_of`)."""
+    or no text (`OUTGOING`); `path` is below the API URL, without a query. A GraphQL request is judged by its query
+    text and by its variables without their node IDs (`texts_of`)."""
     if body is None:
         return None
     for verb, pattern, fields in OUTGOING:

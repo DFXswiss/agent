@@ -1,0 +1,248 @@
+// U-WEB-ui-subscriptions (SUB-HOURS): the token use per hour on `/subscriptions` – below the course of "net free", one
+// bar per hour of the range of its switch with the hub's sum (uPlot replaced here, drawn in the browser specs), the
+// data table with every hour and its exact value, the named axes, the empty state, loading, failure and reload, the
+// refresh, and answers that arrive after the page was left. The data come from the fake hub routes.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setPhase } from '../../src/core/store/slices/session';
+import { historyRange } from '../../src/core/subscriptions/history';
+import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
+import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
+import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { T0 } from '../core/log/world';
+import { mount } from './chat-world';
+
+vi.mock('../../src/ui/charts/UPlotChart', () => ({
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    data: { x: readonly number[]; series: readonly { values: readonly (number | null)[] }[] };
+    bars?: number;
+    axes?: { x: string; y: string };
+  }) => (
+    <p
+      data-testid="uplot"
+      data-bars={props.bars}
+      data-points={props.data.x.length}
+      data-values={props.data.series.map((series) => series.values.join(',')).join(';')}
+    >
+      {`${props.title}: ${props.labels.join(', ')} | ${props.axes?.x ?? ''} | ${props.axes?.y ?? ''}`}
+    </p>
+  ),
+}));
+
+const NOW = T0 + 10 * 60_000;
+const iso = (at: number) => new Date(at).toISOString();
+const HOURS = 'GET /v1/me/subscriptions/usage/hours';
+const HISTORY = 'GET /v1/me/subscriptions/history';
+const SUB = '0190f000-0000-7000-8000-000000000501';
+/** The span of the default range (24 h) at the app's clock (`NOW`, ten minutes into an hour: 24 hours and the one
+ *  that holds now). */
+const DAY = hoursWindow(historyRange('24h'), NOW, zoneMinute(NOW));
+
+/** The hub's hours of `span`: the tokens of the hour at each index, 0 for the others. */
+function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }) {
+  const count = Math.ceil((span.until - span.since) / HOUR_MS);
+  return {
+    since: iso(span.since),
+    until: iso(span.until),
+    minute: span.minute,
+    hours: Array.from({ length: count }, (_, index) => ({
+      start: iso(span.since + index * HOUR_MS),
+      tokens: used[index] ?? 0,
+    })),
+  };
+}
+
+async function world(): Promise<CredWorld> {
+  const t = await credWorld();
+  setPhase(t.store, 'unlocked');
+  t.client.on('GET /v1/me/subscriptions', () => ({
+    subscriptions: [
+      {
+        id: SUB,
+        owner_id: t.me.id,
+        primary: false,
+        version: 1,
+        epoch: 1,
+        created_at: iso(NOW),
+        updated_at: iso(NOW),
+        reading: null,
+      },
+    ],
+  }));
+  const body = { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } };
+  const record = await storedRecord(t, KIND, body, { id: SUB });
+  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  t.client.on(HISTORY, () => ({ since: iso(T0), until: iso(T0), step: 300, subscriptions: [], operator: [] }));
+  // the app's clock within an hour, so the span holds a started hour
+  t.clock.now = NOW;
+  return t;
+}
+
+const page = (t: CredWorld) =>
+  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the token use per hour', () => {
+  it('stands below the course of "net free" with a bar per hour, its exact values and the range of the switch', async () => {
+    const t = await world();
+    t.client.on(HOURS, (_body, target) => {
+      const query = new URL(target, 'https://hub.invalid').searchParams;
+      const since = Date.parse(query.get('since')!);
+      return hours({ since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) });
+    });
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    const course = screen.getByTestId('subscriptions.history');
+    expect(course.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section).toHaveAttribute('data-range', '24h');
+    expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
+      "Every bar is one hour of your clock in the range above: the tokens of all use of your subscriptions and of your own use of other people's.",
+    );
+    // the hub is asked for the hours of the viewer's zone from the hour that holds now minus 24 hours
+    expect(t.client.of(HOURS)[0]!.target).toBe(hoursTarget(DAY));
+    const chart = await within(section).findByTestId('uplot');
+    expect(chart).toHaveTextContent('Token use per hour: Tokens | Hour (your time) | Tokens per hour');
+    expect(chart).toHaveAttribute('data-bars', '3600');
+    // 24 hours and the one that holds now: every hour, also those without use
+    expect(chart).toHaveAttribute('data-points', '25');
+    expect(chart.getAttribute('data-values')!.split(',').map(Number)).toEqual([
+      1250,
+      0,
+      37,
+      ...Array.from({ length: 22 }, () => 0),
+    ]);
+    // the data table: every hour with its exact value, newest first
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(25);
+    const value = (row: HTMLElement | undefined) => row!.querySelector('td')!.textContent;
+    expect([value(rows.at(-1)), value(rows.at(-2)), value(rows.at(-3)), value(rows[0])]).toEqual([
+      '1,250',
+      '0',
+      '37',
+      '0',
+    ]);
+    // each hour named by its start with the date and its end, in the viewer's zone
+    expect(rows.at(-1)!.querySelector('th')).toHaveTextContent(/^\d\d\/\d\d, \d\d:\d\d–\d\d:\d\d$/);
+    // the range switch of the course: the bars follow it
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.7d'));
+    await waitFor(() => expect(section).toHaveAttribute('data-range', '7d'));
+    const week = hoursWindow(historyRange('7d'), NOW, zoneMinute(NOW));
+    await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(week)));
+    await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '169'));
+    // 30 days: 721 bars; the data table shows the newest 360 hours and says so
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.30d'));
+    await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '721'));
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(360);
+    expect(within(section).getByTestId('monitoring.chart.table.cut')).toHaveTextContent(/360.*721/);
+  });
+
+  it('stands alone with its own range switch for a person without a subscription of their own', async () => {
+    const t = await world();
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    t.client.on(HOURS, (_body, target) => {
+      const query = new URL(target, 'https://hub.invalid').searchParams;
+      const since = Date.parse(query.get('since')!);
+      return hours({ since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) }, { 3: 9 });
+    });
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.history')).toBeNull();
+    expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
+      "Every bar is one hour of your clock in the chosen range: the tokens of your own use of other people's subscriptions.",
+    );
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
+    fireEvent.click(within(section).getByTestId('subscriptions.hours.range.5h'));
+    await waitFor(() => expect(section).toHaveAttribute('data-range', '5h'));
+    const five = hoursWindow(historyRange('5h'), NOW, zoneMinute(NOW));
+    await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(five)));
+    expect(within(section).getByTestId('subscriptions.hours.range.5h')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('shows the empty state of the chart for a range without use', async () => {
+    const t = await world();
+    t.client.on(HOURS, () => hours(DAY, {}));
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('monitoring.chart.empty')).toHaveTextContent('No data');
+    expect(within(section).queryByTestId('uplot')).toBeNull();
+    // its data table lists the hours alone: no column of values without a series
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(section).getAllByRole('columnheader')).toHaveLength(1);
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(25);
+    expect(rows[0]!.querySelector('td')).toBeNull();
+  });
+
+  it('shows loading and failure, reloads, refreshes and drops answers after the page was left', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
+    let answer: () => unknown = () => new Promise(() => undefined);
+    t.client.on(HOURS, () => answer());
+    page(t);
+    expect(await screen.findByTestId('subscriptions.hours.loading')).toHaveTextContent('Loading chart…');
+    answer = () => {
+      throw new HubError('forbidden', 403);
+    };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    });
+    const failed = await screen.findByTestId('subscriptions.hours.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent('Token use per hour: the series could not be loaded (forbidden).');
+    expect(screen.queryByTestId('subscriptions.hours.loading')).toBeNull();
+    // a malformed answer is a failure too
+    answer = () => ({ hours: 'noise' });
+    fireEvent.click(screen.getByTestId('subscriptions.hours.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('subscriptions.hours.failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    answer = () => hours();
+    fireEvent.click(screen.getByTestId('subscriptions.hours.reload'));
+    const section = screen.getByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('uplot')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.hours.failed')).toBeNull();
+    // answers that arrive after the page was left change nothing
+    let resolve: (value: unknown) => void = () => undefined;
+    let reject: (error: unknown) => void = () => undefined;
+    answer = () => new Promise((done) => (resolve = done));
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.30d'));
+    await waitFor(() => expect(screen.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '30d'));
+    await waitFor(() => expect(t.client.of(HOURS)).toHaveLength(5));
+    const first = resolve;
+    answer = () => new Promise((_done, fail) => (reject = fail));
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
+    await waitFor(() => expect(t.client.of(HOURS)).toHaveLength(6));
+    cleanup();
+    await act(async () => {
+      first(hours());
+      reject(new HubError('not_found', 404));
+    });
+    expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
+  });
+
+  it('writes the hours in the language of the page', async () => {
+    const t = await world();
+    t.client.on(HOURS, () => hours());
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions', 'de');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('uplot')).toHaveTextContent(
+      'Tokenverbrauch pro Stunde: Tokens | Stunde (deine Zeit) | Tokens pro Stunde',
+    );
+  });
+});

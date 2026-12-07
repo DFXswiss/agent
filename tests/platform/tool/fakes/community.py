@@ -69,6 +69,11 @@ class Routes:
     def holder(self, user: str) -> bool:
         return self.data.epoch is not None and user in self.data.wraps
 
+    def muted(self, user: str) -> bool:
+        """The user is muted; a moderator never is, whatever is stored (`agent_hub.community.store.is_muted`)."""
+        row = self.data.members.get(user)
+        return row is not None and row["muted"] is not None and user not in self.data.moderators
+
     # --- state ---
 
     def figures(self, user: str) -> Json:
@@ -95,7 +100,7 @@ class Routes:
             "request": None if pending is None else {"id": pending["id"], "wrapped": wrapped},
             "member": {
                 "joined": row is not None,
-                "muted": row is not None and row["muted"] is not None,
+                "muted": self.muted(user),
                 "posted": figures["posted"],
                 "last_read_seq": figures["last_read_seq"],
             },
@@ -159,7 +164,7 @@ class Routes:
         user = cast(str, request.user)
         if not self.holder(user):
             return 409, {"error": "community_no_key"}
-        if self.data.members[user]["muted"] is not None:
+        if self.muted(user):
             return 403, {"error": "forbidden"}
         limit = int(request.query.get("limit", REQUESTS))
         found = [
@@ -272,8 +277,8 @@ class Routes:
         found = self.member(request)
         if isinstance(found[0], int):
             return found
-        user, row = found
-        if row["muted"] is not None:
+        user, _row = found
+        if self.muted(user):
             return 403, {"error": "community_muted"}
         if not self.holder(user):
             return 409, {"error": "community_no_key"}
@@ -331,7 +336,8 @@ class Routes:
     def mutes(self, request: Request, body: Any) -> tuple[int, Any]:
         if request.user not in self.data.moderators:
             return 403, {"error": "forbidden"}
-        rows = [{"user": u, "muted_at": row["muted"]} for u, row in self.data.members.items() if row["muted"]]
+        # the stored mutes that bind (`agent_hub.community.store.mutes`): not the one of a moderator
+        rows = [{"user": u, "muted_at": row["muted"]} for u, row in self.data.members.items() if self.muted(u)]
         return 200, {"mutes": rows}
 
     def mute(self, request: Request, body: Any, user: str) -> tuple[int, Any]:

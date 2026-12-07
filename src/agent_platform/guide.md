@@ -491,9 +491,11 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
+agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
@@ -511,7 +513,11 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
+elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
+(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
+`dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
+nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
 of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
 pane gets the path the file has in the session's VM (`attachments/window-<id>/` of its workspace), so Claude Code sees
@@ -922,6 +928,7 @@ agent-platform subscriptions list                                # every Claude 
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
+agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org

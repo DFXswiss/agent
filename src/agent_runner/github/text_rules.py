@@ -128,6 +128,12 @@ _START = "\x00start\x00"
 `Depends on:`) and of the lines that continue it: a setext underline below it belongs to that heading.
 Below a `#` or HTML heading such a line is a thematic break or text and counts as a line."""
 _LIST = "\x00list\x00"
+_CLOSED_ITEM = "\x00closed item\x00"
+_CLOSED_QUOTE = "\x00closed quote\x00"
+"""The blocks of a list item and of a block quote that is empty or holds a heading or a rule: the line directly
+below it is no setext underline, and no later line continues it lazily; an indented paragraph after a blank line
+still belongs to such a list item (`_carried`), not to such a quote."""
+_CLOSED = (_CLOSED_ITEM, _CLOSED_QUOTE)
 _QUOTE = "\x00quote\x00"
 _CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 """The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
@@ -140,6 +146,8 @@ _THEMATIC = re.compile(r"^([-*_])[ \t]*(?:\1[ \t]*){2,}$")
 _ITEM_TEXT = re.compile(r"^(?: {2,}|\t)")
 """The indent of a list item's next paragraph after a blank line (`- A.`, a blank line, `  more`)."""
 _LIST_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+_ORDERED = re.compile(r"^(\d{1,9})[.)]")
+"""The number of an ordered list item: only `1.` may interrupt a paragraph."""
 _HTML_HEADING = re.compile(r"^<h[1-6]\b", re.IGNORECASE)
 _REPO_RULE = re.compile(
     r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
@@ -351,10 +359,15 @@ MISSING = Broken(
 )
 UNCLOSED = Broken(
     "details_unclosed",
-    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary (and a pull"
-    " request text's sections, ADR-702) in closed <details>; close every <details> with </details> and open every"
-    " one.",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary in closed"
+    " <details>; close every <details> with </details> and open every one.",
 )
+PULL_UNCLOSED = Broken(
+    "details_unclosed",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary and its sections"
+    " (ADR-702) in closed <details>; close every <details> with </details> and open every one.",
+)
+"""`UNCLOSED` for a pull request text, which may also show its sections."""
 
 
 def _missing(rule: Rule) -> Broken:
@@ -390,6 +403,22 @@ def _unknown(heading: str) -> Broken:
         "section_unknown",
         f"The heading {heading[:LABEL_LIMIT] or '<hN>'} is visible after a section, but {_SECTIONS} (ADR-702);"
         " move it and its text into <details><summary>Details</summary> ... </details>.",
+    )
+
+
+def _underlined(text: str) -> Broken:
+    return Broken(
+        "section_unknown",
+        f"The line of - or = under {text[:LABEL_LIMIT]} makes it a heading after a section, but {_SECTIONS}"
+        " (ADR-702); put a blank line above the line of - or = or remove it.",
+    )
+
+
+def _label_after_sections() -> Broken:
+    return Broken(
+        "summary_labels",
+        f"An EN: or DE: label is visible after a section, but the labeled summary comes first and {_SECTIONS}"
+        " (ADR-702); move the label and its text above the first section.",
     )
 
 
@@ -441,7 +470,7 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
-        return [UNCLOSED]
+        return [PULL_UNCLOSED if pull else UNCLOSED]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
     else:
@@ -481,7 +510,7 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
         line = raw.strip()
         line_above, above = above, line
         block_above = _carried(raw, line_above, block, last)
-        block = _block(line, block_above)
+        block = _block(line, block_above, line_above)
         if line == _HIDDEN:
             current, above, block, last = None, "", "", ""
             continue
@@ -502,9 +531,9 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
         elif block_above == _START and _UNDERLINE.match(line):
             continue  # the setext underline of the section's own paragraph heading
         elif counted and _LABELED.match(line):
-            found.append(_labels(rule))
+            found.append(_label_after_sections())
         elif counted and _heading(raw, line_above, block_above):
-            found.append(_unknown(_text(line_above if _UNDERLINE.match(line) else line)))
+            found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
         elif current is not None:
             counted[current] += sentences([line])
         else:
@@ -524,27 +553,43 @@ def _text(line: str) -> str:
     return _UNDERSCORE.sub(r"\1", text).strip()
 
 
-def _block(line: str, block: str) -> str:
+def _block(line: str, block: str, above: str = "") -> str:
     """The block a stripped visible `line` belongs to for the setext rule, given the `block` of the line
-    above: `_LIST` for a list item and the lines that continue it, `_QUOTE` for a block quote and the lines
-    that continue it, the block above for another paragraph line (`_START` continues a section's own
-    paragraph heading), "" for a blank line, a heading, a rule - also a spaced one, `- - -` - or code
-    (`without_code` made every code line the word `code`)."""
+    above and that line (`above`): `_LIST` for a list item and `_QUOTE` for a block quote whose text is a
+    paragraph, and the lines that continue it; the block above for another paragraph line (`_START`
+    continues a section's own paragraph heading) and for an ordered item other than `1.` directly below a
+    paragraph line, which continues that paragraph; "" for a blank line, a heading, a rule - also a spaced
+    one, `- - -` - or code (`without_code` made every code line the word `code`); `_CLOSED_*` for an item or
+    quote that is empty or holds a heading or a rule, which no line continues lazily, so the paragraph line
+    after it gets ""."""
     if not line or line == "code" or _HEADING.match(line) or _HTML_HEADING.match(line):
         return ""
     if _UNDERLINE.match(line) or _THEMATIC.match(line):
         return ""
-    if _LIST_ITEM.match(line):
-        return _LIST
+    item = _LIST_ITEM.match(line)
+    if item:
+        number = _ORDERED.match(line)
+        if number and int(number.group(1)) != 1 and _paragraph(above) and block not in (_LIST, _QUOTE):
+            return block
+        return _LIST if _lazy(line[item.end() :]) else _CLOSED_ITEM
     if line.startswith(">"):
-        return _QUOTE
-    return block
+        return _QUOTE if _lazy(line[1:]) else _CLOSED_QUOTE
+    return "" if block in _CLOSED else block
+
+
+def _lazy(text: str) -> bool:
+    """True when the text of a list item or block quote is a paragraph (also only inline code, which `without_code`
+    made the word `code`, or a line of `=`), which the next line may continue."""
+    text = text.strip()
+    if not text or _HEADING.match(text) or _HTML_HEADING.match(text):
+        return False
+    return not _THEMATIC.match(text)
 
 
 def _carried(raw: str, above: str, block: str, last: str) -> str:
     """The block of the line above the visible line `raw`: `_LIST` for a list item's next paragraph - indented,
     after a blank line `above`, when the last non-blank line belongs to a list item (`last`) - else `block`."""
-    if raw.strip() and not above and last == _LIST and _ITEM_TEXT.match(raw):
+    if raw.strip() and not above and last in (_LIST, _CLOSED_ITEM) and _ITEM_TEXT.match(raw):
         return _LIST
     return block
 
@@ -577,7 +622,7 @@ def _heading(raw: str, above: str, block: str) -> bool:
         return False
     if _HEADING.match(line) or _HTML_HEADING.match(line):
         return True
-    if not _UNDERLINE.match(line) or _INDENTED.match(raw) or block in (_LIST, _QUOTE):
+    if not _UNDERLINE.match(line) or _INDENTED.match(raw) or block in (_LIST, _QUOTE, *_CLOSED):
         return False
     return _paragraph(above)
 
