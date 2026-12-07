@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
