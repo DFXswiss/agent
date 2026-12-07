@@ -47,7 +47,10 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
   the quote must be a part of it with white space collapsed and case folded. Otherwise `rejected`
   `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question."). A child
-  session, a turn of several persons and an unreadable prompt never pass.
+  session, a turn of several persons and an unreadable prompt never pass. Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
+  party open decision D-538-3 names for verifying a prompt makes this check, and the runner gets only the outcome;
+  until then it is the runner's pre-check.
 - The executor reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` `{on, operation_id}`. The hub
   accepts it only for an `accepted`/`executing` `task.mode` of that task registered by the calling device; switching
   on needs the operation's `triggered_by` to hold `wg:write` (`403`), who becomes `chosen_by`. Refusals become the

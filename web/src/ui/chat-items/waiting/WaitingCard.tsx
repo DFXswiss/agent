@@ -1,7 +1,7 @@
 // The waiting card in a task's chat (06-web.md section 5.2, KOR-25, ADR-066): a `session.status` event of the state
-// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the person who gave the instruction
-// (`for_user`, HOT-14; the task owner for a body without it) to connect GitHub so that a held operation goes on – a
-// personal connection is never used on behalf of another person. That person connects right in the card (device flow or an existing token, the same `GithubConnect`
+// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the task owner (`for_user`, ADR-628;
+// also for a body without it) to connect GitHub so that a held operation goes on – a task acts only with an identity
+// of the task or of its owner. That person connects right in the card (device flow or an existing token, the same `GithubConnect`
 // as the settings section; it stacks on a phone). A stored connection older than the waiting item is the one the
 // runner could not use, so the card says "connect again". There is no approval card: a repository outside a
 // workgroup's optional list is refused as before (ADR-054).
@@ -13,7 +13,7 @@
 // repository) is one link that opens GitHub in a new tab. Once the step is done at GitHub the runner sees it by itself
 // and the operation goes on; the card turns "done" when the operation is registered.
 //
-// Everybody else – the task owner too – sees "waiting for <name>" and no control. The card shows only the platform's own texts, the
+// Everybody else sees "waiting for <name>" and no control. The card shows only the platform's own texts, the
 // operation type (its catalog label, a known type or the dotted type the contract's pattern checked) and the repository
 // name the contract's pattern checked – never text of the session. It turns into a short "done" row once GitHub is
 // connected or every operation of the card is registered, into "expired" after `until`.
@@ -80,9 +80,15 @@ export function useWaiting(card: Card, task: TaskRow) {
   const status = waitStatus(card, { now, connectedAt, rows });
   const access = card.reason === 'github_access';
   const kind = access ? 'access' : 'connection';
+  // a nameless addressee reads as the task owner only when it is the owner; an older runner's card may name another
+  // person (ADR-628 runners always name the owner)
   const ownerName =
     knownPersonName(t, directory, addressee) ??
-    t(card.forUser === null ? 'github.waiting.owner.unknown' : 'github.waiting.person.unknown');
+    t(
+      card.forUser === null || card.forUser === owner
+        ? 'github.waiting.owner.unknown'
+        : 'github.waiting.person.unknown',
+    );
   const stale = github.status === 'unverifiable' || connectedAt !== null;
   return { status, access, kind, isOwner, ownerName, stale, now };
 }

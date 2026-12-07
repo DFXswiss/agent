@@ -185,6 +185,8 @@ class HubContexts:
             "linked_by": None,
             "sealed": found.get("sealed"),
             "created_at": utc_ms(self.hub.wall()),
+            "outcome": None,
+            "outcome_at": None,
         }
         self.hub.check("api/device-pr-link.response.json", answer)
         return 200, answer

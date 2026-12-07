@@ -184,7 +184,7 @@ after M1.
 | M8 GitHub accounts and device choice per purpose | #656 | open |
 | M9 Notifications | #658 | open |
 | M9 Community | #664 | open |
-| M10 Pull-request links | - | planned; #650 (links of a pull request) is merged |
+| M10 Pull-request links | #699 | open |
 | M11 Audit filters | #653 | open |
 | M12 Placement, VM switch and main agent | #659 | placement and VM switch done by #659; the main agent row was dropped with #432 (merged); the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |
