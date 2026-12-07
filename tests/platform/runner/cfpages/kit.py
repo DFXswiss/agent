@@ -87,6 +87,7 @@ class WorkVmsDouble:
     dirs: dict[str, dict[str, bytes]] = field(default_factory=dict)
     excluded: dict[str, list[str]] = field(default_factory=dict)
     error: str | None = None
+    error_name: str | None = None
     packed: list[str] = field(default_factory=list)
 
     @property
@@ -96,7 +97,7 @@ class WorkVmsDouble:
     async def pack_into(self, _session: Any, root: str, out: Path) -> None:
         self.packed.append(root)
         if self.error is not None:
-            raise WorkVmError(self.error)
+            raise WorkVmError(self.error, self.error_name)
         if root not in self.dirs:
             raise WorkVmError("workvm_sync_failed")
         pack(out, self.dirs[root], excluded=self.excluded.get(root))

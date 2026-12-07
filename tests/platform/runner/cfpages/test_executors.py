@@ -584,6 +584,14 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         store(env, token_body(wgs=[WG]))
         nothing = await _fails(env, op_env, {**PARAMS, "dir": "deploy/missing"})
         assert (nothing.code, nothing.message) == ("not_found", executors.NO_DIR.format(path="deploy/missing"))
+        # a pack cut off at the work VM's sync limit: the directory exists, its build output is too large
+        workvms.error, workvms.error_name = "workvm_sync_failed", "too_large"
+        large = await _fails(env, op_env)
+        assert (large.code, large.message) == (
+            "params_invalid",
+            executors.TOO_LARGE.format(path="deploy/build", mib=512),
+        )
+        workvms.error, workvms.error_name = None, None
         workvms.dirs["deploy/build"]["wrangler.toml"] = b"name = 'app'"
         config = await _fails(env, op_env)
         assert (config.code, "wrangler configuration (wrangler.toml)" in str(config.message)) == (
@@ -611,6 +619,7 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         assert absent.code == "workvm_unavailable"
         assert [audit["detail"]["result"] for audit in op_env.audits()] == [
             "not_found",
+            "params_invalid",
             "params_invalid",
             "upstream_error",
             "workvm_unavailable",

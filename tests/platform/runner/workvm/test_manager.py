@@ -805,26 +805,32 @@ def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World,
     pack is cut off, it is a closed `WorkVmError`."""
     out = tmp_path / "dir.tar"
 
-    async def body(vms: WorkVms) -> list[str]:
+    async def body(vms: WorkVms) -> list[tuple[str, str | None]]:
         errors = []
         try:
             await vms.pack_into(session(), "deploy/build", out)
         except WorkVmError as error:
-            errors.append(error.code)
+            errors.append((error.code, error.name))
         await request(vms)
         world.helper.pack = pack_tar({"index.html": b"<html>"})
         await vms.pack_into(session(), "deploy/build", out)
         assert list(sync.read_pack(out).files) == ["index.html"]
         assert world.imports == []
-        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True)):
+        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True), ShellResult(1, b"", True)):
             world.helper_fail["pack"] = failed
             try:
                 await vms.pack_into(session(), "deploy/build", out)
             except WorkVmError as error:
-                errors.append(error.code)
+                errors.append((error.code, error.name))
         return errors
 
-    assert world.run(body) == ["workvm_not_running", "workvm_sync_failed", "workvm_sync_failed"]
+    # a pack cut off at `SYNC_LIMIT` is named `too_large`, also when the helper then failed for the cut
+    assert world.run(body) == [
+        ("workvm_not_running", None),
+        ("workvm_sync_failed", None),
+        ("workvm_sync_failed", "too_large"),
+        ("workvm_sync_failed", "too_large"),
+    ]
 
 
 def test_a_failing_apply_and_a_missing_guest(world: World) -> None:

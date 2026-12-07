@@ -18,8 +18,9 @@ fail the operation: the deployment exists, the answer says so and names the way 
 **Rollback**: `POST .../deployments/{id}/rollback` - production serves that earlier deployment again; the smoke test
 checks `/` at the real address.
 
-Failures reach the session in plain words (E-05): files that cannot be deployed and Cloudflare's `400` are
-`params_invalid`; an unknown project or deployment `not_found`; a refused token (`401`, `403`) `upstream_error` naming
+Failures reach the session in plain words (E-05): files that cannot be deployed (also a directory whose pack is
+larger than `manager.SYNC_LIMIT`) and Cloudflare's `400` are `params_invalid`, a directory the VM cannot pack
+`not_found`; an unknown project or deployment `not_found`; a refused token (`401`, `403`) `upstream_error` naming
 the token's scope - but a refused upload JWT (the asset requests; the client asks for a new one once first) is
 retryable and names the upload token; a `5xx` or no answer is retryable (`upstream_error`, `timeout`) only before
 the create (or rollback) request left the device, a `429` and a connection that was never made while no deployment
@@ -50,7 +51,7 @@ from agent_runner.credentials import released
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import NOT_ENABLED, WorkVms
+from agent_runner.workvm.manager import NOT_ENABLED, SYNC_LIMIT, WorkVms
 from agent_runner.workvm.service import workvms_for
 
 MAX_MESSAGE = 600
@@ -67,6 +68,10 @@ NO_VM = (
 )
 UPLOAD_TOKEN = "Cloudflare refused the upload token of the assets also after asking for a new one; try again later."
 NO_DIR = "The work VM could not pack {path}: name a directory below /workspace that exists."
+TOO_LARGE = (
+    "The directory {path} in the work VM packs to more than {mib} MiB, the most a deployment takes from the VM; deploy"
+    " a smaller build output (without source maps or build caches)."
+)
 AFTER = " The deployment {deployment} was created; check it before deploying again."
 UNANSWERED = (
     "Cloudflare did not answer the request to {action}; it may have been carried out. Check the project's deployments"
@@ -220,6 +225,9 @@ async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: st
     except WorkVmError as error:
         if error.code == "workvm_not_running":
             raise OperationFailed("workvm_unavailable", message=NO_VM) from None
+        if error.name == "too_large":
+            mib = SYNC_LIMIT // (1024 * 1024)
+            raise OperationFailed("params_invalid", message=TOO_LARGE.format(path=path, mib=mib)) from None
         raise OperationFailed("not_found", message=NO_DIR.format(path=path)) from None
     return out
 
