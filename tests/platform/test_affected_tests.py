@@ -241,7 +241,13 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
     SCRIPT._readers.cache_clear()
     # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow - all
     # twelve shards, the guest tests and the whole gate
-    for unknown in (".github/workflows/platform-runner.yml", "Makefile", ".coveragerc-platform", "new/thing.bin"):
+    for unknown in (
+        ".github/workflows/platform-runner.yml",
+        "Makefile",
+        ".coveragerc-platform",
+        "new/thing.bin",
+        "scripts/pytest_shard.py",  # the shard plugin every shard loads
+    ):
         for paths in ([unknown], ["src/agent_guest/attach.py", unknown]):
             assert SCRIPT.plan(paths, root) == {
                 "targets": ["tests/platform"],
@@ -292,6 +298,18 @@ def test_a_partial_run_gates_the_modules_it_changed_and_those_of_its_changed_tes
     (root / "src/agent_guest/__init__.py").write_text("")
     (root / "tests/platform/guest/test_pkg.py").write_text("import agent_guest\n")
     assert SCRIPT._cover(["tests/platform/guest/test_pkg.py"], root) == ["src/agent_guest/__init__.py"]
+    # an import names its module, not the packages above it (whose `__init__.py` every test of the package runs); a
+    # name defined in a module names that module; a name outside the gated sources gates nothing
+    (root / "tests/platform/runner/terminal/test_names.py").write_text(
+        "from agent_runner.terminal import requests\nfrom agent_guest.attach import KEY\nimport json\n"
+        "from agent_cli import cli\nfrom agent_nowhere import thing\n"
+    )
+    assert SCRIPT._tested(["tests/platform/runner/terminal/test_names.py"], root) == [
+        "src/agent_guest/attach.py",
+        "src/agent_runner/terminal/requests.py",
+    ]
+    narrow = SCRIPT.plan(["tests/platform/runner/terminal/test_names.py"], root)
+    assert narrow["targets"] != ["tests/platform"]
 
 
 def test_a_renamed_module_counts_with_its_old_path(tmp_path: Path) -> None:
@@ -332,9 +350,8 @@ def test_code_outside_src_on_its_own_root_links_a_change_to_its_tests(tmp_path: 
     SCRIPT._readers.cache_clear()
     # src -> scripts/probes/probelib -> the probe tests
     assert "tests/platform/probes" in SCRIPT.affected(["src/agent_runner/github/signing.py"], root)
-    # a changed probe test gates the probe library it imports
+    # a changed probe test gates the module of the probe library it imports, not the package above it
     assert SCRIPT._cover(["tests/platform/probes/test_github_identity.py"], root) == [
-        "scripts/probes/probelib/__init__.py",
         "scripts/probes/probelib/github_identity.py",
     ]
 

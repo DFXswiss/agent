@@ -114,7 +114,7 @@ reconciles when any of these workflows completes (`workflow_run`).
   path filters for the static and web gates; the platform suite for every pull request into `develop`, drafts included, because
   its `combine` is required for their Ready (the guard's own ready event would start no run), but for Markdown files alone only
   one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
-  product module, test helper or `conftest.py` naming it, else the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
+  product module, test helper or `conftest.py` naming it, else the code path, which since #621 runs the tests the change touches); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
   platform file the legacy run loads (`tests/platform/conftest.py` and its imports) or a workflow file changed. `develop`
   runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
   run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once). The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's

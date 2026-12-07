@@ -13,7 +13,7 @@
 # causes with the job token starts no workflow run, so the matrix cannot wait for it). To spare the 20 concurrent jobs
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
-# files (test_*.py) of tests/platform that name a changed file, instead of the twelve shards and the guest tests; when
+# files (test_*.py) of tests/platform that name a changed file, instead of the platform shards and the guest tests; when
 # a product module (src, scripts, deploy/monitoring), a test helper or conftest.py names a changed file, more than 15
 # test files name the changed files, or any other file changed, the code path runs. A push to develop always runs
 # everything.
@@ -71,7 +71,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           # every file, also the old name of a renamed one; a failed read, an empty list or a list GitHub cut short (it
-          # lists at most 3000 files) runs everything
+          # lists at most 3000 files) takes the code path
           code=true
           readers=""
           if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
@@ -89,7 +89,7 @@ jobs:
               # every Python file of tests/platform and of the product (the Makefile's PY_PATHS: src, scripts,
               # deploy/monitoring) that names a changed Markdown file; a product module, a test helper or conftest.py
               # among them (whose callers' tests need not name the file), or more than 15 test files (a document many
-              # tests cite, which one job could not finish), runs the shards instead
+              # tests cite, which one job could not finish), takes the code path instead
               named=$(
                 while IFS= read -r file; do
                   grep -rlF --include='*.py' -e "$(basename "$file")" tests/platform src scripts deploy/monitoring || true
@@ -105,7 +105,7 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "readers=$readers" >> "$GITHUB_OUTPUT"
-          echo "the whole suite runs: $code; tests that name a changed file: ${readers:-none}"
+          echo "the code path (plan) runs: $code; tests that name a changed file: ${readers:-none}"
 
   plan:
     # what the code path tests (scripts/ci_plan.py platform): on a pull request what its change touches, else

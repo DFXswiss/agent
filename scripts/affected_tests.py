@@ -118,6 +118,11 @@ GUEST_LINUX = (
 """What the Linux guest tests (`platform-guest-linux.yml`) exercise."""
 
 
+RUN_SCRIPTS = ("scripts/pytest_shard.py",)
+"""Scripts every shard of the run loads (the shard plugin decides which tests each shard runs): a change of one runs
+everything, since the tests that name it cannot show what it does to the other shards."""
+
+
 def _has_tests(root: Path, directory: str) -> bool:
     found = root / directory
     return found.is_dir() and any(found.rglob("test_*.py"))
@@ -152,6 +157,8 @@ def target(root: Path, path: str) -> list[str]:
         # module has none of its own) and the tests that read a whole package's sources (`PACKAGE_READERS`)
         own = [PACKAGES[parts[1]]] if parts[1] in PACKAGES else []
         return [*own, *(reader for reader, packages in PACKAGE_READERS.items() if parts[1] in packages)]
+    if path in RUN_SCRIPTS:
+        return [TESTS]
     if parts[0] == "scripts" and len(parts) == 2 and path.endswith(".py"):
         return _script_tests(root, parts[1])
     # the contract tests for a contract; nothing of its own for a document; everything for anything else
@@ -265,19 +272,19 @@ def _with_parents(name: str) -> set[str]:
     return {".".join(parts[: index + 1]) for index in range(len(parts))}
 
 
-def imports_of(source: str, module: str, package: bool) -> set[str]:
-    """The modules a file imports (with their parent packages, which an import runs too); relative imports resolved
-    against `module`; a file that does not parse imports nothing."""
+def _import_groups(source: str, module: str, package: bool) -> list[list[str]]:
+    """What each imported name of a file names, the module it most likely is first: `import a.b` names `a.b`;
+    `from a import b` names `a.b` (a module) or else `a` (a name defined in `a`); relative imports resolved against
+    `module`; a file that does not parse imports nothing."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return set()
+        return []
     anchor = module if package else module.rpartition(".")[0]
-    found: set[str] = set()
+    groups: list[list[str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                found |= _with_parents(alias.name)
+            groups += [[alias.name] for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 base = anchor.split(".")[: len(anchor.split(".")) - (node.level - 1)] if anchor else []
@@ -286,9 +293,16 @@ def imports_of(source: str, module: str, package: bool) -> set[str]:
                 name = node.module or ""
             if not name:
                 continue
-            found |= _with_parents(name)
-            found |= {f"{name}.{alias.name}" for alias in node.names if alias.name != "*"}
-    return found
+            names = [alias.name for alias in node.names if alias.name != "*"]
+            groups += [[f"{name}.{alias}", name] for alias in names] or [[name]]
+    return groups
+
+
+def imports_of(source: str, module: str, package: bool) -> set[str]:
+    """The modules a file imports (with their parent packages, which an import runs too); relative imports resolved
+    against `module`; a file that does not parse imports nothing."""
+    groups = _import_groups(source, module, package)
+    return {parent for group in groups for name in group for parent in _with_parents(name)}
 
 
 @functools.cache
@@ -336,19 +350,29 @@ def _dependent_targets(root: Path, path: str) -> list[str]:
     return []
 
 
+def _source_of(root: Path, name: str) -> str | None:
+    """The file of the dotted module `name` below a module root; None when there is none."""
+    relative = name.replace(".", "/")
+    for base in MODULE_ROOTS:
+        for candidate in (f"{base}{relative}.py", f"{base}{relative}/__init__.py"):
+            if (root / candidate).is_file():
+                return candidate
+    return None
+
+
 def _tested(paths: list[str], root: Path) -> list[str]:
-    """The platform modules a changed test imports directly (`_cover` gates them, so their tests must run too)."""
+    """The platform modules a changed test names in its imports (`_cover` gates them, so their tests must run too):
+    `from agent_runner.github import keeper` names `agent_runner/github/keeper.py`, not the packages above it, whose
+    `__init__.py` every test of the package runs and whose dependents would be the whole suite."""
     found: list[str] = []
     for path in paths:
         if not (path.startswith(TESTS + "/") and path.endswith(".py") and (root / path).is_file()):
             continue
-        module = module_of(path) or ""
-        for name in imports_of((root / path).read_text("utf-8", "replace"), module, path.endswith("__init__.py")):
-            relative = name.replace(".", "/")
-            for base in MODULE_ROOTS:
-                for candidate in (f"{base}{relative}.py", f"{base}{relative}/__init__.py"):
-                    if candidate.startswith(COVERED) and (root / candidate).is_file():
-                        found.append(candidate)
+        source = (root / path).read_text("utf-8", "replace")
+        for group in _import_groups(source, module_of(path) or "", path.endswith("__init__.py")):
+            named = next((file for file in (_source_of(root, name) for name in group) if file is not None), None)
+            if named is not None and named.startswith(COVERED):
+                found.append(named)
     return sorted(set(found))
 
 
