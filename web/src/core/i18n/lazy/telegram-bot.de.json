@@ -15,7 +15,6 @@
   "connecting": "Der Bot wird verbunden …",
   "connect-failed": "Der Bot konnte nicht verbunden werden: {reason}",
   "bot-in-use": "Dieser Bot ist schon mit einem anderen Konto verbunden. Erstelle mit @BotFather einen eigenen Bot.",
-  "cancel": "Abbrechen",
   "bot.id": "Bot {id}",
   "bot.username": "@{name}",
   "bot.notice": "Hinweis zur Ende-zu-Ende-Verschlüsselung bestätigt {time}",

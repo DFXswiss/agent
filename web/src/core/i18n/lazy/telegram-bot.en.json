@@ -15,7 +15,6 @@
   "connecting": "Connecting the bot…",
   "connect-failed": "The bot could not be connected: {reason}",
   "bot-in-use": "This bot is already connected to another account. Create a bot of your own with @BotFather.",
-  "cancel": "Cancel",
   "bot.id": "Bot {id}",
   "bot.username": "@{name}",
   "bot.notice": "Notice on end-to-end encryption confirmed {time}",
