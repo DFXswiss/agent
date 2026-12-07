@@ -395,8 +395,11 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await points.getByTestId('table.edit.save').click();
   await expect(points.getByTestId('table.value')).toHaveText('4');
   await expect(cellOf(runbook, 'created').getByTestId('table.edit.open')).toHaveCount(0);
-  // captured moments ago: today's time of day, to the millisecond
-  await expect(cellOf(runbook, 'created').getByTestId('table.value')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  // captured moments ago: the time of day to the millisecond, after the date once midnight passed meanwhile
+  // (`formatEventTime`: the date of the locale, for example 12/07/2026 or 07.12.2026, then the time)
+  await expect(cellOf(runbook, 'created').getByTestId('table.value')).toHaveText(
+    /^(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4} )?\d{2}:\d{2}:\d{2}\.\d{3}$/,
+  );
   // the status of "Patch the server" and its person, for the history and the grouping
   const status = cellOf(patch, 'status');
   await status.getByTestId('table.edit.open').click();
