@@ -45,7 +45,10 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   whiteboard: content under the org key) needs a known instructing human to be an active user of the org as well
   (`ReadScope.require_org`); a support person who instructs a session of a released workgroup (ADR-096 §4) reads
   only that workgroup, and these reads answer `forbidden`; `get_context` then shows the organization, the workgroup
-  and the task owner by their IDs instead of their names (`ReadScope.reads_org`).
+  and the task owner by their IDs instead of their names (`ReadScope.reads_org`). This covers the reads of the turn,
+  not the context block written when the session starts for its task owner (`harness.session_context`): it keeps
+  these three names, which the release gives support anyway (`support.info`: `org_name`, `wg_name` and the names of
+  the workgroup's readers, ADR-096 §4).
 - A workgroup W other than the session's own is **readable** when, on the verified membership log at call time,
   - the owner and the instructing human both have **effective** access to W (`wg_access`: explicit `read`/`write`,
     or the inherited read of an admin, ADR-058) - what each of the two may read as a person (E-11). An archived
