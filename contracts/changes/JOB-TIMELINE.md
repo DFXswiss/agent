@@ -18,7 +18,11 @@ rule. An older hub refuses the kind (`request_invalid`), so the hub is rolled ou
 
 New endpoint `GET /v1/monitoring/job?id=` (`api/monitoring-job.{request,response}.json`, row in `api/INDEX.json`, table
 `tests/platform/contracts/spec/endpoints-job-timeline.json`) with the read-log action `read.monitoring.job`
-(`enums/audit-actions.json`, `audit/read.monitoring.job.json`).
+(`enums/audit-actions.json`, `audit/read.monitoring.job.json`). The answer carries the points ordered by offset and what
+the clients show of them, computed by the hub (E-58): `cores` (per point, the cores the job used since the point before
+it, null where not known) and `summary` (`points`, `missing`, `max_job_bytes`, `min_available_bytes`,
+`max_psi_some_avg10`, `max_job_cores`, `peak_bytes` - the cgroup's, else the largest measured bytes - and
+`oom_killed`); the web and `agent-platform test show` take them as they are.
 
 ## Audit `ci.job`: the check's job (additive)
 

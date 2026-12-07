@@ -53,5 +53,22 @@
   ],
   "task_id": "01930003-0000-7000-8000-000000000003",
   "wg_id": "01930002-0000-7000-8000-000000000002",
-  "oom_killed": true
+  "oom_killed": true,
+  "cores": [
+    null,
+    0.4,
+    null,
+    null,
+    0.4
+  ],
+  "summary": {
+    "points": 5,
+    "missing": 1,
+    "max_job_bytes": 3221225472,
+    "min_available_bytes": 268435456,
+    "max_psi_some_avg10": 42.11,
+    "max_job_cores": 0.4,
+    "peak_bytes": 3221225472,
+    "oom_killed": true
+  }
 }

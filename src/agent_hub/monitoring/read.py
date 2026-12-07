@@ -44,12 +44,15 @@ VM (`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr
 `step_ms`, `peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory,
 null when the VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes,
 available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`, PSI in percent 0..100, null values for a missed
-point). The rights are those of the session's workgroup (`wg:read`), like a session's series; anything else is
-`404 not_found`.
+point). The hub orders the points by offset and computes from them what the clients show (E-58, `job_view`): `cores`
+per point (the cores the job used since the point before it) and the `summary` (points, missed points, the largest job
+bytes, the smallest available bytes, the largest pressure, the most cores, the peak and the OOM kill). The rights are
+those of the session's workgroup (`wg:read`), like a session's series; anything else is `404 not_found`.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -524,8 +527,55 @@ def job_memory(connection: Connection, user: UUID, ident: str) -> dict[str, Any]
         "peak_bytes": found["peak_bytes"],
         "oom_kills": kills,
         "oom_killed": None if kills is None else kills > 0,
-        "samples": found["samples"],
+        **job_view(found["samples"], found["peak_bytes"], None if kills is None else kills > 0),
     }
+
+
+Point = list[Any]
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` of a job timeline."""
+
+
+def job_view(samples: list[Point], peak_bytes: int | None, oom_killed: bool | None) -> dict[str, Any]:
+    """What `GET /v1/monitoring/job` shows of a stored timeline (E-58: computed once, here; the web and
+    `agent-platform test show` only show it): `samples` ordered by offset, `cores` per point (`job_cores`) and the
+    `summary` - points, missed points (every value but the offset null; a measured point may still lack one value),
+    the largest job bytes, the smallest available bytes, the largest pressure (PSI `some` avg10, percent), the most
+    cores, the peak (the cgroup's, else the largest measured job bytes) and whether the OOM killer hit the job."""
+    ordered = sorted(samples, key=lambda point: point[0])
+    cores = job_cores(ordered)
+    job, available, pressure = (_measured(ordered, index) for index in (1, 2, 3))
+    return {
+        "samples": ordered,
+        "cores": cores,
+        "summary": {
+            "points": len(ordered),
+            "missing": sum(1 for point in ordered if all(value is None for value in point[1:])),
+            "max_job_bytes": max(job, default=None),
+            "min_available_bytes": min(available, default=None),
+            "max_psi_some_avg10": max(pressure, default=None),
+            "max_job_cores": max((value for value in cores if value is not None), default=None),
+            "peak_bytes": peak_bytes if peak_bytes is not None else max(job, default=None),
+            "oom_killed": oom_killed,
+        },
+    }
+
+
+def _measured(points: list[Point], index: int) -> list[Any]:
+    return [point[index] for point in points if point[index] is not None]
+
+
+def job_cores(points: list[Point]) -> list[float | None]:
+    """The cores the job used between each point and the one before it: the CPU time between them (microseconds) over
+    the time between them, rounded to 3 decimals; null for the first point, for a pair with a missed point (no CPU
+    time), for a CPU time that fell and for two points at the same offset - never 0 for a value that is not known."""
+    found: list[float | None] = [None] if points else []
+    for before, after in itertools.pairwise(points):
+        known = before[5] is not None and after[5] is not None
+        if not known or after[0] <= before[0] or after[5] < before[5]:
+            found.append(None)
+        else:
+            found.append(round((after[5] - before[5]) / ((after[0] - before[0]) * 1000), 3))
+    return found
 
 
 def _aggregate(metric: str, rollup: bool) -> str:

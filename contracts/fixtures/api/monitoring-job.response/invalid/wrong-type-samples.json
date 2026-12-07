@@ -12,5 +12,16 @@
   "samples": "none",
   "task_id": "01930003-0000-7000-8000-000000000003",
   "wg_id": "01930002-0000-7000-8000-000000000002",
-  "oom_killed": true
+  "oom_killed": true,
+  "cores": [],
+  "summary": {
+    "points": 0,
+    "missing": 0,
+    "max_job_bytes": null,
+    "min_available_bytes": null,
+    "max_psi_some_avg10": null,
+    "max_job_cores": null,
+    "peak_bytes": null,
+    "oom_killed": true
+  }
 }

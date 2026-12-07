@@ -6,15 +6,12 @@
 // task tabs' "Reload" button (`billing.reload`; the runner hands the timeline to the hub a few seconds after the job's
 // end; reopening reads it again too).
 // Below it the job's CPU use: its peak and the chart of the cores it used between neighbouring points (a pair with a
-// missed point is a gap, never 0).
+// missed point is a gap, never 0). Every figure is the hub's (`summary`, `cores`; E-58): this panel only formats it.
 import { useEffect, useState } from 'react';
 import {
   jobChartData,
   jobCpuChartData,
   jobEntry,
-  jobPeak,
-  jobPeakCores,
-  jobPeakPressure,
   jobPressureChartData,
   type JobTimeline,
   loadJob,
@@ -32,9 +29,7 @@ import '../../../core/i18n/lazy/vm-memory';
 function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
   const { t } = useI18n();
   const units = useUnits();
-  const peak = jobPeak(timeline);
-  const peakCores = jobPeakCores(timeline);
-  const peakPressure = jobPeakPressure(timeline);
+  const { peak_bytes: peak, max_job_cores: peakCores, max_psi_some_avg10: peakPressure } = timeline.summary;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">

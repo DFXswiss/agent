@@ -19,7 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
 import { PANEL_TESTS, WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
-import { jobBody } from '../core/monitoring/fixtures';
+import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
 // the uPlot chart of the memory timeline is covered in the browser; here its title and labels stand for it
@@ -515,9 +515,12 @@ describe('memory timeline of a test run', () => {
     expect(w.t.client.of('GET /v1/monitoring/job')).toHaveLength(1);
   }
 
-  it('marks a run killed by the OOM killer and finds the peak in the points', async () => {
+  it("marks a run killed by the OOM killer and shows the hub's peak", async () => {
     const w = await logWorld();
-    w.t.client.on('GET /v1/monitoring/job', () => timeline({ oom_killed: true, oom_kills: 1, peak_bytes: null }));
+    // no cgroup peak: the hub's summary takes the largest measured bytes (E-58)
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({ oom_killed: true, oom_kills: 1, peak_bytes: null, summary: jobSummary({ oom_killed: true }) }),
+    );
     mountItem(w, testItem, 'test.run', testRun(), true, 'de');
     fireEvent.click(await screen.findByTestId('job.memory.open'));
     // #385's words for the same kernel event (`vm-memory.alarm.oom`)
@@ -529,7 +532,22 @@ describe('memory timeline of a test run', () => {
     const w = await logWorld();
     // the VM could not tell about the OOM killer either: no marker
     w.t.client.on('GET /v1/monitoring/job', () =>
-      timeline({ peak_bytes: null, oom_kills: null, oom_killed: null, samples: [] }),
+      timeline({
+        peak_bytes: null,
+        oom_kills: null,
+        oom_killed: null,
+        samples: [],
+        cores: [],
+        summary: jobSummary({
+          points: 0,
+          missing: 0,
+          max_job_bytes: null,
+          min_available_bytes: null,
+          max_psi_some_avg10: null,
+          peak_bytes: null,
+          oom_killed: null,
+        }),
+      }),
     );
     mountItem(w, testItem, 'test.run', testRun());
     fireEvent.click(await screen.findByTestId('job.memory.open'));
@@ -551,6 +569,8 @@ describe('memory timeline of a test run', () => {
           [15_000, GIB, null, null, null, 20_000_000],
           [20_000, GIB, null, null, null, 25_000_000],
         ],
+        cores: [null, 1.5, null, null, 1],
+        summary: jobSummary({ points: 5, max_job_cores: 1.5 }),
       }),
     );
     mountItem(w, testItem, 'test.run', testRun());

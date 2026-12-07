@@ -79,7 +79,25 @@ export const ORG = '01930000-0000-7000-8000-0000000000aa';
 
 export const GIB = 1024 ** 3;
 
-/** A `GET /v1/monitoring/job` body (contracts/api/monitoring-job.response.json): one missed point at 10 s. */
+/** The hub's summary of `jobBody`'s points (E-58), with `extra` changed. */
+export function jobSummary(extra: Record<string, unknown> = {}) {
+  return {
+    points: 3,
+    missing: 1,
+    max_job_bytes: 3 * GIB,
+    min_available_bytes: 4 * GIB,
+    max_psi_some_avg10: 5,
+    max_job_cores: null,
+    peak_bytes: 3 * GIB,
+    oom_killed: false,
+    ...extra,
+  };
+}
+
+/**
+ * A `GET /v1/monitoring/job` body (contracts/api/monitoring-job.response.json): one missed point at 10 s, so no cores
+ * are known on either side of it.
+ */
 export function jobBody(extra: Record<string, unknown> = {}) {
   return {
     job_id: 'tr-0123456789ab',
@@ -100,6 +118,8 @@ export function jobBody(extra: Record<string, unknown> = {}) {
       [10_000, null, null, null, null, null],
       [20_000, 3 * GIB, 4 * GIB, 5, 1, 30_000_000],
     ],
+    cores: [null, null, null],
+    summary: jobSummary(),
     ...extra,
   };
 }

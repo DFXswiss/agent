@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from agent_hub.monitoring.read import job_view
 from agent_platform import testruns, workvm
 from agent_runner.crypto import runlog
 from agent_runner.crypto.ids import uuid7
@@ -133,7 +134,7 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
     device_event(hub, account, device, "test.run", final("tr-000000000001", log, started_at=at(60)), **place)
     device_event(hub, account, device, "test.run", body("tr-000000000002", started_at=at(20)), **place)
     device_event(hub, account, device, "test.run", final("tr-000000000003", log, started_at=at(10)), **place)
-    timeline = {
+    timeline: dict[str, Any] = {
         "job_id": "j-000000000001",
         "run_id": "tr-000000000001",
         "peak_bytes": 4096,
@@ -145,42 +146,31 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
             [15000, 4096, 512, 50.0, 25.0, 31_000_000],
         ],
     }
+    timeline.update(job_view(timeline["samples"], timeline["peak_bytes"], timeline["oom_killed"]))
     views(hub).jobs["tr-000000000001"] = timeline
     code, shown = tool.run("test", "show", "tr-000000000001", "--session", session)
     assert code == 0, shown
-    assert shown["memory"] == {
-        **timeline,
-        "summary": {
-            "points": 4,
-            "missing": 1,
-            "max_job_bytes": 4096,
-            "min_available_bytes": 512,
-            "max_psi_some_avg10": 50.0,
-            "max_job_cores": 2.0,  # 10 s of CPU in 5 s; the pairs with the missed point give none
-            "peak_bytes": 4096,
-            "oom_killed": True,
-        },
+    # the hub's cores and summary as the hub computes them (E-58), shown as they are
+    assert shown["memory"] == timeline
+    assert shown["memory"]["summary"] == {
+        "points": 4,
+        "missing": 1,
+        "max_job_bytes": 4096,
+        "min_available_bytes": 512,
+        "max_psi_some_avg10": 50.0,
+        "max_job_cores": 2.0,  # 10 s of CPU in 5 s; the pairs with the missed point give none
+        "peak_bytes": 4096,
+        "oom_killed": True,
     }
     assert tool.run("test", "show", "tr-000000000002", "--session", session)[1]["memory"] is None  # still running
     assert tool.run("test", "show", "tr-000000000003", "--session", session)[1]["memory"] is None  # no timeline
-    views(hub).jobs["tr-000000000001"] = {**timeline, "samples": [[0, 1]]}
-    refused = tool.run("test", "show", "tr-000000000001", "--session", session)[1]
-    assert refused["reason"] == "response_invalid"
+    broken_answers: list[dict[str, Any]] = [{"samples": [[0, 1]]}, {"cores": []}, {"cores": None}, {"summary": None}]
+    for broken in broken_answers:
+        views(hub).jobs["tr-000000000001"] = {**timeline, **broken}
+        refused = tool.run("test", "show", "tr-000000000001", "--session", session)[1]
+        assert refused["reason"] == "response_invalid", broken
     hub.hooks[("GET", "/v1/monitoring/job")] = lambda _body, _request: (403, {"error": "forbidden"})
     assert tool.run("test", "show", "tr-000000000001", "--session", session)[1]["hub_error"] == "forbidden"
-
-
-def test_the_cores_of_a_job_never_count_a_cpu_time_that_fell_as_0() -> None:
-    """JOB-TIMELINE: a pair whose cumulative CPU time went down (a counter the guest restarted or sent wrong) has no
-    value, like a pair with a missed point - never 0 cores, like the web's chart (`core/monitoring/job.ts`)."""
-    points: list[list[Any]] = [
-        [0, 1, 2, 0, 0, 1_000_000],
-        [5000, 1, 2, 0, 0, 11_000_000],  # 10 s of CPU in 5 s: 2 cores
-        [10000, 1, 2, 0, 0, 4_000_000],  # fell: no value
-        [15000, None, None, None, None, None],  # missed: no value either side
-        [20000, 1, 2, 0, 0, 9_000_000],
-    ]
-    assert testruns._cores(points) == [2.0]
 
 
 def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubFake, account: User) -> None:
@@ -197,6 +187,7 @@ def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubF
         "oom_killed": None,
         "samples": [],
     }
+    timeline.update(job_view([], None, None))
     views(hub).jobs["j-0000000000bb"] = timeline
     code, shown = tool.run("test", "show", "j-0000000000bb", "--session", session)
     assert code == 0, shown
@@ -216,7 +207,7 @@ def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubF
     assert tool.run("test", "show", "j-0000000000dd", "--session", session)[1]["error"] == "not_found"
     # JOB-TIMELINE: a CI check's job has no `workvm.run` event, only its timeline (named by the audit row `ci.job`)
     ci = {**timeline, "job_id": "j-0000000000ee", "task_id": task, "session_id": session}
-    ci["samples"] = [[0, None, 4096, None, None, 10], [5000, None, None, None, None, None]]
+    ci.update(job_view([[0, None, 4096, None, None, 10], [5000, None, None, None, None, None]], None, None))
     views(hub).jobs["j-0000000000ee"] = ci
     code, shown = tool.run("test", "show", "j-0000000000ee", "--task", task)
     assert code == 0, shown

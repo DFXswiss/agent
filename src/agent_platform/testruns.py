@@ -10,7 +10,8 @@ the runs of the work VM panel and its log viewer).
   event of another task the hub slips in is left out;
 - `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
   (`memory`, JOB-TIMELINE: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
-  pressure, with a summary of peak, missed points and OOM kill; null when the hub has none, `run_memory`). A job ID
+  pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
+  none, `run_memory`). A job ID
   (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
 - `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
   (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12). The manifest must
@@ -23,7 +24,6 @@ the runs of the work VM panel and its log viewer).
 
 from __future__ import annotations
 
-import itertools
 import os
 import re
 from collections.abc import Iterator, Mapping
@@ -365,52 +365,28 @@ def _write(account: Account, log: Log, output: str) -> dict[str, Any]:
 # --- the memory timeline (JOB-TIMELINE) ---
 
 
-def _numbers(points: list[list[Any]], index: int) -> list[float]:
-    return [point[index] for point in points if isinstance(point[index], int | float)]
-
-
 def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
     """The memory timeline of a test run (`tr-…`) or work VM job (`j-…`): `GET /v1/monitoring/job` as the hub keeps it
-    (JOB-TIMELINE), with a summary - points, missed points (every value null; a measured point may still lack one
-    value), the largest job bytes, the smallest available bytes, the largest pressure (percent), the most cores the job
-    used between two points, the cgroup's peak and whether the OOM killer hit the job; None when the hub has none (a run
-    of an older work image, a run that has not ended, or a hub before JOB-TIMELINE)."""
+    (JOB-TIMELINE), with the hub's `cores` per point and its `summary` - points, missed points, the largest job bytes,
+    the smallest available bytes, the largest pressure (percent), the most cores, the peak and whether the OOM killer
+    hit the job (E-58: the hub computes them, this command shows them); None when the hub has none (a run of an older
+    work image, a run that has not ended, or a hub before JOB-TIMELINE)."""
     try:
         answer = account.call("GET", f"/v1/monitoring/job?id={segment(ident)}")
     except PlatformError as error:
         if error.code == "hub_refused" and error.fields.get("hub_error") == "not_found":
             return None
         raise
-    samples = answer.get("samples")
-    if not isinstance(samples, list) or not all(isinstance(point, list) and len(point) == 6 for point in samples):
+    samples, cores = answer.get("samples"), answer.get("cores")
+    if (
+        not isinstance(samples, list)
+        or not all(isinstance(point, list) and len(point) == 6 for point in samples)
+        or not isinstance(cores, list)
+        or len(cores) != len(samples)
+        or not isinstance(answer.get("summary"), dict)
+    ):
         raise unverified("response_invalid")
-    job, available, pressure = _numbers(samples, 1), _numbers(samples, 2), _numbers(samples, 3)
-    return {
-        **answer,
-        "summary": {
-            "points": len(samples),
-            "missing": sum(1 for point in samples if all(value is None for value in point[1:])),
-            "max_job_bytes": max(job, default=None),
-            "min_available_bytes": min(available, default=None),
-            "max_psi_some_avg10": max(pressure, default=None),
-            "max_job_cores": max(_cores(samples), default=None),
-            "peak_bytes": answer.get("peak_bytes"),
-            "oom_killed": answer.get("oom_killed"),
-        },
-    }
-
-
-def _cores(points: list[list[Any]]) -> list[float]:
-    """The cores the job used between two neighbouring points that both carry its CPU time (JOB-TIMELINE): the
-    difference of the CPU time over the distance of the points; a pair with a missed point or a CPU time that fell
-    gives none (never 0, like the web's chart)."""
-    found: list[float] = []
-    for before, after in itertools.pairwise(points):
-        times, offsets = (before[5], after[5]), (before[0], after[0])
-        measured = all(isinstance(value, int | float) for value in (*times, *offsets))
-        if measured and offsets[1] > offsets[0] and times[1] >= times[0]:
-            found.append(round((times[1] - times[0]) / ((offsets[1] - offsets[0]) * 1000), 3))
-    return found
+    return dict(answer)
 
 
 # --- commands ---

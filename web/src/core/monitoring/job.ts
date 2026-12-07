@@ -5,11 +5,10 @@
 // values but the offset are all null was missed; any null value (also `job_bytes` of a job outside a cgroup) is a gap in
 // its chart, never a zero and never an interpolated value.
 //
-// Every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two neighbouring
-// points give the cores the job used between them: the CPU time between them over the time between them. A pair with a
-// missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either. The VM's memory pressure (PSI
-// `some`/`full` avg10, percent 0…100 like the kernel reports it) of every point has its own chart
-// (`jobPressureChartData`).
+// The hub orders the points and computes what this view shows of them (E-58): `cores` per point (the cores the job used
+// since the point before it; null where that is not known, never 0) and the `summary` (peak, highest pressure, most
+// cores, missed points); the client only charts and formats them. The VM's memory pressure (PSI `some`/`full` avg10,
+// percent 0…100 like the kernel reports it) of every point has its own chart (`jobPressureChartData`).
 //
 // The module loads with the timeline panel (`ui/screens/monitoring/JobMemoryPanel.tsx`), not with the first load of the
 // app (06-web.md section 12.2): `loadJob` reads a timeline into the slice `monitoring` (`jobs`) when the user opens it.
@@ -24,6 +23,19 @@ import type { ChartData } from './series';
  * point; the two pressures in percent (0…100). A point of five values (an earlier form, never released) is malformed.
  */
 export type JobSample = readonly [number, number | null, number | null, number | null, number | null, number | null];
+
+/** What the hub computed of the points (E-58): null where no point measured the value. */
+export interface JobSummary {
+  readonly points: number;
+  readonly missing: number;
+  readonly max_job_bytes: number | null;
+  readonly min_available_bytes: number | null;
+  readonly max_psi_some_avg10: number | null;
+  readonly max_job_cores: number | null;
+  /** The cgroup's peak, else the largest measured job bytes. */
+  readonly peak_bytes: number | null;
+  readonly oom_killed: boolean | null;
+}
 
 export interface JobTimeline {
   readonly job_id: string;
@@ -40,7 +52,11 @@ export interface JobTimeline {
   readonly oom_kills: number | null;
   /** Whether the OOM killer ended the job; null when the VM could not tell (no `memory.events` of the job). */
   readonly oom_killed: boolean | null;
+  /** The points in time order (the hub orders them). */
   readonly samples: readonly JobSample[];
+  /** Per point the cores the job used since the point before it, null where not known (the hub's, E-58). */
+  readonly cores: readonly (number | null)[];
+  readonly summary: JobSummary;
 }
 
 /** The request target of the timeline of job `id`. */
@@ -58,7 +74,28 @@ function isJobSample(value: unknown): value is JobSample {
   return Array.isArray(value) && value.length === 6 && isAmount(value[0]) && value.slice(1).every(amountOrNull);
 }
 
-/** The body of `GET /v1/monitoring/job`; a malformed body is `unavailable`, malformed points are left out. */
+const SUMMARY_AMOUNTS = [
+  'max_job_bytes',
+  'min_available_bytes',
+  'max_psi_some_avg10',
+  'max_job_cores',
+  'peak_bytes',
+] as const;
+
+function isJobSummary(value: unknown): value is JobSummary {
+  return (
+    isRecord(value) &&
+    isAmount(value.points) &&
+    isAmount(value.missing) &&
+    SUMMARY_AMOUNTS.every((field) => amountOrNull(value[field])) &&
+    (value.oom_killed === null || typeof value.oom_killed === 'boolean')
+  );
+}
+
+/**
+ * The body of `GET /v1/monitoring/job`; a malformed body is `unavailable`, and so is a malformed point, since `cores`
+ * goes point by point with `samples`.
+ */
 export function parseJobTimeline(body: unknown): JobTimeline {
   if (
     !isRecord(body) ||
@@ -71,6 +108,11 @@ export function parseJobTimeline(body: unknown): JobTimeline {
     !amountOrNull(body.oom_kills) ||
     !(body.oom_killed === null || typeof body.oom_killed === 'boolean') ||
     !Array.isArray(body.samples) ||
+    !body.samples.every(isJobSample) ||
+    !Array.isArray(body.cores) ||
+    body.cores.length !== body.samples.length ||
+    !body.cores.every(amountOrNull) ||
+    !isJobSummary(body.summary) ||
     !IDS.every((field) => textOrNull(body[field] ?? null))
   ) {
     throw new HubError('unavailable', 200);
@@ -89,7 +131,9 @@ export function parseJobTimeline(body: unknown): JobTimeline {
     peak_bytes: body.peak_bytes,
     oom_kills: body.oom_kills,
     oom_killed: body.oom_killed,
-    samples: body.samples.filter(isJobSample),
+    samples: body.samples,
+    cores: body.cores,
+    summary: body.summary,
   };
 }
 
@@ -121,26 +165,17 @@ export async function loadJob(context: MonitoringContext, id: string): Promise<v
   }
 }
 
-/** The peak of the job's bytes: the hub's `peak_bytes`, else the largest measured point, null without any. */
-export function jobPeak(timeline: JobTimeline): number | null {
-  if (timeline.peak_bytes !== null) return timeline.peak_bytes;
-  const measured = timeline.samples.map((sample) => sample[1]).filter((value): value is number => value !== null);
-  return measured.length === 0 ? null : Math.max(...measured);
-}
-
-const ordered = (timeline: JobTimeline): JobSample[] => [...timeline.samples].sort((a, b) => a[0] - b[0]);
-
 /** The x axis of the timeline's points in unix seconds (start + offset). */
-const axis = (timeline: JobTimeline, samples: readonly JobSample[]): number[] => {
+const axis = (timeline: JobTimeline): number[] => {
   const start = Date.parse(timeline.started_at);
-  return samples.map((sample) => (start + sample[0]) / 1000);
+  return timeline.samples.map((sample) => (start + sample[0]) / 1000);
 };
 
 /** The chart of the timeline: x in unix seconds (start + offset), the job's bytes and the VM's available bytes. */
 export function jobChartData(timeline: JobTimeline): ChartData {
-  const samples = ordered(timeline);
+  const { samples } = timeline;
   return {
-    x: axis(timeline, samples),
+    x: axis(timeline),
     series: [
       { metric: 'job_bytes', values: samples.map((sample) => sample[1]) },
       { metric: 'available_bytes', values: samples.map((sample) => sample[2]) },
@@ -153,9 +188,9 @@ export function jobChartData(timeline: JobTimeline): ChartData {
  * 0…100).
  */
 export function jobPressureChartData(timeline: JobTimeline): ChartData {
-  const samples = ordered(timeline);
+  const { samples } = timeline;
   return {
-    x: axis(timeline, samples),
+    x: axis(timeline),
     series: [
       { metric: 'psi_some_avg10', values: samples.map((sample) => sample[3]) },
       { metric: 'psi_full_avg10', values: samples.map((sample) => sample[4]) },
@@ -163,35 +198,7 @@ export function jobPressureChartData(timeline: JobTimeline): ChartData {
   };
 }
 
-/** The highest memory pressure (PSI `some` avg10, percent) during the job, null without a measured point. */
-export function jobPeakPressure(timeline: JobTimeline): number | null {
-  const measured = timeline.samples.map((sample) => sample[3]).filter((value): value is number => value !== null);
-  return measured.length === 0 ? null : Math.max(...measured);
-}
-
-/**
- * The cores the job used between each point and the one before it (the CPU time between them in microseconds over the
- * time between them): null for the first point, for a pair with a missed point (no CPU time), for a CPU time that fell
- * and for two points at the same offset.
- */
-export function jobCores(samples: readonly JobSample[]): (number | null)[] {
-  return samples.map((sample, index) => {
-    const before = index === 0 ? null : samples[index - 1]!;
-    if (before === null || before[5] === null || sample[5] === null) return null;
-    const elapsedUsec = (sample[0] - before[0]) * 1000;
-    if (elapsedUsec <= 0 || sample[5] < before[5]) return null;
-    return (sample[5] - before[5]) / elapsedUsec;
-  });
-}
-
-/** The chart of the job's CPU use: x as in `jobChartData`, the cores between each point and the one before it. */
+/** The chart of the job's CPU use: x as in `jobChartData`, the hub's cores per point. */
 export function jobCpuChartData(timeline: JobTimeline): ChartData {
-  const samples = ordered(timeline);
-  return { x: axis(timeline, samples), series: [{ metric: 'job_cores', values: jobCores(samples) }] };
-}
-
-/** The most cores the job used between two points, null without any. */
-export function jobPeakCores(timeline: JobTimeline): number | null {
-  const measured = jobCores(ordered(timeline)).filter((value): value is number => value !== null);
-  return measured.length === 0 ? null : Math.max(...measured);
+  return { x: axis(timeline), series: [{ metric: 'job_cores', values: [...timeline.cores] }] };
 }

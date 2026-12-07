@@ -4,15 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  jobCores,
-  jobCpuChartData,
-  jobPeakCores,
-  jobPeakPressure,
-  jobPressureChartData,
-  parseJobTimeline,
-  type JobSample,
-} from '../../../src/core/monitoring/job';
+import { jobCpuChartData, jobPressureChartData, parseJobTimeline } from '../../../src/core/monitoring/job';
 import {
   applySamples,
   carryOver,
@@ -26,7 +18,7 @@ import { chartData, chartsOf, cpuCharts, CPU_METRIC_UNITS, type Point } from '..
 import { formatLoad } from '../../../src/core/monitoring/units';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { WEB_DIR } from '../../helpers';
-import { GIB, jobBody, overviewBody, sample, T0 } from './fixtures';
+import { GIB, jobBody, jobSummary, overviewBody, sample, T0 } from './fixtures';
 
 const FIXTURE = join(WEB_DIR, '../contracts/fixtures/api/monitoring-overview.response/valid/cpu-state.json');
 
@@ -175,62 +167,51 @@ describe('a malformed job timeline', () => {
     ['an OOM flag that is no boolean', jobBody({ oom_killed: 'yes' })],
     ['points that are no list', jobBody({ samples: {} })],
     ['a session ID that is no text', jobBody({ session_id: 3 })],
+    // `cores` goes point by point with `samples`: a malformed point cannot be left out
+    ['a point of five values (an earlier form)', jobBody({ samples: [[0, GIB, 6 * GIB, 0, 0]], cores: [null] })],
+    ['a point with a value that is no number', jobBody({ samples: [[0, GIB, 6 * GIB, 0, 0, 'x']], cores: [null] })],
+    ['cores that are no list', jobBody({ cores: {} })],
+    ['cores that do not match the points', jobBody({ cores: [null] })],
+    ['cores that are no number', jobBody({ cores: [null, '1', null] })],
+    ['no summary', jobBody({ summary: null })],
+    ['a summary without its count of points', jobBody({ summary: jobSummary({ points: null }) })],
+    ['a summary value that is no number', jobBody({ summary: jobSummary({ max_job_cores: '2' }) })],
+    ['a summary OOM flag that is no boolean', jobBody({ summary: jobSummary({ oom_killed: 'yes' }) })],
   ])('is unavailable: %s', (_case, body) => {
     expect(() => parseJobTimeline(body)).toThrow(HubError);
   });
+
+  it("takes the hub's cores and summary as they are", () => {
+    const timeline = parseJobTimeline(jobBody({ summary: jobSummary({ oom_killed: null }) }));
+    expect(timeline.cores).toEqual([null, null, null]);
+    expect(timeline.summary).toEqual(jobSummary({ oom_killed: null }));
+  });
 });
 
-describe('CPU use of a job between neighbouring points', () => {
-  it('accepts six values per point; a five-value point is malformed', () => {
+describe('the charts of a job (the hub orders the points and computes the cores, E-58)', () => {
+  it("charts the hub's cores at the times of the points", () => {
     const timeline = parseJobTimeline(
       jobBody({
         samples: [
-          [0, GIB, 6 * GIB, 0, 0, 0],
-          [5000, GIB, 6 * GIB, 0, 0],
-          [10_000, 2 * GIB, 5 * GIB, 0, 0, 'x'],
-        ],
-      }),
-    );
-    expect(timeline.samples).toEqual([[0, GIB, 6 * GIB, 0, 0, 0]]);
-  });
-
-  it('gives the cores between each point and the one before it, a gap for a missed point, never 0 or a guess', () => {
-    const samples: JobSample[] = [
-      [0, GIB, null, null, null, 0],
-      [5000, GIB, null, null, null, 10_000_000],
-      [10_000, null, null, null, null, null],
-      [15_000, GIB, null, null, null, 25_000_000],
-      [20_000, GIB, null, null, null, 30_000_000],
-      [20_000, GIB, null, null, null, 31_000_000],
-      [25_000, GIB, null, null, null, 1_000],
-    ];
-    expect(jobCores(samples)).toEqual([null, 2, null, null, 1, null, null]);
-  });
-
-  it('charts the cores in time order and names the peak', () => {
-    const timeline = parseJobTimeline(
-      jobBody({
-        samples: [
-          [10_000, GIB, null, null, null, 15_000_000],
           [0, GIB, null, null, null, 0],
           [5000, GIB, null, null, null, 5_000_000],
+          [10_000, GIB, null, null, null, 15_000_000],
         ],
+        cores: [null, 1, 2],
       }),
     );
     const data = jobCpuChartData(timeline);
     expect(data.x).toEqual([T0 / 1000, (T0 + 5000) / 1000, (T0 + 10_000) / 1000]);
     expect(data.series).toEqual([{ metric: 'job_cores', values: [null, 1, 2] }]);
-    expect(jobPeakCores(timeline)).toBe(2);
-    expect(jobPeakCores(parseJobTimeline(jobBody({ samples: [[0, GIB, null, null, null, null]] })))).toBeNull();
   });
 
-  it('charts the memory pressure (percent) in time order, a missed point as a gap, and names its highest value', () => {
+  it('charts the memory pressure (percent), a missed point as a gap', () => {
     const timeline = parseJobTimeline(
       jobBody({
         samples: [
-          [10_000, GIB, null, 20, 5, null],
           [0, GIB, null, 0, 0, null],
           [5000, null, null, null, null, null],
+          [10_000, GIB, null, 20, 5, null],
         ],
       }),
     );
@@ -240,7 +221,5 @@ describe('CPU use of a job between neighbouring points', () => {
       { metric: 'psi_some_avg10', values: [0, null, 20] },
       { metric: 'psi_full_avg10', values: [0, null, 5] },
     ]);
-    expect(jobPeakPressure(timeline)).toBe(20);
-    expect(jobPeakPressure(parseJobTimeline(jobBody({ samples: [[0, GIB, null, null, null, null]] })))).toBeNull();
   });
 });
